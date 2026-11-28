@@ -464,4 +464,8 @@ export default {
   im_bots_status_secret_unavailable: 'بيانات الاعتماد غير متاحة',
   im_bots_status_adapter_unavailable: 'المهايئ غير متاح',
   im_bots_status_api_unavailable: 'البوابة غير متاحة',
+  im_bots_provider: 'Provider',
+  im_bots_provider_feishu: 'Feishu',
+  im_bots_provider_dingtalk: 'DingTalk',
+  im_bots_provider_qq: 'QQ',
 }

@@ -461,4 +461,8 @@ export default {
   im_bots_status_secret_unavailable: '凭据不可用',
   im_bots_status_adapter_unavailable: '适配器不可用',
   im_bots_status_api_unavailable: '网关不可用',
+  im_bots_provider: '平台',
+  im_bots_provider_feishu: '飞书',
+  im_bots_provider_dingtalk: '钉钉',
+  im_bots_provider_qq: 'QQ',
 }

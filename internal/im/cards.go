@@ -9,6 +9,20 @@ import (
 // 卡片回调由适配器转成一条受控的 `/approve <id>` / `/deny <id>` 入站消息，
 // 因此 Runtime 不需要为每个平台单独实现回调协议。
 func (r *Runtime) sendApproval(ctx context.Context, st *connState, msg InboundMessage, text, short string) error {
+	if st.adapter.Platform() == PlatformQQ {
+		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)
+		defer cancel()
+		_, err := st.adapter.Send(sctx, OutboundMessage{
+			ConnectionID: st.conn.ID, Domain: st.conn.Domain,
+			ChatID: msg.ChatID, ChatType: msg.ChatType, Text: text,
+			ReplyToMsgID: msg.MessageID,
+			Keyboard: &InlineKeyboard{Rows: []InlineKeyboardRow{{Buttons: []InlineKeyboardButton{
+				{ID: "approve", Label: "批准", Style: 1, CallbackID: "/approve " + short},
+				{ID: "deny", Label: "拒绝", Style: 2, CallbackID: "/deny " + short},
+			}}}},
+		})
+		return err
+	}
 	if st.adapter.Platform() != PlatformFeishu {
 		return r.sendText(ctx, st, msg, text)
 	}

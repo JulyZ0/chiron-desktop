@@ -1,8 +1,8 @@
 /** IM 机器人连接（N15）：凭据写入即单向，响应永不包含 secret。 */
 import { api } from './index'
 
-export type IMProvider = 'feishu'
-export type IMDomain = 'feishu' | 'lark'
+export type IMProvider = 'feishu' | 'dingtalk' | 'qq'
+export type IMDomain = 'feishu' | 'lark' | 'dingtalk' | 'qq'
 
 export interface IMConnectionConfig {
   app_id?: string
@@ -41,7 +41,7 @@ export interface IMConnectionInput {
   label: string
   enabled?: boolean
   config: IMConnectionConfig
-  secret: { app_secret?: string; verification_token?: string }
+  secret: { app_secret?: string; client_secret?: string; verification_token?: string }
 }
 
 function normalize(raw: Record<string, unknown>): IMConnection {
@@ -85,7 +85,7 @@ export async function deleteIMConnection(id: string): Promise<void> {
   await api.delete(`/v1/im/connections/${encodeURIComponent(id)}`)
 }
 
-export async function rotateIMSecret(id: string, secret: { app_secret: string; verification_token?: string }): Promise<void> {
+export async function rotateIMSecret(id: string, secret: { app_secret?: string; client_secret?: string; verification_token?: string }): Promise<void> {
   await api.post(`/v1/im/connections/${encodeURIComponent(id)}/rotate`, { secret })
 }
 

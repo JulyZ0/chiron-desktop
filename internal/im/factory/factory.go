@@ -11,7 +11,9 @@ import (
 
 	"github.com/athenavi/chiron/internal/im"
 	"github.com/athenavi/chiron/internal/im/config"
+	"github.com/athenavi/chiron/internal/im/dingtalk"
 	"github.com/athenavi/chiron/internal/im/feishu"
+	"github.com/athenavi/chiron/internal/im/qq"
 )
 
 func Adapter(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adapter, error) {
@@ -30,6 +32,20 @@ func Adapter(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adap
 			Mode:              mode,
 			WebhookPort:       conn.Config.WebhookPort,
 			RequireMention:    conn.Config.RequireMention,
+		}, logger), nil
+	case "qq":
+		return qq.New(config.QQBotConfig{
+			Enabled:   conn.Enabled,
+			AppID:     conn.Config.AppID,
+			AppSecret: secret.AppSecret,
+		}, logger), nil
+	case "dingtalk":
+		return dingtalk.New(config.DingtalkBotConfig{
+			Enabled:        conn.Enabled,
+			ClientID:       conn.Config.AppID,
+			ClientSecret:   secret.ClientSecret,
+			BotName:        conn.Label,
+			RequireMention: conn.Config.RequireMention,
 		}, logger), nil
 	default:
 		return nil, fmt.Errorf("im: unsupported provider %q", conn.Provider)

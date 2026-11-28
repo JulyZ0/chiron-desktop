@@ -462,4 +462,8 @@ export default {
   im_bots_status_secret_unavailable: 'Secret unavailable',
   im_bots_status_adapter_unavailable: 'Adapter unavailable',
   im_bots_status_api_unavailable: 'Gateway unavailable',
+  im_bots_provider: 'Provider',
+  im_bots_provider_feishu: 'Feishu',
+  im_bots_provider_dingtalk: 'DingTalk',
+  im_bots_provider_qq: 'QQ',
 }

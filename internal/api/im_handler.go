@@ -96,23 +96,43 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Provider = strings.ToLower(strings.TrimSpace(body.Provider))
 	body.Domain = strings.ToLower(strings.TrimSpace(body.Domain))
-	if body.Provider != "feishu" {
-		BadRequest(w, "provider is not implemented yet (feishu is available)")
-		return
-	}
-	if body.Domain == "" {
-		body.Domain = "feishu"
-	}
-	if body.Domain != "feishu" && body.Domain != "lark" {
-		BadRequest(w, "domain must be feishu or lark")
-		return
-	}
-	if strings.TrimSpace(body.Label) == "" || strings.TrimSpace(body.Config.AppID) == "" || strings.TrimSpace(body.Secret.AppSecret) == "" {
-		BadRequest(w, "label, config.app_id and secret.app_secret are required")
-		return
-	}
-	if body.Config.Mode == "" {
+	switch body.Provider {
+	case "feishu":
+		if body.Domain == "" {
+			body.Domain = "feishu"
+		}
+		if body.Domain != "feishu" && body.Domain != "lark" {
+			BadRequest(w, "domain must be feishu or lark")
+			return
+		}
+		if strings.TrimSpace(body.Secret.AppSecret) == "" {
+			BadRequest(w, "secret.app_secret is required")
+			return
+		}
+		if body.Config.Mode == "" {
+			body.Config.Mode = "websocket"
+		}
+	case "dingtalk":
+		if strings.TrimSpace(body.Secret.ClientSecret) == "" {
+			BadRequest(w, "secret.client_secret is required")
+			return
+		}
+		body.Domain = "dingtalk"
+		body.Config.Mode = "stream"
+	case "qq":
+		if strings.TrimSpace(body.Secret.AppSecret) == "" {
+			BadRequest(w, "secret.app_secret is required")
+			return
+		}
+		body.Domain = "qq"
 		body.Config.Mode = "websocket"
+	default:
+		BadRequest(w, "provider is not implemented yet (feishu, dingtalk, qq)")
+		return
+	}
+	if strings.TrimSpace(body.Label) == "" || strings.TrimSpace(body.Config.AppID) == "" {
+		BadRequest(w, "label and config.app_id are required")
+		return
 	}
 	if body.Config.ToolsMode == "" {
 		body.Config.ToolsMode = "ask"
@@ -221,7 +241,15 @@ func (h *IMHandler) Rotate(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, ErrInvalidReq)
 		return
 	}
-	if strings.TrimSpace(body.Secret.AppSecret) == "" {
+	if conn.Provider == "feishu" && strings.TrimSpace(body.Secret.AppSecret) == "" {
+		BadRequest(w, "secret.app_secret is required")
+		return
+	}
+	if conn.Provider == "dingtalk" && strings.TrimSpace(body.Secret.ClientSecret) == "" {
+		BadRequest(w, "secret.client_secret is required")
+		return
+	}
+	if conn.Provider == "qq" && strings.TrimSpace(body.Secret.AppSecret) == "" {
 		BadRequest(w, "secret.app_secret is required")
 		return
 	}

@@ -19,6 +19,7 @@ import {
   updateIMConnection,
   type IMConnection,
   type IMDomain,
+  type IMProvider,
 } from '../../api/imBots'
 import { listModels } from '../../api'
 import { listProjects } from '../../views/sessionmap/projectsApi'
@@ -39,6 +40,7 @@ const bindExpires = ref('')
 const rotateSecret = ref('')
 
 const form = reactive({
+  provider: 'feishu' as IMProvider,
   label: '',
   domain: 'feishu' as IMDomain,
   app_id: '',
@@ -48,6 +50,11 @@ const form = reactive({
   tools_mode: 'ask',
 })
 
+const providerOptions = computed(() => [
+  { value: 'feishu', label: t('settings.im_bots_provider_feishu') },
+  { value: 'dingtalk', label: t('settings.im_bots_provider_dingtalk') },
+  { value: 'qq', label: t('settings.im_bots_provider_qq') },
+])
 const domainOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_domain_feishu') },
   { value: 'lark', label: t('settings.im_bots_domain_lark') },
@@ -81,13 +88,14 @@ async function load() {
 
 function openCreate() {
   editing.value = null
-  Object.assign(form, { label: '', domain: 'feishu', app_id: '', app_secret: '', project_id: '', model_ref: '', tools_mode: 'ask' })
+  Object.assign(form, { provider: 'feishu', label: '', domain: 'feishu', app_id: '', app_secret: '', project_id: '', model_ref: '', tools_mode: 'ask' })
   modalOpen.value = true
 }
 
 function openEdit(c: IMConnection) {
   editing.value = c
   Object.assign(form, {
+    provider: c.provider,
     label: c.label,
     domain: c.domain,
     app_id: c.config.app_id || '',
@@ -124,17 +132,19 @@ async function submit() {
     if (editing.value) {
       await updateIMConnection(editing.value.id, { label: form.label.trim(), config })
       if (form.app_secret.trim()) {
-        await rotateIMSecret(editing.value.id, { app_secret: form.app_secret.trim() })
+        await rotateIMSecret(editing.value.id, editing.value.provider === 'dingtalk' ? { client_secret: form.app_secret.trim() } : { app_secret: form.app_secret.trim() })
       }
       message.success(t('settings.im_bots_saved'))
     } else {
+      const provider = form.provider
+      const domain = provider === 'dingtalk' ? 'dingtalk' : (provider === 'qq' ? 'qq' : form.domain)
       await createIMConnection({
-        provider: 'feishu',
-        domain: form.domain,
+        provider,
+        domain,
         label: form.label.trim(),
         enabled: true,
         config,
-        secret: { app_secret: form.app_secret.trim() },
+        secret: provider === 'dingtalk' ? { client_secret: form.app_secret.trim() } : { app_secret: form.app_secret.trim() },
       })
       message.success(t('settings.im_bots_saved'))
     }
@@ -214,7 +224,7 @@ function openRotate(c: IMConnection) {
 async function submitRotate() {
   if (!editing.value || !rotateSecret.value.trim()) return
   try {
-    await rotateIMSecret(editing.value.id, { app_secret: rotateSecret.value.trim() })
+    await rotateIMSecret(editing.value.id, editing.value.provider === 'dingtalk' ? { client_secret: rotateSecret.value.trim() } : { app_secret: rotateSecret.value.trim() })
     message.success(t('settings.im_bots_rotated'))
     rotateOpen.value = false
     await load()
@@ -276,7 +286,10 @@ onMounted(() => { void load() })
     >
       <Form layout="vertical">
         <Form.Item :label="$t('settings.im_bots_label')"><Input v-model:value="form.label" /></Form.Item>
-        <Form.Item :label="$t('settings.im_bots_domain')">
+        <Form.Item :label="$t('settings.im_bots_provider')">
+          <Select v-model:value="form.provider" :options="providerOptions" :disabled="!!editing" />
+        </Form.Item>
+        <Form.Item v-if="form.provider === 'feishu'" :label="$t('settings.im_bots_domain')">
           <Select v-model:value="form.domain" :options="domainOptions" :disabled="!!editing" />
         </Form.Item>
         <Form.Item :label="$t('settings.im_bots_app_id')"><Input v-model:value="form.app_id" /></Form.Item>

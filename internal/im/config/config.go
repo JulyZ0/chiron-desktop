@@ -21,3 +21,23 @@ type FeishuBotConfig struct {
 	RequireMention     bool
 	OutboundMediaRoots []string
 }
+
+// DingtalkBotConfig 是钉钉企业内部应用机器人（Stream 模式）配置。
+type DingtalkBotConfig struct {
+	Enabled        bool
+	ClientID       string
+	ClientSecret   string
+	ClientIDEnv    string
+	SecretEnv      string
+	BotName        string
+	RequireMention bool
+}
+
+// QQBotConfig 是 QQ 官方 Bot API v2 配置。
+type QQBotConfig struct {
+	Enabled      bool
+	AppID        string
+	AppSecret    string
+	AppSecretEnv string
+	Sandbox      bool
+}
