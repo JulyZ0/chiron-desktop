@@ -29,8 +29,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0017_git_credentials"
-down_revision = "0016_kb_content_hash"
+revision: str = "0017_git_credentials"
+down_revision: str = "0016_kb_content_hash"
 branch_labels = None
 depends_on = None
 

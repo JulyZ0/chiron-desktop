@@ -15,8 +15,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0018_memory_tombstones"
-down_revision = "0017_git_credentials"
+revision: str = "0018_memory_tombstones"
+down_revision: str = "0017_git_credentials"
 branch_labels = None
 depends_on = None
 

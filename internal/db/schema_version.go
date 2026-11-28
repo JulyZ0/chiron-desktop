@@ -30,9 +30,14 @@ import (
 // 已随 CLI 迁移入口一并删除，见 scripts/cli/commands/migrate.py）。
 
 var (
-	migrationRevisionRe = regexp.MustCompile(`(?m)^revision:\s*str\s*=\s*['"]([^'"]+)['"]`)
-	migrationDownRe     = regexp.MustCompile(`(?m)^down_revision:[^=]*=\s*(.+)$`)
-	migrationQuotedRe   = regexp.MustCompile(`['"]([^'"]+)['"]`)
+	// Alembic 生成的文件既有 `revision: str = "..."` 也有 `revision = "..."` 两种写法。
+	// 只认带类型注解的版本会让后一种文件被静默忽略，head 停在旧 revision —— 表现为
+	// "数据库已升级、网关却坚持期望旧版本"（0017/0018 就踩过）。
+	migrationRevisionRe = regexp.MustCompile(`(?m)^revision\s*(?::\s*[^=
+]+)?=\s*['"]([^'"]+)['"]`)
+	migrationDownRe = regexp.MustCompile(`(?m)^down_revision\s*(?::\s*[^=
+]+)?=\s*(.+)$`)
+	migrationQuotedRe = regexp.MustCompile(`['"]([^'"]+)['"]`)
 )
 
 // MigrationsDir 返回迁移文件目录（绝对路径）。
