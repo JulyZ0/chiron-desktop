@@ -83,8 +83,8 @@ export interface ProfileListResponse {
   entries: MemoryEntry[]
   counts: Record<string, number>
   total: number
-  /** 已软删、仍在反悔窗口内等待物理清除的条数（N10） */
-  pending_purge: number
+  /** 已软删、仍在反悔窗口内等待物理清除的条数（N10；旧后端可能不带） */
+  pending_purge?: number
   slots: { slot: string; label: string }[]
   organize: OrganizeStatus
 }
