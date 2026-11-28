@@ -37,6 +37,62 @@ _UNSAFE_FOLDER_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _LOCAL_SUFFIXES = {".pdf"}
 _CLOUD_SUFFIXES = {".pdf", ".pptx", ".ppt", ".docx", ".doc"}
 
+#: 已装过头的进程标记。litellm 的 session 是**进程级**的，装一次就够；重复创建
+#: httpx client 既浪费连接池，也会在 worker 的长生命周期里累积未关闭的会话。
+_LITELLM_HEADERS_INSTALLED = False
+
+
+def _install_litellm_headers(models: Any, backend: dict[str, object]) -> None:
+    """把 OpenCode 必需的请求头装到 litellm 的全局 httpx session 上。
+
+    ## 为什么不能放进 backend
+
+    pageindex 0.4.4 的 ``_openai_agent`` 把 ``chat_backend`` / ``index_backend``
+    里除 ``api_key`` / ``base_url`` 之外的键原样塞进 openai-agents 的
+    ``extra_args``；而 ``ModelSettings`` 自己还有一个 ``extra_headers`` 字段。
+    两者一起下传时 litellm 收到两次 ``extra_headers``::
+
+        acompletion() got multiple values for keyword argument 'extra_headers'
+
+    知识库检索因此必失败（索引摘要走同一条 lane，也会中）。litellm 支持用全局
+    ``client_session`` / ``aclient_session`` 给所有请求加默认头 —— 这是不碰 SDK
+    内部、也不需要每次调用都传参的唯一稳定入口。
+
+    ## 作用域
+
+    头只对 OpenCode 端点有意义；其它提供商拿到一个多余的请求头也无害（服务端忽略）。
+    因此这里只判"是否 OpenCode"，不需要按 provider 拆会话。
+    """
+    global _LITELLM_HEADERS_INSTALLED
+    if _LITELLM_HEADERS_INSTALLED:
+        return
+    try:
+        from app import models as models_mod
+    except Exception:  # noqa: BLE001 — 导入失败不该让"建客户端"这一步失败
+        return
+    provider = ""
+    if models is not None and getattr(models, "ready", lambda: False)():
+        provider = str(getattr(models, "provider", "") or "")
+    headers = models_mod.opencode_headers(
+        provider, str(backend.get("base_url") or "")
+    )
+    if not headers:
+        # 非 OpenCode：不需要装。**不要**在这里标记 installed —— 同一个进程可能先
+        # 用非 OpenCode 配置建客户端，再被切到 OpenCode（用户改模型），那时还得装。
+        return
+    try:
+        import httpx
+        import litellm
+    except Exception as exc:  # noqa: BLE001 — 依赖缺失时保持原行为（SDK 会报更具体的原因）
+        logger.warning("litellm headers install skipped: %s", exc)
+        return
+    if getattr(litellm, "client_session", None) is None:
+        litellm.client_session = httpx.Client(headers=headers)
+    if getattr(litellm, "aclient_session", None) is None:
+        litellm.aclient_session = httpx.AsyncClient(headers=headers)
+    _LITELLM_HEADERS_INSTALLED = True
+    logger.info("litellm global session headers installed for OpenCode")
+
 
 class _ModelErrorCapture(logging.Handler):
     """抓取 PageIndex/litellm 在摘要失败时打到 root logger 的真实错误。
@@ -214,6 +270,10 @@ class Adapter:
         index_model, chat_model, cfg_backend = self._selfhosted_models(
             session_id=f"chiron-kb-{ctx.kb_id or 'default'}"
         )
+        # OpenCode 的 x-opencode-session 走 litellm 的全局 httpx session，**不**放进
+        # chat_backend / index_backend —— 那会触发 pageindex 0.4.4 的 extra_headers
+        # 重复传参（litellm 直接抛 TypeError），检索与索引都会失败。
+        _install_litellm_headers(self._models, cfg_backend)
         if not index_model or not chat_model:
             # 不把空模型名交给 SDK（它会在内部拼出一个 404 请求，报错点离原因很远）
             from app.models import unavailable_detail

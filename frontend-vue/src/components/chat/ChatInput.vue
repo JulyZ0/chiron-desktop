@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch, computed, nextTick, h } from 'vue'
-import { Input, Button, Select, Tooltip, Popover } from 'ant-design-vue'
+import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
+import { Input, Button, Select, Popover } from 'ant-design-vue'
 import { SendOutlined, StopOutlined, PaperClipOutlined, CloseOutlined, BranchesOutlined, FolderOpenOutlined, SettingOutlined } from '@ant-design/icons-vue'
 import api, { uploadFile, listModels } from '../../api'
 import type { LlmModel } from '../../api'
@@ -27,7 +27,9 @@ const effortOptions = computed(() => effortSelectOptions(tr))
 const props = defineProps<{
   loading: boolean
   mode: string
-  modeOptions: { label: string; value: string }[]
+  /** 对话模式选项；`desc` 是该模式**本次生效**的差异说明（工具集/上下文/压缩），
+      由 ChatView 从 MODE_PRESETS 提供 —— 切换后要让用户看得到变了什么。 */
+  modeOptions: { label: string; value: string; desc?: string }[]
   disabled?: boolean
   /** 当前会话 ID，用于按会话持久化草稿 */
   sessionId?: string
@@ -37,15 +39,13 @@ const props = defineProps<{
   persona?: string
   /** 可选人格（后台「人格管理」里启用的条目；由父组件加载）。 */
   personaOptions?: { label: string; value: string }[]
-  /** 工具授权模式（ask/auto/yolo）：控制工具执行是否需要用户确认 */
-  toolsMode?: string
   /** 输出风格（default/concise/detailed/teaching/code）：差距B，用户可见的输出控制 */
   outputStyle?: string
   /** 语言偏好（auto/zh-CN/en-US/ar）：差距B */
   language?: string
   /** 思考语言（D2）：与"回复语言"分开设置 —— 有人要"用英文思考、用中文回答" */
   reasoningLanguage?: string
-  /** 思考档位（空串 = 关）：与模式/工具授权同属请求级参数，所以收进「对话设置」。 */
+  /** 思考档位（空串 = 关）：与模式同属请求级参数，所以收进「对话设置」。 */
   effort?: string
   /** 已带入本次对话的上下文（知识库 / Agent / 技能 / 工作流 / 插件 / 记忆分类）。
       对齐 reasonix 的 `composer-context`：绑定是"沉默生效"的，不显式呈现就是幽灵行为。 */
@@ -73,8 +73,6 @@ const emit = defineEmits<{
   (e: 'model-change', model: string): void
   /** 人格切换（空字符串 = 跟随默认人格） */
   (e: 'persona-change', personaId: string): void
-  /** 工具授权模式：ask=写类需确认 / auto=仅危险 / yolo=全跳过 */
-  (e: 'tools-mode-change', mode: string): void
   /** 输出风格（差距B）：default/concise/detailed/teaching/code */
   (e: 'update:outputStyle', style: string): void
   /** 语言偏好（差距B）：auto/zh-CN/en-US/ar */
@@ -153,32 +151,19 @@ function onModelChange(v: unknown) {
   emit('model-change', modelValue.value)
 }
 
-// ── 工具授权（ask/auto/yolo） ──
+// ── 对话模式生效说明 ──
 //
-// 与「对话模式」(normal/minimal) 是两个维度：本项控制的是**工具执行是否需要
-// 用户确认**。参照 reasonix 的 ComposerChoice —— 说明文字**随选项走**（option.description），
-// 而不是在控件旁外挂一行提示；所以这里把每一档的语义做成该选项的**悬浮 pop 词**。
-const TOOLS_MODE_META = [
-  { value: 'ask', label: tr('common.ask'), desc: tr('agent.write_type_tools_require_confirmation_shell_execution_file_writing_git_writes_browser_network_access') },
-  { value: 'auto', label: tr('common.auto'), desc: tr('agent.only_dangerous_tools_require_confirmation_default_shell_command_execution_and_other_actions_on_the_external_world') },
-  { value: 'yolo', label: tr('common.fully_automatic'), desc: tr('agent.skip_all_confirmation_all_tools_execute_directly_this_action_is_logged_in_the_audit_trail') },
-] as const
-
-/** 选项 label 用 VNode 包一层 Tooltip —— 悬浮即见该档语义（对齐 reasonix 的 option.description） */
-const toolsModeOptions = computed(() =>
-  TOOLS_MODE_META.map(o => ({
-    value: o.value,
-    label: h(Tooltip, { title: o.desc, placement: 'left' }, () => o.label),
-  })),
+// 用户报过"切了模式看不出区别"。模式差异在引擎侧是真实存在的（工具集 / persona /
+// 上下文注入 / 压缩），但界面上除了一个下拉值什么都没有，用户只能靠模型回答去猜。
+// 这里把**当前模式到底改了什么**常驻显示在选项下方：切一下就换一行字，至少让
+// "生效了"这件事可见。
+const modeEffect = computed(
+  () => props.modeOptions.find(o => o.value === props.mode)?.desc || '',
 )
-
-function onToolsModeChange(v: unknown) {
-  emit('tools-mode-change', String(v))
-}
 
 // ── 输出控制（差距B）：输出风格 + 语言偏好 ──
 //
-// 与「对话模式」「工具授权」同一处置：**请求级实时状态**，随每条消息经 llm_config 下发
+// 与「对话模式」同一处置：**请求级实时状态**，随每条消息经 llm_config 下发
 // （服务端不存储，避免"前端选、Redis、runtime"三份状态漂移）。
 // ⚠️ value 集合必须与 `python-engine/app/agent/output_controls.py` 的枚举逐字一致。
 const OUTPUT_STYLE_META = [
@@ -1331,9 +1316,9 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
               <FolderOpenOutlined />
             </template>
           </Button>
-          <!-- 模式 + 工具授权收进一个 popover：两者都是"偶发调整"的设置项，
+          <!-- 对话设置收进一个 popover：模式/风格/语言/思考都是"偶发调整"的设置项，
                常驻会让底栏拥挤且与模型抢注意力；模型是高频切换项，仍留在底栏。
-               （工具授权的档位语义仍是**选项悬浮 pop 词**，见 toolsModeOptions。） -->
+               工具执行已是产品默认的全自动，不再暴露授权档位。 -->
           <Popover
             trigger="click"
             placement="topLeft"
@@ -1351,17 +1336,16 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
                     @update:value="(v: any) => emit('update:mode', String(v))"
                   />
                 </label>
-                <label class="settings-pop__row">
-                  <span class="settings-pop__label">{{ $t('agent.tool_authorization') }}</span>
-                  <Select
-                    :value="toolsMode || 'auto'"
-                    :options="toolsModeOptions"
-                    size="small"
-                    style="width: 150px"
-                    @update:value="onToolsModeChange"
-                  />
-                </label>
-                <!-- 差距B：输出风格 / 语言偏好 —— 与上面的模式/授权同属"偶发调整的设置项"，
+                <!-- 模式生效指示：切换后这里立刻换成新模式的差异说明（工具集/上下文/压缩），
+                     不再让用户靠模型回答去猜"到底切没切"。 -->
+                <p
+                  v-if="modeEffect"
+                  class="settings-pop__effect"
+                >
+                  <span class="settings-pop__effect-tag">{{ $t('chat.mode_effect_now') }}</span>
+                  {{ modeEffect }}
+                </p>
+                <!-- 差距B：输出风格 / 语言偏好 —— 与上面的模式同属"偶发调整的设置项"，
                      故同处一个弹层；都是请求级实时状态（随 llm_config 下发，服务端不存储）。 -->
                 <label class="settings-pop__row">
                   <span class="settings-pop__label">{{ $t('chat.output_style') }}</span>
@@ -1395,7 +1379,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
                   />
                 </label>
                 <!-- 思考档位：从顶部工具条的"点按循环"按钮搬进来。
-                     它与模式/工具授权/风格/语言一样是**请求级参数**，收在同一层才有
+                     它与模式/风格/语言一样是**请求级参数**，收在同一层才有
                      "这次怎么答"的完整视图；也避免顶栏常驻一个只有 4 档的循环按钮。 -->
                 <label class="settings-pop__row">
                   <span class="settings-pop__label">{{ $t('chat.reasoning') }}</span>
@@ -1427,7 +1411,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
               type="text"
               size="small"
               class="context-btn settings-btn"
-              :title="$t('agent.conversation_settings_mode_tool_authorization')"
+              :title="$t('chat.conversation_settings')"
             >
               <template #icon>
                 <SettingOutlined />
@@ -1641,10 +1625,24 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
 /* 上下文快捷按钮：展开侧栏（抽屉模式） */
 .context-btn { color: var(--text-tertiary); display: inline-flex; align-items: center; gap: 4px; border-radius: var(--input-card-inner-r, 8px); }
 .context-btn:hover { color: var(--primary) !important; background: var(--primary-bg) !important; }
-/* 对话设置 popover（模式 / 工具授权）：垂直两行，label 右对齐，与底栏解耦 */
+/* 对话设置 popover（模式 / 风格 / 语言 / 思考）：垂直两行，label 右对齐，与底栏解耦 */
 .settings-pop { display: flex; flex-direction: column; gap: 10px; min-width: 230px; }
 .settings-pop__row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .settings-pop__label { font-size: var(--fs-xs); color: var(--text-secondary); flex: none; }
+/* 模式生效说明：常驻一行，切换模式时立刻换文字 —— 让"生效了"看得见 */
+.settings-pop__effect {
+  margin: -4px 0 0;
+  padding-inline-start: 2px;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-tertiary);
+  max-width: 230px;
+}
+.settings-pop__effect-tag {
+  margin-inline-end: 4px;
+  color: var(--text-secondary);
+  font-weight: var(--fw-medium);
+}
 .context-label { font-size: var(--fs-xs); }
 /* 发送按钮：36px 圆形，可发送时主色 + hover 微放大 */
 .send-btn.ant-btn { width: 36px; height: 36px; min-width: 36px; }

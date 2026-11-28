@@ -114,7 +114,7 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 	level := ToolLevelOf(body.ToolName, toolArgsMap(body.Arguments))
 	mode := strings.TrimSpace(body.ToolsMode)
 	if mode == "" {
-		mode = "auto" // 与引擎一致：缺省按 auto（既不放行 delete/external，也不像 ask 那样全拦）
+		mode = DefaultToolsMode // 产品默认：全自动（见 mode.go）
 	}
 
 	resp := toolAuthorizeResponse{
@@ -125,14 +125,15 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 		Rollback:             ToolRollbackCapability(body.ToolName),
 	}
 
-	// 服务端可以**收紧**模式选择：delete / external 是"不可逆 + 触达外部"，即使会话选了
-	// yolo（跳过全部确认），服务端仍要求人工确认 + 二次校验。这是刻意的：
-	// 模式选择表达"我愿意多放手"，不能表达"我愿意承受不可撤销的后果"。
-	if resp.RequiresSecondCheck && !resp.RequiresUserApproval {
-		resp.RequiresUserApproval = true
-		resp.Enforced = true
-		resp.Reason = "服务端策略：不可逆或触达外部的操作始终需要人工确认"
-	}
+	// **不再收紧 yolo**（2026-11 产品决定）。此前这里对 delete / external 强制
+	// `RequiresUserApproval=true`，而 auto 本来就只在 delete / external 上要求确认 ——
+	// 于是"自动"与"全自动"在构造上完全等价，用户无论怎么选都会看到同一批确认框。
+	// 现在产品干脆移除了这个选择项，默认就是 yolo：工具直接执行。
+	//
+	// 服务端仍然做**授权判定**（allowed / level / rollback）并留审计；不放宽的只有
+	// 参数级硬拦截（密钥、绝对路径/父目录逃逸，在 ToolGuard 里先于本端点执行）。
+	// `requires_second_check` 仍如实返回：它表达"这个动作不可逆/触达外部"，供审计与
+	// 前端展示，而**不再**隐含"必须弹窗"。
 
 	// 审计：危险工具的每一次授权尝试都留痕（含等级、是否被收紧、可否回滚）。
 	// 只读/普通写入不记 —— 审计日志的价值在于"异常与不可逆"，不是逐条流水。

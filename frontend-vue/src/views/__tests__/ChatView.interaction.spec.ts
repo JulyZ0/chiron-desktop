@@ -454,44 +454,9 @@ describe('ChatView 交互级：提交 → SSE 帧 → transcript', () => {
   })
 
   /**
-   * ⚠ **记录当前行为，不是背书**（2026-10-09）—— 两条注释互相矛盾，已列为待决项。
-   *
-   * `ChatView.vue:675` 写：默认模式在"会话没记（或记了个不认识的值）"时回落 ——
-   * **绝不能沿用上一个会话的模式** ✓；
-   * 而 `:1797-1798` 又写：模式"是前端全局实时状态，切换会话**既不改变它们**，也不从会话状态读回" ✓。
-   *
-   * **实测代码跟随后者**：`mode` / `toolsMode` 只有两个赋值点（`:660` / `:812`），**都在用户驱动的 setter 里**，
-   * 切会话时**没有任何复位** ⇒ 它们会**跨会话沿用** ✓。
-   *
-   * **为什么这条要单独标出来**：`toolsMode` 是**工具授权模式**，`yolo` 的文案就是
-   * "工具确认被跳过"（`:662`）—— 在一个会话里开了 `yolo`，切到另一个会话**仍然自动批准** ✗，
-   * 而用户在切换时**不会预期**这一点。这是**安全相关**的行为差异，不是外观问题。
-   *
-   * 本用例把**现状**钉住（免得它被无声改动），**不代表它是对的** —— 待决项见
-   * 尚未决策的 toolsMode 跨会话沿用问题。
-   */
-  it('⚠ 现状：toolsMode 跨会话沿用（yolo 会带进下一个会话）—— 待决，不是背书', async () => {
-    const { vm } = await mountWithSession()
-    const v = vm as unknown as {
-      toolsMode: string
-      onToolsModeChange: (v: unknown) => void
-      switchSession: (id: string) => Promise<void>
-    }
-
-    v.onToolsModeChange('yolo')
-    expect(v.toolsMode).toBe('yolo')
-
-    await v.switchSession('s-2')
-    await flushPromises()
-
-    // 现状：切了会话，授权模式**没有**回到默认 —— 这正是 :675 那句警告说"绝不能"的事
-    expect(v.toolsMode).toBe('yolo')
-  })
-
-  /**
    * ── 2026-10-09 修复：无会话 / 无模型时的发送路径 ──
    *
-   * 线上现象：用户不先「新建会话 + 选模型 + 配对话模式 + 配授权方式」就直接发消息 ⇒
+   * 线上现象：用户不先「新建会话 + 选模型 + 配对话模式」就直接发消息 ⇒
    * ① 会话**永久丢失** —— `sendMessage` 自己编了个 UUID，而 `activeSessionId` 只有提交
    *    **成功**才写回（`ChatView.vue:2347` 原样），侧栏 `sessions` 里从来没有它；
    *    消息又落进"无会话"占位切片 `__none__` ⇒ 切走就再也回不来；

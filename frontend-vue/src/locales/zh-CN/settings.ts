@@ -267,6 +267,7 @@ export default {
   isolation_active_badge: "生效中",
   isolation_pick: "选择档位",
   isolation_levels_hint: "切换只影响之后启动的进程；已经在跑的进程不受影响。",
+  isolation_scope_note: "作用范围：本档位只约束 shell / 代码执行启动的子进程；文件读写、记忆、知识库等工具在引擎进程内运行，不受此档位影响。「无隔离」与「作业对象」的子进程权限相同（后者只加资源与进程树限额）；只有「低完整性」会真正把子进程降到 Low 完整性级别，挡住对用户目录与注册表的写入。",
   isolation_unavailable_badge: "本机不可用",
   isolation_maintenance: "维护与清理",
   isolation_reprobe: "重新检测本机能力",

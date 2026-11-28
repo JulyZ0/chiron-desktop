@@ -1217,8 +1217,8 @@ class SubAgentRunner:
                     # 后果是子 Agent 请求审批时前端**完全看不到**，它自己则空转到 runtime 的
                     # approval 超时（默认 300s）才以 "approval timed out" 被拒。
                     # 即：一次**必然发生**的 300s 空转，且用户不知道为什么在等。
-                    # （子 Agent 默认 tools_mode=auto，而 shell_exec 在 auto 下就需要确认，
-                    #  所以这条路径几乎每次调用命令类工具都会走到。）
+                    # （子 Agent 的 tools_mode 继承父级；显式 ask/auto 或无人值守收紧时，
+                    #  命令类工具会走到这条审批路径。）
                     #
                     # 现在发**结构化**的 subagent.approval（带 tool_call_id）：前端渲染审批卡片，
                     # 用户点"允许/拒绝"后调 POST /v1/agent/approval —— 与主 Agent 的审批
@@ -1914,7 +1914,7 @@ class SubAgentRunner:
         allowed = set(spec.allowed_tools) if spec else set()
         disallowed = set(spec.disallowed_tools) if spec else set()
         # 子 Agent 的默认工具面是**只读**（无 profile 时）：
-        # 它与父共享同一工作区，写入/执行既可能互相踩，又会在 `tools_mode=auto` 下
+        # 它与父共享同一工作区，写入/执行既可能互相踩，又会在显式 ask/auto 下
         # **每一步都要用户确认**（实测一次委派点了 9 次批准、每步都可能空等到 300s 超时）。
         # 需要写/执行必须**显式**声明：调用方传 `allow_write=true`，或用带
         # `read_only=false` 的 Profile。

@@ -12,7 +12,7 @@ package api
 //
 // 解析优先级（唯一实现）：
 //   mode        : 请求显式 > 用户默认 > 全局默认 > normal
-//   tools_mode  : 请求显式 > 用户默认 > 全局默认 > auto
+//   tools_mode  : 请求显式 > 用户默认 > 全局默认 > yolo（产品默认全自动）
 //   model       : 请求显式 > runtime > 用户默认 > 全局默认 > deepseek-chat
 //   provider    : 请求显式 > runtime > 空（自动路由）
 //
@@ -43,8 +43,9 @@ const (
 	sessionMetricsTTL = 24 * time.Hour
 
 	// 系统兜底（与 agents.go 的默认、引擎 settings.default_model 语义一致）
-	fallbackMode      = "normal"
-	fallbackToolsMode = "auto"
+	fallbackMode = "normal"
+	// 工具执行模式不再由对话设置暴露，产品默认是"全自动"（见 mode.go）。
+	fallbackToolsMode = "yolo"
 	fallbackModel     = "deepseek-chat"
 )
 

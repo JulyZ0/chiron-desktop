@@ -14,6 +14,8 @@ fastapi==0.143.0
 uvicorn==0.54.0
 pydantic==2.14.1
 pydantic-settings==2.15.0
+# litellm 的全局 session（OpenCode 头必须装在这里，不能进 backend —— 见 app/adapter.py）
+httpx==0.28.1
 
 # 队列（worker 消费 engine:tasks:kb）+ 数据库（回写索引状态）
 redis==8.1.0

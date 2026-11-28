@@ -94,7 +94,7 @@
 import { ref, watch, computed } from 'vue'
 import { Modal, Spin, Tag, Alert } from 'ant-design-vue'
 import EmptyState from './common/EmptyState.vue'
-import { api } from '../api'
+import { previewDocument } from '../api/knowledge'
 import { useI18n } from 'vue-i18n'
 import { createKeyedGuard } from '../utils/staleGuard'
 
@@ -197,10 +197,6 @@ watch(
 )
 
 
-function previewUrl(): string {
-  return `/v1/kb/${props.kbId}/documents/${props.documentId}/preview`
-}
-
 /**
  * 从错误对象里抠出可读原因（后端 `detail` 优先）。首屏与"下一页"共用一份。
  *
@@ -249,9 +245,11 @@ async function loadPreview() {
   error.value = ''
 
   try {
-    const res = await api.get(previewUrl(), { params: { offset: 0, limit: PAGE_SIZE } })
+    const data = await previewDocument(props.kbId, props.documentId, {
+      offset: 0,
+      limit: PAGE_SIZE,
+    })
     if (!previewGuard.isValid(ticket)) return
-    const data = res.data?.data || res.data
     document.value = data
     applyPage(data, false)
     note.value = data.preview_note || ''
@@ -278,11 +276,11 @@ async function loadMore() {
   moreError.value = ''
 
   try {
-    const res = await api.get(previewUrl(), {
-      params: { offset: nextOffset.value, limit: PAGE_SIZE },
+    const data = await previewDocument(props.kbId, props.documentId, {
+      offset: nextOffset.value,
+      limit: PAGE_SIZE,
     })
     if (!previewGuard.isValid(ticket)) return
-    const data = res.data?.data || res.data
     applyPage(data, true)
     // 备注（扫描件/无原文）可能只在某一页出现：别把已有的说明覆盖成空串
     if (data.preview_note) note.value = data.preview_note

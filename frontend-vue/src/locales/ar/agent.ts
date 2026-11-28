@@ -47,7 +47,7 @@ export default {
   edit_model_route: "تحرير مسار النموذج",
   assembled_into_n_agents: "مُجمَّع في {n} وكيل",
   please_fill_in_parameter_name: "يرجى تعبئة المعامل «{name}»",
-  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "مساعد عام: 12 أداة أساسية، يحقن سياق الذاكرة/المهارات/قاعدة المعرفة",
+  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "مساعد عام: مجموعة الأدوات الأساسية الكاملة، يحقن سياق الذاكرة/المهارات/قاعدة المعرفة",
   install_skill: "تثبيت مهارة",
   bring_this_plugin_into_the_conversation_only_its_tools_are_available_in_this_conversation: "أدخل هذه الإضافة في المحادثة (تتوفر أدواتها فقط في هذه المحادثة)",
   assemble_this_plugin_into_an_agent_persistent_binding: "جمّع هذه الإضافة في وكيل (ارتباط دائم)",

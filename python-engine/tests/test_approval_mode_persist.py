@@ -4,12 +4,14 @@
 （Redis `session:mode:*`，由 `/v1/mode` 写），于是前端选择、Redis、runtime 三份状态并存 ——
 任一处不一致就表现为"设置存了却不生效"，因此被删掉。
 
-删掉的代价是：**无人值守自动续跑时前端不在场**，模式没有来源，只能回落 `auto` ——
-用户设的 `ask` / `yolo` 在续跑那一段静默失效。方案 A 不复活全局存储，而是让模式
+删掉的代价是：**无人值守自动续跑时前端不在场**，模式没有来源，只能回落默认值 ——
+用户设的 `ask` / `auto` / `yolo` 在续跑那一段静默失效。方案 A 不复活全局存储，而是让模式
 **随 run 现场一起落盘**（`task_meta.llm_config` 本就整体保存，`tools_mode` 正在其中）。
 
-本文件锁住这条链路上的三个环节。任何一个漏掉字段，模式都会静默回落 `auto`，
-而现场表现只是"我明明设了 yolo，它却一直在问我"—— 没有任何报错可循。
+本文件锁住这条链路上的三个环节。任何一个漏掉字段，模式都会静默回落默认值，
+而现场表现只是"我明明设了 ask，它却不问我了"—— 没有任何报错可循。
+
+（2026-11 起产品默认值是 yolo：对话设置不再暴露这一项。）
 """
 
 from __future__ import annotations
@@ -68,10 +70,27 @@ def test_resumed_mode_is_what_run_would_use() -> None:
         assert resolve_tools_mode(task.llm_config.get("tools_mode")) == mode
 
 
-def test_absent_tools_mode_falls_back_to_auto() -> None:
-    """旧快照（提交时就没带 tools_mode）不能被续跑放大成 yolo。"""
+def test_absent_tools_mode_falls_back_to_product_default() -> None:
+    """没带 tools_mode ⇒ 产品默认 yolo（全自动）。
+
+    对话设置已移除"询问/自动/全自动"三档；新提交不再携带这个字段，续跑段必须与
+    首段一致地按默认执行，不能因为"字段缺席"就退回 auto 而突然开始弹确认。
+    """
     task = _resume(_resume_task_meta(_task(tools_mode=None)))
-    assert resolve_tools_mode(task.llm_config.get("tools_mode")) == SESSION_MODE_AUTO
+    assert resolve_tools_mode(task.llm_config.get("tools_mode")) == SESSION_MODE_YOLO
+
+
+def test_resolve_tools_mode_empty_is_yolo_invalid_is_fail_closed() -> None:
+    """归一化口径：空 = 产品默认 yolo；非法 = fail-closed 到 auto。
+
+    两者必须分开：``None`` / ``""`` 是"调用方没表达意图"（新客户端的正常形态），
+    而 ``"god-mode"`` 是"给了个不认识的东西"（旧快照被写坏 / 客户端拼错），
+    后者不能被当成放开全部工具的许可。
+    """
+    assert resolve_tools_mode(None) == SESSION_MODE_YOLO
+    assert resolve_tools_mode("") == SESSION_MODE_YOLO
+    assert resolve_tools_mode("god-mode") == SESSION_MODE_AUTO
+    assert resolve_tools_mode(123) == SESSION_MODE_AUTO
 
 
 def test_invalid_tools_mode_in_snapshot_is_fail_closed() -> None:
@@ -106,12 +125,13 @@ def test_persisted_mode_actually_changes_the_resumed_verdict() -> None:
 def test_yolo_skips_confirmation_but_keeps_the_second_check() -> None:
     """yolo 的真实语义是**两件事**，不能混为一谈。
 
-    `requires_confirmation` 在 yolo 下对一切返回 False（`tool_policy.py:180`，用户显式
-    选择跳过人工确认）；但不可逆 / 对外可见的操作仍被 `requires_second_check` 拉住，
-    必须在执行前向 Broker 要一次服务端授权 —— 那一层**与模式无关**，yolo 也不例外。
+    `requires_confirmation` 在 yolo 下对一切返回 False（用户选择跳过人工确认，也是
+    现在的产品默认）；但不可逆 / 对外可见的操作仍被 `requires_second_check` 标记，
+    执行前要向 Broker 要一次**服务端授权判定**与审计 —— 那一层与"弹不弹窗"无关，
+    yolo 也照样走。
 
     模式持久化的边界就在这里：它把"要不要弹窗问人"这件事带过续跑，但带不动、
-    也不该带走服务端授权。把两者混同，才会写出"yolo 下还能删任意东西"的错误结论。
+    也不该带走服务端授权。把两者混同，才会写出"yolo 下服务端完全不看"的错误结论。
     """
     from app.agent.tool_policy import DELETE, EXTERNAL, requires_confirmation, requires_second_check
 

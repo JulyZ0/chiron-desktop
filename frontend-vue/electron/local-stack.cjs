@@ -483,6 +483,21 @@ function buildGatewayEnv(info, options = {}) {
   const engineAddr = String(options.pythonEngineAddress || '').trim()
   if (engineAddr) env.PYTHON_ENGINE_ADDRESS = engineAddr
 
+  // 单轮 / 整条续跑链的时间预算。
+  //
+  // 网关默认单轮 5 分钟。桌面端跑的是**长任务**（读文件 → 改 → 跑测试 → 修，
+  // 中间还要等模型），5 分钟经常在"正在验证"时被掐断，用户看到
+  // "truncated: the turn hit the per-turn deadline" 并被迫整轮重来。
+  // 15 分钟覆盖绝大多数单轮；整链上限同步放宽到 72h —— 200 轮 × 15 分钟 = 50h，
+  // 必须装得下，否则轮数闸门还没用完就先被墙钟掐死。
+  // 显式传了同名环境变量时尊重调用方（单测 / ops 会钉死值）。
+  if ((options.env || {}).AGENT_SUBMIT_TIMEOUT === undefined) {
+    env.AGENT_SUBMIT_TIMEOUT = '15m'
+  }
+  if ((options.env || {}).AGENT_GOAL_TIMEOUT === undefined) {
+    env.AGENT_GOAL_TIMEOUT = '72h'
+  }
+
   // 迁移目录：网管的「Schema 版本」自检要自己解析 `migrations/versions/*.py`。
   //
   // 打包态 exe 就在 resources 根，理论上能按 `<exe>/migrations/versions` 兜底找到；

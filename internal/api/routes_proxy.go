@@ -276,8 +276,16 @@ func registerProxyRoutes(
 	mux.Handle("GET /v1/kb/{id}/documents", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/documents")))))
 	mux.Handle("POST /v1/kb/{id}/build", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/build")))))
 	mux.Handle("POST /v1/kb/{id}/query", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/query")))))
-	// 文档预览（两个路径参数，pathParamSuffix 只支持一个）
-	mux.Handle("GET /v1/kb/{id}/documents/{doc_id}/preview", authMW(kbRateMW(kbP(func(r *http.Request) string {
+	// 文档预览（两个路径参数，pathParamSuffix 只支持一个）。
+	//
+	// `forwardQuery` 必须带上 offset/limit：newProxy 默认**丢弃原始 query**，而前端
+	// 的"加载更多"正是靠这两个游标向后翻页。不透传时每次请求都落在第 0 页，
+	// 用户点一次"加载更多"只会看到同一段前 10000 字被重复追加。
+	previewP := newProxy("/v1/kb", proxyOpt{
+		logTag:       "kb-preview",
+		forwardQuery: []string{"offset", "limit"},
+	})
+	mux.Handle("GET /v1/kb/{id}/documents/{doc_id}/preview", authMW(kbRateMW(previewP(func(r *http.Request) string {
 		return "/v1/kb/" + escSeg(r.PathValue("id")) + "/documents/" + escSeg(r.PathValue("doc_id")) + "/preview"
 	}))))
 	// 知识库删除文档（P1 修复：Python 端已有 DELETE /{kb_id}/documents?doc_id=，

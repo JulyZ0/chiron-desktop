@@ -73,3 +73,53 @@ async def test_restore_plain_checkpoint_uses_trusted_mirror_root(
     assert not (root / "new.txt").exists()
     assert fake_db.applied is True
     assert not (root / ".git").exists()
+
+
+class _NullManifestDB(_DB):
+    """模拟网关对**空结果集**的真实响应：``{"rows": null}``。
+
+    `UnifiedDBClient.fetch_all` 曾经把它原样返回成 `None`，端点遍历时抛
+    `TypeError` → 500 → 前端只剩"请求失败，请稍后重试"。这个替身把那个形状
+    固定在测试里：**该点没有未跟踪文件**是完全正常的状态（真实故障就是它）。
+    """
+
+    async def fetch_all(self, _query: str, _args: object) -> None:  # type: ignore[override]
+        return None
+
+
+@pytest.mark.asyncio
+async def test_restore_tolerates_null_manifest_from_gateway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """空清单（rows=null）必须被当成"没有未跟踪文件"，而不是 500。"""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    root = tmp_path / "workspace"
+    root.mkdir()
+    state = tmp_path / "state"
+    record = cs.create_checkpoint(
+        root, session_id="s1", seq=1, kind="pre_turn", state_dir=state
+    )
+    assert record is not None
+    assert not record.untracked
+    assert record.file_count == 0
+
+    fake_db = _NullManifestDB(
+        {
+            "state": "ok",
+            "session_id": "s1",
+            "tree_sha": record.tree_sha,
+            "file_count": 0,
+            "root_path": str(root),
+        },
+        None,  # 网关 {"rows": null} → fetch_all 修复前返回 None
+    )
+    monkeypatch.setattr(checkpoints, "_verify_gateway_key", lambda _request: None)
+    monkeypatch.setattr("app.db_client.get_db_client", lambda: fake_db)
+    monkeypatch.setenv("CHIRON_CHECKPOINT_STATE_DIR", str(state))
+
+    result = await checkpoints.restore_checkpoint(
+        _Request(), checkpoints.RestoreRequest(checkpoint_id="cp1")
+    )
+
+    assert result["ok"] is True, result["failed"]
+    assert fake_db.applied is True

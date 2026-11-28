@@ -1151,34 +1151,9 @@ function flushPendingInboxWake() {
 function clearPendingInboxWake() {
   currentRun.value.pendingInboxWake = false
 }
-// 与下方「对话模式」(mode: normal/minimal) 是两个不同维度：
-// 本项控制**工具执行是否需要用户确认**。
-//
-// 它是**前端的实时状态**（全局单一，切换会话不改变它）：既不写 localStorage，也不存
-// 服务端 —— 每次提交经 `llm_config.tools_mode` 随请求下发，引擎在任务开始时采用一次
-// （判定在 python-engine/app/agent/guards.py）。
-// 所以这里既没有"加载"也没有"保存"：改了就立刻是本次生效值，不存在保存失败。
-const toolsMode = ref<'ask' | 'auto' | 'yolo'>('auto')
-const toolsModeOptions = [
-  { label: t('common.ask'), value: 'ask' },
-  { label: t('common.auto'), value: 'auto' },
-  { label: t('common.fully_automatic'), value: 'yolo' },
-]
-
-function onToolsModeChange(v: unknown) {
-  const m = String(v) as 'ask' | 'auto' | 'yolo'
-  if (m === toolsMode.value) return
-  toolsMode.value = m
-  notify.success(
-    m === 'yolo'
-      ? t('agent.switched_to_fully_automatic_tool_confirmation_skipped_this_leaves_an_audit_trail')
-      : t('agent.tool_auth_mode_set_to_mode', { mode: toolsModeOptions.find(o => o.value === m)?.label || m }),
-  )
-}
-
 // ── 输出控制（差距B）：输出风格 / 语言偏好 ──
 //
-// 与 toolsMode 同一处置：**请求级实时状态**，经 llm_config 随每条消息下发（服务端不存储，
+// 与对话模式同一处置：**请求级实时状态**，经 llm_config 随每条消息下发（服务端不存储，
 // 避免"前端选、服务端存储、runtime"三份状态漂移）。取值集合须与
 // `python-engine/app/agent/output_controls.py` 的枚举逐字一致。
 const outputStyle = ref<string>('default')
@@ -1196,12 +1171,6 @@ function onReasoningLanguageChange(v: unknown) {
   reasoningLanguage.value = String(v) || 'auto'
 }
 
-// 模式
-const modeOptions = [
-  { label: t('common.normal'), value: 'normal' },
-  { label: t('common.minimal_2'), value: 'minimal' },
-  { label: t('common.code_mode'), value: 'code' },
-]
 /** 默认模式：会话没记（或记了个不认识的值）时回落到它 —— **绝不能沿用上一个会话的模式** */
 const DEFAULT_MODE = 'normal'
 const mode = ref(DEFAULT_MODE)
@@ -1222,6 +1191,20 @@ const MODE_PRESETS = computed<Record<string, { temperature: number; note?: strin
   minimal: { temperature: 0.2, note: t('chat.brief_reply'), desc: t('common.minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression') },
   code: { temperature: 0.1, desc: t('common.code_mode_desc') },
 }))
+
+/**
+ * 模式下拉项。`desc` 随选项带出去，由 ChatInput 常驻显示为"本次生效"——
+ * 只给一个值、不给差异说明，正是"切了看不出区别"的一半原因。
+ *
+ * 定义在 MODE_PRESETS 之后：desc 的唯一来源是那张表，不另写一份（会漂移）。
+ */
+const modeOptions = computed(() =>
+  [
+    { label: t('common.normal'), value: 'normal' },
+    { label: t('common.minimal_2'), value: 'minimal' },
+    { label: t('common.code_mode'), value: 'code' },
+  ].map(o => ({ ...o, desc: MODE_PRESETS.value[o.value]?.desc || '' })),
+)
 
 /** 构建 llm_config：mode + 对应预设 temperature/max_tokens + 模型路由 model（base 已显式携带的字段优先保留） */
 /**
@@ -1244,20 +1227,22 @@ function onEffortChange(v: string) {
 
 /** 构建 llm_config：mode + 对应预设 temperature/max_tokens + 模型路由 model + 思考档位 */
 /**
- * 请求用 llm_config：把**本次生效的请求级参数**（对话模式 / 工具授权模式 / 模型 / 思考档位）
- * 一并带给后端。
+ * 请求用 llm_config：把**本次生效的请求级参数**（对话模式 / 模型 / 思考档位 /
+ * 输出风格与语言）一并带给后端。
  *
- * 两个模式项都是前端实时状态 —— 只有在这里随请求下发后端才拿得到（它们不再有服务端存储，
+ * 这些项都是前端实时状态 —— 只有在这里随请求下发后端才拿得到（它们不再有服务端存储，
  * 见 internal/api/mode.go 与 python-engine/app/agent/guards.py）。
  * **落库请用 buildPersistLlmConfig**：模式不属于会话状态。
+ *
+ * **不再下发 `tools_mode`**：产品已移除"询问/自动/全自动"选择，默认就是全自动
+ * （见 internal/api/mode.go 的 DefaultToolsMode）。少一个请求级开关，也就少一份
+ * "选了却没区别"的状态。
  */
 function buildLlmConfig(base?: Record<string, unknown>): Record<string, unknown> {
   const cfg: Record<string, unknown> = { mode: mode.value, ...(base || {}) }
   if (effort.value) cfg.effort = effort.value
   // 模型路由：会话选定模型写入 llm_config（空 = 不携带，走后端默认路由）
   if (llmModel.value) cfg.model = llmModel.value
-  // 工具授权模式（ask/auto/yolo）：随请求下发，引擎侧 ToolGuard 据此裁决
-  cfg.tools_mode = toolsMode.value
   // 差距B：输出控制（风格 / 语言偏好）—— 同样是请求级实时状态，引擎侧会把它拼进 system 段。
   // 默认态（default / auto）不携带 ⇒ 引擎不注入任何片段（system 段逐字不变、前缀缓存不受影响）。
   if (outputStyle.value && outputStyle.value !== 'default') cfg.output_style = outputStyle.value
@@ -1272,16 +1257,15 @@ function buildLlmConfig(base?: Record<string, unknown>): Record<string, unknown>
 }
 
 /**
- * 落库用 llm_config：剔除请求级参数（对话模式 / 工具授权模式）。
+ * 落库用 llm_config：剔除请求级参数（对话模式）。
  *
- * 这两项是"改了就生效、刷新即回默认"的实时状态；写进会话 llm_config 等于又造出一份
+ * 它是"改了就生效、刷新即回默认"的实时状态；写进会话 llm_config 等于又造出一份
  * 服务端状态 —— 刷新后旧值复活、与其他来源打架，正是本次要移除的问题。
  * 模型等"用户希望下次继续沿用"的项照常落库。
  */
 function buildPersistLlmConfig(base?: Record<string, unknown>): Record<string, unknown> {
   const cfg = buildLlmConfig(base)
   delete cfg.mode
-  delete cfg.tools_mode
   return cfg
 }
 
@@ -1421,7 +1405,7 @@ function onModelChange(m: string) {
 function onModeChange(m: string) {
   if (m === mode.value) return
   mode.value = m
-  const opt = modeOptions.find(o => o.value === m)
+  const opt = modeOptions.value.find(o => o.value === m)
   const preset = MODE_PRESETS.value[m]
   notify.info(
     preset?.desc
@@ -2476,7 +2460,7 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
   // 本会话没在跑却还挂着一条流 ⇒ 那是陈旧句柄（上一轮已收尾），收掉它。
   // 正在跑的会话**保流**：切回来才续得上（旧实现这里会把指针置空，于是切回来就停不了它）。
   if (!currentRun.value.loading) closeSessionStream(id)
-  // 模式（对话模式 + 工具授权模式）不在此同步：它们是前端全局实时状态，
+  // 对话模式不在此同步：它们是前端全局实时状态，
   // 切换会话既不改变它们，也不从会话状态读回（见 buildLlmConfig 的说明）。
   let serverRunning = false
   try {
@@ -2503,7 +2487,7 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
       applyPageMeta(data)
     }
     // 会话级运行时状态（model / provider / 已激活上下文）：Redis 热 + unified_sessions.runtime
-    // 持久，切回会话时回填。**模式不在其中** —— 对话模式与工具授权模式是前端全局实时状态，
+    // 持久，切回会话时回填。**模式不在其中** —— 对话模式是前端全局实时状态，
     // 不随会话切换而改变（见 buildLlmConfig 的说明）。
     let cfg: unknown = (data as { llm_config?: unknown } | undefined)?.llm_config
     if (typeof cfg === 'string') { try { cfg = JSON.parse(cfg) } catch { cfg = undefined } }
@@ -3505,10 +3489,7 @@ function continueGeneration() {
         </template>
 
         <!-- 原有 SSE 流式模式 -->
-        <ChatEmptyHero
-          v-else-if="items.length === 0 && !loading"
-          @suggest="sendMessage"
-        />
+        <ChatEmptyHero v-else-if="items.length === 0 && !loading" />
         <template v-else>
           <div
             v-if="loading"
@@ -3546,10 +3527,6 @@ function continueGeneration() {
           />
         </template>
       </div>
-
-      <!-- 工具授权模式（ask/auto/yolo）：已移至对话框底部（见 ChatInput 之后的一行下拉）——
-           它控制的是"工具执行是否需要确认"，与「对话模式」是两个维度，
-           但占用工具栏一整行会让视觉权重过高、且离输入区太远。 -->
 
       <ChatAttentionTray
         :approvals="pendingApprovals"
@@ -3595,7 +3572,6 @@ function continueGeneration() {
         :persona="personaId"
         :persona-options="personaOptions"
         :session-id="unifiedMode ? unifiedSessionId : activeSessionId"
-        :tools-mode="toolsMode"
         :output-style="outputStyle"
         :language="language"
         :reasoning-language="reasoningLanguage"
@@ -3611,7 +3587,6 @@ function continueGeneration() {
         @command="onSlashCommand"
         @open-panel="openContextPanel"
         @mention-add="onMentionAdd"
-        @tools-mode-change="onToolsModeChange"
         @update:outputStyle="onOutputStyleChange"
         @update:language="onLanguageChange"
         @update:reasoningLanguage="onReasoningLanguageChange"

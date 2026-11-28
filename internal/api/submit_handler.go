@@ -636,6 +636,15 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		// M19：run 与 `turns` 的**唯一**对应关系。引擎自己生成的 task id 是内部标识，
 		// 与计费回合无关；没有这个字段，崩溃/接管段的用量就无法与已计费回合对账。
 		"turn_id": turnID,
+		// **网关取消 = 这一轮作废，不要在引擎侧转后台续跑。**
+		//
+		// 引擎默认把 CancelledError 当成"用户关了窗口"并 detach（继续跑完）。但网关
+		// 这一跳的取消只会在**单轮 deadline**、用户停止或网关停机时发生 —— 前端断开
+		// SSE 不会取消这里（HandleSubmit 跑在 WithoutCancel 的后台链里）。detach 的
+		// 后果是：被 per-turn deadline 截断的旧 run 仍在后台活着、占着 session 的
+		// run 租约，而续跑链立刻发下一轮 ⇒ claim 失败
+		// `run ownership replaced before start`，恰好是用户看到的那条。
+		"detach_on_cancel": false,
 	}
 	// 附件原样透传给引擎：由引擎决定怎么变成模型可见内容（图片 / 文档 / 其他）。
 	// 只带附件不带文字时 content 为空串，引擎侧据此单独组一条 user 消息。

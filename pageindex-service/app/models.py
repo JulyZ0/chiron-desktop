@@ -68,29 +68,52 @@ class ResolvedModels:
         return bool(self.chat_model and self.index_model)
 
     def llm_backend(self, *, session_id: str = "") -> dict[str, object]:
-        """litellm 的连接覆盖。
+        """litellm 的连接覆盖：**只放 api_key / base_url**。
 
-        OpenCode（Zen / Go）**强制要求** ``x-opencode-session``，缺失直接
-        400 ``MissingSessionID`` —— 索引摘要走的是 pageindex → litellm，不经过
-        引擎 provider 的那层注入，因此必须在这里补。同一个库用同一个 id，
-        路由与 prompt 缓存都能命中。
+        ``extra_headers`` **不能**放在这里。pageindex 0.4.4 的 ``_openai_agent`` 会把
+        backend 里除 api_key/base_url 之外的键塞进 openai-agents 的 ``extra_args``，
+        而 ``ModelSettings`` 自己还有一个 ``extra_headers`` 字段 —— 两者一起下传时
+        litellm 收到 ``extra_headers`` 两次，直接抛::
+
+            acompletion() got multiple values for keyword argument 'extra_headers'
+
+        表现就是知识库检索必失败（索引摘要走同一条 lane，也会中）。OpenCode 需要的
+        ``x-opencode-session`` 改由 :func:`opencode_headers` 提供，adapter 把它装到
+        litellm 的全局 httpx session 上（见 ``app/adapter.py::_install_litellm_headers``）。
         """
         out: dict[str, object] = {}
         if self.api_key:
             out["api_key"] = self.api_key
         if self.base_url:
             out["base_url"] = self.base_url
-        if self.provider.startswith("opencode") or "opencode.ai" in self.base_url:
-            out["extra_headers"] = {
-                "x-opencode-session": session_id or "chiron-knowledge",
-                "User-Agent": "chiron-knowledge/1.0",
-            }
         return out
 
 
 def _infer_provider(base_url: str) -> str:
     """env 直读时没有 provider 字段，用端点反推 OpenCode（唯一需要额外头的场景）。"""
     return "opencode" if "opencode.ai" in (base_url or "") else ""
+
+
+def opencode_headers(
+    provider: str = "", base_url: str = "", *, session_id: str = ""
+) -> dict[str, str]:
+    """OpenCode（Zen / Go）必需的头；其它提供商返回空字典。
+
+    OpenCode **强制要求** ``x-opencode-session``，缺失直接 400 ``MissingSessionID``。
+    索引摘要与检索走的是 pageindex → litellm，不经过引擎 provider 的那层注入，所以
+    必须由本服务补上。
+
+    为什么单独一个函数而不是塞进 ``llm_backend``：`extra_headers` 一旦进 backend，
+    pageindex 0.4.4 会把它当 ``extra_args`` 下传，与 openai-agents 自带的
+    ``extra_headers`` 字段冲突（litellm 报 "multiple values for keyword argument"）。
+    调用方应把它交给 litellm 的全局 session（adapter 的实现）。
+    """
+    if not (provider.startswith("opencode") or "opencode.ai" in (base_url or "")):
+        return {}
+    return {
+        "x-opencode-session": session_id or "chiron-knowledge",
+        "User-Agent": "chiron-knowledge/1.0",
+    }
 
 
 def from_env(cfg: Any) -> ResolvedModels:

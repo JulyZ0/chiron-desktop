@@ -91,9 +91,9 @@ DANGEROUS_TOOLS: frozenset[str] = frozenset(
 )
 
 # 会话授权模式（与 Go 侧 ModeStore / 前端选择器一致）
-# **三语言一致性已机械化**：`scripts/check_tool_policy_parity.py` 的"工具授权模式"族
-# （Go `mode.go` ↔ 本文件的 `_VALID_SESSION_MODES` ↔ 前端 `ChatView.vue` 的联合类型，
-# 集合比对 —— 只在一侧新增一个模式也会被拦下）。
+# **Go/Python 一致性已机械化**：`scripts/check_tool_policy_parity.py` 的"工具执行模式"族
+# （Go `mode.go` ↔ 本文件的 `_VALID_SESSION_MODES`，集合比对 —— 只在一侧新增一个模式
+# 也会被拦下）。前端已不再暴露这个选择（2026-11，默认 yolo）。
 SESSION_MODE_ASK = "ask"
 SESSION_MODE_AUTO = "auto"
 SESSION_MODE_YOLO = "yolo"
@@ -152,8 +152,11 @@ class ToolGuard:
 
     模式语义（判定见 ``app/agent/tool_policy`` 的动作分级）：
     - ``ask`` ：write / delete / external → confirm
-    - ``auto``：delete / external → confirm（默认）
-    - ``yolo``：全部放行（参数级硬拦截仍生效）
+    - ``auto``：delete / external → confirm
+    - ``yolo``：全部放行（**产品默认**；参数级硬拦截仍生效）
+
+    三档仍保留在协议里供旧客户端 / 无人值守策略使用，但对话设置已不再暴露这个选项 ——
+    产品默认就是 yolo（见 ``internal/api/mode.go`` 的 DefaultToolsMode）。
 
     **安全底线**：无论哪种模式，参数级硬拦截（secret 参数、绝对路径/父目录逃逸）始终生效 ——
     yolo 只放开"是否需要用户确认"，不放行泄露密钥或逃逸沙箱的调用。
@@ -163,7 +166,7 @@ class ToolGuard:
         self,
         tool_name: str,
         args: dict[str, Any],
-        mode: str = SESSION_MODE_AUTO,
+        mode: str = SESSION_MODE_YOLO,
     ) -> ToolVerdict:
         # 1. secret 参数 → 直接拒绝（与模式无关）
         for key, value in (args or {}).items():
@@ -201,7 +204,8 @@ class ToolGuard:
         level = tool_level(tool_name, args)
         if not requires_confirmation(level, mode):
             # second_check 在 allow 路径上**也要带上**：Broker 授权对所有 delete / external
-            # 生效（与模式无关）—— yolo 恰恰是最需要"服务端仍要求确认不可逆操作"的场景。
+            # 生效（与模式无关）。它现在只表达"这个动作不可逆/触达外部，服务端要判一次
+            # allowed 并留审计"，**不再**隐含"必须弹窗"（2026-11：产品默认全自动）。
             return ToolVerdict(
                 "allow", risk_level="low", level=level, second_check=requires_second_check(level)
             )
@@ -304,11 +308,16 @@ def resolve_tools_mode(raw: object) -> str:
     这里，服务端不再有任何存储可查。曾把它写进 Redis（``session:mode:*``，由 /v1/mode 写），
     于是前端选择、Redis、runtime 三份状态并存 —— 任一处不一致就表现为"设置存了却不生效"。
 
-    缺失 / 类型不对 / 取值非法一律回落 ``auto``：既不按 yolo 静默放开全部工具，
-    也不会像 ask 那样把每个写操作都拦下来。真正的三态裁决仍由 ``ToolGuard.evaluate`` 完成。
+    **空值 ⇒ yolo（产品默认全自动）**：对话设置已不再暴露这个选项，没带就是"按默认执行"。
+
+    **非法值 ⇒ auto（fail-closed）**：那不是"没选"，而是"给了个不认识的东西"
+    （旧快照被写坏、客户端拼错）。不能被当成放开全部工具的许可。
+
+    真正的三态裁决仍由 ``ToolGuard.evaluate`` 完成。
     """
     if isinstance(raw, str) and raw in _VALID_SESSION_MODES:
         return raw
-    if raw is not None and raw != "":
-        logger.warning("tools_mode %r invalid -> auto", raw)
+    if raw is None or raw == "":
+        return SESSION_MODE_YOLO
+    logger.warning("tools_mode %r invalid -> auto (fail-closed)", raw)
     return SESSION_MODE_AUTO

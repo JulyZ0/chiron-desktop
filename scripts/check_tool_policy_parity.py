@@ -52,7 +52,9 @@ GO_CATALOG_FILE = ROOT / "internal" / "api" / "llm_providers.go"
 PY_CATALOG_FILE = ROOT / "python-engine" / "app" / "providers" / "catalog.py"
 GO_TOOLS_MODE_FILE = ROOT / "internal" / "api" / "mode.go"
 PY_TOOLS_MODE_FILE = ROOT / "python-engine" / "app" / "agent" / "guards.py"
-TS_TOOLS_MODE_FILE = ROOT / "frontend-vue" / "src" / "views" / "ChatView.vue"
+#: 第七族（工具执行模式）**只剩 Go ↔ Python 两侧**：对话设置已移除"询问/自动/全自动"
+#: 选择（2026-11），前端不再携带 `tools_mode`，因此没有 TS 侧可取。``ask`` / ``auto``
+#: 仍保留在协议里供旧客户端与无人值守策略使用，两侧仍必须同集。
 #: 第八族：子 Agent run 的**终态集合**。Go 侧是取消端点的幂等判定（`subagent_cancel.go`），
 #: 引擎侧是指标标签白名单（`subagent/store.py`）—— 两处注释都写着"与引擎侧保持一致"。
 GO_TERMINAL_FILE = ROOT / "internal" / "api" / "subagent_cancel.go"
@@ -288,10 +290,7 @@ def parse_py_session_modes(text: str) -> set[str]:
     }
 
 
-def parse_ts_tools_modes(text: str) -> set[str]:
-    """解析前端 ``toolsMode = ref<'ask' | 'auto' | 'yolo'>(...)`` 的联合类型。"""
-    match = re.search(r"toolsMode\s*=\s*ref<([^>]+)>", text)
-    return set(re.findall(r"'([a-z]+)'", match.group(1))) if match else set()
+# 前端不再暴露工具执行模式，故不再有 TS 侧解析器（见 TS_TOOLS_MODE_FILE 处的说明）。
 
 
 def _code_lines(text: str) -> str:
@@ -410,8 +409,8 @@ def main() -> int:
                 f"CONST {py_var}: {py_rel} 匹配不到 `{py_var} = {value}`（值被改了？）"
             )
 
-    # 第七族：**工具授权模式（ask/auto/yolo）** —— 唯一一条**三语言**约定
-    # （Go `mode.go` ↔ 引擎 `guards.py` ↔ 前端 `ChatView.vue` 的联合类型）。
+    # 第七族：**工具执行模式（ask/auto/yolo）** —— Go `mode.go` ↔ 引擎 `guards.py`。
+    # 前端已不再暴露这个选择（2026-11），所以只比对这两侧。
     # 注意它与第二族的"对话模式"是**两张不同的表**：这里管"要不要问用户"，
     # 那边管"用哪套工具/人设档案"。用**集合比对**而非"字面量出现"，因为
     # "只在一侧新增一个模式"正是最需要拦的方向。
@@ -425,19 +424,14 @@ def main() -> int:
         if PY_TOOLS_MODE_FILE.exists()
         else set()
     )
-    ts_tm = (
-        parse_ts_tools_modes(TS_TOOLS_MODE_FILE.read_text(encoding="utf-8"))
-        if TS_TOOLS_MODE_FILE.exists()
-        else set()
-    )
-    if not go_tm or not py_tm or not ts_tm:
+    if not go_tm or not py_tm:
         problems.append(
-            f"TOOLS_MODE: 解析为空（Go {sorted(go_tm) or '—'} / Python {sorted(py_tm) or '—'} / "
-            f"TS {sorted(ts_tm) or '—'}） —— 文件或写法变了，请更新本脚本的解析规则"
+            f"TOOLS_MODE: 解析为空（Go {sorted(go_tm) or '—'} / Python {sorted(py_tm) or '—'}）"
+            " —— 文件或写法变了，请更新本脚本的解析规则"
         )
-    elif not (go_tm == py_tm == ts_tm):
+    elif go_tm != py_tm:
         problems.append(
-            f"TOOLS_MODE: 三侧不一致 —— Go {sorted(go_tm)} / Python {sorted(py_tm)} / TS {sorted(ts_tm)}"
+            f"TOOLS_MODE: 两侧不一致 —— Go {sorted(go_tm)} / Python {sorted(py_tm)}"
         )
 
     # 第八族：**子 Agent run 的终态集合**（Go 取消端点的幂等判定 ↔ 引擎的指标标签白名单）。
@@ -502,7 +496,7 @@ def main() -> int:
         f"命令类 {len(go_command)} 个，对话模式 {len(go_modes)} 个"
         f"（{'/'.join(sorted(go_modes))}），提供商目录 {len(go_catalog)} 条，"
         f"共享键前缀 {len(SHARED_REDIS_KEY_PREFIXES)} 个，共享常量 {len(SHARED_CONSTANTS)} 个，"
-        f"工具授权模式 {len(go_tm)} 个（{'/'.join(sorted(go_tm))}，三语言一致），"
+        f"工具执行模式 {len(go_tm)} 个（{'/'.join(sorted(go_tm))}，Go/Python 一致），"
         f"子 Agent 终态 {len(go_term)} 个（{'/'.join(sorted(go_term))}）。"
     )
     return 0

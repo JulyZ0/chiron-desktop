@@ -255,7 +255,7 @@ export default {
     source_ip: "Source IP",
     loose: "Loose",
     minimal: "Minimal",
-    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "Minimal: only read_file/edit_file/shell_exec, no context injection, no compression",
+    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "Minimal: only read_file/edit_file/shell_exec (plus ask_user/tool_search), no context injection, no compression",
     view_past_questions: "View past questions",
     view_details: "View details",
     view_config: "View config",

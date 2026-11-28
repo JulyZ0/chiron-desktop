@@ -600,6 +600,16 @@ func (h *SystemHandler) DBQuery(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "query failed")
 		return
 	}
+	// 空结果集必须是 `[]`，不能是 `null`。
+	//
+	// Go 的 nil slice 序列化成 JSON null；而调用方（Python 引擎的
+	// `UnifiedDBClient.fetch_all`）按 `list` 使用返回值。键存在但值是 null 时
+	// `result.get("rows", [])` 不会用默认值，于是 `for r in rows` 抛 TypeError，
+	// 端点 500，前端只剩"请求失败，请稍后重试"。真实故障：检查点回滚查不到
+	// 未跟踪清单时必现。契约层直接给空数组，比让每个调用方自己判空可靠。
+	if results == nil {
+		results = []map[string]interface{}{}
+	}
 
 	OK(w, map[string]interface{}{
 		"rows":  results,

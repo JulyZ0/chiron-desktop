@@ -102,6 +102,18 @@ class _BaseGatewayClient:
             return False
 
 
+def _rows_of(result: dict[str, Any]) -> list[dict[str, Any]]:
+    """从网关响应里取行列表；`rows` 缺失或为 null 都归一成空列表。
+
+    网关用 Go 的 nil slice 序列化空结果集，JSON 里是 ``"rows": null`` ——
+    ``dict.get(key, [])`` 遇到"键存在、值是 null"**不会**用默认值。类型注解写着
+    ``list``，运行期却拿到 ``None``，只有调用方迭代时才炸（且堆栈指向调用方，
+    根因被掩盖）。这里收口成唯一一处。
+    """
+    rows = result.get("rows")
+    return rows if isinstance(rows, list) else []
+
+
 class UnifiedDBClient(_BaseGatewayClient):
     """Unified database client that calls Go gateway API."""
 
@@ -112,15 +124,22 @@ class UnifiedDBClient(_BaseGatewayClient):
         """Execute query and return first row."""
         data = {"sql": sql, "args": args or []}
         result = await self._request("POST", "/v1/internal/db/query", data)
-        rows: list[dict[str, Any]] = result.get("rows", [])
+        rows = _rows_of(result)
         return rows[0] if rows else None
 
     async def fetch_all(self, sql: str, args: list[Any] | None = None) -> list[dict[str, Any]]:
-        """Execute query and return all rows."""
+        """Execute query and return all rows（**空结果返回 `[]`，永不返回 `None`**）。
+
+        网关对空结果集返回的是 ``"rows": null``（Go 的 nil slice → JSON null）。
+        此前这里写成 ``result.get("rows", [])``：键**存在**、值为 null，
+        默认值不会生效，于是一路返回 ``None``。调用方按类型注解当列表迭代
+        （``for r in rows`` / ``{... for r in rows}``）就会抛 ``TypeError`` ——
+        最近一次真实故障：检查点回滚查不到未跟踪清单时 500，界面上只剩
+        “请求失败，请稍后重试”。``or []`` 让"空结果"与"字段缺失"走同一条路。
+        """
         data = {"sql": sql, "args": args or []}
         result = await self._request("POST", "/v1/internal/db/query", data)
-        rows: list[dict[str, Any]] = result.get("rows", [])
-        return rows
+        return _rows_of(result)
 
     async def execute(self, sql: str, args: list[Any] | None = None) -> int:
         """Execute write SQL and return affected rows."""

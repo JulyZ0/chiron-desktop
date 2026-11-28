@@ -127,7 +127,7 @@ async def _load_untracked(
         rows = await db.fetch_all(
             "SELECT path, sha256 FROM checkpoint_untracked WHERE checkpoint_id = $1",
             [cid],
-        )
+        ) or []
         manifest = {
             str(r.get("path") or ""): str(r.get("sha256") or "") for r in rows
         }

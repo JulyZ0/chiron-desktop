@@ -133,7 +133,7 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
     manifest = await db.fetch_all(
         "SELECT path, sha256 FROM checkpoint_untracked WHERE checkpoint_id = $1",
         [body.checkpoint_id],
-    )
+    ) or []
     untracked = {
         str(r.get("path") or ""): str(r.get("sha256") or "") for r in manifest
     }

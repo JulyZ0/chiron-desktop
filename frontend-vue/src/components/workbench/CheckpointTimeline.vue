@@ -37,7 +37,7 @@ import {
 } from '../../api/checkpoints'
 import { getProjectVcs, initProjectVcs, type ProjectVCS } from '../../api/projectVcs'
 import { formatSmart } from '../../utils/datetime'
-import { describeApiError } from '../../utils/apiError'
+import { describeApiError, serverErrorDetail } from '../../utils/apiError'
 import { notify } from '../../utils/notify'
 import {
   resolveGcPlanDigest,
@@ -362,6 +362,30 @@ async function executeGc(plan: GcPlanBinding) {
 }
 
 /**
+ * 还原点相关请求的错误文案：**优先给后端原因**，不要把一切都压成"请求失败"。
+ *
+ * 网关对引擎的 4xx 会先把 `{"detail": "…"}` 包进 `error` 原文，再统一挂一个
+ * `code: request_failed`；而 `describeApiError` 的优先级是「稳定 code → 状态码 →
+ * 原文」，于是 `request_failed` 会把真正的原因（工作区已移走 / 快照树缺失 /
+ * CAS blob 丢失）整段盖掉。用户在回滚失败时看到的就是那句没有行动价值的
+ * “请求失败，请稍后重试”—— 这正是本组件要避免的。
+ *
+ * 因此这里反过来：先取原文，再把网关包装里的 `detail` 解出来。
+ */
+function checkpointErrorText(e: unknown): string {
+  const raw = serverErrorDetail(e, '') || describeApiError(e)
+  const match = raw.match(/\{"detail"\s*:\s*"((?:[^"\\]|\\.)*)"/)
+  if (match) {
+    try {
+      return JSON.parse(`"${match[1]}"`) as string
+    } catch {
+      return match[1]
+    }
+  }
+  return raw
+}
+
+/**
  * 在项目根启用版本跟踪（写用户磁盘）。
  *
  * 走二次确认，且文案要说清代价：只建 `.git`、不提交任何东西、不改动任何文件
@@ -399,7 +423,7 @@ async function doEnableVcs() {
       notify.error(tr('chat.checkpoint_enable_vcs_failed'))
     }
   } catch (e) {
-    notify.error(describeApiError(e))
+    notify.error(checkpointErrorText(e))
   } finally {
     enabling.value = false
   }
@@ -442,7 +466,7 @@ async function doRestore(c: ProjectCheckpoint) {
       emit('restored', result)
     }
   } catch (e) {
-    const msg = describeApiError(e)
+    const msg = checkpointErrorText(e)
     lastResult.value = {
       ok: false,
       written: [], added: [], deleted: [], pruned_dirs: [],
@@ -494,7 +518,7 @@ async function doDeleteNew() {
       notify.error(tr('chat.checkpoint_restore_partial', { n: out.failed.length }))
     }
   } catch (e) {
-    notify.error(describeApiError(e))
+    notify.error(checkpointErrorText(e))
   } finally {
     restoring.value = ''
   }

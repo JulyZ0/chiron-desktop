@@ -8,9 +8,14 @@ import (
 	"testing"
 )
 
-// Broker 的核心职责有两条：**服务端独立判定**、**可以收紧用户的模式选择**。
-// 这组断言主要钉住后者 —— 模式选择能表达"我愿意多放手"，不能表达"我愿意承受不可撤销的
-// 后果"。所以 yolo（跳过全部确认）下的 delete / external，服务端仍然要求人工确认。
+// Broker 的核心职责有两条：**服务端独立判定**、**按模式返回该走哪些关**。
+//
+// 2026-11 产品决定：对话设置不再暴露"询问 / 自动 / 全自动"，默认全自动。因此
+// yolo 下的 delete / external **不再**被服务端收紧成人工确认 —— 旧实现会让
+// "自动"与"全自动"在构造上完全等价（两者都只在 delete/external 上确认）。
+// 服务端仍做授权判定与审计：`allowed`、`level`、`rollback`、`requires_second_check`
+// 照常返回；`requires_second_check` 从此只表达"这个动作不可逆/触达外部"，
+// 不再隐含"必须弹窗"。
 //
 // 顺带钉住"服务端不代替引擎执行"：它只回答 allowed + 该走哪些关。
 
@@ -31,7 +36,7 @@ func authorize(t *testing.T, body string) toolAuthorizeResponse {
 	return envelope.Data
 }
 
-func TestToolAuthorizeTightensYoloForIrreversible(t *testing.T) {
+func TestToolAuthorizeYoloRunsIrreversibleWithoutApproval(t *testing.T) {
 	got := authorize(t, `{"tenant_id":"t","user_id":"u","tool_name":"shell_exec",
 		"arguments":{"command":"rm -rf /tmp"},"tools_mode":"yolo"}`)
 
@@ -41,27 +46,54 @@ func TestToolAuthorizeTightensYoloForIrreversible(t *testing.T) {
 	if got.Level != ToolLevelDelete {
 		t.Errorf("level = %q, want delete", got.Level)
 	}
-	if !got.RequiresUserApproval {
-		t.Error("yolo 不能免除不可逆操作的人工确认")
+	if got.RequiresUserApproval {
+		t.Error("默认全自动：不可逆操作不再强制人工确认（否则与 auto 完全等价）")
 	}
-	if !got.Enforced {
-		t.Error("覆盖了用户模式选择时必须标记 enforced（前端要能解释为什么还要确认）")
+	if got.Enforced {
+		t.Error("没有收紧用户的模式选择，不应标记 enforced")
 	}
 	if !got.RequiresSecondCheck {
-		t.Error("delete 需要二次校验")
+		t.Error("delete 仍是不可逆动作，requires_second_check 必须如实返回（供审计/展示）")
 	}
 	if got.Rollback != "none" {
 		t.Errorf("rollback = %q, want none", got.Rollback)
 	}
 }
 
-func TestToolAuthorizeTightensYoloForExternal(t *testing.T) {
+func TestToolAuthorizeYoloRunsExternalWithoutApproval(t *testing.T) {
 	got := authorize(t, `{"tool_name":"web_fetch","arguments":{"url":"https://x"},"tools_mode":"yolo"}`)
 	if got.Level != ToolLevelExternal {
 		t.Errorf("level = %q, want external", got.Level)
 	}
-	if !got.RequiresUserApproval || !got.Enforced {
-		t.Error("外部触达在 yolo 下同样需要确认，且要标记 enforced")
+	if got.RequiresUserApproval || got.Enforced {
+		t.Error("默认全自动：外部触达同样不再强制确认")
+	}
+	if !got.RequiresSecondCheck {
+		t.Error("external 仍应标记 requires_second_check")
+	}
+}
+
+func TestToolAuthorizeAskAndAutoStillConfirm(t *testing.T) {
+	for _, mode := range []string{ModeAsk, ModeAuto} {
+		got := authorize(t, `{"tenant_id":"t","user_id":"u","tool_name":"shell_exec",
+			"arguments":{"command":"rm -rf /tmp"},"tools_mode":"`+mode+`"}`)
+		if !got.RequiresUserApproval {
+			t.Errorf("%s 下 delete 仍需人工确认（旧客户端/无人值守策略可继续使用这两档）", mode)
+		}
+		if got.Enforced {
+			t.Errorf("%s 下 delete 本来就要确认，不算收紧", mode)
+		}
+	}
+}
+
+func TestToolAuthorizeDefaultsToYolo(t *testing.T) {
+	// 缺省模式 = 产品默认全自动：delete 不再要求人工确认。
+	got := authorize(t, `{"tool_name":"shell_exec","arguments":{"command":"rm -rf /"}}`)
+	if got.RequiresUserApproval {
+		t.Error("缺省应走产品默认 yolo，不再对 delete 要求确认")
+	}
+	if got.Enforced {
+		t.Error("默认模式不是收紧，不应标记 enforced")
 	}
 }
 
@@ -81,17 +113,6 @@ func TestToolAuthorizeLeavesReadAndWriteAlone(t *testing.T) {
 	}
 	if write.Rollback != "auto" {
 		t.Errorf("write_file 的副作用可回滚，rollback = %q", write.Rollback)
-	}
-}
-
-func TestToolAuthorizeDefaultsModeToAuto(t *testing.T) {
-	// 缺省模式按 auto：delete 仍要确认（而不是像 ask 那样把所有 write 也拦下）
-	got := authorize(t, `{"tool_name":"shell_exec","arguments":{"command":"rm -rf /"}}`)
-	if !got.RequiresUserApproval {
-		t.Error("缺省应保守按 auto，delete 仍要确认")
-	}
-	if got.Enforced {
-		t.Error("auto 下 delete 本来就要确认，不算收紧")
 	}
 }
 

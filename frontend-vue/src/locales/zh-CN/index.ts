@@ -270,7 +270,7 @@ export default {
     source_ip: "来源 IP",
     loose: "松",
     minimal: "极简功能",
-    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "极简：只用 read_file/edit_file/shell_exec，不注入上下文、不压缩",
+    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "极简：只用 read_file/edit_file/shell_exec（另含 ask_user/tool_search），不注入上下文、不压缩",
     view_past_questions: "查看历史提问",
     view_details: "查看详情",
     view_config: "查看配置",

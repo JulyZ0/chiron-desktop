@@ -257,7 +257,7 @@ export default {
     source_ip: "عنوان IP المصدر",
     loose: "مرن",
     minimal: "بسيط",
-    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "بسيط: فقط read_file/edit_file/shell_exec، دون حقن سياق، دون ضغط",
+    minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression: "بسيط: فقط read_file/edit_file/shell_exec (مع ask_user/tool_search)، دون حقن سياق، دون ضغط",
     view_past_questions: "عرض الأسئلة السابقة",
     view_details: "عرض التفاصيل",
     view_config: "عرض الإعدادات",

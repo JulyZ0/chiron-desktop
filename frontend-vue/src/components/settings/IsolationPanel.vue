@@ -435,6 +435,12 @@ onMounted(load)
             </span>
           </button>
         </div>
+        <!-- 作用范围必须写清：用户报过"三档切了没区别"。原因是文件读写等工具根本不经过
+             隔离层，而 none 与 job 的子进程权限相同（只差资源/进程树限额）——
+             真正改执行边界的是 low_il。不说清，界面上就只剩三个名字。 -->
+        <p class="iso-scope-note">
+          {{ $t('settings.isolation_scope_note') }}
+        </p>
       </section>
 
       <!-- 容器运行时：只在选择容器挡位时需要，但状态要常驻可见 -->
@@ -650,6 +656,13 @@ onMounted(load)
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
   gap: 10px;
+}
+
+.iso-scope-note {
+  margin: 2px 0 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
 }
 
 .iso-level {

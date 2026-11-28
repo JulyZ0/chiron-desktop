@@ -177,8 +177,14 @@ def test_negative_cache_expires(monkeypatch):
     assert third.ready() and third.source == "gateway"
 
 
-def test_opencode_backend_carries_session_header():
-    """OpenCode（Zen / Go）缺 `x-opencode-session` 会直接 400；索引/检索都必须带上。"""
+def test_backend_never_carries_extra_headers():
+    """backend 只能有 api_key / base_url。
+
+    回归背景：`extra_headers` 一旦进 backend，pageindex 0.4.4 会把它当
+    openai-agents 的 ``extra_args`` 下传，与 ``ModelSettings.extra_headers`` 冲突，
+    litellm 抛 ``acompletion() got multiple values for keyword argument
+    'extra_headers'`` —— 知识库检索必失败。OpenCode 的头改走全局 session。
+    """
     resolved = models_mod.ResolvedModels(
         chat_model="deepseek-v4.1-flash",
         index_model="deepseek-v4.1-flash",
@@ -187,30 +193,26 @@ def test_opencode_backend_carries_session_header():
         api_key="key",
     )
     backend = resolved.llm_backend(session_id="chiron-kb-abc")
-    headers = backend["extra_headers"]
+    assert "extra_headers" not in backend
+    assert backend == {
+        "api_key": "key",
+        "base_url": "https://opencode.ai/zen/go/v1",
+    }
+
+
+def test_opencode_headers_helper_covers_provider_and_base_url():
+    """OpenCode 头由独立 helper 提供：provider 或 base_url 任一命中都要给。"""
+    headers = models_mod.opencode_headers(
+        "opencode-go", "https://example.invalid/v1", session_id="chiron-kb-abc"
+    )
     assert headers["x-opencode-session"] == "chiron-kb-abc"
     assert "chiron-knowledge" in headers["User-Agent"]
 
-
-def test_env_only_opencode_backend_infers_from_base_url():
-    """没有 provider 字段（只 export 了 env）时也要按 base_url 识别 OpenCode。"""
-    cfg = _cfg(
-        selfhosted_chat_model="deepseek-v4.1-flash",
-        selfhosted_index_model="deepseek-v4.1-flash",
-        selfhosted_llm_base_url="https://opencode.ai/zen/go/v1",
-        selfhosted_llm_api_key="key",
+    by_url = models_mod.opencode_headers(
+        "", "https://opencode.ai/zen/go/v1", session_id="chiron-kb-env"
     )
-    resolved = models_mod.from_env(cfg)
-    headers = resolved.llm_backend(session_id="chiron-kb-env")["extra_headers"]
-    assert headers["x-opencode-session"] == "chiron-kb-env"
+    assert by_url["x-opencode-session"] == "chiron-kb-env"
 
-
-def test_non_opencode_backend_has_no_extra_headers():
-    resolved = models_mod.ResolvedModels(
-        chat_model="gpt-4o-mini",
-        index_model="gpt-4o-mini",
-        provider="openai",
-        base_url="https://api.openai.com/v1",
-        api_key="sk-test",
-    )
-    assert "extra_headers" not in resolved.llm_backend(session_id="x")
+    assert models_mod.opencode_headers(
+        "openai", "https://api.openai.com/v1", session_id="x"
+    ) == {}

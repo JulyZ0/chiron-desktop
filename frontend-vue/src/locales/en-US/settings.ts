@@ -267,6 +267,7 @@ export default {
   isolation_active_badge: "Active",
   isolation_pick: "Choose a tier",
   isolation_levels_hint: "Switching applies to processes started afterwards; already-running processes are unaffected.",
+  isolation_scope_note: "Scope: this level only constrains child processes started by shell / code execution. File, memory and knowledge-base tools run inside the engine process and are unaffected. \"None\" and \"Job object\" give child processes the same permissions (the latter only adds resource/process-tree limits); only \"Low integrity\" actually lowers the child token to Low integrity and blocks writes to the user profile and registry.",
   isolation_unavailable_badge: "Unavailable on this machine",
   isolation_maintenance: "Maintenance & cleanup",
   isolation_reprobe: "Re-check local capabilities",

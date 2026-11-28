@@ -47,7 +47,7 @@ export default {
   edit_model_route: "编辑模型路由",
   assembled_into_n_agents: "被 {n} 个 Agent 装配",
   please_fill_in_parameter_name: "请填写参数「{name}」",
-  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "通用助手：12 个核心工具，注入记忆/技能/知识库上下文",
+  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "通用助手：完整核心工具集，注入记忆/技能/知识库上下文",
   install_skill: "安装技能",
   bring_this_plugin_into_the_conversation_only_its_tools_are_available_in_this_conversation: "把该插件带进对话（本次对话只放它提供的工具）",
   assemble_this_plugin_into_an_agent_persistent_binding: "把该插件装配到某个 Agent（持久绑定）",

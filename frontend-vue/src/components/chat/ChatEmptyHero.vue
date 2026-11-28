@@ -1,121 +1,252 @@
 <script setup lang="ts">
-import { CodeOutlined, EditOutlined, BarChartOutlined, BulbOutlined } from '@ant-design/icons-vue'
-
+/**
+ * 空会话首屏：问候 + 每日一言。
+ *
+ * 曾经这里是四张「代码生成 / 创意写作 / 数据分析 / 项目计划」建议卡。它们的问题是
+ * **每次打开都一模一样**：不认人、不认时间，也不回答"我现在该做什么"。现在换成
+ * 三件更轻、但更属于"此刻"的信息：
+ *
+ *   1. 按**设备当前时间**分段的问候（凌晨 / 早上 / 上午 / 中午 / 下午 / 傍晚 / 晚上），
+ *      带上用户的展示名；
+ *   2. 换行、缩小字号的「每日一言」——按本地日期取模，同一天稳定、第二天自动换；
+ *   3. 两者各有独立的视觉处理：问候是渐变墨色的主标题，每日一言是带引号的玻璃胶囊。
+ *
+ * 问候只依赖本地时间，不发任何网络请求；每日一言是本地文案（三语言各一份），
+ * 不引外部服务，离线可用。
+ */
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ref } from 'vue'
-import { documentDir, nextRovingIndex, resolveRovingIntent, rovingTabIndex } from '../../composables/useRovingFocus'
+import { useAuthStore } from '../../stores/auth'
+
 const { t } = useI18n()
-const emit = defineEmits<{ (e: 'suggest', text: string): void }>()
+const auth = useAuthStore()
 
-/** 漫游焦点（CDS v1 §6.6）：整组只占一个 Tab 停靠点，方向键在卡片间移动。
- *  Tab 一律放行 —— 拦截它就会变成键盘陷阱（WCAG 2.1.2）。 */
-const gridRef = ref<HTMLElement | null>(null)
-const activeIndex = ref(0)
+/** 当前时间：每 5 分钟刷新一次。跨过整点/分段边界时问候语要跟着换。 */
+const now = ref(new Date())
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  timer = setInterval(() => {
+    now.value = new Date()
+  }, 5 * 60_000)
+})
+onUnmounted(() => {
+  if (timer) clearInterval(timer)
+})
 
-function onCardKeydown(e: KeyboardEvent, i: number) {
-  // 激活键收口到这里：同一元素上再写 `@keydown.enter` / `@keydown.space` 会被
-  // 后声明的 `@keydown` 覆盖（同名事件 → 同一个 onKeydown prop），所以只能有一个 handler。
-  if (e.key === 'Enter' || e.key === ' ') {
-    e.preventDefault()
-    emit('suggest', suggestions[i].prompt)
-    return
-  }
-  if (e.key === 'Tab') return                       // 必须能逃逸
-  if (e.metaKey || e.ctrlKey || e.altKey) return
-  const intent = resolveRovingIntent(e.key, documentDir())
-  if (!intent) return
-  const cards = Array.from(gridRef.value?.querySelectorAll<HTMLElement>('.suggestion-card') ?? [])
-  const next = nextRovingIndex(i, cards.length, intent, true)
-  if (next < 0) return
-  e.preventDefault()
-  activeIndex.value = next
-  cards[next]?.focus({ preventScroll: true })
+/** 展示名：昵称 → 姓名 → 邮箱前缀。取不到就只显示问候语，不编一个"用户"。 */
+const displayName = computed(() => {
+  const user = auth.user
+  return (
+    (user?.nickname || '').trim() ||
+    (user?.name || '').trim() ||
+    (user?.email || '').split('@')[0] ||
+    ''
+  )
+})
+
+/**
+ * 时段 → 问候 key。分段刻意按**生活感**而不是整点平均切：
+ * 5 点前是"夜深了"（不是"凌晨好"），5–9 是早上，20 点后归晚上。
+ */
+function greetingKey(hour: number): string {
+  if (hour < 5) return 'chat.greeting_late'
+  if (hour < 9) return 'chat.greeting_early'
+  if (hour < 12) return 'chat.greeting_morning'
+  if (hour < 14) return 'chat.greeting_noon'
+  if (hour < 18) return 'chat.greeting_afternoon'
+  if (hour < 20) return 'chat.greeting_evening'
+  return 'chat.greeting_night'
 }
 
-// 图标沿用产品其余部分的 ant-design 图标集，避免 emoji 在深浅主题下渲染不一致
-const suggestions = [
-  { icon: CodeOutlined, title: t('common.code_generation'), desc: t('common.write_a_python_snippet_implementing_a_sorting_algorithm'), prompt: t('common.write_a_python_snippet_implementing_a_sorting_algorithm') },
-  { icon: EditOutlined, title: t('common.creative_writing'), desc: t('common.write_me_a_short_essay_about_ai'), prompt: t('common.write_me_a_short_essay_about_ai') },
-  { icon: BarChartOutlined, title: t('common.data_analysis'), desc: t('common.analyze_the_trend_in_this_data'), prompt: t('common.analyze_the_trend_in_this_data') },
-  { icon: BulbOutlined, title: t('billing.planning'), desc: t('billing.help_me_make_a_project_plan'), prompt: t('billing.help_me_make_a_project_plan') },
-]
+const greeting = computed(() => t(greetingKey(now.value.getHours())))
+const greetingLine = computed(() => {
+  const name = displayName.value
+  return name
+    ? t('chat.greeting_with_name', { greeting: greeting.value, name })
+    : greeting.value
+})
+
+/**
+ * 每日一言：文案按 `|` 分隔存在 locale 里（一行即可维护，不必为每句建一个 key）。
+ * 取模用**本地日期**序号 —— 同一台机器同一天稳定，跨天自动换；不依赖时区偏移。
+ */
+const quotes = computed(() =>
+  t('chat.daily_quotes')
+    .split('|')
+    .map(item => item.trim())
+    .filter(Boolean),
+)
+const dayIndex = computed(() => {
+  const d = now.value
+  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000)
+})
+const quote = computed(() => {
+  const list = quotes.value
+  if (!list.length) return ''
+  return list[dayIndex.value % list.length]
+})
 </script>
 
 <template>
   <div class="hero">
     <div
-      class="hero-glow"
+      class="hero-aurora"
       aria-hidden
     />
     <div class="hero-content">
-      <div class="hero-logo">
-        MC
-      </div>
-      <h1 class="hero-title">
-        {{ $t('common.hello_how_can_i_help_you') }}
+      <h1 class="hero-greeting">
+        <span class="hero-greeting-text">{{ greetingLine }}</span>
       </h1>
-      <!-- 建议卡：这里沿用 role="button" + tabindex + 键盘事件（a11y 契约把本处列为范例），
-           不改成 <button> —— 卡片里是多行排版，按钮的默认行内行为反而要额外覆盖。 -->
-      <div
-        ref="gridRef"
-        class="suggestion-grid stagger-in"
+      <p
+        v-if="quote"
+        class="hero-quote"
       >
-        <div
-          v-for="(s, i) in suggestions"
-          :key="s.title"
-          class="suggestion-card"
-          role="button"
-          :tabindex="rovingTabIndex(i, activeIndex)"
-          :aria-label="s.prompt"
-          @click="emit('suggest', s.prompt)"
-          @keydown="onCardKeydown($event, i)"
-          @focus="activeIndex = i"
-        >
-          <component
-            :is="s.icon"
-            class="card-icon"
-          />
-          <div class="card-title">
-            {{ s.title }}
-          </div>
-          <div class="card-desc">
-            {{ s.desc }}
-          </div>
-        </div>
-      </div>
+        <span
+          class="hero-quote-mark"
+          aria-hidden
+        >“</span>
+        <span class="hero-quote-text">{{ quote }}</span>
+        <span
+          class="hero-quote-mark hero-quote-mark--end"
+          aria-hidden
+        >”</span>
+      </p>
     </div>
   </div>
 </template>
 
 <style scoped>
-.hero { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.hero-glow { position: absolute; inset: -40% -20% auto -20%; height: 70%; background: radial-gradient(ellipse 50% 50% at 50% 0%, var(--primary-bg), transparent 70%); pointer-events: none; }
-.hero-content { width: 560px; max-width: calc(100vw - 48px); text-align: center; position: relative; z-index: var(--z-content); }
-.hero-logo { width: 56px; height: 56px; margin: 0 auto 18px; border-radius: var(--sig-radius-card); background: linear-gradient(135deg, var(--primary), var(--accent)); color: var(--on-solid); font-weight: var(--fw-bold); font-size: var(--fs-2xl); display: flex; align-items: center; justify-content: center; box-shadow: var(--sig-shadow-hover); }
-/* 问候语走 CDS 的「衬线版面标题」（.font-display）：衬线 + 38px + 轻字重 + 微负字距。
-   字号由 --fs-display 派生，仍受"界面字号只有一个入口"的约束。 */
-.hero-title { font-family: var(--font-serif); font-size: var(--fs-display); font-weight: var(--fw-light); line-height: 1.2; letter-spacing: -0.015em; color: var(--text-primary); margin-bottom: 28px; }
-.suggestion-grid { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
-.suggestion-card { width: 250px; padding: 14px; border-radius: var(--sig-radius-card); border: var(--hairline-width) solid var(--border-card); background: var(--bg-card); cursor: pointer; transition: border-color var(--dur-normal), transform var(--dur-normal), box-shadow var(--dur-normal); text-align: start; box-shadow: var(--sig-shadow-card); position: relative; overflow: hidden; }
-/* CDS 2.0 §2.6「微光浮空」：抬起时卡片做极轻微的三维透视（X 0.5% / Y 1.5%），
-   同时底部漫出一抹品牌色微光。微光用伪元素而不是多加一层 DOM —— 它不吃事件、不参与布局。 */
-.suggestion-card::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background-image: radial-gradient(at bottom, var(--card-hover-glow), transparent 70%); opacity: 0; transition: opacity var(--dur-normal) var(--ease-out); }
-.suggestion-card:hover { border-color: var(--primary); transform: translateY(-2px) scale(1.005, 1.015); box-shadow: var(--sig-shadow-hover); }
-.suggestion-card:hover::after { opacity: 1; }
-.card-icon { display: block; font-size: var(--fs-xl); line-height: 1; color: var(--text-secondary); margin-bottom: 8px; transition: color var(--dur-normal); }
-.suggestion-card:hover .card-icon { color: var(--primary); }
-.card-title { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--text-primary); margin-bottom: 4px; }
-.card-desc { font-size: var(--fs-xs); color: var(--text-tertiary); line-height: 1.4; }
-@media (max-width: 768px) { .suggestion-card { width: 100%; } .hero-content { width: 100%; } }
-/* ── 微交互 + 可访问性：键盘可操作、焦点可见、按压反馈 ── */
-.suggestion-card:active { transform: scale(0.98); border-color: var(--primary); }
-.suggestion-card:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
-/* ── 移动端：窄屏密度压缩（展示级字号降两档，否则一行放不下） ── */
+.hero {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+/* 背景光晕：品牌色的极淡椭圆，给渐变标题一个"浮在光里"的底。静态，不做循环动画
+   （动效 token 的循环档只有脉冲/旋转，长周期漂浮会被棘轮判为硬编码时长）。 */
+.hero-aurora {
+  position: absolute;
+  inset: -30% -10% auto -10%;
+  height: 80%;
+  background:
+    radial-gradient(ellipse 45% 55% at 50% 0%, var(--primary-bg), transparent 70%),
+    radial-gradient(ellipse 35% 45% at 72% 18%, var(--accent-bg, var(--primary-bg)), transparent 72%);
+  pointer-events: none;
+}
+.hero-content {
+  position: relative;
+  z-index: var(--z-content);
+  width: 640px;
+  max-width: calc(100vw - 48px);
+  text-align: center;
+  animation: hero-rise var(--dur-slow) var(--ease-out) both;
+}
+
+/* ── 问候：衬线主标题 + 渐变墨色 ──
+   渐变从正文色过渡到品牌色/强调色，不靠字号堆砌存在感；悬停时整段微微提亮。 */
+.hero-greeting {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: var(--fs-display);
+  font-weight: var(--fw-light);
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+.hero-greeting-text {
+  display: inline-block;
+  background-image: linear-gradient(
+    115deg,
+    var(--text-primary) 0%,
+    var(--text-primary) 38%,
+    var(--primary) 62%,
+    var(--accent) 100%
+  );
+  background-size: 160% 100%;
+  background-position: 0% 50%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  transition: background-position var(--dur-slow) var(--ease-out);
+}
+.hero-greeting:hover .hero-greeting-text {
+  background-position: 100% 50%;
+}
+
+/* ── 每日一言：换行 + 小字号 + 玻璃胶囊 ──
+   引号用强调色、正文用次级文字色；边框是一层极淡的品牌色渐变，与上面的光晕呼应。 */
+.hero-quote {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  margin: 22px 0 0;
+  padding: 8px 16px 9px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  font-family: var(--font-serif);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  letter-spacing: 0.01em;
+  background:
+    linear-gradient(var(--bg-card), var(--bg-card)) padding-box,
+    linear-gradient(120deg, var(--primary-bg), var(--border-card) 45%, var(--accent-bg, var(--primary-bg))) border-box;
+  border: var(--hairline-width) solid transparent;
+  box-shadow: var(--sig-shadow-card);
+  transition: transform var(--dur-normal) var(--ease-out),
+    box-shadow var(--dur-normal) var(--ease-out),
+    color var(--dur-normal) var(--ease-out);
+}
+.hero-quote:hover {
+  transform: translateY(-1px);
+  color: var(--text-primary);
+  box-shadow: var(--sig-shadow-hover);
+}
+.hero-quote-mark {
+  flex: none;
+  color: var(--primary);
+  font-size: 1.1em;
+  line-height: 1;
+  opacity: 0.85;
+}
+.hero-quote-mark--end {
+  align-self: flex-end;
+}
+.hero-quote-text {
+  padding-inline: 4px;
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-content,
+  .hero-greeting-text,
+  .hero-quote {
+    animation: none;
+    transition: none;
+  }
+}
+
 @media (max-width: 576px) {
-  .hero-content { padding: 0 16px; }
-  .hero-logo { width: 48px; height: 48px; font-size: var(--fs-xl); border-radius: var(--sig-radius-button); margin-bottom: 14px; }
-  .hero-title { font-size: var(--fs-3xl); margin-bottom: 20px; }
-  .suggestion-grid { gap: 8px; }
-  .suggestion-card { padding: 12px; }
+  .hero-content {
+    padding: 0 16px;
+  }
+  .hero-greeting {
+    font-size: var(--fs-3xl);
+  }
+  .hero-quote {
+    margin-top: 16px;
+    font-size: var(--fs-xs);
+    white-space: normal;
+  }
 }
 </style>

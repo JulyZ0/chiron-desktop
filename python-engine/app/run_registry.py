@@ -135,6 +135,34 @@ async def owner_of(redis: Any, session_id: str) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
+#: 本进程内**仍在跑**的 run token（session → token）。
+#:
+#: 只用于一个判断：claim 失败时，Redis 里的旧租约是不是**本进程已经不再持有**的
+#: 残留。是则允许接管，否则必须失败 —— 不能因为"键还在"就让两个 run 并行。
+#:
+#: 为什么不直接读 `_ACTIVE_RUNTIMES`（main.py）：那个表在 `run_lease.start()`
+#: **之前**就被新 run 覆盖，判断"旧 token 是否还活着"时已经看不到旧值了。
+_ACTIVE_TOKENS: dict[str, str] = {}
+
+
+def note_active_token(session_id: str, run_token: str) -> None:
+    if session_id and run_token:
+        _ACTIVE_TOKENS[session_id] = run_token
+
+
+def clear_active_token(session_id: str, run_token: str = "") -> None:
+    if not session_id:
+        return
+    current = _ACTIVE_TOKENS.get(session_id)
+    if run_token and current != run_token:
+        return  # 不是本人：别把新 run 的登记清掉
+    _ACTIVE_TOKENS.pop(session_id, None)
+
+
+def is_active_token(session_id: str, run_token: str) -> bool:
+    return bool(session_id and run_token and _ACTIVE_TOKENS.get(session_id) == run_token)
+
+
 class RunLease:
     """一次 run 的归属租约：启动即登记，周期续期，结束（仅 token 匹配时）删除。"""
 
@@ -177,13 +205,63 @@ class RunLease:
             self._owned = True
             bind_run_fence(self._run_token, self._generation)
             return True
-        self._owned = await self._publish(claim=True)
+        # 先短重试：终态帧比 `finally` 里的 `stop()` 先到客户端，网关看到终态就
+        # 会立刻发下一轮（goal 续跑）。下一轮的 claim 经常撞上上一轮**尚未删除**
+        # 的键 —— 现场就是 `run ownership replaced before start`，而上一轮其实
+        # 已经结束。重试 ~3s 足以覆盖这段收尾窗口。
+        for attempt in range(10):
+            self._owned = await self._publish(claim=True)
+            if self._owned:
+                break
+            if attempt < 9:
+                await asyncio.sleep(0.1)
+        if not self._owned:
+            # 仍失败：区分"另一个 run 真的在跑"与"本进程崩溃/异常退出留下的残键"。
+            # 只有**同实例**且旧 token 在本进程已不活跃时才能接管 —— 跨实例残留
+            # 由归属路由/TTL 负责，不能在这里抢（那会让两个实例并行写同一会话）。
+            self._owned = await self._steal_stale_same_instance()
         if not self._owned:
             return False
         self._started = True
         bind_run_fence(self._run_token, self._generation)
         self._task = asyncio.create_task(self._loop())
+        note_active_token(self._session_id, self._run_token)
         return True
+
+    async def _steal_stale_same_instance(self) -> bool:
+        """接管本实例遗留的旧租约；不是本实例 / 旧 run 仍活跃则返回 False。"""
+        owner = await owner_of(self._redis, self._session_id)
+        if not owner:
+            # 键刚好过期：再 claim 一次即可
+            return await self._publish(claim=True)
+        if str(owner.get("instance_id") or "") != self._instance_id:
+            return False
+        # instance_id 可能被运维用 `INSTANCE_ID` 固定成跨副本同值；`url` 带端口，
+        # 是**本进程**独有的。两者都相同才认定为"本进程遗留"。
+        if str(owner.get("url") or "") != self._url:
+            return False
+        old_token = str(owner.get("run_token") or "")
+        if not old_token or is_active_token(self._session_id, old_token):
+            return False
+        try:
+            released = await self._redis.eval(
+                _RELEASE_LUA,
+                1,
+                run_key(self._session_id),
+                old_token,
+                owner.get("generation") or 1,
+            )
+        except Exception as exc:  # noqa: BLE001 - 抢不到就是抢不到，由调用方失败
+            logger.debug("stale run lease release failed: %s", exc)
+            return False
+        if int(released) != 1:
+            return False
+        logger.warning(
+            "reclaimed stale run lease for session %s (old token %s)",
+            self._session_id,
+            old_token[:8],
+        )
+        return await self._publish(claim=True)
 
     async def stop(self) -> None:
         """停止续期并注销归属（仅当键仍属于本次 token+generation）。"""

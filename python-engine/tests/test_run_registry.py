@@ -58,13 +58,17 @@ class FakeRedis:
         data = json.loads(raw) if raw else None
         if "redis.call('DEL'" in script:
             expected_generation = int(args[2])
-            return int(
-                bool(
-                    data
-                    and data.get("run_token") == args[1]
-                    and int(data.get("generation") or 0) == expected_generation
-                )
+            ok = bool(
+                data
+                and data.get("run_token") == args[1]
+                and int(data.get("generation") or 0) == expected_generation
             )
+            # 真实 Lua 会真的删键；替身只改返回值会让"释放后再 claim"永远失败，
+            # 测出来的正是替身自己的缺陷而不是被测逻辑。
+            if ok:
+                self.kv.pop(key, None)
+                self.ttl.pop(key, None)
+            return int(ok)
         if "redis.call('SET'" in script:
             expected_token = str(args[-2])
             expected_generation = int(args[-1])
@@ -83,9 +87,11 @@ class FakeRedis:
 def clean_fences() -> None:
     run_registry._FENCES.clear()
     run_registry._CURRENT_FENCE.set(None)
+    run_registry._ACTIVE_TOKENS.clear()
     yield
     run_registry._FENCES.clear()
     run_registry._CURRENT_FENCE.set(None)
+    run_registry._ACTIVE_TOKENS.clear()
 
 
 async def test_claim_is_atomic_and_records_generation() -> None:
@@ -108,6 +114,42 @@ async def test_new_worker_cannot_overwrite_live_owner() -> None:
     assert await first.start() is True
     assert await second.start() is False
     assert (await run_registry.owner_of(redis, "s1"))["run_token"] == "rt-a"
+    await first.stop()
+
+
+async def test_same_instance_reclaims_stale_lease() -> None:
+    """本进程崩溃/异常退出留下的残键可以被同实例的新 run 接管。
+
+    现场：终态帧比 `stop()` 先到，网关立刻续跑下一轮，claim 撞上尚未删除的旧键；
+    或进程重启后旧键还要活到 TTL(300s)。旧 token 在本进程已不活跃 ⇒ 是残留。
+    """
+    redis = FakeRedis()
+    first = run_registry.RunLease(redis, "s1", "eng-a", "rt-old")
+    assert await first.start() is True
+    # 模拟"旧 run 已不在本进程"（崩溃/cleanup 丢失）：Redis 键还在，活跃登记没了
+    run_registry._ACTIVE_TOKENS.clear()
+
+    second = run_registry.RunLease(redis, "s1", "eng-a", "rt-new")
+    assert await second.start() is True
+    owner = await run_registry.owner_of(redis, "s1")
+    assert owner is not None and owner["run_token"] == "rt-new"
+
+    # 旧 lease 的 stop 不能删掉新 owner
+    await first.stop()
+    owner = await run_registry.owner_of(redis, "s1")
+    assert owner is not None and owner["run_token"] == "rt-new"
+    await second.stop()
+
+
+async def test_same_instance_does_not_steal_live_run() -> None:
+    """同一个进程里旧 run 仍活跃时，新 run 不许抢 —— 那会变成并行写同一会话。"""
+    redis = FakeRedis()
+    first = run_registry.RunLease(redis, "s1", "eng-a", "rt-old")
+    assert await first.start() is True
+
+    second = run_registry.RunLease(redis, "s1", "eng-a", "rt-new")
+    assert await second.start() is False
+    assert (await run_registry.owner_of(redis, "s1"))["run_token"] == "rt-old"
     await first.stop()
 
 

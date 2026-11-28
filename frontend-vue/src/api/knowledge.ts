@@ -269,12 +269,38 @@ export async function deleteDocument(kbId: string, docId: string): Promise<unkno
   return unwrap<unknown>(resp)
 }
 
+/** 预览响应：文档元信息 + 这一页正文 + 分页游标（G17）。 */
+export type DocumentPreview = KnowledgeDocument & {
+  content?: string
+  preview_note?: string
+  preview_truncated?: boolean
+  offset?: number
+  next_offset?: number
+  eof?: boolean
+  total_chars?: number
+}
+
+/**
+ * 文档预览（可分页）。
+ *
+ * **这里要多解一层**：网关对引擎响应统一再包一次 `data`，而引擎的预览端点本身
+ * 返回 `{"data": doc}` —— 线上响应是 `{"success":true,"data":{"data":doc}}`。
+ * 调用方若只解一层，拿到的就是 `{data: doc}` 这个**包装对象**，`content` 自然为空，
+ * 界面表现正是"预览空白 / 无法预览"。本函数把这一层吸收掉，返回真正的文档对象。
+ */
 export async function previewDocument(
   kbId: string,
   docId: string,
-): Promise<{ data?: KnowledgeDocument & { content?: string } }> {
-  const resp = await api.get(`/v1/kb/${kbId}/documents/${docId}/preview`)
-  return unwrap<{ data?: KnowledgeDocument & { content?: string } }>(resp) ?? {}
+  options: { offset?: number; limit?: number } = {},
+): Promise<DocumentPreview> {
+  const resp = await api.get(`/v1/kb/${kbId}/documents/${docId}/preview`, {
+    params: options,
+  })
+  const body = unwrap<{ data?: DocumentPreview } | DocumentPreview>(resp)
+  if (body && typeof body === 'object' && 'data' in body) {
+    return (body as { data?: DocumentPreview }).data ?? ({} as DocumentPreview)
+  }
+  return (body ?? {}) as DocumentPreview
 }
 
 // ── 索引与问答 ──

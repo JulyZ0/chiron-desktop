@@ -85,16 +85,18 @@ class Config:
     app_secret: str
 
     def llm_backend(self, *, session_id: str = "") -> dict[str, object]:
+        """只放连接覆盖（api_key / base_url），**不要放 extra_headers**。
+
+        原因见 `app/models.py::llm_backend`：pageindex 0.4.4 会把 backend 的未知键
+        塞进 openai-agents 的 ``extra_args``，与 ``ModelSettings.extra_headers``
+        冲突，litellm 抛 "multiple values for keyword argument 'extra_headers'"。
+        OpenCode 的头由 adapter 装到 litellm 的全局 session 上。
+        """
         out: dict[str, object] = {}
         if self.selfhosted_llm_api_key:
             out["api_key"] = self.selfhosted_llm_api_key
         if self.selfhosted_llm_base_url:
             out["base_url"] = self.selfhosted_llm_base_url
-        if "opencode.ai" in (self.selfhosted_llm_base_url or ""):
-            out["extra_headers"] = {
-                "x-opencode-session": session_id or "chiron-knowledge",
-                "User-Agent": "chiron-knowledge/1.0",
-            }
         return out
 
     @classmethod

@@ -2118,6 +2118,13 @@ async def agent_submit(
 
     body = await request.json()
 
+    # 网关取消时是"作废这一轮"还是"转后台继续跑"：默认 true（兼容旧调用方 / 直连引擎
+    # 的"关窗后继续"语义）。网关的 `/submit` 显式传 false —— 它的取消只来自单轮
+    # deadline / 用户停止 / 停机，此时旧 run 必须真正停下并释放 session 租约。
+    detach_on_cancel = body.get("detach_on_cancel", True)
+    if not isinstance(detach_on_cancel, bool):
+        detach_on_cancel = True
+
     # ── 六大工作台互联互通：注册各工作台工具，使 CHAT 的 LLM 可通过 function-calling 调用 ──
     #
     # 注册清单**只有一处**：`app/tools/__init__.py`。这里原先另有一份（且与 __init__ 的
@@ -2420,6 +2427,9 @@ async def agent_submit(
                     if session_id:
                         _drop_active_runtime(session_id, run_token)
                         crash_forensics.clear_active_run(session_id)
+                        from app.run_registry import clear_active_token
+
+                        clear_active_token(session_id, run_token)
 
             bg = asyncio.create_task(_finish())
             _BACKGROUND_TURNS.add(bg)
@@ -2504,12 +2514,18 @@ async def agent_submit(
         except asyncio.CancelledError:
             # 客户端断开/网关取消：ASGI 取消流式生成器。
             #
-            # **不中止这一轮**：先把它转成后台任务跑完（detached=True，由 finally 接线）。
-            # 理由与下面"不连带停子 Agent"同源 —— 这条分支分不清两种来源：
-            #   ① 用户显式点了"停止"（意图：这一轮停）；
-            #   ② 关窗收起 / 切页面 / 网络抖动导致 SSE 断开（意图**不是**停）。
-            # 此前一律中止，于是"关掉窗口 → 正在跑的回合无声消失"。显式停止由**网关**在
-            # 停止路径上直接面向引擎处理（它知道用户意图），不靠"断开流"这一间接信号。
+            # **网关明确要求"取消即作废"时（detach_on_cancel=false）必须中止**，不能
+            # 转后台续跑。网关的单轮 deadline 就属于这种：旧 run 若继续在后台活着，
+            # 它会一直占着 session 的 run 租约，而续跑链下一轮立刻 claim 失败 ——
+            # 现场就是 `run ownership replaced before start`。前端断开 SSE **不会**
+            # 取消这里（HandleSubmit 跑在 WithoutCancel 的后台链里），所以"关窗后
+            # 继续跑"不受影响。
+            if not detach_on_cancel:
+                logger.info(
+                    "Agent submit cancelled by gateway (turn deadline/stop) → aborting turn",
+                    extra={"session_id": session_id},
+                )
+                raise
             detached = True
             logger.info(
                 "Agent submit stream cancelled (client disconnected) → turn keeps running in background",
@@ -2579,6 +2595,9 @@ async def agent_submit(
                 if session_id:
                     _drop_active_runtime(session_id, run_token)
                     crash_forensics.clear_active_run(session_id)
+                    from app.run_registry import clear_active_token
+
+                    clear_active_token(session_id, run_token)
             if context_token is not None:
                 deactivate_run_fence(context_token)
 

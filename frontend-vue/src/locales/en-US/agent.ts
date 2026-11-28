@@ -47,7 +47,7 @@ export default {
   edit_model_route: "Edit model route",
   assembled_into_n_agents: "Assembled into {n} agents",
   please_fill_in_parameter_name: "Please fill in parameter \"{name}\"",
-  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "General assistant: 12 core tools, injects memory/skill/knowledge-base context",
+  general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context: "General assistant: full core tool set, injects memory/skill/knowledge-base context",
   install_skill: "Install skill",
   bring_this_plugin_into_the_conversation_only_its_tools_are_available_in_this_conversation: "Bring this plugin into the conversation (only its tools are available in this conversation)",
   assemble_this_plugin_into_an_agent_persistent_binding: "Assemble this plugin into an Agent (persistent binding)",
