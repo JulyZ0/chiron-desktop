@@ -132,6 +132,8 @@ const (
 	CodeGitPRUnsupported = "git_pr_unsupported"
 	// CodeGitProviderFailed 表示托管方 API 调用失败（502），原因已脱敏。
 	CodeGitProviderFailed = "git_provider_failed"
+	// CodeIMConnectionNotFound 表示 IM 连接不存在或不属于当前用户（404）。
+	CodeIMConnectionNotFound = "im_connection_not_found"
 )
 
 // knownMessageCodes 已知文案 → 错误码（键为小写原文）。

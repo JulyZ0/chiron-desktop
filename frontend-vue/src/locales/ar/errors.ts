@@ -358,4 +358,5 @@ export default {
   schema_mismatch_reload: "إعادة تحميل الصفحة",
   schema_mismatch_still_mismatched: "ما زال غير متطابق: تأكد من انتهاء الأمر ومن أنه استهدف قاعدة البيانات نفسها.",
   schema_mismatch_gateway_unreachable: "لا يمكن الوصول إلى البوابة الآن: ربما تُعاد تشغيلها. أعد المحاولة بعد قليل.",
+  im_connection_not_found: 'اتصال IM غير موجود',
 }

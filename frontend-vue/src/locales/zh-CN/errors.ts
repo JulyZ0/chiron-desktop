@@ -364,4 +364,5 @@ export default {
   schema_mismatch_reload: "重新加载页面",
   schema_mismatch_still_mismatched: "迁移版本仍不一致：确认命令已执行完成，且连的是同一个数据库。",
   schema_mismatch_gateway_unreachable: "暂时连不上网关：它可能正在重启，稍等片刻再点重试。",
+  im_connection_not_found: 'IM 连接不存在或不属于你',
 }

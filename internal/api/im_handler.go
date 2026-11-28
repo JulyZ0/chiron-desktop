@@ -1,0 +1,320 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/athenavi/chiron/internal/auth"
+	"github.com/athenavi/chiron/internal/db"
+	"github.com/athenavi/chiron/internal/id"
+	"github.com/athenavi/chiron/internal/im"
+)
+
+// IMHandler 管理个人 IM 机器人连接（N15，单用户）。
+//
+// 连接只属于创建者：tenant_id/user_id 全部来自登录态，列表与删除都按二者过滤。
+// 凭据写入即单向 —— 列表只回 has_secret，任何接口都不回传明文。
+type IMHandler struct {
+	store *im.Store
+	rt    *im.Runtime
+}
+
+func NewIMHandler(store *im.Store, rt *im.Runtime) *IMHandler {
+	return &IMHandler{store: store, rt: rt}
+}
+
+func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
+	mux.Handle("GET /v1/im/connections", authMW(rlMW(http.HandlerFunc(h.List))))
+	mux.Handle("POST /v1/im/connections", authMW(rlMW(http.HandlerFunc(h.Create))))
+	mux.Handle("PATCH /v1/im/connections/{id}", authMW(rlMW(http.HandlerFunc(h.Update))))
+	mux.Handle("DELETE /v1/im/connections/{id}", authMW(rlMW(http.HandlerFunc(h.Delete))))
+	mux.Handle("POST /v1/im/connections/{id}/rotate", authMW(rlMW(http.HandlerFunc(h.Rotate))))
+	mux.Handle("POST /v1/im/connections/{id}/bind-code", authMW(rlMW(http.HandlerFunc(h.BindCode))))
+	mux.Handle("POST /v1/im/connections/{id}/unbind", authMW(rlMW(http.HandlerFunc(h.Unbind))))
+	mux.Handle("POST /v1/im/connections/{id}/test", authMW(rlMW(http.HandlerFunc(h.Test))))
+	mux.Handle("GET /v1/im/connections/{id}/chats", authMW(rlMW(http.HandlerFunc(h.Chats))))
+}
+
+type imConnectionView struct {
+	ID               string              `json:"id"`
+	Provider         string              `json:"provider"`
+	Domain           string              `json:"domain"`
+	Label            string              `json:"label"`
+	Enabled          bool                `json:"enabled"`
+	Status           string              `json:"status"`
+	Config           im.ConnectionConfig `json:"config"`
+	OwnerBound       bool                `json:"owner_bound"`
+	OwnerDisplayName string              `json:"owner_display_name,omitempty"`
+	BoundAt          string              `json:"bound_at,omitempty"`
+	HasSecret        bool                `json:"has_secret"`
+	LastError        string              `json:"last_error,omitempty"`
+	LastConnectedAt  string              `json:"last_connected_at,omitempty"`
+}
+
+type imConnectionBody struct {
+	Provider string              `json:"provider"`
+	Domain   string              `json:"domain"`
+	Label    string              `json:"label"`
+	Enabled  *bool               `json:"enabled"`
+	Config   im.ConnectionConfig `json:"config"`
+	Secret   im.Secret           `json:"secret"`
+}
+
+func (h *IMHandler) List(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
+	conns, err := h.rt.Status(r.Context(), claims.TenantID, claims.UserID)
+	if err != nil {
+		logAndRespond(w, err, http.StatusInternalServerError, "list im connections failed")
+		return
+	}
+	out := make([]imConnectionView, 0, len(conns))
+	for _, c := range conns {
+		out = append(out, imView(c))
+	}
+	OK(w, map[string]any{"connections": out})
+}
+
+func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
+	if claims.APIKey {
+		Forbidden(w, "IM bot configuration requires interactive login")
+		return
+	}
+	var body imConnectionBody
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	body.Provider = strings.ToLower(strings.TrimSpace(body.Provider))
+	body.Domain = strings.ToLower(strings.TrimSpace(body.Domain))
+	if body.Provider != "feishu" {
+		BadRequest(w, "provider is not implemented yet (feishu is available)")
+		return
+	}
+	if body.Domain == "" {
+		body.Domain = "feishu"
+	}
+	if body.Domain != "feishu" && body.Domain != "lark" {
+		BadRequest(w, "domain must be feishu or lark")
+		return
+	}
+	if strings.TrimSpace(body.Label) == "" || strings.TrimSpace(body.Config.AppID) == "" || strings.TrimSpace(body.Secret.AppSecret) == "" {
+		BadRequest(w, "label, config.app_id and secret.app_secret are required")
+		return
+	}
+	if body.Config.Mode == "" {
+		body.Config.Mode = "websocket"
+	}
+	if body.Config.ToolsMode == "" {
+		body.Config.ToolsMode = "ask"
+	}
+	enabled := true
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+	cipher, err := h.store.EncryptSecret(body.Secret)
+	if err != nil {
+		InternalError(w, "encrypt secret failed")
+		return
+	}
+	connID, err := id.UUID()
+	if err != nil {
+		InternalError(w, "generate id failed")
+		return
+	}
+	conn := im.Connection{
+		ID: connID, TenantID: claims.TenantID, UserID: claims.UserID,
+		Provider: body.Provider, Domain: body.Domain, Label: strings.TrimSpace(body.Label),
+		Enabled: enabled, Status: "disabled", SecretCipher: cipher,
+		Config: body.Config,
+	}
+	if err := h.store.InsertConnection(r.Context(), conn); err != nil {
+		BadRequest(w, "connection already exists or is invalid")
+		return
+	}
+	db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "im.connection.create",
+		"im_bot_connections:"+conn.ID, "provider="+conn.Provider+" domain="+conn.Domain,
+		remoteIP(r), map[string]any{"connection_id": conn.ID, "provider": conn.Provider})
+	if enabled {
+		h.rt.StartConnection(r.Context(), conn)
+	}
+	OK(w, imView(conn))
+}
+
+func (h *IMHandler) Update(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Label   string               `json:"label"`
+		Enabled *bool                `json:"enabled"`
+		Config  *im.ConnectionConfig `json:"config"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	if strings.TrimSpace(body.Label) != "" {
+		conn.Label = strings.TrimSpace(body.Label)
+	}
+	if body.Enabled != nil {
+		conn.Enabled = *body.Enabled
+	}
+	if body.Config != nil {
+		conn.Config = *body.Config
+	}
+	if conn.Config.ToolsMode == "" {
+		conn.Config.ToolsMode = "ask"
+	}
+	if err := h.store.UpdateConnection(r.Context(), claims.TenantID, claims.UserID, *conn); err != nil {
+		InternalError(w, "update connection failed")
+		return
+	}
+	h.rt.Reload(r.Context(), *conn)
+	db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "im.connection.update",
+		"im_bot_connections:"+conn.ID, "", remoteIP(r), map[string]any{"connection_id": conn.ID})
+	OK(w, imView(*conn))
+}
+
+func (h *IMHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	if claims.APIKey {
+		Forbidden(w, "IM bot configuration requires interactive login")
+		return
+	}
+	h.rt.StopConnection(conn.ID)
+	if err := h.store.DeleteConnection(r.Context(), claims.TenantID, claims.UserID, conn.ID); err != nil {
+		InternalError(w, "delete connection failed")
+		return
+	}
+	db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "im.connection.delete",
+		"im_bot_connections:"+conn.ID, "", remoteIP(r), map[string]any{"connection_id": conn.ID})
+	OK(w, map[string]any{"deleted": true})
+}
+
+func (h *IMHandler) Rotate(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	if claims.APIKey {
+		Forbidden(w, "IM bot configuration requires interactive login")
+		return
+	}
+	var body struct {
+		Secret im.Secret `json:"secret"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	if strings.TrimSpace(body.Secret.AppSecret) == "" {
+		BadRequest(w, "secret.app_secret is required")
+		return
+	}
+	cipher, err := h.store.EncryptSecret(body.Secret)
+	if err != nil {
+		InternalError(w, "encrypt secret failed")
+		return
+	}
+	if err := h.store.RotateSecret(r.Context(), claims.TenantID, claims.UserID, conn.ID, cipher); err != nil {
+		InternalError(w, "rotate secret failed")
+		return
+	}
+	conn.SecretCipher = cipher
+	h.rt.Reload(r.Context(), *conn)
+	OK(w, map[string]any{"rotated": true})
+}
+
+func (h *IMHandler) BindCode(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	code, expires := h.rt.IssueBindCode(conn.ID, claims.UserID)
+	OK(w, map[string]any{
+		"code": code, "expires_at": expires.UTC().Format(time.RFC3339),
+		"instruction": "在 IM 中给机器人发送 /bind " + code,
+	})
+}
+
+func (h *IMHandler) Unbind(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	if err := h.store.ClearOwner(r.Context(), claims.TenantID, claims.UserID, conn.ID); err != nil {
+		InternalError(w, "unbind failed")
+		return
+	}
+	h.rt.ClearOwner(conn.ID)
+	OK(w, map[string]any{"unbound": true})
+}
+
+func (h *IMHandler) Test(w http.ResponseWriter, r *http.Request) {
+	_, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	if err := h.rt.SendTest(r.Context(), conn.ID, "Chiron 连接测试：如果你看到这条消息，说明机器人已连通。"); err != nil {
+		BadRequest(w, err.Error())
+		return
+	}
+	OK(w, map[string]any{"sent": true})
+}
+
+func (h *IMHandler) Chats(w http.ResponseWriter, r *http.Request) {
+	claims, conn, ok := h.owned(w, r)
+	if !ok {
+		return
+	}
+	chats, err := h.store.ListChats(r.Context(), claims.TenantID, claims.UserID, conn.ID)
+	if err != nil {
+		InternalError(w, "list chats failed")
+		return
+	}
+	OK(w, map[string]any{"chats": chats})
+}
+
+func (h *IMHandler) owned(w http.ResponseWriter, r *http.Request) (*auth.Claims, *im.Connection, bool) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return nil, nil, false
+	}
+	conn, err := h.store.GetConnection(r.Context(), claims.TenantID, claims.UserID, r.PathValue("id"))
+	if err != nil || conn == nil {
+		JSONWithCode(w, http.StatusNotFound, CodeIMConnectionNotFound, nil, "IM connection not found")
+		return nil, nil, false
+	}
+	return claims, conn, true
+}
+
+func imView(c im.Connection) imConnectionView {
+	view := imConnectionView{
+		ID: c.ID, Provider: c.Provider, Domain: c.Domain, Label: c.Label,
+		Enabled: c.Enabled, Status: c.Status, Config: c.Config,
+		OwnerBound: c.OwnerRemoteID != "", OwnerDisplayName: c.OwnerDisplayName,
+		HasSecret: c.SecretCipher != "", LastError: c.LastError,
+	}
+	if c.BoundAt != nil {
+		view.BoundAt = c.BoundAt.UTC().Format(time.RFC3339)
+	}
+	if c.LastConnectedAt != nil {
+		view.LastConnectedAt = c.LastConnectedAt.UTC().Format(time.RFC3339)
+	}
+	return view
+}

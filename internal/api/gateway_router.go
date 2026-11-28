@@ -18,6 +18,8 @@ import (
 	"github.com/athenavi/chiron/internal/broadcast"
 	"github.com/athenavi/chiron/internal/db"
 	"github.com/athenavi/chiron/internal/engine"
+	"github.com/athenavi/chiron/internal/im"
+	imfactory "github.com/athenavi/chiron/internal/im/factory"
 	"github.com/athenavi/chiron/internal/monitor"
 	"github.com/athenavi/chiron/internal/session"
 	"github.com/athenavi/chiron/internal/settings"
@@ -521,6 +523,29 @@ func NewGatewayRouter(
 			webRoot = config.WebRoot()
 		}
 		mountSPA(mux, webRoot)
+	}
+
+	// IM 机器人运行时（N15）：单用户连接，适配器只接受绑定后的 owner。
+	// DB/加密不可用时整块跳过，不影响主网关启动。
+	if db.Pool != nil && eventHub != nil {
+		imStore := im.NewStore(db.GlobalDBManager, settings.New(db.Pool, cfg.AppSecret))
+		imAPI := func(conn im.Connection) (im.API, error) {
+			email, role, err := imStore.UserIdentity(context.Background(), conn.UserID)
+			if err != nil {
+				return nil, err
+			}
+			return im.NewLocalAPI(mux, authenticator, conn.UserID, email, role, conn.TenantID), nil
+		}
+		imRuntime := im.NewRuntime(im.RuntimeConfig{
+			Store: imStore, Hub: eventHub, Adapter: imfactory.Adapter, API: imAPI,
+			Logger: slog.Default(),
+		})
+		NewIMHandler(imStore, imRuntime).RegisterRoutes(mux, authMW, rlMW)
+		imRuntime.Start(lifecycleCtx)
+		go func() {
+			<-lifecycleCtx.Done()
+			imRuntime.StopAll()
+		}()
 	}
 
 	// Wrap main mux with public middleware.

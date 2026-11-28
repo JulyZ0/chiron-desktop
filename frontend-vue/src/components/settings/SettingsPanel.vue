@@ -19,6 +19,7 @@ import TwoFactorPanel from './TwoFactorPanel.vue'
 import VersionPanel from './VersionPanel.vue'
 import ShortcutSettingsPanel from './ShortcutSettingsPanel.vue'
 import GitCredentialsPanel from './GitCredentialsPanel.vue'
+import ImBotsPanel from './ImBotsPanel.vue'
 import LanguageSwitcher from '../common/LanguageSwitcher.vue'
 // 设置面板顶部的系统自检（P1-9）：与首页抽屉、欢迎引导共用同一组件与单例数据源
 import SelfCheckPanel from '../health/SelfCheckPanel.vue'
@@ -326,6 +327,14 @@ onMounted(async () => {
       :tab="$t('settings.git_credentials_title')"
     >
       <GitCredentialsPanel />
+    </a-tab-pane>
+
+    <!-- ── IM 机器人（N15）：个人连接；凭据写入即单向 ── -->
+    <a-tab-pane
+      key="im-bots"
+      :tab="$t('settings.im_bots_title')"
+    >
+      <ImBotsPanel />
     </a-tab-pane>
 
     <!-- ── 运行模式：云端已废除，只剩本地；面板内提供「清空本机数据」 ── -->

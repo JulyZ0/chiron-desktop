@@ -1,0 +1,37 @@
+// Package factory 负责把持久化的 IM 连接构造成具体平台适配器。
+//
+// 单独一层是为了避免 import 环：适配器包依赖 internal/im 的类型，而 Runtime
+// 不能反向 import 适配器；API 启动时只把这里的函数注入 Runtime。
+package factory
+
+import (
+	"fmt"
+	"log/slog"
+	"strings"
+
+	"github.com/athenavi/chiron/internal/im"
+	"github.com/athenavi/chiron/internal/im/config"
+	"github.com/athenavi/chiron/internal/im/feishu"
+)
+
+func Adapter(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adapter, error) {
+	switch strings.ToLower(conn.Provider) {
+	case "feishu":
+		mode := strings.TrimSpace(conn.Config.Mode)
+		if mode == "" {
+			mode = "websocket"
+		}
+		return feishu.New(config.FeishuBotConfig{
+			Enabled:           conn.Enabled,
+			Domain:            conn.Domain,
+			AppID:             conn.Config.AppID,
+			AppSecret:         secret.AppSecret,
+			VerificationToken: secret.VerificationToken,
+			Mode:              mode,
+			WebhookPort:       conn.Config.WebhookPort,
+			RequireMention:    conn.Config.RequireMention,
+		}, logger), nil
+	default:
+		return nil, fmt.Errorf("im: unsupported provider %q", conn.Provider)
+	}
+}

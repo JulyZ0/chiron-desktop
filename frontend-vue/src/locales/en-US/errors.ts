@@ -362,4 +362,5 @@ export default {
   schema_mismatch_reload: "Reload page",
   schema_mismatch_still_mismatched: "Still out of sync: make sure the command finished and it targeted the same database.",
   schema_mismatch_gateway_unreachable: "Cannot reach the gateway right now: it may be restarting. Try again in a moment.",
+  im_connection_not_found: 'IM connection not found',
 }
