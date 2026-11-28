@@ -61,7 +61,6 @@
 | ID | 事项 | 现状 |
 |---|---|---|
 | F11 | 共享会话 fork | 未做；需 token→调用者工作区的复制接口、权限与审计 |
-| N8 收尾 | CI 状态跟踪 / client 项目说明 | 未做；不影响主线 |
 
 ### 5.3 需环境 / 待决策
 
@@ -80,9 +79,11 @@
 - **push**：仅当前分支、无 force/tag/delete、人触发；host 与凭据一致；服务端受控子进程
   执行；审计只记 `credential_id`。
 - **PR**：始终生成 compare URL + 标题正文草稿；HTTPS Token 且 github.com/gitlab.com 时
-  经 Python SSRF 出口建 PR 并回填；SSH 只做 compare。
+  经 Python SSRF 出口建 PR 并回填；SSH 只做 compare。已建 PR 支持手动刷新状态
+  （PR state + CI checks）；不做后台轮询。
 - **验收**：临时 PG 从空库跑到 `0017`；本地 bare 仓真实 push；`Athenavi/test` 真实
-  push + PR #1。待桌面端「重建 gateway + 迁移 + UI 建凭据推送」完整验收。
+  push + PR #1；状态刷新端点单测覆盖 GitHub/GitLab 解析与 token 脱敏。待桌面端
+  「重建 gateway + 迁移 + UI 建凭据推送 + 刷新状态」完整验收。
 - **环境备注**：Steam++ 等 GitHub 加速器的自签 CA 需加入 Python 信任链，否则
   `api.github.com` 会 `CERTIFICATE_VERIFY_FAILED`。
 

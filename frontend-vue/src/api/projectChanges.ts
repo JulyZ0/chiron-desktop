@@ -387,3 +387,32 @@ export async function createProjectPullRequest(
   )
   return normalizePullRequest(data?.data)
 }
+
+export interface PullRequestStatus {
+  number: number
+  provider: string
+  state: string
+  checks_state: string
+  merged: boolean
+  url: string
+}
+
+/** 刷新已回填 PR 的状态；凭据仍只传 id，状态由托管方 API 返回。 */
+export async function refreshProjectPullRequest(
+  projectId: string,
+  body: { credential_id: string; remote?: string },
+): Promise<PullRequestStatus> {
+  const { data } = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/pr/status`,
+    body,
+  )
+  const p = data?.data ?? {}
+  return {
+    number: typeof p.number === 'number' ? p.number : 0,
+    provider: typeof p.provider === 'string' ? p.provider : '',
+    state: typeof p.state === 'string' ? p.state : '',
+    checks_state: typeof p.checks_state === 'string' ? p.checks_state : '',
+    merged: !!p.merged,
+    url: typeof p.url === 'string' ? p.url : '',
+  }
+}

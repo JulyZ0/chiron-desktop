@@ -58,6 +58,8 @@ func (h *ProjectGitDeliveryHandler) RegisterPRRoutes(mux *http.ServeMux, authMW,
 		authMW(rlMW(http.HandlerFunc(h.GetPullRequest))))
 	mux.Handle("POST /v1/session-map/projects/{id}/git/pr",
 		authMW(rlMW(http.HandlerFunc(h.CreatePullRequest))))
+	mux.Handle("POST /v1/session-map/projects/{id}/git/pr/status",
+		authMW(rlMW(http.HandlerFunc(h.RefreshPullRequest))))
 }
 
 func (h *ProjectGitDeliveryHandler) GetPullRequest(w http.ResponseWriter, r *http.Request) {
@@ -209,6 +211,122 @@ func (h *ProjectGitDeliveryHandler) CreatePullRequest(w http.ResponseWriter, r *
 	view.State = resp.State
 	h.storePullRequest(r.Context(), claims, loc.ID, view)
 	auditGitPR(r, claims, loc.ID, provider, branch, base, body.CredentialID, resp.URL)
+	OK(w, view)
+}
+
+type projectPRStatusRequest struct {
+	CredentialID string `json:"credential_id"`
+	Remote       string `json:"remote"`
+}
+
+type projectPRStatusView struct {
+	Number      int    `json:"number"`
+	Provider    string `json:"provider"`
+	State       string `json:"state"`
+	ChecksState string `json:"checks_state"`
+	Merged      bool   `json:"merged"`
+	URL         string `json:"url"`
+}
+
+// RefreshPullRequest 刷新已回填 PR 的状态。凭据仍然只从请求里拿 id，服务端解密后
+// 交给 Python 内网端点；状态只更新本地行，不改变 PR 内容。
+func (h *ProjectGitDeliveryHandler) RefreshPullRequest(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
+	if claims.APIKey {
+		Forbidden(w, "pull request status requires interactive login")
+		return
+	}
+	loc, ok := h.requireProject(w, r)
+	if !ok {
+		return
+	}
+	var body projectPRStatusRequest
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	branch, err := currentGitBranch(r.Context(), loc.RootPath)
+	if err != nil {
+		JSONWithCode(w, http.StatusConflict, CodeGitDetachedHead, nil, err.Error())
+		return
+	}
+	row, err := h.creds.store.FetchOne(r.Context(),
+		`SELECT provider, number, url FROM project_pull_requests
+		  WHERE tenant_id=$1 AND project_id=$2 AND branch=$3`,
+		smTenantID(claims), loc.ID, branch)
+	if err != nil {
+		logAndRespond(w, err, http.StatusInternalServerError, "load pull request failed")
+		return
+	}
+	if row == nil {
+		JSONWithCode(w, http.StatusNotFound, CodeNotFound, nil, "no pull request recorded for this branch")
+		return
+	}
+	provider := stringOf(row["provider"])
+	number := int(asInt64(row["number"]))
+	if number <= 0 || (provider != "github" && provider != "gitlab") {
+		JSONWithCode(w, http.StatusConflict, CodeGitPRUnsupported, nil, "stored pull request cannot be refreshed")
+		return
+	}
+	remote := strings.TrimSpace(body.Remote)
+	if remote == "" {
+		remote = "origin"
+	}
+	if !gitRemoteNameRe.MatchString(remote) {
+		BadRequest(w, "invalid remote name")
+		return
+	}
+	target, err := h.remoteTarget(r.Context(), loc.RootPath, remote)
+	if err != nil {
+		code := CodeGitRemoteInvalid
+		if errors.Is(err, errGitRemoteMissing) {
+			code = CodeGitRemoteMissing
+		}
+		JSONWithCode(w, http.StatusConflict, code, nil, err.Error())
+		return
+	}
+	cred, secret, err := h.authorizePullRequest(r.Context(), claims, loc.ID, body.CredentialID, target)
+	if err != nil {
+		h.respondPushAuthErr(w, err)
+		return
+	}
+	if cred.Kind != gitCredentialKindHTTPSToken || secret.Token == "" {
+		JSONWithCode(w, http.StatusConflict, CodeGitPRUnsupported, nil, "pull request status requires an HTTPS token credential")
+		return
+	}
+	if h.python == nil {
+		JSONWithCode(w, http.StatusServiceUnavailable, CodeServiceUnavailable, nil, "python engine unavailable")
+		return
+	}
+	req := map[string]interface{}{
+		"provider": provider, "host": hostOnly(target.Host), "path": target.Path,
+		"number": number, "token": secret.Token,
+	}
+	var resp struct {
+		State       string `json:"state"`
+		ChecksState string `json:"checks_state"`
+		Merged      bool   `json:"merged"`
+		URL         string `json:"url"`
+	}
+	if err := h.python.PostJSON(r.Context(), "/v1/internal/git/pr/status", req, &resp); err != nil {
+		JSONWithCode(w, http.StatusBadGateway, CodeGitProviderFailed, nil, redactGitOutput(err.Error(), secret))
+		return
+	}
+	_, _ = h.creds.store.Execute(r.Context(),
+		`UPDATE project_pull_requests SET state=$1, updated_at=now()
+		  WHERE tenant_id=$2 AND project_id=$3 AND branch=$4`,
+		resp.State, smTenantID(claims), loc.ID, branch)
+	view := projectPRStatusView{
+		Number: number, Provider: provider, State: resp.State,
+		ChecksState: resp.ChecksState, Merged: resp.Merged, URL: resp.URL,
+	}
+	if view.URL == "" {
+		view.URL = stringOf(row["url"])
+	}
 	OK(w, view)
 }
 

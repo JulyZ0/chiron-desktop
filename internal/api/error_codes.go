@@ -128,6 +128,10 @@ const (
 	// CodeGitPushFailed 表示 git push 本身失败（非 fast-forward、无权限、网络等）。
 	// 原因放在 error 原文里，前端应原样展示（已脱敏）。
 	CodeGitPushFailed = "git_push_failed"
+	// CodeGitPRUnsupported 表示当前 PR 记录/凭据类型不支持刷新或创建（409）。
+	CodeGitPRUnsupported = "git_pr_unsupported"
+	// CodeGitProviderFailed 表示托管方 API 调用失败（502），原因已脱敏。
+	CodeGitProviderFailed = "git_provider_failed"
 )
 
 // knownMessageCodes 已知文案 → 错误码（键为小写原文）。

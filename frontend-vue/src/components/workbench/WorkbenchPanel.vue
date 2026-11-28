@@ -46,6 +46,7 @@ import {
   pushProjectGit,
   getProjectPullRequest,
   createProjectPullRequest,
+  refreshProjectPullRequest,
   type ProjectChange,
   type ProjectChanges,
   type ProjectCommit,
@@ -492,6 +493,8 @@ const deliveryPR = ref<PullRequestView | null>(null)
 const deliveryPRBase = ref('')
 const deliveryPRTitle = ref('')
 const deliveryPRBody = ref('')
+const deliveryPRStatus = ref('')
+const deliveryPRChecks = ref('')
 
 const selectedRemote = computed(() => deliveryRemotes.value.find(r => r.name === deliveryRemote.value) || null)
 
@@ -575,7 +578,31 @@ async function submitPullRequest() {
       credential_id: deliveryCredentialId.value || undefined,
     })
     deliveryPR.value = pr
+    deliveryPRStatus.value = pr.state || ''
+    deliveryPRChecks.value = ''
     if (pr.created) notify.success(tr('chat.workbench_delivery_pr_created'))
+  } catch (e) {
+    deliveryError.value = describeApiError(e)
+  } finally {
+    deliveryBusy.value = false
+  }
+}
+
+async function refreshPRStatus() {
+  if (!props.projectId || !deliveryCredentialId.value || deliveryBusy.value) return
+  deliveryBusy.value = true
+  deliveryError.value = ''
+  try {
+    const status = await refreshProjectPullRequest(props.projectId, {
+      credential_id: deliveryCredentialId.value,
+      remote: deliveryRemote.value,
+    })
+    deliveryPRStatus.value = status.state
+    deliveryPRChecks.value = status.checks_state
+    if (deliveryPR.value) {
+      deliveryPR.value = { ...deliveryPR.value, state: status.state, pr_url: status.url || deliveryPR.value.pr_url }
+    }
+    await loadDeliveryPR()
   } catch (e) {
     deliveryError.value = describeApiError(e)
   } finally {
@@ -2157,6 +2184,12 @@ async function openWithSystem(entry: ProjectFileEntry) {
                     :disabled="!deliveryPR"
                     @click="copyPRLink"
                   >{{ tr('chat.workbench_delivery_copy') }}</button>
+                  <button
+                    type="button"
+                    class="wb-btn"
+                    :disabled="deliveryBusy || !deliveryCredentialId || !deliveryPR?.created"
+                    @click="refreshPRStatus"
+                  >{{ tr('chat.workbench_delivery_pr_refresh') }}</button>
                   <a
                     v-if="deliveryPR?.pr_url"
                     class="wb-pr-link"
@@ -2172,6 +2205,13 @@ async function openWithSystem(entry: ProjectFileEntry) {
                     rel="noopener"
                   >{{ deliveryPR.compare_url }}</a>
                 </div>
+                <p
+                  v-if="deliveryPRStatus || deliveryPRChecks"
+                  class="wb-delivery-hint"
+                >
+                  {{ tr('chat.workbench_delivery_pr_state', { state: deliveryPRStatus || '—' }) }}
+                  <span v-if="deliveryPRChecks"> · {{ tr('chat.workbench_delivery_pr_checks', { state: deliveryPRChecks }) }}</span>
+                </p>
                 <p
                   v-if="deliveryPR?.reason"
                   class="wb-delivery-hint"

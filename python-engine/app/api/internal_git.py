@@ -28,7 +28,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.api.isolation import _verify_gateway_key
-from app.tools.ssrf import make_safe_async_client, post_json_safe
+from app.tools.ssrf import fetch_url_safe, make_safe_async_client, post_json_safe
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,14 @@ Provider = Literal["github", "gitlab"]
 _MAX_PATH = 512
 _MAX_TITLE = 300
 _MAX_BODY = 20_000
+
+
+class PullRequestStatusRequest(BaseModel):
+    provider: Provider
+    host: str = Field(..., min_length=1, max_length=255)
+    path: str = Field(..., min_length=1, max_length=_MAX_PATH)
+    number: int = Field(..., ge=1)
+    token: str = Field(..., min_length=1, max_length=64 * 1024, repr=False)
 
 
 class PullRequestRequest(BaseModel):
@@ -133,6 +141,80 @@ async def _create_gitlab(base: str, path: str, req: PullRequestRequest) -> dict[
         "url": str(data.get("web_url") or ""),
         "state": str(data.get("state") or "opened"),
     }
+
+
+async def _github_status(base: str, path: str, req: PullRequestStatusRequest) -> dict[str, object]:
+    headers = {
+        "Authorization": f"Bearer {req.token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "chiron-gateway/1.0",
+    }
+    async with make_safe_async_client(timeout=15.0) as client:
+        resp = await fetch_url_safe(
+            client, f"{base}/repos/{path}/pulls/{req.number}", headers=headers
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"GitHub PR status failed: {_redact(resp.text, req.token)}")
+        data = resp.json()
+        state = str(data.get("state") or "open")
+        if data.get("merged"):
+            state = "merged"
+        checks = ""
+        head = data.get("head") or {}
+        sha = str(head.get("sha") or "") if isinstance(head, dict) else ""
+        if sha:
+            st = await fetch_url_safe(
+                client, f"{base}/repos/{path}/commits/{sha}/status", headers=headers
+            )
+            if st.status_code == 200:
+                checks = str((st.json() or {}).get("state") or "")
+        return {
+            "state": state,
+            "checks_state": checks,
+            "merged": bool(data.get("merged")),
+            "url": str(data.get("html_url") or ""),
+        }
+
+
+async def _gitlab_status(base: str, path: str, req: PullRequestStatusRequest) -> dict[str, object]:
+    project = quote(path, safe="")
+    headers = {
+        "PRIVATE-TOKEN": req.token,
+        "Accept": "application/json",
+        "User-Agent": "chiron-gateway/1.0",
+    }
+    async with make_safe_async_client(timeout=15.0) as client:
+        resp = await fetch_url_safe(
+            client, f"{base}/api/v4/projects/{project}/merge_requests/{req.number}", headers=headers
+        )
+        if resp.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"GitLab MR status failed: {_redact(resp.text, req.token)}")
+        data = resp.json()
+        pipeline = data.get("head_pipeline") or {}
+        return {
+            "state": str(data.get("state") or "opened"),
+            "checks_state": str(pipeline.get("status") or "") if isinstance(pipeline, dict) else "",
+            "merged": str(data.get("state") or "") == "merged",
+            "url": str(data.get("web_url") or ""),
+        }
+
+
+@router.post("/pr/status")
+async def pull_request_status(request: Request, body: PullRequestStatusRequest) -> dict[str, object]:
+    _verify_gateway_key(request)
+    base = _validate_target(body.provider, body.host)
+    path = _validate_repo_path(body.path)
+    try:
+        if body.provider == "github":
+            return await _github_status(base, path, body)
+        return await _gitlab_status(base, path, body)
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"provider request failed: {_redact(str(exc), body.token)}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.post("/pr")
