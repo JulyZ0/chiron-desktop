@@ -263,3 +263,127 @@ export async function readCommitDiff(projectId: string, sha: string): Promise<Pr
   )
   return normalizeDiff(data?.data ?? {}, sha)
 }
+
+// ── N8：远端 / push / PR ──
+
+export interface ProjectGitRemote {
+  name: string
+  url: string
+  host: string
+  scheme: string
+  /** remote URL 里带了 userinfo（可能含密码）；push 会拒绝，需先清理 git config */
+  embedded_credentials: boolean
+}
+
+/** 列出项目 remote。host/scheme 由后端从 `git remote get-url --push` 解析。 */
+export async function listProjectGitRemotes(projectId: string): Promise<ProjectGitRemote[]> {
+  const { data } = await api.get(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/remotes`,
+  )
+  const list = data?.data?.remotes
+  if (!Array.isArray(list)) return []
+  return list.map((raw: unknown) => {
+    const r = (raw ?? {}) as Partial<ProjectGitRemote>
+    return {
+      name: typeof r.name === 'string' ? r.name : '',
+      url: typeof r.url === 'string' ? r.url : '',
+      host: typeof r.host === 'string' ? r.host : '',
+      scheme: typeof r.scheme === 'string' ? r.scheme : '',
+      embedded_credentials: !!r.embedded_credentials,
+    }
+  }).filter(r => r.name !== '')
+}
+
+export interface PushResult {
+  ok: boolean
+  remote: string
+  branch: string
+  upstream_set: boolean
+  summary: string
+  credential_id: string
+}
+
+/** 受控 push：只推当前分支，无 force；凭据只传 id。 */
+export async function pushProjectGit(
+  projectId: string,
+  body: { remote?: string; credential_id: string },
+): Promise<PushResult> {
+  const { data } = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/push`,
+    body,
+  )
+  const p = data?.data ?? {}
+  return {
+    ok: !!p.ok,
+    remote: typeof p.remote === 'string' ? p.remote : '',
+    branch: typeof p.branch === 'string' ? p.branch : '',
+    upstream_set: !!p.upstream_set,
+    summary: typeof p.summary === 'string' ? p.summary : '',
+    credential_id: typeof p.credential_id === 'string' ? p.credential_id : '',
+  }
+}
+
+export interface PullRequestView {
+  created: boolean
+  provider: string
+  compare_url: string
+  pr_url?: string
+  number?: number
+  state?: string
+  base: string
+  head: string
+  title: string
+  body: string
+  reason?: string
+  project_id: string
+  remote: string
+}
+
+function normalizePullRequest(raw: unknown): PullRequestView {
+  const p = (raw ?? {}) as Record<string, unknown>
+  return {
+    created: !!p.created,
+    provider: typeof p.provider === 'string' ? p.provider : '',
+    compare_url: typeof p.compare_url === 'string' ? p.compare_url : '',
+    pr_url: typeof p.pr_url === 'string' && p.pr_url ? p.pr_url : undefined,
+    number: typeof p.number === 'number' ? p.number : undefined,
+    state: typeof p.state === 'string' ? p.state : undefined,
+    base: typeof p.base === 'string' ? p.base : '',
+    head: typeof p.head === 'string' ? p.head : '',
+    title: typeof p.title === 'string' ? p.title : '',
+    body: typeof p.body === 'string' ? p.body : '',
+    reason: typeof p.reason === 'string' && p.reason ? p.reason : undefined,
+    project_id: typeof p.project_id === 'string' ? p.project_id : '',
+    remote: typeof p.remote === 'string' ? p.remote : '',
+  }
+}
+
+/** 读取已回填的 PR，或生成 compare URL + 草稿。 */
+export async function getProjectPullRequest(
+  projectId: string,
+  params: { remote?: string; branch?: string; base?: string } = {},
+): Promise<PullRequestView> {
+  const { data } = await api.get(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/pr`,
+    { params },
+  )
+  return normalizePullRequest(data?.data)
+}
+
+/** 创建 PR（HTTPS Token）或返回 compare URL（SSH / provider 不支持）。 */
+export async function createProjectPullRequest(
+  projectId: string,
+  body: {
+    remote?: string
+    base?: string
+    title?: string
+    body?: string
+    credential_id?: string
+  },
+): Promise<PullRequestView> {
+  const { data } = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/pr`,
+    body,
+  )
+  return normalizePullRequest(data?.data)
+}

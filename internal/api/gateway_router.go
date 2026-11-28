@@ -398,6 +398,11 @@ func NewGatewayRouter(
 	onboardingHandler.RegisterRoutes(mux, authMW, rlMW)
 	// 用户级 API Key 自助（P1-3）：普通用户路由，越权靠 SQL 的 user_id 条件挡住。
 	apiKeyHandler.RegisterRoutes(mux, authMW, rlMW)
+	// 用户级 Git 凭据管理（N8）：密钥写入即单向，列表只回元数据。
+	gitCredHandler := NewGitCredentialHandler(cfg.AppSecret)
+	gitCredHandler.RegisterRoutes(mux, authMW, rlMW)
+	// 受控 push / PR（N8）：凭据只在这里解密使用。
+	NewProjectGitDeliveryHandler(gitCredHandler, pythonClient).RegisterRoutes(mux, authMW, rlMW)
 	registerProxyRoutes(mux, authMW, rlMW, kbRateMW, pythonClient, userSem)
 	// 桌面端云端片段推理（POST /v1/desktop/infer，用户 JWT + 限流，见 routes_desktop.go）
 	registerDesktopRoutes(mux, authMW, rlMW, pythonClient)

@@ -191,6 +191,64 @@ func gitRunTimeout(ctx context.Context, dir string, timeout time.Duration, args 
 	return out.String(), nil
 }
 
+// gitRunTimeoutEnv 与 gitRunTimeout 相同，但允许调用方附加受控环境变量，并把
+// stdout / stderr 一并返回（push 的进度与失败原因都在 stderr 里）。
+//
+// 只给 push runner 用：普通只读/写命令不接受额外 env，避免把凭据面扩散出去。
+func gitRunTimeoutEnv(
+	ctx context.Context, dir string, timeout time.Duration, extraEnv map[string]string, args ...string,
+) (string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = gitEnvWith(extraEnv)
+
+	var out, errOut cappedBuffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errOut
+
+	if err := cmd.Run(); err != nil {
+		if errors.Is(err, exec.ErrNotFound) {
+			return out.String(), errOut.String(), errGitMissing
+		}
+		var execErr *exec.Error
+		if errors.As(err, &execErr) && errors.Is(execErr.Err, exec.ErrNotFound) {
+			return out.String(), errOut.String(), errGitMissing
+		}
+		if ctx.Err() != nil {
+			return out.String(), errOut.String(), fmt.Errorf("%w: timed out after %s", errGitFailed, timeout)
+		}
+		return out.String(), errOut.String(), fmt.Errorf("%w: %s", errGitFailed, strings.TrimSpace(errOut.String()))
+	}
+	return out.String(), errOut.String(), nil
+}
+
+// gitEnvWith 在白名单环境上追加**受控**变量。
+//
+// push 需要 GIT_ASKPASS / GIT_SSH_COMMAND 这类会被 `gitEnv` 主动剥掉的变量；这里
+// 只允许调用方（push runner）显式传入，且同名键以 extra 为准。绝不要把请求体里的
+// 任意 key 直接塞进来。
+func gitEnvWith(extra map[string]string) []string {
+	base := gitEnv()
+	if len(extra) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	for _, kv := range base {
+		name, _, _ := strings.Cut(kv, "=")
+		if _, overridden := extra[strings.ToUpper(name)]; overridden {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for key, value := range extra {
+		out = append(out, strings.ToUpper(key)+"="+value)
+	}
+	return out
+}
+
 // gitEnv 组出执行 git 用的环境变量。
 //
 // **用白名单而不是黑名单。** 早期版本只是丢掉 `GIT_DIR` / `GIT_INDEX_FILE` 这几个

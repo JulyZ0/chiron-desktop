@@ -396,6 +396,41 @@ async def fetch_url_safe(
     raise ValueError(f"too many redirects: {url}")
 
 
+async def post_json_safe(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    json_body: Any,
+    headers: dict[str, str] | None = None,
+    max_bytes: int = 256 * 1024,
+    timeout: float = 15.0,
+) -> httpx.Response:
+    """SSRF 安全的 JSON POST（PR 创建专用）。
+
+    与 ``fetch_url_safe`` 同一套校验：先 ``assert_safe_url``，再用已装好连接级
+    IP 钉住的客户端发请求；**不跟随重定向**（3xx 直接拒绝，按失败处理）。
+    响应体做硬上限，避免远端返回巨大 JSON 把进程拖住。
+
+    为什么单独一个函数而不把 POST 塞进 ``fetch_url_safe``：后者被浏览器/市场等
+    多处复用，语义是"安全 GET"；把写请求混进去会让每个调用点都要多判一次方法。
+    这里只给受控的 provider API 用，调用方自己负责"URL 不是用户给的"。
+    """
+    assert_safe_url(url)
+    resp = await client.post(
+        url,
+        json=json_body,
+        headers=headers or {},
+        follow_redirects=False,
+        timeout=timeout,
+    )
+    if resp.status_code in (301, 302, 303, 307, 308):
+        raise ValueError(f"unexpected redirect from provider: {resp.status_code}")
+    content = resp.content
+    if len(content) > max_bytes:
+        raise ValueError(f"provider response too large ({len(content)} bytes)")
+    return resp
+
+
 def _command_path_ok(command: str) -> bool:
     """命令必须是**裸 basename**或**绝对路径**：拒绝相对路径、`..` 段与 UNC。
 

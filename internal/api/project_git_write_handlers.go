@@ -48,6 +48,15 @@ return 0`
 // 多副本必须用 Redis：否则 A 副本在 commit、B 副本在 discard，同一个 index 会被
 // 两条命令交叉改写。单机（Redis 未配置）用进程内 Mutex，语义一样但只对一个进程有效。
 func acquireProjectGitLock(ctx context.Context, projectID string) (func(), error) {
+	return acquireProjectGitLockTTL(ctx, projectID, gitWriteLockTTL)
+}
+
+// acquireProjectGitLockTTL 允许调用方指定锁 TTL。push 可能超过 commit/stash 的
+// 45s 量级，用更长的 TTL 避免"命令还在跑、锁先过期、另一个写操作插进来"。
+func acquireProjectGitLockTTL(ctx context.Context, projectID string, ttl time.Duration) (func(), error) {
+	if ttl <= 0 {
+		ttl = gitWriteLockTTL
+	}
 	if db.Redis == nil {
 		value, _ := localGitLocks.LoadOrStore(projectID, &sync.Mutex{})
 		mu := value.(*sync.Mutex)
@@ -61,7 +70,7 @@ func acquireProjectGitLock(ctx context.Context, projectID string) (func(), error
 	// RedisClient 没有 SetNX：用 SET NX PX 走 Do。NX 失败时 Redis 返回 nil，
 	// go-redis 表现为 redis.Nil —— 那是"锁已被占"，不是故障。
 	res := db.Redis.Do(ctx, "SET", key, token, "NX", "PX",
-		int64(gitWriteLockTTL/time.Millisecond))
+		int64(ttl/time.Millisecond))
 	if err := res.Err(); err != nil {
 		if errors.Is(err, redis.Nil) {
 			return nil, errGitWriteBusy
@@ -118,6 +127,13 @@ func (h *SessionMapHandler) UnstageProjectGit(w http.ResponseWriter, r *http.Req
 // 顺序与文件头一致：归属 → client → git 仓库 → 活跃 run → 项目锁。
 // 失败时已经写好响应，调用方只需 return。
 func (h *SessionMapHandler) beginProjectGitWrite(w http.ResponseWriter, r *http.Request) (projectLocator, func(), bool) {
+	return h.beginProjectGitWriteTTL(w, r, gitWriteLockTTL)
+}
+
+// beginProjectGitWriteTTL 与 beginProjectGitWrite 同一条 preflight，只是锁 TTL 可调。
+func (h *SessionMapHandler) beginProjectGitWriteTTL(
+	w http.ResponseWriter, r *http.Request, ttl time.Duration,
+) (projectLocator, func(), bool) {
 	loc, ok := h.requireProject(w, r)
 	if !ok {
 		return projectLocator{}, nil, false
@@ -143,7 +159,7 @@ func (h *SessionMapHandler) beginProjectGitWrite(w http.ResponseWriter, r *http.
 			"an agent run is still active for this project", true)
 		return projectLocator{}, nil, false
 	}
-	release, err := acquireProjectGitLock(r.Context(), loc.ID)
+	release, err := acquireProjectGitLockTTL(r.Context(), loc.ID, ttl)
 	if err != nil {
 		if errors.Is(err, errGitWriteBusy) {
 			JSONWithRetryable(w, http.StatusConflict, CodeGitBusy, nil,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -34,6 +35,16 @@ func fatalExit(msg string, args ...any) {
 }
 
 func main() {
+	// `git-askpass` 是受控 push 的凭据入口：git 通过 GIT_ASKPASS 调用本可执行文件，
+	// 我们从**子进程环境**读取用户名/密码并写到 stdout。密钥不出现在命令行参数、
+	// git config 或 URL 里；父进程只让 git 子进程继承这几个变量。
+	//
+	// 必须在 config.Load 之前处理：askpass 子进程不需要数据库/配置，也不该因为
+	// 主进程的配置缺失而阻塞。
+	if len(os.Args) > 1 && os.Args[1] == "git-askpass" {
+		os.Exit(runGitAskpass(os.Args[2:]))
+	}
+
 	// 严格加载：APP_SECRET 是部署级主密钥（派生 JWT_SECRET / INTERNAL_TOKEN、加密后台
 	// 敏感配置），缺失或强度不足时直接拒绝启动；用 `python scripts/init.py` 生成并写入 .env。
 	cfg, err := config.Load()
@@ -682,4 +693,27 @@ func parseLogLevel(level string) slog.Level {
 	default:
 		return slog.LevelInfo
 	}
+}
+
+// runGitAskpass 只回答 git 的凭据提示；其它提示一律空值失败（exit 1），
+// 不猜、不回退到终端。
+func runGitAskpass(args []string) int {
+	prompt := ""
+	if len(args) > 0 {
+		prompt = strings.ToLower(args[0])
+	}
+	var value string
+	switch {
+	case strings.Contains(prompt, "username"):
+		value = os.Getenv("CHIRON_GIT_USERNAME")
+	case strings.Contains(prompt, "passphrase"):
+		value = os.Getenv("CHIRON_GIT_PASSPHRASE")
+	default:
+		value = os.Getenv("CHIRON_GIT_PASSWORD")
+	}
+	if value == "" {
+		return 1
+	}
+	fmt.Print(value)
+	return 0
 }

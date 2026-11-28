@@ -78,6 +78,15 @@ const changesNet = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }))
 
+vi.mock('../../../api/gitCredentials', () => ({
+  listAvailableGitCredentials: () => Promise.resolve([]),
+  listGitCredentials: () => Promise.resolve([]),
+  createGitCredential: () => Promise.resolve({}),
+  updateGitCredential: () => Promise.resolve({}),
+  rotateGitCredential: () => Promise.resolve({}),
+  deleteGitCredential: () => Promise.resolve(),
+}))
+
 vi.mock('../../../api/projectChanges', () => ({
   listProjectChanges: () => Promise.resolve(changesNet.changes),
   stageProjectPaths: (projectId: string, body: unknown) => {
@@ -107,6 +116,18 @@ vi.mock('../../../api/projectChanges', () => ({
       current: body.action === 'switch' ? body.name : 'main',
     })
   },
+  listProjectGitRemotes: () => Promise.resolve([]),
+  pushProjectGit: () => Promise.resolve({
+    ok: true, remote: 'origin', branch: 'main', upstream_set: true, summary: '', credential_id: 'c1',
+  }),
+  getProjectPullRequest: () => Promise.resolve({
+    created: false, provider: 'github', compare_url: '', base: 'main', head: 'main',
+    title: '', body: '', project_id: 'p1', remote: 'origin',
+  }),
+  createProjectPullRequest: () => Promise.resolve({
+    created: false, provider: 'github', compare_url: '', base: 'main', head: 'main',
+    title: '', body: '', project_id: 'p1', remote: 'origin',
+  }),
   readProjectDiff: (projectId: string, path: string) =>
     new Promise(resolve => {
       changesNet.diffs.push({ projectId, path, resolve })

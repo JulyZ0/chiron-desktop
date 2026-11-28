@@ -1,0 +1,159 @@
+"""受控 Git 外呼：创建 PR / MR（N8）。
+
+## 为什么在 Python 侧
+
+Go 网关的约定是**不发外部 HTTP**，所有出站统一走 `app.tools.ssrf`。PR 创建是
+带 token 的 POST，`fetch_url_safe` 只做 GET，所以这里补一个 `post_json_safe`，
+仍然复用同一套 `assert_safe_url` + 连接级 IP 钉住 + 无重定向。
+
+## 输入是**受限的结构**，不是任意 URL
+
+调用方只传 provider / host / owner-repo 路径 / 分支 / 标题正文，URL 由本模块拼。
+这样即使网关被注入，也只能请求 GitHub/GitLab 的固定 API 端点，不能把 token
+发到任意地址。
+
+## token 生命周期
+
+token 只出现在这次请求的 JSON body / header 里；不写日志、不进错误详情。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Literal
+from urllib.parse import quote
+
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app.api.isolation import _verify_gateway_key
+from app.tools.ssrf import make_safe_async_client, post_json_safe
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/v1/internal/git", tags=["internal"])
+
+Provider = Literal["github", "gitlab"]
+
+_MAX_PATH = 512
+_MAX_TITLE = 300
+_MAX_BODY = 20_000
+
+
+class PullRequestRequest(BaseModel):
+    provider: Provider
+    host: str = Field(..., min_length=1, max_length=255)
+    path: str = Field(..., min_length=1, max_length=_MAX_PATH, description="owner/repo 或 group/sub/repo")
+    title: str = Field(..., min_length=1, max_length=_MAX_TITLE)
+    body: str = Field("", max_length=_MAX_BODY)
+    base: str = Field(..., min_length=1, max_length=255)
+    head: str = Field(..., min_length=1, max_length=255)
+    token: str = Field(..., min_length=1, max_length=64 * 1024, repr=False)
+
+
+def _validate_target(provider: str, host: str) -> str:
+    """只允许官方托管域；自托管不在本版承诺（回退 compare URL）。"""
+    host = host.strip().lower()
+    if provider == "github":
+        if host != "github.com":
+            raise HTTPException(status_code=400, detail="GitHub PR creation is only enabled for github.com")
+        return "https://api.github.com"
+    if provider == "gitlab":
+        if host != "gitlab.com":
+            raise HTTPException(status_code=400, detail="GitLab MR creation is only enabled for gitlab.com")
+        return "https://gitlab.com"
+    raise HTTPException(status_code=400, detail="unsupported provider")
+
+
+def _validate_repo_path(raw: str) -> str:
+    path = raw.strip().strip("/")
+    if not path or ".." in path.split("/"):
+        raise HTTPException(status_code=400, detail="invalid repository path")
+    for segment in path.split("/"):
+        if not segment or not all(c.isascii() and (c.isalnum() or c in "._-") for c in segment):
+            raise HTTPException(status_code=400, detail="invalid repository path")
+    return path
+
+
+def _redact(text: str, token: str) -> str:
+    if token:
+        text = text.replace(token, "***")
+    return text[:500]
+
+
+async def _create_github(base: str, path: str, req: PullRequestRequest) -> dict[str, object]:
+    url = f"{base}/repos/{path}/pulls"
+    headers = {
+        "Authorization": f"Bearer {req.token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "chiron-gateway/1.0",
+    }
+    body = {"title": req.title, "body": req.body, "head": req.head, "base": req.base}
+    async with make_safe_async_client(timeout=15.0) as client:
+        resp = await post_json_safe(client, url, json_body=body, headers=headers)
+    if resp.status_code not in (200, 201):
+        raise HTTPException(
+            status_code=502,
+            detail=f"GitHub PR creation failed: {_redact(resp.text, req.token)}",
+        )
+    data = resp.json()
+    return {
+        "number": int(data.get("number") or 0),
+        "url": str(data.get("html_url") or ""),
+        "state": str(data.get("state") or "open"),
+    }
+
+
+async def _create_gitlab(base: str, path: str, req: PullRequestRequest) -> dict[str, object]:
+    project = quote(path, safe="")
+    url = f"{base}/api/v4/projects/{project}/merge_requests"
+    headers = {
+        "PRIVATE-TOKEN": req.token,
+        "Accept": "application/json",
+        "User-Agent": "chiron-gateway/1.0",
+    }
+    body = {
+        "title": req.title,
+        "description": req.body,
+        "source_branch": req.head,
+        "target_branch": req.base,
+    }
+    async with make_safe_async_client(timeout=15.0) as client:
+        resp = await post_json_safe(client, url, json_body=body, headers=headers)
+    if resp.status_code not in (200, 201):
+        raise HTTPException(
+            status_code=502,
+            detail=f"GitLab MR creation failed: {_redact(resp.text, req.token)}",
+        )
+    data = resp.json()
+    return {
+        "number": int(data.get("iid") or 0),
+        "url": str(data.get("web_url") or ""),
+        "state": str(data.get("state") or "opened"),
+    }
+
+
+@router.post("/pr")
+async def create_pull_request(request: Request, body: PullRequestRequest) -> dict[str, object]:
+    _verify_gateway_key(request)
+    base = _validate_target(body.provider, body.host)
+    path = _validate_repo_path(body.path)
+    try:
+        if body.provider == "github":
+            result = await _create_github(base, path, body)
+        else:
+            result = await _create_gitlab(base, path, body)
+    except HTTPException:
+        raise
+    except httpx.HTTPError as exc:
+        # 不回显 URL/headers；只给异常类型与脱敏后的短消息。
+        raise HTTPException(status_code=502, detail=f"provider request failed: {_redact(str(exc), body.token)}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    logger.info(
+        "git PR created provider=%s path=%s number=%s",
+        body.provider, path, result.get("number"),
+    )
+    return result

@@ -42,12 +42,19 @@ import {
   readProjectLog,
   stageProjectPaths,
   unstageProjectPaths,
+  listProjectGitRemotes,
+  pushProjectGit,
+  getProjectPullRequest,
+  createProjectPullRequest,
   type ProjectChange,
   type ProjectChanges,
   type ProjectCommit,
   type ProjectDiff,
   type ProjectLog,
+  type ProjectGitRemote,
+  type PullRequestView,
 } from '../../api/projectChanges'
+import { listAvailableGitCredentials, type GitCredential } from '../../api/gitCredentials'
 // 还原点时间线独立成组件：回滚是写磁盘的操作，自带确认与结果展开，
 // 塞进这个已经千余行的面板只会让两边都难改。
 import CheckpointTimeline from './CheckpointTimeline.vue'
@@ -472,6 +479,121 @@ const stageableCount = computed(() => changeRows.value.filter(r => !r.agentOnly)
 // ── N5 P2：commit ────────────────────────────────────────────────────────
 const commitMessage = ref('')
 const commitBusy = ref(false)
+// ── N8：交付（push / PR）──
+//
+// 凭据只传 id；密钥永远不会出现在渲染层。远端与分支都由后端从仓库读取。
+const deliveryRemotes = ref<ProjectGitRemote[]>([])
+const deliveryRemote = ref('')
+const deliveryCredentials = ref<GitCredential[]>([])
+const deliveryCredentialId = ref('')
+const deliveryBusy = ref(false)
+const deliveryError = ref('')
+const deliveryPR = ref<PullRequestView | null>(null)
+const deliveryPRBase = ref('')
+const deliveryPRTitle = ref('')
+const deliveryPRBody = ref('')
+
+const selectedRemote = computed(() => deliveryRemotes.value.find(r => r.name === deliveryRemote.value) || null)
+
+async function loadDelivery() {
+  if (!props.projectId) return
+  deliveryError.value = ''
+  try {
+    const remotes = await listProjectGitRemotes(props.projectId)
+    deliveryRemotes.value = remotes.filter(r => r.scheme === 'https' || r.scheme === 'ssh')
+    if (!deliveryRemotes.value.some(r => r.name === deliveryRemote.value)) {
+      deliveryRemote.value = deliveryRemotes.value[0]?.name || ''
+    }
+    await loadDeliveryCredentials()
+    await loadDeliveryPR()
+  } catch (e) {
+    deliveryError.value = describeApiError(e)
+  }
+}
+
+async function loadDeliveryCredentials() {
+  if (!props.projectId) return
+  const host = selectedRemote.value?.host || undefined
+  deliveryCredentials.value = await listAvailableGitCredentials({ project_id: props.projectId, host })
+  if (!deliveryCredentials.value.some(c => c.id === deliveryCredentialId.value)) {
+    deliveryCredentialId.value = deliveryCredentials.value[0]?.id || ''
+  }
+}
+
+async function loadDeliveryPR() {
+  if (!props.projectId || !deliveryRemote.value) return
+  try {
+    const pr = await getProjectPullRequest(props.projectId, { remote: deliveryRemote.value })
+    deliveryPR.value = pr
+    deliveryPRBase.value = pr.base
+    deliveryPRTitle.value = pr.title
+    deliveryPRBody.value = pr.body
+  } catch {
+    // PR 草稿是增强：远端不可读时不影响 push
+  }
+}
+
+async function onDeliveryRemoteChange() {
+  try {
+    await loadDeliveryCredentials()
+    await loadDeliveryPR()
+  } catch (e) {
+    deliveryError.value = describeApiError(e)
+  }
+}
+
+async function pushCurrentBranch() {
+  if (!props.projectId || !deliveryCredentialId.value || deliveryBusy.value) return
+  deliveryBusy.value = true
+  deliveryError.value = ''
+  try {
+    const result = await pushProjectGit(props.projectId, {
+      remote: deliveryRemote.value,
+      credential_id: deliveryCredentialId.value,
+    })
+    notify.success(tr('chat.workbench_delivery_pushed', { branch: result.branch || '—' }))
+    await loadHistory()
+    await loadChanges()
+    await loadDeliveryPR()
+  } catch (e) {
+    deliveryError.value = describeApiError(e)
+  } finally {
+    deliveryBusy.value = false
+  }
+}
+
+async function submitPullRequest() {
+  if (!props.projectId || deliveryBusy.value) return
+  deliveryBusy.value = true
+  deliveryError.value = ''
+  try {
+    const pr = await createProjectPullRequest(props.projectId, {
+      remote: deliveryRemote.value,
+      base: deliveryPRBase.value,
+      title: deliveryPRTitle.value,
+      body: deliveryPRBody.value,
+      credential_id: deliveryCredentialId.value || undefined,
+    })
+    deliveryPR.value = pr
+    if (pr.created) notify.success(tr('chat.workbench_delivery_pr_created'))
+  } catch (e) {
+    deliveryError.value = describeApiError(e)
+  } finally {
+    deliveryBusy.value = false
+  }
+}
+
+async function copyPRLink() {
+  const link = deliveryPR.value?.pr_url || deliveryPR.value?.compare_url || ''
+  if (!link) return
+  try {
+    await copyTextOrThrow(link)
+    notify.success(tr('chat.workbench_delivery_copied'))
+  } catch (e) {
+    notify.error((e as Error)?.message || String(e))
+  }
+}
+
 
 /**
  * 提交已暂存内容。
@@ -781,6 +903,8 @@ async function loadHistory() {
     const fetched = await readProjectLog(props.projectId)
     if (!historyGuard.isValid(ticket)) return
     historyData.value = fetched
+    // 只在确实是 git 仓库时加载推送/PR 面板：非仓库没有 remote 可谈。
+    if (fetched.repo) void loadDelivery()
   } catch (e) {
     historyError.value = describeApiError(e)
   } finally {
@@ -1939,6 +2063,125 @@ async function openWithSystem(entry: ProjectFileEntry) {
               class="wb-sync muted"
             >{{ tr('chat.workbench_no_upstream') }}</span>
           </div>
+
+          <!-- N8：推送 / PR。凭据只传 id；远端/分支由后端从仓库读取。 -->
+          <div class="wb-delivery">
+            <div class="wb-delivery-head">
+              <span>{{ tr('chat.workbench_delivery_title') }}</span>
+              <span class="wb-delivery-hint">{{ tr('chat.workbench_delivery_hint') }}</span>
+            </div>
+            <div
+              v-if="!deliveryRemotes.length"
+              class="wb-empty"
+            >
+              {{ tr('chat.workbench_delivery_no_remote') }}
+            </div>
+            <template v-else>
+              <div class="wb-delivery-row">
+                <label class="wb-delivery-field">
+                  <span>{{ tr('chat.workbench_delivery_remote') }}</span>
+                  <select
+                    v-model="deliveryRemote"
+                    :disabled="deliveryBusy"
+                    @change="onDeliveryRemoteChange"
+                  >
+                    <option
+                      v-for="r in deliveryRemotes"
+                      :key="r.name"
+                      :value="r.name"
+                    >{{ r.name }} · {{ r.host }}</option>
+                  </select>
+                </label>
+                <label class="wb-delivery-field">
+                  <span>{{ tr('chat.workbench_delivery_credential') }}</span>
+                  <select
+                    v-model="deliveryCredentialId"
+                    :disabled="deliveryBusy"
+                  >
+                    <option value="">
+                      {{ tr('chat.workbench_delivery_no_credential') }}
+                    </option>
+                    <option
+                      v-for="c in deliveryCredentials"
+                      :key="c.id"
+                      :value="c.id"
+                    >{{ c.label }} · {{ c.host }}</option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  class="wb-btn wb-btn-primary"
+                  :disabled="deliveryBusy || !deliveryCredentialId"
+                  @click="pushCurrentBranch"
+                >{{ tr('chat.workbench_delivery_push') }}</button>
+              </div>
+              <p
+                v-if="!deliveryCredentials.length"
+                class="wb-delivery-hint"
+              >
+                {{ tr('chat.workbench_delivery_no_credential') }}
+              </p>
+              <div
+                v-if="deliveryError"
+                class="wb-error"
+              >{{ deliveryError }}</div>
+              <div class="wb-pr">
+                <div class="wb-delivery-row">
+                  <label class="wb-delivery-field">
+                    <span>{{ tr('chat.workbench_delivery_pr_base') }}</span>
+                    <input
+                      v-model="deliveryPRBase"
+                      class="wb-branch-new"
+                    >
+                  </label>
+                  <label class="wb-delivery-field wb-delivery-grow">
+                    <span>{{ tr('chat.workbench_delivery_pr_title') }}</span>
+                    <input v-model="deliveryPRTitle">
+                  </label>
+                </div>
+                <textarea
+                  v-model="deliveryPRBody"
+                  rows="2"
+                  :placeholder="tr('chat.workbench_delivery_pr_body')"
+                />
+                <div class="wb-delivery-row">
+                  <button
+                    type="button"
+                    class="wb-btn"
+                    :disabled="deliveryBusy"
+                    @click="submitPullRequest"
+                  >{{ tr('chat.workbench_delivery_pr') }}</button>
+                  <button
+                    type="button"
+                    class="wb-btn"
+                    :disabled="!deliveryPR"
+                    @click="copyPRLink"
+                  >{{ tr('chat.workbench_delivery_copy') }}</button>
+                  <a
+                    v-if="deliveryPR?.pr_url"
+                    class="wb-pr-link"
+                    :href="deliveryPR.pr_url"
+                    target="_blank"
+                    rel="noopener"
+                  >{{ deliveryPR.pr_url }}</a>
+                  <a
+                    v-else-if="deliveryPR?.compare_url"
+                    class="wb-pr-link"
+                    :href="deliveryPR.compare_url"
+                    target="_blank"
+                    rel="noopener"
+                  >{{ deliveryPR.compare_url }}</a>
+                </div>
+                <p
+                  v-if="deliveryPR?.reason"
+                  class="wb-delivery-hint"
+                >
+                  {{ deliveryPR.reason }}
+                </p>
+              </div>
+            </template>
+          </div>
+
           <div
             v-if="!historyData.commits.length"
             class="wb-empty"
@@ -2478,4 +2721,27 @@ async function openWithSystem(entry: ProjectFileEntry) {
   font-size: var(--fs-xs); color: var(--text-tertiary);
 }
 .wb-turn-head > span { flex: 1; min-width: 0; }
+
+/* ── N8：推送 / PR ── */
+.wb-delivery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--border-card, var(--border));
+  border-radius: var(--sig-radius-card);
+  background: var(--bg-card);
+}
+.wb-delivery-head { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; font-weight: var(--fw-medium); color: var(--text-primary); }
+.wb-delivery-hint { margin: 0; color: var(--text-tertiary); font-size: var(--fs-xs); line-height: 1.5; }
+.wb-delivery-row { display: flex; align-items: flex-end; gap: var(--space-2); flex-wrap: wrap; }
+.wb-delivery-field { display: flex; flex-direction: column; gap: 4px; color: var(--text-secondary); font-size: var(--fs-xs); }
+.wb-delivery-field select,
+.wb-delivery-field input { max-width: 220px; }
+.wb-delivery-grow { flex: 1; min-width: 160px; }
+.wb-delivery-grow input { max-width: none; width: 100%; }
+.wb-pr { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-2); border-top: var(--hairline-width) solid var(--border-card, var(--border)); }
+.wb-pr textarea { width: 100%; resize: vertical; }
+.wb-pr-link { color: var(--primary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 </style>

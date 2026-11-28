@@ -104,6 +104,30 @@ const (
 	// CodeGitDirty 表示工作区有改动，无法切换分支（409）。
 	// 用户可以提交或丢弃后再试，所以是可自行解决的冲突。
 	CodeGitDirty = "git_dirty"
+	// CodeGitCredentialNotFound 表示凭据不存在或不属于当前用户（404）。
+	// 越权一律 404，避免通过 id 探测"它是否存在"。
+	CodeGitCredentialNotFound = "git_credential_not_found"
+	// CodeGitCredentialHostMismatch 表示凭据绑定的 host 与远端不一致（409）。
+	// 这是防"把 token 送到另一个 host"的硬边界，不能由用户在前端绕过。
+	CodeGitCredentialHostMismatch = "git_credential_host_mismatch"
+	// CodeGitCredentialKindUnsupported 表示凭据类型与远端协议不匹配（400）。
+	// 典型：用 SSH key 推 https 远端，或用 token 推 ssh 远端。
+	CodeGitCredentialKindUnsupported = "git_credential_kind_unsupported"
+	// CodeGitCredentialProjectForbidden 表示凭据没有绑定到当前项目（403/404）。
+	CodeGitCredentialProjectForbidden = "git_credential_project_forbidden"
+	// CodeGitCredentialHostKeyUnavailable 表示无法获取/校验 SSH host key（409）。
+	// 用户需要确认主机可达或改用 HTTPS，而不是"再点一次"。
+	CodeGitCredentialHostKeyUnavailable = "git_credential_host_key_unavailable"
+	// CodeGitDetachedHead 表示当前是 detached HEAD，没有可推送的分支（409）。
+	CodeGitDetachedHead = "git_detached_head"
+	// CodeGitRemoteMissing 表示请求指定的 remote 不存在（404/409）。
+	CodeGitRemoteMissing = "git_remote_missing"
+	// CodeGitRemoteInvalid 表示 remote URL 不是受支持的 https/ssh 形式，
+	// 或带内嵌凭据。用户需要先修 remote，不是改 token。
+	CodeGitRemoteInvalid = "git_remote_invalid"
+	// CodeGitPushFailed 表示 git push 本身失败（非 fast-forward、无权限、网络等）。
+	// 原因放在 error 原文里，前端应原样展示（已脱敏）。
+	CodeGitPushFailed = "git_push_failed"
 )
 
 // knownMessageCodes 已知文案 → 错误码（键为小写原文）。
