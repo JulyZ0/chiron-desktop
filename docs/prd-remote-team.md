@@ -139,7 +139,12 @@
 >
 > **实施进度（2026-11-28）**：0017 迁移、凭据 CRUD/加密/审计、受控 push（HTTPS/SSH）、
 > 准备 PR + create PR（经 Python SSRF 出口）、前端凭据页与工作台入口已落地并通过单测 /
-> `check:ui` / 构建；待真实 GitHub/GitLab 端到端验收、迁移演练与 client 项目回退说明。
+> `check:ui` / 构建。0017 已在全新临时 PG 上从空库跑到 head；本地 bare 仓真实 push 通过；
+> 真实 GitHub push + PR 已在测试仓 `Athenavi/test` 验证（PR #1）。
+>
+> 环境备注：本机 Steam++ 加速器把 GitHub 域名指向本地自签证书代理，Python/httpx 默认
+> 不信任该 CA，直连 `api.github.com` 会 `CERTIFICATE_VERIFY_FAILED`；本次 E2E 临时导出
+> 其根证书后通过。生产机器若也启用同类加速器，需要把其根证书加入信任链，或关闭代理。
 
 ### 5.5 演进候选（待排期）
 
