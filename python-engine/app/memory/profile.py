@@ -11,6 +11,7 @@ import builtins
 import json
 import logging
 import uuid
+from datetime import UTC, datetime
 from typing import Any, NamedTuple
 
 from app.memory.layers import MemoryEntry
@@ -138,6 +139,8 @@ class ProfileStore:
             f"WHERE tenant_id=$1 AND user_id=$2 AND {scope_sql}"
         )
         params: list[Any] = [tenant_id, user_id, project]
+        # tombstone 永远不出现在列表里 —— 即使 include_archived 也不行。
+        sql += " AND status <> 'deleted'"
         if not include_archived:
             sql += " AND status='active'"
         if slot:
@@ -235,6 +238,7 @@ class ProfileStore:
         sql = (
             "UPDATE user_memory_entries SET project=$5, updated_at=NOW() "
             "WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND project=$4 "
+            "AND status='active' "
             f"RETURNING {_COLUMNS}"
         )
         row = await self._pool.fetchrow(
@@ -271,7 +275,7 @@ class ProfileStore:
             "ON CONFLICT (tenant_id, user_id, project, slot, item_key) DO UPDATE SET "
             "item_value=EXCLUDED.item_value, confidence=EXCLUDED.confidence, "
             "source=EXCLUDED.source, embedding=EXCLUDED.embedding, "
-            "status='active', updated_at=NOW() "
+            "status='active', deleted_at=NULL, purge_after=NULL, updated_at=NOW() "
             f"RETURNING {_COLUMNS}"
         )
         emb = json.dumps(entry.embedding) if entry.embedding else None
@@ -313,10 +317,13 @@ class ProfileStore:
             "ON CONFLICT (tenant_id, user_id, project, slot, item_key) DO UPDATE SET "
             "item_value=EXCLUDED.item_value, confidence=EXCLUDED.confidence, "
             "source=EXCLUDED.source, embedding=EXCLUDED.embedding, "
-            "status='active', updated_at=NOW() "
+            "status='active', deleted_at=NULL, purge_after=NULL, updated_at=NOW() "
             # 守卫：旧值是用户确认的、而这次来的是派生值 ⇒ 不写。
+            # tombstone 例外：用户删掉后再写入同名记忆，应当复活这一行，而不是
+            # 被"旧值用户确认过"永远挡住。
             # 反过来（派生 → 用户确认、用户确认 → 用户确认）照写。
-            "WHERE user_memory_entries.source <> 'user_confirmed' "
+            "WHERE user_memory_entries.status = 'deleted' "
+            "   OR user_memory_entries.source <> 'user_confirmed' "
             "   OR EXCLUDED.source = 'user_confirmed' "
             f"RETURNING {_COLUMNS}, (xmax = 0) AS inserted",
             entry.id,
@@ -462,6 +469,153 @@ class ProfileStore:
             project,
         )
         return len(rows)
+
+    # ── 软删 / 清除（N10）──────────────────────────────
+    #
+    # 用户删除 = 立即退出列表/检索，但保留一段可反悔窗口；到期后再物理删除。
+    # 内部整理合并仍走 `delete()` 硬删（那是去重，不是用户删除）。
+
+    async def soft_delete(
+        self,
+        tenant_id: int,
+        user_id: str,
+        entry_id: str,
+        project: str = "",
+        retention_days: int = 30,
+    ) -> Any | None:
+        """把单条标记为 tombstone；返回 purge_after。已经是 tombstone 返回 None。"""
+        return await self._pool.fetchval(
+            "UPDATE user_memory_entries SET status='deleted', deleted_at=NOW(), "
+            "purge_after=NOW() + ($5 * INTERVAL '1 day'), updated_at=NOW() "
+            "WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND project=$4 "
+            "AND status <> 'deleted' RETURNING purge_after",
+            tenant_id,
+            user_id,
+            entry_id,
+            project,
+            max(0, int(retention_days)),
+        )
+
+    async def soft_delete_by_key(
+        self,
+        tenant_id: int,
+        user_id: str,
+        item_key: str,
+        slot: str | None = None,
+        project: str = "",
+        retention_days: int = 30,
+    ) -> int:
+        """按 key 软删；返回受影响条数。C3：project 参与过滤。"""
+        params: list[Any] = [
+            tenant_id,
+            user_id,
+            item_key,
+            project,
+            max(0, int(retention_days)),
+        ]
+        sql = (
+            "UPDATE user_memory_entries SET status='deleted', deleted_at=NOW(), "
+            "purge_after=NOW() + ($5 * INTERVAL '1 day'), updated_at=NOW() "
+            "WHERE tenant_id=$1 AND user_id=$2 AND item_key=$3 AND project=$4 "
+            "AND status <> 'deleted'"
+        )
+        if slot:
+            sql += " AND slot=$6"
+            params.append(slot)
+        rows = await self._pool.fetch(sql + " RETURNING id", *params)
+        return len(rows)
+
+    async def soft_delete_all(
+        self, tenant_id: int, user_id: str, project: str = "", retention_days: int = 30
+    ) -> int:
+        """清空某用户**某个项目**的条目（软删）。"""
+        rows = await self._pool.fetch(
+            "UPDATE user_memory_entries SET status='deleted', deleted_at=NOW(), "
+            "purge_after=NOW() + ($4 * INTERVAL '1 day'), updated_at=NOW() "
+            "WHERE tenant_id=$1 AND user_id=$2 AND project=$3 "
+            "AND status <> 'deleted' RETURNING id",
+            tenant_id,
+            user_id,
+            project,
+            max(0, int(retention_days)),
+        )
+        return len(rows)
+
+    async def purge(self, tenant_id: int, user_id: str, entry_id: str, project: str = "") -> bool:
+        """物理删除一条 tombstone；active/archived 行不会被这里删掉。"""
+        row = await self._pool.fetchrow(
+            "DELETE FROM user_memory_entries "
+            "WHERE tenant_id=$1 AND user_id=$2 AND id=$3 AND project=$4 "
+            "AND status='deleted' RETURNING id",
+            tenant_id,
+            user_id,
+            entry_id,
+            project,
+        )
+        return row is not None
+
+    async def purge_expired(
+        self, tenant_id: int, user_id: str, project: str = ""
+    ) -> int:
+        rows = await self._pool.fetch(
+            "DELETE FROM user_memory_entries "
+            "WHERE tenant_id=$1 AND user_id=$2 AND project=$3 "
+            "AND status='deleted' AND purge_after IS NOT NULL AND purge_after <= NOW() "
+            "RETURNING id",
+            tenant_id,
+            user_id,
+            project,
+        )
+        return len(rows)
+
+    async def count_deleted(self, tenant_id: int, user_id: str, project: str = "") -> int:
+        return int(
+            await self._pool.fetchval(
+                "SELECT COUNT(*) FROM user_memory_entries "
+                "WHERE tenant_id=$1 AND user_id=$2 AND project=$3 AND status='deleted'",
+                tenant_id,
+                user_id,
+                project,
+            )
+        )
+
+    async def count_by_id(self, tenant_id: int, user_id: str, entry_id: str) -> int:
+        """清除后的可验证读数：按 id 数行（0 = 已确认物理删除）。"""
+        return int(
+            await self._pool.fetchval(
+                "SELECT COUNT(*) FROM user_memory_entries "
+                "WHERE tenant_id=$1 AND user_id=$2 AND id=$3",
+                tenant_id,
+                user_id,
+                entry_id,
+            )
+        )
+
+    async def audit_deletion(
+        self,
+        tenant_id: int,
+        user_id: str,
+        action: str,
+        entry_id: str,
+        details: dict[str, Any],
+    ) -> None:
+        """删除/清除审计：旁路写入，失败只记 warning，绝不影响用户操作。"""
+        try:
+            await self._pool.execute(
+                "INSERT INTO audit_logs "
+                "(id, tenant_id, user_id, action, resource_type, resource_id, details, created_at) "
+                "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                str(uuid.uuid4()),
+                tenant_id,
+                user_id,
+                action,
+                "memory_entry",
+                entry_id,
+                json.dumps(details, ensure_ascii=False, default=str),
+                datetime.now(UTC).replace(tzinfo=None),
+            )
+        except Exception as e:  # noqa: BLE001
+            logger.warning("Failed to audit memory deletion %s (%s): %s", entry_id, action, e)
 
     async def archive(self, entry_id: str) -> bool:
         row = await self._pool.fetchrow(

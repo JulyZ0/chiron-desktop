@@ -344,6 +344,12 @@ class MemoryService:
         条目渲染成只读 —— 改它会波及所有项目，入口收在「全局」视图里。
         """
         store = self._require_store()
+        # 机会式清除：用户下次打开记忆页时，顺手把已过反悔窗口的 tombstone 物理删掉。
+        # 失败不阻断读 —— 清除是后台职责，不能把列表变成 500。
+        try:
+            await store.purge_expired(tenant_id, user_id, project=project)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("memory tombstone purge failed: %s", e)
         items = await store.list(
             tenant_id,
             user_id,
@@ -357,10 +363,16 @@ class MemoryService:
         for item in items:
             key = _slot_value(item.slot)
             counts[key] = counts.get(key, 0) + 1
+        pending = 0
+        try:
+            pending = await store.count_deleted(tenant_id, user_id, project=project)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("memory tombstone count failed: %s", e)
         return {
             "entries": [self._entry_dict(i) for i in items],
             "counts": counts,
             "total": len(items),
+            "pending_purge": pending,
         }
 
     async def upsert(
@@ -573,14 +585,74 @@ class MemoryService:
             embedding_set=embedding_set,
         )
 
+    async def soft_delete_entry(
+        self, tenant_id: int, user_id: str, entry_id: str, project: str = ""
+    ) -> dict[str, Any] | None:
+        """按 id 软删单条（N10）：立即退出列表/检索，保留反悔窗口。
+
+        C3：project 参与过滤 —— 拿别的项目的 id 删不动。返回 None 表示没删到
+        （不存在、不在当前范围、或已经是 tombstone）。
+        """
+        store = self._require_store()
+        purge_after = await store.soft_delete(
+            tenant_id,
+            user_id,
+            entry_id,
+            project=project,
+            retention_days=settings.memory_tombstone_days,
+        )
+        if purge_after is None:
+            return None
+        await store.audit_deletion(
+            tenant_id,
+            user_id,
+            "memory.delete",
+            entry_id,
+            {"project": project, "purge_after": _iso(purge_after)},
+        )
+        return {"id": entry_id, "purge_after": _iso(purge_after)}
+
     async def delete_entry(
         self, tenant_id: int, user_id: str, entry_id: str, project: str = ""
     ) -> bool:
-        """按 id 删除单条记忆（C3：project 参与过滤 —— 拿别的项目的 id 删不动）。"""
-        removed: bool = await self._require_store().delete(
-            tenant_id, user_id, entry_id, project=project
+        """向后兼容的布尔入口；语义已是软删（见 `soft_delete_entry`）。"""
+        return bool(
+            await self.soft_delete_entry(
+                tenant_id, user_id, entry_id, project=project
+            )
         )
-        return removed
+
+    async def purge_entry(
+        self, tenant_id: int, user_id: str, entry_id: str, project: str = ""
+    ) -> dict[str, Any]:
+        """立即物理清除一条 tombstone，并回读剩余行数作为可验证证据。"""
+        store = self._require_store()
+        purged = await store.purge(tenant_id, user_id, entry_id, project=project)
+        remaining = await store.count_by_id(tenant_id, user_id, entry_id)
+        await store.audit_deletion(
+            tenant_id,
+            user_id,
+            "memory.purge",
+            entry_id,
+            {"project": project, "purged": purged, "remaining": remaining},
+        )
+        return {"purged": purged, "remaining": remaining}
+
+    async def purge_expired(self, tenant_id: int, user_id: str, project: str = "") -> dict[str, Any]:
+        store = self._require_store()
+        purged = await store.purge_expired(tenant_id, user_id, project=project)
+        remaining = await store.count_deleted(tenant_id, user_id, project=project)
+        await store.audit_deletion(
+            tenant_id,
+            user_id,
+            "memory.purge_expired",
+            "",
+            {"project": project, "purged": purged, "remaining": remaining},
+        )
+        return {"purged": purged, "remaining": remaining}
+
+    async def pending_purge(self, tenant_id: int, user_id: str, project: str = "") -> int:
+        return int(await self._require_store().count_deleted(tenant_id, user_id, project=project))
 
     async def move_entry_scope(
         self,
@@ -640,15 +712,23 @@ class MemoryService:
         project: str = "",
     ) -> int:
         """按 key 删除（可限定槽位）；返回删除条数。C3：project 参与过滤。"""
-        removed: int = await self._require_store().delete_by_key(
-            tenant_id, user_id, item_key, slot, project=project
+        removed: int = await self._require_store().soft_delete_by_key(
+            tenant_id,
+            user_id,
+            item_key,
+            slot,
+            project=project,
+            retention_days=settings.memory_tombstone_days,
         )
         return removed
 
     async def clear_all(self, tenant_id: int, user_id: str, project: str = "") -> int:
         """清空**某项目**的全部记忆（隐私出口；project 空 = 只清"未分组"）。"""
-        removed: int = await self._require_store().delete_all(
-            tenant_id, user_id, project=project
+        removed: int = await self._require_store().soft_delete_all(
+            tenant_id,
+            user_id,
+            project=project,
+            retention_days=settings.memory_tombstone_days,
         )
         return removed
 

@@ -276,6 +276,7 @@ class Settings(BaseSettings):
         200  # 每用户条目软上限（超出按 置信度×新近度 淘汰 derived）
     )
     memory_archive_days: int = 180  # 超期未引用且低置信 → 归档
+    memory_tombstone_days: int = 30  # 用户删除后的反悔窗口；到期物理清除（N10）
     memory_dedup_threshold: float = 0.95  # cosine 超过该阈值判定近重复 → 整理时合并
     memory_search_min_cosine: float = 0.30  # 语义检索召回下限
     # L3 摘要向量的后端：pg | milvus（pgvector/postgres 等写法归一到 pg）。

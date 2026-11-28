@@ -42,6 +42,7 @@ import {
   updateMemory,
   deleteMemory,
   clearMemory,
+  purgeExpiredMemory,
   searchMemory,
   moveMemoryScope,
   startOrganize,
@@ -71,6 +72,7 @@ const error = ref(false)
 const entries = ref<MemoryEntry[]>([])
 const counts = ref<Record<string, number>>({})
 const total = ref(0)
+const pendingPurge = ref(0)
 const conflicts = ref<MemoryConflict[]>([])
 const summaries = ref<MemorySummary[]>([])
 const includeArchived = ref(false)
@@ -274,8 +276,8 @@ async function makeGlobal(entry: MemoryEntry) {
 
 async function handleDelete(id: string) {
   try {
-    await deleteMemory(id)
-    message.success(t('common.deleted'))
+    const res = await deleteMemory(id)
+    message.success(t('memory.moved_to_pending_purge', { n: res.deleted }))
     await loadProfile()
   } catch (e) {
     message.error(serverErrorMessage(e, t('errors.delete_failed')))
@@ -285,10 +287,24 @@ async function handleDelete(id: string) {
 async function handleClearAll() {
   try {
     const res = await clearMemory()
-    message.success(t('memory.cleared_n_memories', { n: res.deleted }))
+    message.success(t('memory.moved_to_pending_purge', { n: res.deleted }))
     await loadProfile()
   } catch (e) {
     message.error(serverErrorMessage(e, t('errors.failed_to_clear')))
+  }
+}
+
+async function handlePurgeExpired() {
+  try {
+    const res = await purgeExpiredMemory()
+    if (res.purged > 0) {
+      message.success(t('memory.purged_n_memories', { n: res.purged }))
+    } else {
+      message.info(t('memory.purge_not_due', { n: res.remaining }))
+    }
+    await loadProfile()
+  } catch (e) {
+    message.error(serverErrorMessage(e, t('errors.delete_failed')))
   }
 }
 
@@ -419,6 +435,7 @@ async function loadProfile() {
     entries.value = data.entries || []
     counts.value = data.counts || {}
     total.value = data.total
+    pendingPurge.value = data.pending_purge || 0
     organize.value = data.organize || organize.value
   } catch (e) {
     error.value = true
@@ -534,6 +551,17 @@ function pct(n: number): string {
         >
           <Button danger>
             {{ $t('memory.clear_memory') }}
+          </Button>
+        </Popconfirm>
+        <Popconfirm
+          v-if="pendingPurge > 0"
+          :title="$t('memory.purge_deleted_hint', { n: pendingPurge })"
+          :ok-text="$t('common.clear_2')"
+          :cancel-text="$t('common.cancel')"
+          @confirm="handlePurgeExpired"
+        >
+          <Button danger>
+            {{ $t('memory.purge_deleted', { n: pendingPurge }) }}
           </Button>
         </Popconfirm>
         <Button

@@ -83,6 +83,8 @@ export interface ProfileListResponse {
   entries: MemoryEntry[]
   counts: Record<string, number>
   total: number
+  /** 已软删、仍在反悔窗口内等待物理清除的条数（N10） */
+  pending_purge: number
   slots: { slot: string; label: string }[]
   organize: OrganizeStatus
 }
@@ -97,6 +99,7 @@ export async function listMemory(includeArchived = false): Promise<ProfileListRe
     entries: body?.entries ?? [],
     counts: body?.counts ?? {},
     total: body?.total ?? 0,
+    pending_purge: typeof body?.pending_purge === 'number' ? body.pending_purge : 0,
     slots: body?.slots ?? [],
     // 列表响应自带的整理态也可能是缺的（旧后端），同样兜底成空态
     organize: body?.organize ?? emptyOrganizeStatus(),
@@ -150,11 +153,51 @@ export async function updateMemory(body: {
   return unwrap(data)
 }
 
-/** 删除单条记忆 */
-export async function deleteMemory(id: string): Promise<void> {
-  await api.delete(`/v1/memory/profile/${encodeURIComponent(id)}`, {
+export interface MemoryDeleteResult {
+  deleted: number
+  soft_deleted: boolean
+  purge_after: string
+}
+
+/** 删除单条记忆：先软删（立即停召回），到期再清除。 */
+export async function deleteMemory(id: string): Promise<MemoryDeleteResult> {
+  const { data } = await api.delete(`/v1/memory/profile/${encodeURIComponent(id)}`, {
     params: projectParams(),
   })
+  const body = unwrap(data) as Record<string, unknown>
+  return {
+    deleted: typeof body?.deleted === 'number' ? body.deleted : 1,
+    soft_deleted: !!body?.soft_deleted,
+    purge_after: typeof body?.purge_after === 'string' ? body.purge_after : '',
+  }
+}
+
+/** 立即物理清除一条软删记忆；remaining=0 是可验证的"确实没了"。 */
+export async function purgeMemory(id: string): Promise<{ purged: boolean; remaining: number }> {
+  const { data } = await api.post(
+    `/v1/memory/profile/${encodeURIComponent(id)}/purge`,
+    { confirm: true },
+    { params: projectParams() },
+  )
+  const body = unwrap(data) as Record<string, unknown>
+  return {
+    purged: !!body?.purged,
+    remaining: typeof body?.remaining === 'number' ? body.remaining : 0,
+  }
+}
+
+/** 清除所有已到期 tombstone；remaining 为仍未到期的待删条数。 */
+export async function purgeExpiredMemory(): Promise<{ purged: number; remaining: number }> {
+  const { data } = await api.post(
+    '/v1/memory/purge',
+    { confirm: true },
+    { params: projectParams() },
+  )
+  const body = unwrap(data) as Record<string, unknown>
+  return {
+    purged: typeof body?.purged === 'number' ? body.purged : 0,
+    remaining: typeof body?.remaining === 'number' ? body.remaining : 0,
+  }
 }
 
 /**
@@ -175,13 +218,18 @@ export async function moveMemoryScope(id: string, toProject: string): Promise<{ 
 }
 
 /** 清空**当前项目**的记忆（需 confirm=true） */
-export async function clearMemory(): Promise<{ deleted: number }> {
+export async function clearMemory(): Promise<MemoryDeleteResult> {
   const { data } = await api.post(
     '/v1/memory/profile/clear',
     { confirm: true },
     { params: projectParams() },
   )
-  return unwrap(data)
+  const body = unwrap(data) as Record<string, unknown>
+  return {
+    deleted: typeof body?.deleted === 'number' ? body.deleted : 0,
+    soft_deleted: !!body?.soft_deleted,
+    purge_after: typeof body?.purge_after === 'string' ? body.purge_after : '',
+  }
 }
 
 /** L3 对话摘要：记忆页「摘要」分区与检索结果的 L3 区是同一形态，故共用此类型 */

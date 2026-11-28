@@ -503,3 +503,89 @@ class TestProfileStoreUpsertProtected:
         assert result.protected is False
         assert result.inserted is True
         assert result.entry.item_value == "北京"
+
+
+class TestMemoryTombstones:
+    """N10：删除先软删（立即停召回），清除后可验证物理删除。"""
+
+    async def test_soft_delete_hides_but_retains_row(self):
+        svc = _service()
+        await svc.upsert("t1", "u1", "fact", "k", "v")
+        entry_id = (await svc.list_entries("t1", "u1"))["entries"][0]["id"]
+
+        result = await svc.soft_delete_entry("t1", "u1", entry_id)
+        assert result is not None and result["purge_after"]
+
+        data = await svc.list_entries("t1", "u1")
+        assert data["total"] == 0
+        assert data["pending_purge"] == 1
+        # 行还在（等待反悔窗口），只是不再出现在读取面。
+        assert await svc._store.count_by_id("t1", "u1", entry_id) == 1
+
+    async def test_purge_removes_row_and_reports_remaining(self):
+        svc = _service()
+        await svc.upsert("t1", "u1", "fact", "k", "v")
+        entry_id = (await svc.list_entries("t1", "u1"))["entries"][0]["id"]
+        await svc.soft_delete_entry("t1", "u1", entry_id)
+
+        result = await svc.purge_entry("t1", "u1", entry_id)
+        assert result == {"purged": True, "remaining": 0}
+        assert await svc._store.count_by_id("t1", "u1", entry_id) == 0
+
+    async def test_purge_does_not_touch_active_entries(self):
+        svc = _service()
+        await svc.upsert("t1", "u1", "fact", "k", "v")
+        entry_id = (await svc.list_entries("t1", "u1"))["entries"][0]["id"]
+
+        result = await svc.purge_entry("t1", "u1", entry_id)
+        assert result == {"purged": False, "remaining": 1}
+
+    async def test_readd_same_key_resurrects_tombstone(self):
+        svc = _service()
+        await svc.upsert("t1", "u1", "fact", "k", "v1")
+        entry_id = (await svc.list_entries("t1", "u1"))["entries"][0]["id"]
+        await svc.soft_delete_entry("t1", "u1", entry_id)
+
+        await svc.upsert("t1", "u1", "fact", "k", "v2")
+        data = await svc.list_entries("t1", "u1")
+        assert data["total"] == 1
+        assert data["entries"][0]["value"] == "v2"
+        assert data["pending_purge"] == 0
+
+    async def test_clear_all_is_soft_and_purge_expired_keeps_unexpired(self):
+        svc = _service()
+        await svc.upsert("t1", "u1", "fact", "k1", "v1")
+        await svc.upsert("t1", "u1", "preference", "k2", "v2")
+        assert await svc.clear_all("t1", "u1") == 2
+        assert (await svc.list_entries("t1", "u1"))["pending_purge"] == 2
+
+        # 未到期的 tombstone 不会被 purge_expired 删掉。
+        result = await svc.purge_expired("t1", "u1")
+        assert result == {"purged": 0, "remaining": 2}
+
+    async def test_api_delete_and_purge_contract(self, monkeypatch):
+        svc = _service()
+        app = _api_app(svc)
+        import app.api.memory as mem_api
+        monkeypatch.setattr(mem_api, "get_service", lambda: svc)
+
+        async with httpx.AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as c:
+            await c.post("/v1/memory/profile?user_id=u1", json={
+                "slot": "fact", "key": "k", "value": "v",
+            })
+            entry_id = (await c.get("/v1/memory/profile?user_id=u1")).json()["entries"][0]["id"]
+
+            r = await c.delete(f"/v1/memory/profile/{entry_id}?user_id=u1")
+            body = r.json()
+            assert body["soft_deleted"] is True and body["purge_after"]
+
+            r = await c.post(
+                f"/v1/memory/profile/{entry_id}/purge?user_id=u1", json={}
+            )
+            assert r.status_code == 400  # 不可逆操作必须 confirm
+
+            r = await c.post(
+                f"/v1/memory/profile/{entry_id}/purge?user_id=u1",
+                json={"confirm": True},
+            )
+            assert r.json()["remaining"] == 0

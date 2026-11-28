@@ -4,8 +4,10 @@
 - GET    /v1/memory/profile                 整卡列表（按槽位分组统计）
 - POST   /v1/memory/profile                 新建/更新条目 {slot, key, value, confidence?, source?}
 - PUT    /v1/memory/profile                 编辑条目 {id, key?, value?, confidence?, source?}
-- DELETE /v1/memory/profile/{id}            删除单条
-- POST   /v1/memory/profile/clear           清空全部记忆 {confirm: true}
+- DELETE /v1/memory/profile/{id}            软删单条（N10，立即停召回）
+- POST   /v1/memory/profile/{id}/purge      物理清除单条 {confirm: true}
+- POST   /v1/memory/purge                   清除到期 tombstone {confirm: true}
+- POST   /v1/memory/profile/clear           软删全部记忆 {confirm: true}
 - POST   /v1/memory/search                  语义检索（相似度 + 重排序）
 - POST   /v1/memory/organize                触发异步智能整理（去重/归档/补嵌入）
 - GET    /v1/memory/organize/status         整理任务状态
@@ -14,12 +16,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from app.api.deps import require_internal_token
+from app.config import settings
 from app.memory.layers import SLOT_LABELS, SLOTS
 from app.memory.service import get_memory_init_error, get_service
 
@@ -185,14 +189,53 @@ async def delete_profile(entry_id: str, request: Request) -> Any:
     tenant_id, user_id = _scope(request)
     if not user_id:
         return _bad_request("user_id is required")
-    deleted = await svc.delete_entry(
+    result = await svc.soft_delete_entry(
         tenant_id, user_id, entry_id, project=_project(request)
     )
-    if not deleted:
+    if result is None:
         return JSONResponse(
             {"success": False, "error": "entry not found"}, status_code=404
         )
-    return {"success": True, "deleted": entry_id}
+    return {"success": True, "deleted": 1, "soft_deleted": True, **result}
+
+
+@router.post("/v1/memory/profile/{entry_id}/purge")
+async def purge_profile(entry_id: str, request: Request) -> Any:
+    """立即物理清除一条 tombstone；返回 remaining 供界面确认"确实没了"。
+
+    只接受 `confirm=true`：这是不可逆操作，与清空全量同一道闸。
+    """
+    svc = get_service()
+    if svc is None:
+        return _unavailable()
+    tenant_id, user_id = _scope(request)
+    if not user_id:
+        return _bad_request("user_id is required")
+    body = await request.json()
+    if not body.get("confirm"):
+        return _bad_request("confirm=true is required to purge a memory")
+    result = await svc.purge_entry(
+        tenant_id, user_id, entry_id, project=_project(request)
+    )
+    return {"success": True, **result}
+
+
+@router.post("/v1/memory/purge")
+async def purge_expired_memories(request: Request) -> Any:
+    """清除当前范围所有已到期 tombstone；remaining 表示仍未到期的待删条数。"""
+    svc = get_service()
+    if svc is None:
+        return _unavailable()
+    tenant_id, user_id = _scope(request)
+    if not user_id:
+        return _bad_request("user_id is required")
+    body = await request.json()
+    if not body.get("confirm"):
+        return _bad_request("confirm=true is required to purge memories")
+    result = await svc.purge_expired(
+        tenant_id, user_id, project=_project(request)
+    )
+    return {"success": True, **result}
 
 
 @router.post("/v1/memory/profile/{entry_id}/scope")
@@ -248,7 +291,13 @@ async def clear_profile(request: Request) -> Any:
     if not body.get("confirm"):
         return _bad_request("confirm=true is required to clear all memories")
     count = await svc.clear_all(tenant_id, user_id, project=_project(request))
-    return {"success": True, "deleted": count}
+    purge_after = datetime.now(UTC) + timedelta(days=settings.memory_tombstone_days)
+    return {
+        "success": True,
+        "deleted": count,
+        "soft_deleted": True,
+        "purge_after": purge_after.isoformat(),
+    }
 
 
 @router.post("/v1/memory/search")

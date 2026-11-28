@@ -25,6 +25,7 @@ vi.mock('../../api/memory', async (importOriginal) => {
     updateMemory: vi.fn(),
     deleteMemory: vi.fn(),
     clearMemory: vi.fn(),
+    purgeExpiredMemory: vi.fn(),
     searchMemory: vi.fn(),
     moveMemoryScope: vi.fn(),
     startOrganize: vi.fn(),

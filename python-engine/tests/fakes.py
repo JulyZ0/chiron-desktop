@@ -14,7 +14,7 @@ Milvus 实现而不改被测代码：``MemoryService`` 只依赖 ``ProfileStore`
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.memory.profile import EvictionRow
 
@@ -141,6 +141,7 @@ class InMemoryProfileStore:
                 _project_of(e) == project
                 or (include_global and project and _project_of(e) == "")
             )
+            and e.status != "deleted"
             and (include_archived or e.status == "active")
             and (slot is None or e.slot == slot)
         ]
@@ -276,6 +277,7 @@ class InMemoryProfileStore:
         old_source = str(getattr(existing, "source", "") or "") if existing else ""
         guarded = (
             existing is not None
+            and getattr(existing, "status", "active") != "deleted"
             and old_source == "user_confirmed"
             and str(entry.source or "") != "user_confirmed"
         )
@@ -364,6 +366,112 @@ class InMemoryProfileStore:
         for e in targets:
             await self.delete(tenant_id, user_id, e.id, project)
         return len(targets)
+
+    # ── N10：软删 / 清除 ──────────────────────────────
+
+    async def soft_delete(self, tenant_id, user_id, entry_id, project="", retention_days=30):
+        e = self.by_id.get(entry_id)
+        if (
+            e is None
+            or e.tenant_id != tenant_id
+            or e.user_id != user_id
+            or _project_of(e) != project
+            or e.status == "deleted"
+        ):
+            return None
+        now = datetime.now(UTC)
+        e.status = "deleted"
+        e.deleted_at = now
+        e.purge_after = now + timedelta(days=max(0, int(retention_days)))
+        e.updated_at = now
+        return e.purge_after
+
+    async def soft_delete_by_key(
+        self, tenant_id, user_id, item_key, slot=None, project="", retention_days=30
+    ):
+        targets = [
+            e for e in self.by_key.values()
+            if e.tenant_id == tenant_id
+            and e.user_id == user_id
+            and _project_of(e) == project
+            and e.item_key == item_key
+            and (slot is None or e.slot == slot)
+            and e.status != "deleted"
+        ]
+        for e in targets:
+            await self.soft_delete(
+                tenant_id, user_id, e.id, project, retention_days=retention_days
+            )
+        return len(targets)
+
+    async def soft_delete_all(self, tenant_id, user_id, project="", retention_days=30):
+        targets = [
+            e for e in self.by_key.values()
+            if e.tenant_id == tenant_id
+            and e.user_id == user_id
+            and _project_of(e) == project
+            and e.status != "deleted"
+        ]
+        for e in targets:
+            await self.soft_delete(
+                tenant_id, user_id, e.id, project, retention_days=retention_days
+            )
+        return len(targets)
+
+    async def purge(self, tenant_id, user_id, entry_id, project=""):
+        e = self.by_id.get(entry_id)
+        if (
+            e is None
+            or e.tenant_id != tenant_id
+            or e.user_id != user_id
+            or _project_of(e) != project
+            or e.status != "deleted"
+        ):
+            return False
+        await self.delete(tenant_id, user_id, entry_id, project)
+        return True
+
+    async def purge_expired(self, tenant_id, user_id, project=""):
+        now = datetime.now(UTC)
+        targets = [
+            e for e in list(self.by_id.values())
+            if e.tenant_id == tenant_id
+            and e.user_id == user_id
+            and _project_of(e) == project
+            and e.status == "deleted"
+            and getattr(e, "purge_after", None) is not None
+            and e.purge_after <= now
+        ]
+        for e in targets:
+            await self.delete(tenant_id, user_id, e.id, project)
+        return len(targets)
+
+    async def count_deleted(self, tenant_id, user_id, project=""):
+        return len([
+            e for e in self.by_key.values()
+            if e.tenant_id == tenant_id
+            and e.user_id == user_id
+            and _project_of(e) == project
+            and e.status == "deleted"
+        ])
+
+    async def count_by_id(self, tenant_id, user_id, entry_id):
+        e = self.by_id.get(entry_id)
+        if e and e.tenant_id == tenant_id and e.user_id == user_id:
+            return 1
+        return 0
+
+    async def audit_deletion(self, tenant_id, user_id, action, entry_id, details):
+        self.audit_events = getattr(self, "audit_events", [])
+        self.audit_events.append(
+            {
+                "tenant_id": tenant_id,
+                "user_id": user_id,
+                "action": action,
+                "entry_id": entry_id,
+                "details": details,
+            }
+        )
 
     async def archive(self, entry_id):
         e = self.by_id.get(entry_id)
