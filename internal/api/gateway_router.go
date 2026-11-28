@@ -450,6 +450,8 @@ func NewGatewayRouter(
 	mux.Handle("POST /v1/billing/backfill-provider", authMW(rlMW(http.HandlerFunc(BackfillUsageProvider))))
 	// 价格一览表：多源交叉验证后的参考价（**不参与计费**，见 billing_prices.go 注释）。
 	mux.Handle("GET /v1/billing/prices", authMW(rlMW(http.HandlerFunc(ListModelPrices))))
+	// 成本建议（N13）：只读聚合 + 参考价比对，**不自动切换模型**。
+	mux.Handle("GET /v1/billing/routing-suggestions", authMW(rlMW(http.HandlerFunc(GetRoutingSuggestions))))
 	// dispatch 保留 Python 代理（agent 工具链内部调用，非页面主链路）
 	// 安全：必须经过 authMW，否则未认证可触发工具执行
 	mux.Handle("POST /v1/agents/dispatch", authMW(rlMW(sanitizeMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

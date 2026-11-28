@@ -10,6 +10,7 @@ import {
   CreditCardOutlined, ThunderboltOutlined, BarChartOutlined, MoneyCollectOutlined,
 } from '@ant-design/icons-vue'
 import { api } from '../api'
+import { getRoutingSuggestions, type RoutingSuggestions } from '../api/usage'
 
 import { useI18n } from 'vue-i18n'
 
@@ -223,6 +224,7 @@ const rangeDays = computed(() =>
 )
 
 const loading = ref(true)
+const routing = ref<RoutingSuggestions | null>(null)
 
 /**
  * 价格覆盖率面板（P1-9）。
@@ -506,7 +508,7 @@ const breakdownColumns = computed(() => {
 onMounted(async () => {
   // 覆盖率与用量互不依赖：并行发，任何一个失败都不影响另一个（覆盖率的失败
   // 只是"不显示面板"）。
-  await Promise.all([loadUsage(true), loadCoverage()])
+  await Promise.all([loadUsage(true), loadCoverage(), loadRouting()])
 })
 
 /**
@@ -546,6 +548,16 @@ async function loadUsage(initial = false) {
  */
 function onUsageQueryChange() {
   void loadUsage()
+  void loadRouting()
+}
+
+/** N13：只读成本建议；失败静默隐藏，绝不影响用量主视图。 */
+async function loadRouting() {
+  try {
+    routing.value = await getRoutingSuggestions(usageRange.value)
+  } catch {
+    routing.value = null
+  }
 }
 
 /**
@@ -800,6 +812,39 @@ async function confirmProviderBackfill() {
             </li>
           </ul>
         </div>
+      </Card>
+
+      <!-- N13：成本建议。只展示"换哪个更便宜、大概省多少"，不提供切换按钮。 -->
+      <Card
+        v-if="routing && routing.suggestions.length"
+        class="routing-card"
+      >
+        <template #title>
+          <ThunderboltOutlined /> {{ $t('billing.routing_title') }}
+        </template>
+        <p class="routing-note">
+          {{ $t('billing.routing_note', { n: routing.period_days }) }}
+        </p>
+        <ul class="routing-list">
+          <li
+            v-for="s in routing.suggestions"
+            :key="`${s.model}-${s.suggested_model}`"
+            class="routing-item"
+          >
+            <div class="routing-main">
+              <span class="routing-model">{{ s.model }}</span>
+              <span class="routing-arrow">→</span>
+              <span class="routing-model routing-target">{{ s.suggested_model }}</span>
+              <Tag :color="s.confidence === 'high' ? 'green' : (s.confidence === 'medium' ? 'blue' : 'orange')">
+                {{ $t(`billing.routing_confidence_${s.confidence}`) }}
+              </Tag>
+            </div>
+            <div class="routing-meta">
+              {{ $t('billing.routing_saving', { amount: s.estimated_savings_cents.toFixed(2), pct: s.estimated_saving_pct }) }}
+              · {{ $t('billing.routing_output_price', { current: s.current_output_per_1k, suggested: s.suggested_output_per_1k }) }}
+            </div>
+          </li>
+        </ul>
       </Card>
 
       <!-- 价格覆盖率面板：回答"花费为什么算不出来"——不是统计坏了，是价格表缺行。
@@ -1225,4 +1270,13 @@ async function confirmProviderBackfill() {
 @media (prefers-reduced-motion: reduce) {
   .bar { transition: none; }
 }
+.routing-card { margin-top: var(--space-4); }
+.routing-note { margin: 0 0 var(--space-3); color: var(--text-secondary); font-size: var(--fs-sm); line-height: 1.6; }
+.routing-list { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.routing-item { padding: var(--space-3); border: var(--hairline-width) solid var(--border-card, var(--border)); border-radius: var(--sig-radius-card); background: var(--bg-card); }
+.routing-main { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.routing-model { font-family: var(--font-mono, monospace); font-size: var(--fs-sm); color: var(--text-primary); }
+.routing-target { color: var(--success); }
+.routing-arrow { color: var(--text-tertiary); }
+.routing-meta { margin-top: 4px; color: var(--text-secondary); font-size: var(--fs-xs); }
 </style>
