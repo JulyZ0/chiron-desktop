@@ -43,11 +43,13 @@ type Profile struct {
 }
 
 const imProfileSelect = `
-	SELECT id, COALESCE(name,''), COALESCE(description,''), COALESCE(system_prompt,''),
-	       COALESCE(tools,'[]'::json), COALESCE(llm_config,'{}'::json),
-	       COALESCE(max_turns,40), COALESCE(timeout_seconds,120), COALESCE(enabled,true),
-	       COALESCE(kb_id,''), COALESCE(skills,'[]'::json), COALESCE(plugins,'[]'::json),
-	       COALESCE(created_at, NOW()), COALESCE(updated_at, NOW())
+	SELECT id AS id, COALESCE(name,'') AS name, COALESCE(description,'') AS description,
+	       COALESCE(system_prompt,'') AS system_prompt,
+	       COALESCE(tools,'[]'::json) AS tools, COALESCE(llm_config,'{}'::json) AS llm_config,
+	       COALESCE(max_turns,40) AS max_turns, COALESCE(timeout_seconds,120) AS timeout_seconds,
+	       COALESCE(enabled,true) AS enabled, COALESCE(kb_id,'') AS kb_id,
+	       COALESCE(skills,'[]'::json) AS skills, COALESCE(plugins,'[]'::json) AS plugins,
+	       COALESCE(created_at, NOW()) AS created_at, COALESCE(updated_at, NOW()) AS updated_at
 	  FROM agents
 	 WHERE id=$1 AND tenant_id=$2 AND user_id=$3 AND kind='im_bot'`
 
