@@ -235,12 +235,10 @@ func PollLogin(ctx context.Context, session *LoginSession) (*LoginResult, string
 			UserID:  userID,
 			SavedAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		if err := saveAccount(accountID, account); err != nil {
-			return nil, status, err
-		}
-		if err := saveAccount("default", account); err != nil {
-			return nil, status, err
-		}
+		// Chiron 把 token 加密进数据库；本地文件只是兼容 Reasonix 的缓存，
+		// 写不进去（数据目录只读/未配置）不应让一次已成功的扫码登录失败。
+		_ = saveAccount(accountID, account)
+		_ = saveAccount("default", account)
 		return &LoginResult{AccountID: accountID, Token: token, BaseURL: respBaseURL, UserID: userID}, status, nil
 	case "expired":
 		return nil, status, fmt.Errorf("weixin qr code expired; rerun login")
