@@ -597,4 +597,12 @@ export default {
   persona: "人格",
   persona_default: "默认人格",
   persona_title: "切换本次对话的人格（后台「人格管理」维护）",
+  tab_open: '打开',
+  open_another_session_in_this_project: '打开本项目的另一会话',
+  no_other_session: '暂无其它会话',
+  pin_tab: '置顶',
+  unpin_tab: '取消置顶',
+  close_other_tabs: '关闭其他选项卡',
+  open_session: '打开会话',
+  new_session_from_project: '从现有项目新建会话',
 }

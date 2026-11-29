@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { ref, computed, reactive, shallowRef, inject, onMounted, onUnmounted, nextTick, watch, h } from 'vue'
 import { narrowSidebarQuery } from '../composables/layoutBreakpoints'
-import { Button, Input, Modal, Checkbox, Alert, Dropdown, Menu, MenuItem, MenuDivider } from 'ant-design-vue'
-import { MenuOutlined, CopyOutlined, LinkOutlined, CloseOutlined } from '@ant-design/icons-vue'
+import { Button, Input, Modal, Checkbox, Alert, Dropdown, Menu, MenuItem, MenuDivider, SubMenu } from 'ant-design-vue'
+import { MenuOutlined, CopyOutlined, LinkOutlined, CloseOutlined, PushpinOutlined } from '@ant-design/icons-vue'
 import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
   getChatSessionMessages, resolveMediaUrl, listModels,
@@ -54,8 +54,12 @@ import { setWorkbenchOpen, toggleWorkbench, workbenchOpen } from '../components/
 import { collectAgentWrittenPaths, normalizeForCompare, writePathOfToolCall } from '../components/workbench/agentTouched'
 import {
   activateProjectTab,
+  closeOtherProjectTabs,
   closeProjectTab,
   ensureProjectTab,
+  isProjectPinned,
+  moveProjectTab,
+  toggleProjectPinned,
   hasProjectWorkbench,
   lastProjectSession,
   loadProjectWorkspace,
@@ -563,6 +567,117 @@ function onProjectPickerClick(info: { key: string | number }): void {
   const id = String(info?.key || '')
   if (!id || id === '__empty') return
   void switchProjectTab(id)
+}
+
+/** 项目标签的会话子菜单数据（本地缓存；右键/＋ 打开时按需拉取）。 */
+const projectTabSessions = ref<Record<string, ChatSession[]>>({})
+const draggingTabId = ref('')
+
+async function refreshProjectSessions(projectId: string): Promise<void> {
+  if (!projectId) return
+  try {
+    projectTabSessions.value = {
+      ...projectTabSessions.value,
+      [projectId]: (await listProjectSessions(projectId)).map(s => ({
+        id: s.id,
+        title: s.title || '',
+      } as ChatSession)),
+    }
+  } catch {
+    projectTabSessions.value = { ...projectTabSessions.value, [projectId]: [] }
+  }
+}
+
+async function loadAllProjectSessions(): Promise<void> {
+  await refreshProjectCatalogue()
+  await Promise.all(allProjects.value.map(p => refreshProjectSessions(p.id)))
+}
+
+function openProjectSession(projectId: string, sessionId: string): void {
+  if (!projectId || !sessionId) return
+  ensureProjectTab(projectId)
+  activateProjectTab(projectId)
+  rememberProjectSession(projectId, sessionId)
+  void switchSession(sessionId)
+}
+
+function onAddMenuOpen(open: boolean): void {
+  if (open) void loadAllProjectSessions()
+}
+
+function onAddMenuClick(info: { key: string | number }): void {
+  const key = String(info?.key || '')
+  if (!key) return
+  if (key === 'new') {
+    void createSession()
+    return
+  }
+  if (key.startsWith('new:')) {
+    const pid = key.slice(4)
+    ensureProjectTab(pid)
+    activateProjectTab(pid)
+    void createSession(pid)
+    return
+  }
+  if (key.startsWith('open:')) {
+    const rest = key.slice(5)
+    const cut = rest.indexOf(':')
+    if (cut > 0) openProjectSession(rest.slice(0, cut), rest.slice(cut + 1))
+  }
+}
+
+async function refreshProjectTab(projectId: string): Promise<void> {
+  await refreshProjectCatalogue()
+  await refreshProjectSessions(projectId)
+  if (projectWorkspace.active === projectId && activeSessionId.value) {
+    await switchSession(activeSessionId.value, { force: true })
+  }
+}
+
+function onTabContextOpen(open: boolean, projectId: string): void {
+  if (open) void refreshProjectSessions(projectId)
+}
+
+function onTabMenuClick(info: { key: string | number }, projectId: string): void {
+  const key = String(info?.key || '')
+  if (key.startsWith('session:')) {
+    openProjectSession(projectId, key.slice(8))
+    return
+  }
+  switch (key) {
+    case 'open':
+      void switchProjectTab(projectId)
+      break
+    case 'refresh':
+      void refreshProjectTab(projectId)
+      break
+    case 'pin':
+      toggleProjectPinned(projectId)
+      break
+    case 'close':
+      closeProjectTabAndMaybeSwitch(projectId)
+      break
+    case 'close-others': {
+      const keep = closeOtherProjectTabs(projectId)
+      if (keep) void switchProjectTab(keep)
+      break
+    }
+  }
+}
+
+function onTabDragStart(event: DragEvent, projectId: string): void {
+  draggingTabId.value = projectId
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', projectId)
+  }
+}
+
+function onTabDrop(event: DragEvent, targetId: string): void {
+  event.preventDefault()
+  const source = draggingTabId.value
+  draggingTabId.value = ''
+  if (source) moveProjectTab(source, targetId)
 }
 
 /**
@@ -3118,36 +3233,82 @@ function continueGeneration() {
             role="tablist"
             :aria-label="$t('chat.project_tabs')"
           >
-            <div
+            <Dropdown
               v-for="tab in openProjectTabs"
               :key="tab.id"
-              class="project-tab"
-              :class="{ active: projectWorkspace.active === tab.id }"
-              role="tab"
-              :data-project-id="tab.id"
-              :aria-selected="projectWorkspace.active === tab.id"
-              :title="tab.label"
-              @click="switchProjectTab(tab.id)"
-              @keydown.enter="switchProjectTab(tab.id)"
-              @keydown.left.prevent="focusAdjacentProjectTab(-1)"
-              @keydown.right.prevent="focusAdjacentProjectTab(1)"
-              :tabindex="projectWorkspace.active === tab.id ? 0 : -1"
+              trigger="contextmenu"
+              placement="bottomLeft"
+              @open-change="(open: boolean) => onTabContextOpen(open, tab.id)"
             >
-              <MarqueeText
-                class="project-tab-name"
-                :text="tab.label"
-              />
-              <button
-                type="button"
-                class="project-tab-close"
-                :aria-label="$t('chat.close_project_tab')"
-                @click.stop="closeProjectTabAndMaybeSwitch(tab.id)"
-              >×</button>
-            </div>
+              <div
+                class="project-tab"
+                :class="{ active: projectWorkspace.active === tab.id, dragging: draggingTabId === tab.id }"
+                role="tab"
+                draggable="true"
+                :data-project-id="tab.id"
+                :aria-selected="projectWorkspace.active === tab.id"
+                :title="tab.label"
+                @click="switchProjectTab(tab.id)"
+                @keydown.enter="switchProjectTab(tab.id)"
+                @keydown.left.prevent="focusAdjacentProjectTab(-1)"
+                @keydown.right.prevent="focusAdjacentProjectTab(1)"
+                @dragstart="onTabDragStart($event, tab.id)"
+                @dragover.prevent
+                @drop="onTabDrop($event, tab.id)"
+                @dragend="draggingTabId = ''"
+                :tabindex="projectWorkspace.active === tab.id ? 0 : -1"
+              >
+                <PushpinOutlined
+                  v-if="isProjectPinned(tab.id)"
+                  class="project-tab-pin"
+                />
+                <MarqueeText
+                  class="project-tab-name"
+                  :text="tab.label"
+                />
+                <button
+                  type="button"
+                  class="project-tab-close"
+                  :aria-label="$t('chat.close_project_tab')"
+                  @click.stop="closeProjectTabAndMaybeSwitch(tab.id)"
+                >×</button>
+              </div>
+              <template #overlay>
+                <Menu @click="(info: any) => onTabMenuClick(info, tab.id)">
+                  <MenuItem key="open">{{ $t('chat.tab_open') }}</MenuItem>
+                  <MenuItem key="refresh">{{ $t('common.refresh') }}</MenuItem>
+                  <SubMenu
+                    key="sessions"
+                    :title="$t('chat.open_another_session_in_this_project')"
+                  >
+                    <MenuItem
+                      v-for="s in projectTabSessions[tab.id] || []"
+                      :key="`session:${s.id}`"
+                      :disabled="s.id === activeSessionId"
+                    >
+                      {{ s.title || s.id.slice(0, 8) }}
+                    </MenuItem>
+                    <MenuItem
+                      v-if="!(projectTabSessions[tab.id] || []).length"
+                      key="__no_session"
+                      disabled
+                    >
+                      {{ $t('chat.no_other_session') }}
+                    </MenuItem>
+                  </SubMenu>
+                  <MenuDivider />
+                  <MenuItem key="pin">
+                    {{ isProjectPinned(tab.id) ? $t('chat.unpin_tab') : $t('chat.pin_tab') }}
+                  </MenuItem>
+                  <MenuItem key="close">{{ $t('chat.close_project_tab') }}</MenuItem>
+                  <MenuItem key="close-others">{{ $t('chat.close_other_tabs') }}</MenuItem>
+                </Menu>
+              </template>
+            </Dropdown>
             <Dropdown
               trigger="click"
               placement="bottomLeft"
-              @open-change="onProjectPickerOpenChange"
+              @open-change="onAddMenuOpen"
             >
               <button
                 type="button"
@@ -3158,20 +3319,43 @@ function continueGeneration() {
                 ＋
               </button>
               <template #overlay>
-                <Menu @click="onProjectPickerClick">
-                  <MenuItem
-                    v-for="p in projectPickerOptions"
-                    :key="p.id"
+                <Menu @click="onAddMenuClick">
+                  <SubMenu
+                    key="open-session"
+                    :title="$t('chat.open_session')"
                   >
-                    {{ p.name || p.root_path }}
-                  </MenuItem>
-                  <MenuItem
-                    v-if="!projectPickerOptions.length"
-                    key="__empty"
-                    disabled
+                    <SubMenu
+                      v-for="p in allProjects"
+                      :key="p.id"
+                      :title="p.name || p.root_path || p.id"
+                    >
+                      <MenuItem
+                        v-for="s in projectTabSessions[p.id] || []"
+                        :key="`open:${p.id}:${s.id}`"
+                      >
+                        {{ s.title || s.id.slice(0, 8) }}
+                      </MenuItem>
+                      <MenuItem
+                        v-if="!(projectTabSessions[p.id] || []).length"
+                        :key="`none:${p.id}`"
+                        disabled
+                      >
+                        {{ $t('chat.no_other_session') }}
+                      </MenuItem>
+                    </SubMenu>
+                  </SubMenu>
+                  <MenuItem key="new">{{ $t('chat.new_conversation') }}</MenuItem>
+                  <SubMenu
+                    key="new-from-project"
+                    :title="$t('chat.new_session_from_project')"
                   >
-                    {{ $t('chat.no_project_to_open') }}
-                  </MenuItem>
+                    <MenuItem
+                      v-for="p in allProjects"
+                      :key="`new:${p.id}`"
+                    >
+                      {{ p.name || p.root_path || p.id }}
+                    </MenuItem>
+                  </SubMenu>
                 </Menu>
               </template>
             </Dropdown>
@@ -3931,6 +4115,8 @@ function continueGeneration() {
 }
 /* 跑马灯自己负责溢出：不要再给 ellipsis，否则两份文本的轨道量不出真实宽度 */
 .project-tab-name { flex: 0 1 auto; min-width: 0; }
+.project-tab-pin { font-size: var(--fs-xs); color: var(--primary); flex: none; }
+.project-tab.dragging { opacity: 0.5; }
 .project-tab-close {
   flex: none;
   border: 0;
@@ -3948,7 +4134,9 @@ function continueGeneration() {
 /* 关闭键只在 hover / 激活 / 键盘焦点时出现：标签栏在标题栏里，宽度是最稀缺资源 */
 .project-tab:hover .project-tab-close,
 .project-tab.active .project-tab-close,
-.project-tab:focus-within .project-tab-close { opacity: 0.65; pointer-events: auto; }
+.project-tab:focus-within .project-tab-pin { font-size: var(--fs-xs); color: var(--primary); flex: none; }
+.project-tab.dragging { opacity: 0.5; }
+.project-tab-close { opacity: 0.65; pointer-events: auto; }
 .project-tab-close:hover { opacity: 1; }
 .project-tab-close:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);

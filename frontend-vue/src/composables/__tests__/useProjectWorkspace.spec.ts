@@ -3,8 +3,12 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import {
   __resetProjectWorkspaceForTests,
   activateProjectTab,
+  closeOtherProjectTabs,
   closeProjectTab,
   ensureProjectTab,
+  isProjectPinned,
+  moveProjectTab,
+  toggleProjectPinned,
   hasProjectWorkbench,
   lastProjectSession,
   loadProjectWorkspace,
@@ -96,5 +100,27 @@ describe('useProjectWorkspace（N7 项目标签）', () => {
     setProjectWorkbench('p1', false)
     expect(hasProjectWorkbench('p1')).toBe(true)
     expect(projectWorkbenchOpen('p1')).toBe(false)
+  })
+
+  it('置顶会移到最前并记住；取消置顶保留位置', () => {
+    ensureProjectTab('p1')
+    ensureProjectTab('p2')
+    ensureProjectTab('p3')
+    expect(toggleProjectPinned('p3')).toBe(true)
+    expect(useProjectWorkspace().open).toEqual(['p3', 'p1', 'p2'])
+    expect(isProjectPinned('p3')).toBe(true)
+    expect(toggleProjectPinned('p3')).toBe(false)
+    expect(useProjectWorkspace().open).toEqual(['p3', 'p1', 'p2'])
+  })
+
+  it('拖拽排序与关闭其他', () => {
+    ensureProjectTab('p1')
+    ensureProjectTab('p2')
+    ensureProjectTab('p3')
+    moveProjectTab('p3', 'p1')
+    expect(useProjectWorkspace().open).toEqual(['p3', 'p1', 'p2'])
+    closeOtherProjectTabs('p1')
+    expect(useProjectWorkspace().open).toEqual(['p1'])
+    expect(useProjectWorkspace().active).toBe('p1')
   })
 })

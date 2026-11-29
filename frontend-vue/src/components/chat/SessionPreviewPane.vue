@@ -357,6 +357,10 @@ defineExpose({ refresh })
 .pp-btn:hover { color: var(--text-primary); }
 /* MessageList 自带滚动与窗口化，这里只给高度与最小内边距 */
 .pp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 8px 4px; }
+/* MessageList 是它自己的滚动容器；显式把高度传下去，避免参考栏在 flex 嵌套里
+   被内容撑高、看起来"不能滚"。 */
+.pp-body :deep(.message-list-wrap) { flex: 1 1 auto; min-height: 0; height: 100%; }
+.pp-body :deep(.message-list) { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
 .pp-empty { padding: 16px 12px; color: var(--text-tertiary); font-size: var(--fs-xs); }
 
 /* 分栏手柄：平时不可见（避免多一条视觉噪声），悬停/拖动/聚焦时才显形。

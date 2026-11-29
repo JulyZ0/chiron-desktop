@@ -30,6 +30,8 @@ export interface ProjectWorkspaceState {
   sessions: Record<string, string>
   /** projectId → 工作台是否展开 */
   workbench: Record<string, boolean>
+  /** 置顶的项目 id（本地记忆，不落库） */
+  pinned: string[]
 }
 
 const STORAGE_PREFIX = 'chiron.project-workspace.v1'
@@ -39,6 +41,7 @@ const state = reactive<ProjectWorkspaceState>({
   active: '',
   sessions: {},
   workbench: {},
+  pinned: [],
 })
 
 /** 当前状态对应的存储键（随 userId 切换）。 */
@@ -57,6 +60,7 @@ function resetInPlace(next: Partial<ProjectWorkspaceState> = {}): void {
   state.active = typeof next.active === 'string' && state.open.includes(next.active) ? next.active : ''
   state.sessions = next.sessions && typeof next.sessions === 'object' ? { ...next.sessions } : {}
   state.workbench = next.workbench && typeof next.workbench === 'object' ? { ...next.workbench } : {}
+  state.pinned = Array.isArray(next.pinned) ? next.pinned.filter(Boolean) : []
 }
 
 /** 载入某个账号的标签状态。重复调用同一 userId 不会覆盖内存中的最新状态。 */
@@ -92,8 +96,9 @@ export function pruneProjectWorkspace(knownProjectIds: Iterable<string>): void {
   for (const [pid, openState] of Object.entries(state.workbench)) {
     if (known.has(pid)) workbench[pid] = openState
   }
+  const pinned = state.pinned.filter(id => known.has(id) && open.includes(id))
   const active = open.includes(state.active) ? state.active : (open[open.length - 1] || '')
-  resetInPlace({ open, active, sessions, workbench })
+  resetInPlace({ open, active, sessions, workbench, pinned })
   persist()
 }
 
@@ -119,6 +124,7 @@ export function closeProjectTab(projectId: string): string {
   const index = state.open.indexOf(projectId)
   if (index < 0) return state.active
   state.open.splice(index, 1)
+  state.pinned = state.pinned.filter(id => id !== projectId)
   delete state.sessions[projectId]
   delete state.workbench[projectId]
   if (state.active === projectId) {
@@ -138,6 +144,53 @@ export function rememberProjectSession(projectId: string, sessionId: string): vo
 
 export function lastProjectSession(projectId: string): string {
   return state.sessions[projectId] || ''
+}
+
+/** 置顶/取消置顶；置顶时移到最前，顺序仍由本地 localStorage 记住。 */
+export function toggleProjectPinned(projectId: string): boolean {
+  if (!projectId) return false
+  const at = state.pinned.indexOf(projectId)
+  if (at >= 0) {
+    state.pinned.splice(at, 1)
+    persist()
+    return false
+  }
+  if (!state.open.includes(projectId)) return false
+  state.pinned.push(projectId)
+  const openAt = state.open.indexOf(projectId)
+  if (openAt > 0) {
+    state.open.splice(openAt, 1)
+    state.open.unshift(projectId)
+  }
+  persist()
+  return true
+}
+
+export function isProjectPinned(projectId: string): boolean {
+  return state.pinned.includes(projectId)
+}
+
+/** 拖拽排序：把 source 移到 target 的位置。 */
+export function moveProjectTab(sourceId: string, targetId: string): void {
+  if (!sourceId || !targetId || sourceId === targetId) return
+  const from = state.open.indexOf(sourceId)
+  const to = state.open.indexOf(targetId)
+  if (from < 0 || to < 0) return
+  state.open.splice(from, 1)
+  state.open.splice(to, 0, sourceId)
+  persist()
+}
+
+/** 关闭除 keepId 外的所有标签；返回 keepId（没有剩余则为空串）。 */
+export function closeOtherProjectTabs(keepId: string): string {
+  if (!state.open.includes(keepId)) return state.active
+  state.open = [keepId]
+  state.active = keepId
+  state.pinned = state.pinned.filter(id => id === keepId)
+  for (const pid of Object.keys(state.sessions)) if (pid !== keepId) delete state.sessions[pid]
+  for (const pid of Object.keys(state.workbench)) if (pid !== keepId) delete state.workbench[pid]
+  persist()
+  return keepId
 }
 
 export function setProjectWorkbench(projectId: string, open: boolean): void {

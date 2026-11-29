@@ -594,4 +594,12 @@ export default {
   persona: "Persona",
   persona_default: "Default persona",
   persona_title: "Switch the persona for this conversation (managed in admin)",
+  tab_open: 'Open',
+  open_another_session_in_this_project: 'Open another session in this project',
+  no_other_session: 'No other sessions',
+  pin_tab: 'Pin',
+  unpin_tab: 'Unpin',
+  close_other_tabs: 'Close other tabs',
+  open_session: 'Open session',
+  new_session_from_project: 'New session in an existing project',
 }

@@ -596,4 +596,12 @@ export default {
   persona: "الشخصية",
   persona_default: "الشخصية الافتراضية",
   persona_title: "بدّل شخصية هذه المحادثة (تُدار من لوحة الإدارة)",
+  tab_open: 'فتح',
+  open_another_session_in_this_project: 'فتح جلسة أخرى في هذا المشروع',
+  no_other_session: 'لا توجد جلسات أخرى',
+  pin_tab: 'تثبيت',
+  unpin_tab: 'إلغاء التثبيت',
+  close_other_tabs: 'إغلاق التبويبات الأخرى',
+  open_session: 'فتح جلسة',
+  new_session_from_project: 'جلسة جديدة في مشروع موجود',
 }

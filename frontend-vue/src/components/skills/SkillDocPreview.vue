@@ -89,6 +89,10 @@ const html = computed(() => (hasBody.value ? renderMarkdown(body.value) : ''))
   background: var(--bg-surface);
   padding: var(--space-4) var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
+  /* 长 SKILL.md 不能把详情栏撑到无限高：正文区自己滚动，页面其余部分保持稳定。 */
+  max-height: 60vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .skill-doc-empty {
   margin: 0;
