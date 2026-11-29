@@ -297,3 +297,15 @@ func TestCompletionJSONIsNotSentToIM(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+func TestConnectionFromRowAcceptsJSONBMap(t *testing.T) {
+	c := connectionFromRow(map[string]interface{}{
+		"id": "c1", "tenant_id": int16(1), "user_id": "u1",
+		"provider": "qq", "domain": "qq", "label": "Q",
+		"enabled": true, "status": "connected",
+		"config": map[string]interface{}{"app_id": "1906569137", "mode": "websocket"},
+	})
+	if c.Config.AppID != "1906569137" {
+		t.Fatalf("app_id = %q, want 1906569137 (config=%+v)", c.Config.AppID, c.Config)
+	}
+}

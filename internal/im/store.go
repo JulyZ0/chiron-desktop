@@ -312,8 +312,18 @@ const chatSelect = `
 
 func connectionFromRow(row map[string]interface{}) Connection {
 	var cfg ConnectionConfig
-	if raw := stringOf(row["config"]); raw != "" {
+	// pgx v5 的 jsonb 默认扫描成 map[string]interface{}，不是 string/[]byte。
+	// 只按 stringOf 会得到 "map[app_id:...]"，json.Unmarshal 失败后 Config 归零 ——
+	// 表现就是"保存时能连、重启后 app_id is empty"。
+	switch raw := row["config"].(type) {
+	case map[string]interface{}:
+		if data, err := json.Marshal(raw); err == nil {
+			_ = json.Unmarshal(data, &cfg)
+		}
+	case string:
 		_ = json.Unmarshal([]byte(raw), &cfg)
+	case []byte:
+		_ = json.Unmarshal(raw, &cfg)
 	}
 	return Connection{
 		ID:               stringOf(row["id"]),
