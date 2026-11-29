@@ -257,7 +257,7 @@ export default {
   greeting_evening: "Good evening",
   greeting_night: "Good evening",
   greeting_with_name: "{greeting}, {name}",
-  daily_quotes: "Slow is smooth, smooth is fast.|Done is better than perfect.|Simplicity is the soul of efficiency.|Learn one more thing today than yesterday.|Write it down to think it through.|When unsure, take the smallest next step.|A good question is often worth more than an answer.|Don't optimize what hasn't started running yet.|Rest is part of the progress.|Keep your attention for what matters.|Every verification removes a little uncertainty.|Tools extend your hands; judgment is yours.",
+  daily_quotes: "Slow is smooth, smooth is fast.\nDone is better than perfect.\nSimplicity is the soul of efficiency.\nLearn one more thing today than yesterday.\nWrite it down to think it through.\nWhen unsure, take the smallest next step.\nA good question is often worth more than an answer.\nDon't optimize what hasn't started running yet.\nRest is part of the progress.\nKeep your attention for what matters.\nEvery verification removes a little uncertainty.\nTools extend your hands; judgment is yours.",
   conversation_distillation: "Conversation distillation",
   start_a_conversation: "Start a conversation",
   send_message: "Send message…",

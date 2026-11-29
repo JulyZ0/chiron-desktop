@@ -17,6 +17,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
+import { pickDailyQuote } from '../../utils/dailyQuote'
 
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -67,24 +68,18 @@ const greetingLine = computed(() => {
 })
 
 /**
- * 每日一言：文案按 `|` 分隔存在 locale 里（一行即可维护，不必为每句建一个 key）。
+ * 每日一言：文案按换行分隔存在 locale 里（一行即可维护，不必为每句建一个 key）。
  * 取模用**本地日期**序号 —— 同一台机器同一天稳定，跨天自动换；不依赖时区偏移。
  */
+// 用换行分隔，不用 `|`：vue-i18n 把 `|` 当复数分隔符，`t()` 不带 n 时只会返回
+// 其中一条 —— 于是"每日一言"永远显示同一句。换行不是 i18n 语法字符。
 const quotes = computed(() =>
   t('chat.daily_quotes')
-    .split('|')
+    .split('\n')
     .map(item => item.trim())
     .filter(Boolean),
 )
-const dayIndex = computed(() => {
-  const d = now.value
-  return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000)
-})
-const quote = computed(() => {
-  const list = quotes.value
-  if (!list.length) return ''
-  return list[dayIndex.value % list.length]
-})
+const quote = computed(() => pickDailyQuote(quotes.value, now.value))
 </script>
 
 <template>
