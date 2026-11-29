@@ -8,6 +8,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Button, Form, Input, Modal, Select, Spin, Switch, Tag, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
+import QRCode from 'qrcode'
 import {
   createIMConnection,
   deleteIMConnection,
@@ -72,6 +73,13 @@ const toolsOptions = computed(() => [
   { value: 'auto', label: t('settings.im_bots_tools_auto') },
   { value: 'yolo', label: t('settings.im_bots_tools_yolo') },
 ])
+
+function platformLabel(c: IMConnection): string {
+  if (c.provider === 'dingtalk') return t('settings.im_bots_provider_dingtalk')
+  if (c.provider === 'qq') return t('settings.im_bots_provider_qq')
+  if (c.provider === 'weixin') return t('settings.im_bots_provider_weixin')
+  return c.domain === 'lark' ? t('settings.im_bots_domain_lark') : t('settings.im_bots_domain_feishu')
+}
 
 function statusColor(status: string): string {
   if (status === 'connected') return 'green'
@@ -145,8 +153,8 @@ async function submit() {
     try {
       const qr = await startWeixinLogin(form.label.trim(), config)
       weixinSession.value = qr.session_key
-      weixinQR.value = qr.qr_url
       weixinQRCode.value = qr.qrcode
+      weixinQR.value = await QRCode.toDataURL(qr.qr_url || qr.qrcode, { width: 240, margin: 1 })
       weixinOpen.value = true
       modalOpen.value = false
       startWeixinPoll()
@@ -314,7 +322,7 @@ onUnmounted(stopWeixinPoll)
           <div class="im-main">
             <div class="im-name">
               {{ c.label }}
-              <Tag>{{ c.domain === 'lark' ? $t('settings.im_bots_domain_lark') : $t('settings.im_bots_domain_feishu') }}</Tag>
+              <Tag>{{ platformLabel(c) }}</Tag>
               <Tag :color="statusColor(c.status)">{{ $t(`settings.im_bots_status_${c.status}`) }}</Tag>
             </div>
             <div class="im-meta">{{ c.config.app_id }} · {{ c.config.model || $t('settings.im_bots_model_default') }}</div>

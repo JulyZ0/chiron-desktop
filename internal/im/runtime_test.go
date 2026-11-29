@@ -267,3 +267,33 @@ func TestApprovalShortIDRoundTrip(t *testing.T) {
 	}
 	t.Fatalf("approval not submitted: %v", api.approvals)
 }
+
+func TestCompletionJSONIsNotSentToIM(t *testing.T) {
+	conn := Connection{ID: "c1", TenantID: 1, UserID: "u1", Provider: "feishu", Domain: "feishu", Enabled: true, OwnerRemoteID: "remote1"}
+	adapter := newFakeAdapter()
+	api := &fakeAPI{}
+	api.submitEvent = func(f *fakeAPI) {
+		f.hub.Publish(broadcast.Event{Type: "completion", SessionID: "s1", Data: map[string]string{
+			"content": `{"outcome":"completed","findings":[{"obligation":{"id":"no-error"}}]}`,
+		}})
+		f.hub.Publish(broadcast.Event{Type: "turn_done", SessionID: "s1", Data: map[string]string{}})
+	}
+	rt := newTestRuntime(t, conn, adapter, api)
+	_ = rt
+	adapter.ch <- InboundMessage{
+		Platform: PlatformFeishu, ChatType: ChatDM, ChatID: "chat1", UserID: "remote1",
+		Text: "run", MessageID: "m1",
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(adapter.texts()) > 0 {
+			for _, text := range adapter.texts() {
+				if strings.Contains(text, "outcome") || strings.Contains(text, "obligation") {
+					t.Fatalf("internal completion leaked: %q", text)
+				}
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
