@@ -49,6 +49,7 @@ func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddlew
 	mux.Handle("POST /v1/im/connections/{id}/unbind", authMW(rlMW(http.HandlerFunc(h.Unbind))))
 	mux.Handle("POST /v1/im/connections/{id}/test", authMW(rlMW(http.HandlerFunc(h.Test))))
 	mux.Handle("GET /v1/im/connections/{id}/chats", authMW(rlMW(http.HandlerFunc(h.Chats))))
+	h.profileRoutes(mux, authMW, rlMW)
 	mux.Handle("POST /v1/im/weixin/login/start", authMW(rlMW(http.HandlerFunc(h.WeixinLoginStart))))
 	mux.Handle("POST /v1/im/weixin/login/poll", authMW(rlMW(http.HandlerFunc(h.WeixinLoginPoll))))
 }
@@ -185,6 +186,13 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "connection already exists or is invalid")
 		return
 	}
+	profile, err := h.store.EnsureProfile(r.Context(), conn)
+	if err != nil {
+		_ = h.store.DeleteConnection(r.Context(), claims.TenantID, claims.UserID, conn.ID)
+		InternalError(w, "create bot profile failed")
+		return
+	}
+	conn.AgentID = profile.AgentID
 	db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "im.connection.create",
 		"im_bot_connections:"+conn.ID, "provider="+conn.Provider+" domain="+conn.Domain,
 		remoteIP(r), map[string]any{"connection_id": conn.ID, "provider": conn.Provider})
@@ -224,6 +232,12 @@ func (h *IMHandler) Update(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "update connection failed")
 		return
 	}
+	if profile, err := h.store.LoadProfile(r.Context(), *conn); err == nil && profile != nil {
+		if profile.Name != conn.Label {
+			profile.Name = conn.Label
+			_, _ = h.store.SaveProfile(r.Context(), *conn, *profile)
+		}
+	}
 	h.rt.Reload(r.Context(), *conn)
 	db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "im.connection.update",
 		"im_bot_connections:"+conn.ID, "", remoteIP(r), map[string]any{"connection_id": conn.ID})
@@ -240,6 +254,7 @@ func (h *IMHandler) Delete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.rt.StopConnection(conn.ID)
+	h.store.DeleteProfile(r.Context(), *conn)
 	if err := h.store.DeleteConnection(r.Context(), claims.TenantID, claims.UserID, conn.ID); err != nil {
 		InternalError(w, "delete connection failed")
 		return
@@ -446,6 +461,13 @@ func (h *IMHandler) WeixinLoginPoll(w http.ResponseWriter, r *http.Request) {
 	if err := h.store.InsertConnection(r.Context(), conn); err != nil {
 		BadRequest(w, "connection already exists or is invalid")
 		return
+	}
+	if profile, err := h.store.EnsureProfile(r.Context(), conn); err != nil {
+		_ = h.store.DeleteConnection(r.Context(), pending.tenant, pending.userID, conn.ID)
+		InternalError(w, "create bot profile failed")
+		return
+	} else {
+		conn.AgentID = profile.AgentID
 	}
 	h.mu.Lock()
 	delete(h.weixinQR, body.SessionKey)

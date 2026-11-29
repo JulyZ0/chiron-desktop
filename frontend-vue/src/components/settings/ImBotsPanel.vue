@@ -24,7 +24,6 @@ import {
   startWeixinLogin,
   type IMProvider,
 } from '../../api/imBots'
-import { listModels } from '../../api'
 import { listProjects } from '../../views/sessionmap/projectsApi'
 import { serverErrorMessage } from '../../utils/apiError'
 
@@ -33,7 +32,6 @@ const loading = ref(false)
 const saving = ref(false)
 const connections = ref<IMConnection[]>([])
 const projectOptions = ref<{ label: string; value: string }[]>([])
-const modelOptions = ref<{ label: string; value: string }[]>([])
 const modalOpen = ref(false)
 const bindOpen = ref(false)
 const weixinOpen = ref(false)
@@ -54,8 +52,6 @@ const form = reactive({
   app_id: '',
   app_secret: '',
   project_id: '',
-  model_ref: '',
-  tools_mode: 'ask',
 })
 
 const providerOptions = computed(() => [
@@ -67,11 +63,6 @@ const providerOptions = computed(() => [
 const domainOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_domain_feishu') },
   { value: 'lark', label: t('settings.im_bots_domain_lark') },
-])
-const toolsOptions = computed(() => [
-  { value: 'ask', label: t('settings.im_bots_tools_ask') },
-  { value: 'auto', label: t('settings.im_bots_tools_auto') },
-  { value: 'yolo', label: t('settings.im_bots_tools_yolo') },
 ])
 
 function platformLabel(c: IMConnection): string {
@@ -91,10 +82,9 @@ function statusColor(status: string): string {
 async function load() {
   loading.value = true
   try {
-    const [list, projects, models] = await Promise.all([listIMConnections(), listProjects(), listModels()])
+    const [list, projects] = await Promise.all([listIMConnections(), listProjects()])
     connections.value = list
     projectOptions.value = projects.map(p => ({ label: p.name || p.id, value: p.id }))
-    modelOptions.value = models.map(m => ({ label: m.display_name || m.name, value: `${m.provider}/${m.name}` }))
   } catch (e) {
     message.error(serverErrorMessage(e, t('settings.im_bots_load_failed')))
   } finally {
@@ -117,8 +107,6 @@ function openEdit(c: IMConnection) {
     app_id: c.config.app_id || '',
     app_secret: '',
     project_id: c.config.project_id || '',
-    model_ref: c.config.provider && c.config.model ? `${c.config.provider}/${c.config.model}` : '',
-    tools_mode: c.config.tools_mode || 'ask',
   })
   modalOpen.value = true
 }
@@ -138,14 +126,10 @@ async function submit() {
     return
   }
   const provider = form.provider
-  const [mp, model] = form.model_ref ? form.model_ref.split('/', 2) : ['', '']
   const config = {
     app_id: form.app_id.trim(),
     mode: 'websocket',
     project_id: form.project_id,
-    model,
-    provider: mp,
-    tools_mode: form.tools_mode,
     require_mention: true,
   }
   if (provider === 'weixin' && !editing.value) {
@@ -371,13 +355,7 @@ onUnmounted(stopWeixinPoll)
         <Form.Item :label="$t('settings.im_bots_project')">
           <Select v-model:value="form.project_id" allow-clear :options="projectOptions" />
         </Form.Item>
-        <Form.Item :label="$t('settings.im_bots_model')">
-          <Select v-model:value="form.model_ref" allow-clear show-search :options="modelOptions" />
-        </Form.Item>
-        <Form.Item :label="$t('settings.im_bots_tools_mode')">
-          <Select v-model:value="form.tools_mode" :options="toolsOptions" />
-        </Form.Item>
-        <p class="im-hint">{{ $t('settings.im_bots_tools_hint') }}</p>
+        <p class="im-hint">{{ $t('settings.im_bots_profile_hint') }}</p>
       </Form>
     </Modal>
 

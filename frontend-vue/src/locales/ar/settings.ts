@@ -473,4 +473,5 @@ export default {
   im_bots_weixin_login: 'تسجيل الدخول عبر WeChat',
   im_bots_weixin_scan: 'امسح رمز QR باستخدام WeChat لتسجيل الدخول.',
   im_bots_weixin_expired: 'انتهت صلاحية الرمز أو فشل تسجيل الدخول؛ أنشئ رمزًا جديدًا.',
+  im_bots_profile_hint: 'اضبط النموذج والأدوات والمهارات والإضافات وقواعد المعرفة والشخصية في تبويب الروبوت بصفحة Agents.',
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/athenavi/chiron/internal/settings"
@@ -54,6 +55,7 @@ type Connection struct {
 	Label            string
 	Enabled          bool
 	Status           string
+	AgentID          string
 	SecretCipher     string
 	Config           ConnectionConfig
 	OwnerRemoteID    string
@@ -83,8 +85,9 @@ type Chat struct {
 }
 
 type Store struct {
-	db  SQLDB
-	enc *settings.Store
+	db        SQLDB
+	enc       *settings.Store
+	profileMu sync.Mutex
 }
 
 func NewStore(db SQLDB, enc *settings.Store) *Store {
@@ -175,10 +178,10 @@ func (s *Store) InsertConnection(ctx context.Context, c Connection) error {
 	_, err = s.db.Execute(ctx, `
 		INSERT INTO im_bot_connections
 		  (id, tenant_id, user_id, provider, domain, label, enabled, status,
-		   secret_cipher, config, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now(),now())`,
+		   agent_id, secret_cipher, config, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),now())`,
 		c.ID, c.TenantID, c.UserID, c.Provider, c.Domain, c.Label, c.Enabled,
-		firstNonEmpty(c.Status, "disabled"), c.SecretCipher, string(cfg))
+		firstNonEmpty(c.Status, "disabled"), c.AgentID, c.SecretCipher, string(cfg))
 	return err
 }
 
@@ -300,7 +303,7 @@ func (s *Store) UserIdentity(ctx context.Context, userID string) (email, role st
 
 const connectionSelect = `
 	SELECT id, tenant_id, user_id, provider, domain, label, enabled, status,
-	       secret_cipher, config, owner_remote_id, owner_display_name, bound_at,
+	       agent_id, secret_cipher, config, owner_remote_id, owner_display_name, bound_at,
 	       last_error, last_connected_at, created_at, updated_at
 	  FROM im_bot_connections`
 
@@ -334,6 +337,7 @@ func connectionFromRow(row map[string]interface{}) Connection {
 		Label:            stringOf(row["label"]),
 		Enabled:          asBool(row["enabled"]),
 		Status:           stringOf(row["status"]),
+		AgentID:          stringOf(row["agent_id"]),
 		SecretCipher:     stringOf(row["secret_cipher"]),
 		Config:           cfg,
 		OwnerRemoteID:    stringOf(row["owner_remote_id"]),

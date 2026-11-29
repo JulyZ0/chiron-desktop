@@ -470,4 +470,5 @@ export default {
   im_bots_weixin_login: '微信扫码登录',
   im_bots_weixin_scan: '请使用微信扫描二维码完成登录。',
   im_bots_weixin_expired: '二维码已过期或登录失败，请重新生成。',
+  im_bots_profile_hint: '模型、工具、技能、插件、知识库、人格等请在 Agents 页面该机器人的 Tab 中配置。',
 }

@@ -471,4 +471,5 @@ export default {
   im_bots_weixin_login: 'WeChat sign-in',
   im_bots_weixin_scan: 'Scan the QR code with WeChat to sign in.',
   im_bots_weixin_expired: 'The QR code expired or sign-in failed; generate a new one.',
+  im_bots_profile_hint: 'Configure model, tools, skills, plugins, knowledge bases and persona in this bot’s tab on the Agents page.',
 }

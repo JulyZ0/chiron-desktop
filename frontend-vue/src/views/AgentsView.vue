@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, markRaw, computed } from 'vue'
+import { ref, onMounted, onUnmounted, markRaw, computed, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
@@ -23,9 +23,11 @@ import { listKnowledgeBases, listPlugins, listSkillResources } from '../api'
 import PageSkeleton from '../components/common/PageSkeleton.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import ToolPicker from '../components/agent/ToolPicker.vue'
+import ImBotProfilePanel from '../components/agent/ImBotProfilePanel.vue'
 import TakeoverPanel from '../components/agent/TakeoverPanel.vue'
 import SaveToKnowledgeDialog from '../components/chat/SaveToKnowledgeDialog.vue'
 import { setChatPrefill } from '../components/chat/chatPrefill'
+import { listIMConnections, type IMConnection } from '../api/imBots'
 import { agentResultToMarkdown, parseAgentResult } from '../utils/agentResultMarkdown'
 
 import { useI18n } from 'vue-i18n'
@@ -63,6 +65,8 @@ const agents = ref<AgentRow[]>([])
 const loadingAgents = ref(true)
 const errorAgents = ref(false)
 const sessions = ref<AgentSession[]>([])
+const botConnections = ref<IMConnection[]>([])
+const botTabs = computed(() => botConnections.value.filter(c => c.enabled))
 const loadingSessions = ref(false)
 const errorSessions = ref(false)
 const activeTab = ref('agents')
@@ -112,9 +116,32 @@ async function openSessionFromQuery() {
   }
 }
 
+async function loadBotTabs() {
+  try {
+    botConnections.value = await listIMConnections()
+    const wanted = typeof route.query.bot === 'string' ? route.query.bot : ''
+    const key = wanted ? `bot:${wanted}` : ''
+    if (key && botTabs.value.some(c => `bot:${c.id}` === key)) activeTab.value = key
+  } catch {
+    botConnections.value = []
+  }
+}
+
+function onBotSaved(c: IMConnection) {
+  const i = botConnections.value.findIndex(x => x.id === c.id)
+  if (i >= 0) botConnections.value[i] = c
+}
+
+// 机器人被停用/删除后，当前 Tab 会消失；回退到「我的 Agent」，避免空白页。
+watch(botTabs, (list) => {
+  if (!activeTab.value.startsWith('bot:')) return
+  if (!list.some(c => `bot:${c.id}` === activeTab.value)) activeTab.value = 'agents'
+})
+
 onMounted(() => {
   loadAgents()
   loadSessions()
+  void loadBotTabs()
   void openSessionFromQuery()
 })
 onUnmounted(() => stopPolling())
@@ -1127,6 +1154,15 @@ function toolCount(a: Agent): number {
             </template>
           </section>
         </div>
+      </TabPane>
+
+      <!-- ── 已启用机器人：每个连接一个 Tab ── -->
+      <TabPane
+        v-for="bot in botTabs"
+        :key="`bot:${bot.id}`"
+        :tab="bot.label"
+      >
+        <ImBotProfilePanel :connection="bot" @saved="onBotSaved" />
       </TabPane>
 
       <!-- ── Tab 2：运行记录 ── -->

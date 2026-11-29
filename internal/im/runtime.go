@@ -151,6 +151,12 @@ func (r *Runtime) StartConnection(parent context.Context, conn Connection) {
 	if !conn.Enabled {
 		return
 	}
+	profile, err := r.cfg.Store.EnsureProfile(parent, conn)
+	if err != nil {
+		r.setStateError(conn.ID, "profile_error", err)
+		return
+	}
+	conn.AgentID = profile.AgentID
 	secret, err := r.cfg.Store.OpenSecret(conn.SecretCipher)
 	if err != nil {
 		r.setStateError(conn.ID, "secret_unavailable", err)
@@ -525,8 +531,13 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 	state.mu.Lock()
 	state.cancel = cancel
 	sessionID := state.sessionID
-	model := firstNonEmpty(state.model, st.conn.Config.Model)
 	state.mu.Unlock()
+
+	profile, err := r.cfg.Store.LoadProfile(ctx, st.conn)
+	if err != nil || profile == nil {
+		_ = r.sendText(ctx, st, msg, "机器人配置缺失或不可用，请在 Agents 页面修复后重试。")
+		return
+	}
 	defer func() {
 		cancel()
 		state.mu.Lock()
@@ -551,19 +562,8 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 	defer r.cfg.Hub.Unsubscribe(subID)
 
 	render := newRenderer(r, st, state, msg)
-	llm := map[string]any{
-		"tools_mode": firstNonEmpty(st.conn.Config.ToolsMode, "ask"),
-	}
-	if model != "" {
-		llm["model"] = model
-	}
-	if st.conn.Config.Provider != "" {
-		llm["provider"] = st.conn.Config.Provider
-	}
-	if msg.MessageID != "" {
-		llm["client_msg_id"] = st.conn.PlatformLabel() + ":" + msg.MessageID
-	}
-	if err := st.api.Submit(runCtx, sessionID, text, llm, nil); err != nil {
+	llm, wbCtx := profile.RequestPayload(st.conn.PlatformLabel(), msg.MessageID)
+	if err := st.api.Submit(runCtx, sessionID, text, llm, wbCtx); err != nil {
 		_ = r.sendText(ctx, st, msg, "发送失败："+err.Error())
 		return
 	}

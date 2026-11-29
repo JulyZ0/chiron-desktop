@@ -149,3 +149,83 @@ export async function pollWeixinLogin(sessionKey: string): Promise<{ status: str
     connection: p.connection ? normalize(p.connection as Record<string, unknown>) : undefined,
   }
 }
+
+export interface IMBotProfile {
+  agent_id: string
+  name: string
+  description: string
+  system_prompt: string
+  tools: unknown[]
+  skills: string[]
+  plugins: string[]
+  kb_ids: string[]
+  model: string
+  provider: string
+  temperature: number
+  mode: string
+  output_style: string
+  language: string
+  reasoning_language: string
+  effort: string
+  tools_mode: string
+  persona_id: string
+  max_turns: number
+  timeout_seconds: number
+  tools_locked: boolean
+  skills_locked: boolean
+  plugins_locked: boolean
+}
+
+export interface IMBotProfileResponse {
+  connection: IMConnection
+  profile: IMBotProfile
+}
+
+function normalizeProfile(raw: Record<string, unknown>): IMBotProfile {
+  return {
+    agent_id: String(raw.agent_id ?? ''),
+    name: String(raw.name ?? ''),
+    description: String(raw.description ?? ''),
+    system_prompt: String(raw.system_prompt ?? ''),
+    tools: Array.isArray(raw.tools) ? raw.tools : [],
+    skills: Array.isArray(raw.skills) ? raw.skills.map(String) : [],
+    plugins: Array.isArray(raw.plugins) ? raw.plugins.map(String) : [],
+    kb_ids: Array.isArray(raw.kb_ids) ? raw.kb_ids.map(String) : [],
+    model: String(raw.model ?? ''),
+    provider: String(raw.provider ?? ''),
+    temperature: Number(raw.temperature ?? 0) || 0,
+    mode: String(raw.mode ?? 'normal'),
+    output_style: String(raw.output_style ?? 'default'),
+    language: String(raw.language ?? 'auto'),
+    reasoning_language: String(raw.reasoning_language ?? 'auto'),
+    effort: String(raw.effort ?? ''),
+    tools_mode: String(raw.tools_mode ?? 'ask'),
+    persona_id: String(raw.persona_id ?? ''),
+    max_turns: Number(raw.max_turns ?? 40) || 40,
+    timeout_seconds: Number(raw.timeout_seconds ?? 120) || 120,
+    tools_locked: !!raw.tools_locked,
+    skills_locked: !!raw.skills_locked,
+    plugins_locked: !!raw.plugins_locked,
+  }
+}
+
+export async function getIMBotProfile(connectionId: string): Promise<IMBotProfileResponse> {
+  const { data } = await api.get(`/v1/im/connections/${encodeURIComponent(connectionId)}/profile`)
+  const p = data?.data ?? {}
+  return {
+    connection: normalize((p.connection ?? {}) as Record<string, unknown>),
+    profile: normalizeProfile((p.profile ?? {}) as Record<string, unknown>),
+  }
+}
+
+export async function updateIMBotProfile(connectionId: string, body: IMBotProfile): Promise<IMBotProfileResponse> {
+  const { data } = await api.put(
+    `/v1/im/connections/${encodeURIComponent(connectionId)}/profile`,
+    body,
+  )
+  const p = data?.data ?? {}
+  return {
+    connection: normalize((p.connection ?? {}) as Record<string, unknown>),
+    profile: normalizeProfile((p.profile ?? {}) as Record<string, unknown>),
+  }
+}

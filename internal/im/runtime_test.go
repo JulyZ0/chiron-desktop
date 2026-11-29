@@ -21,6 +21,13 @@ type fakeSQL struct {
 func (f *fakeSQL) FetchOne(_ context.Context, sql string, args ...interface{}) (map[string]interface{}, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.Contains(sql, "FROM agents") {
+		return map[string]interface{}{
+			"id": "a1", "name": "Bot", "description": "", "system_prompt": "",
+			"tools": "[]", "llm_config": "{}", "max_turns": 40, "timeout_seconds": 120,
+			"enabled": true, "kb_id": "", "skills": "[]", "plugins": "[]",
+		}, nil
+	}
 	if strings.Contains(sql, "FROM im_bot_chats") && len(args) >= 3 {
 		key := args[0].(string) + "\x00" + args[1].(string) + "\x00" + args[2].(string)
 		if c, ok := f.chats[key]; ok {
