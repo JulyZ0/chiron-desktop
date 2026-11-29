@@ -46,7 +46,7 @@ const imProfileSelect = `
 	SELECT id AS id, COALESCE(name,'') AS name, COALESCE(description,'') AS description,
 	       COALESCE(system_prompt,'') AS system_prompt,
 	       COALESCE(tools,'[]'::json) AS tools, COALESCE(llm_config,'{}'::json) AS llm_config,
-	       COALESCE(max_turns,40) AS max_turns, COALESCE(timeout_seconds,120) AS timeout_seconds,
+	       COALESCE(max_turns,40) AS max_turns, COALESCE(timeout_seconds,900) AS timeout_seconds,
 	       COALESCE(enabled,true) AS enabled, COALESCE(kb_id,'') AS kb_id,
 	       COALESCE(skills,'[]'::json) AS skills, COALESCE(plugins,'[]'::json) AS plugins,
 	       COALESCE(created_at, NOW()) AS created_at, COALESCE(updated_at, NOW()) AS updated_at
@@ -101,7 +101,7 @@ func (s *Store) EnsureProfile(ctx context.Context, conn Connection) (*Profile, e
 		  (id, tenant_id, user_id, name, description, system_prompt, tools, llm_config,
 		   max_turns, timeout_seconds, enabled, visibility, kind, kb_id, skills, plugins,
 		   created_at, updated_at)
-		VALUES ($1,$2,$3,$4,'','','[]'::json,$5,40,120,true,'private','im_bot','','[]'::json,'[]'::json,NOW(),NOW())`,
+		VALUES ($1,$2,$3,$4,'','','[]'::json,$5,40,900,true,'private','im_bot','','[]'::json,'[]'::json,NOW(),NOW())`,
 		agentID, conn.TenantID, conn.UserID, name, string(rawLLM))
 	if err != nil {
 		return nil, fmt.Errorf("im: create bot profile: %w", err)
@@ -176,7 +176,7 @@ func (s *Store) loadProfileByID(ctx context.Context, agentID string, tenantID in
 		p.MaxTurns = 40
 	}
 	if p.TimeoutSeconds <= 0 {
-		p.TimeoutSeconds = 120
+		p.TimeoutSeconds = 900
 	}
 	return p, nil
 }

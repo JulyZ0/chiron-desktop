@@ -95,7 +95,7 @@ func normalizeProfile(p *im.Profile, fallbackName string) {
 		p.MaxTurns = 40
 	}
 	if p.TimeoutSeconds <= 0 {
-		p.TimeoutSeconds = 120
+		p.TimeoutSeconds = 900
 	}
 	p.KBIDs = uniqueStrings(p.KBIDs)
 	p.Skills = uniqueStrings(p.Skills)

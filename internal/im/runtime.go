@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -538,6 +539,11 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 		_ = r.sendText(ctx, st, msg, "机器人配置缺失或不可用，请在 Agents 页面修复后重试。")
 		return
 	}
+	if profile.TimeoutSeconds > 0 {
+		var timeoutCancel context.CancelFunc
+		runCtx, timeoutCancel = context.WithTimeout(runCtx, time.Duration(profile.TimeoutSeconds)*time.Second)
+		defer timeoutCancel()
+	}
 	defer func() {
 		cancel()
 		state.mu.Lock()
@@ -570,6 +576,10 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 	for {
 		select {
 		case <-runCtx.Done():
+			if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+				_ = st.api.Interrupt(context.Background(), sessionID)
+				_ = r.sendText(ctx, st, msg, "本轮已超过机器人配置的超时时间，已请求停止。")
+			}
 			render.flush(ctx)
 			return
 		case ev, ok := <-ch:

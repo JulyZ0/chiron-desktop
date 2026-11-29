@@ -25,7 +25,7 @@ func TestNormalizeProfileFillsDefaults(t *testing.T) {
 	if p.Language != "auto" || p.ReasoningLanguage != "auto" || p.ToolsMode != "ask" {
 		t.Fatalf("normalized = %+v", p)
 	}
-	if p.MaxTurns != 40 || p.TimeoutSeconds != 120 || string(p.Tools) != "[]" {
+	if p.MaxTurns != 40 || p.TimeoutSeconds != 900 || string(p.Tools) != "[]" {
 		t.Fatalf("normalized = %+v", p)
 	}
 }

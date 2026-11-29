@@ -27,7 +27,7 @@ const baseline = ref('')
 const form = reactive({
   name: '', description: '', system_prompt: '', model_ref: '', provider: '',
   mode: 'normal', output_style: 'default', language: 'auto', reasoning_language: 'auto',
-  effort: '', tools_mode: 'ask', temperature: 0.6, max_turns: 40, timeout_seconds: 120,
+  effort: '', tools_mode: 'ask', temperature: 0.6, max_turns: 40, timeout_seconds: 900,
   persona_id: '', kb_ids: [] as string[], skills: [] as string[], plugins: [] as string[],
   tools_locked: false, skills_locked: false, plugins_locked: false,
 })
@@ -84,7 +84,7 @@ function fill(p: IMBotProfile) {
     provider: p.provider, mode: p.mode, output_style: p.output_style,
     language: p.language, reasoning_language: p.reasoning_language,
     effort: p.effort, tools_mode: p.tools_mode, temperature: p.temperature || 0.6,
-    max_turns: p.max_turns || 40, timeout_seconds: p.timeout_seconds || 120,
+    max_turns: p.max_turns || 40, timeout_seconds: p.timeout_seconds || 900,
     persona_id: p.persona_id, kb_ids: [...p.kb_ids], skills: [...p.skills], plugins: [...p.plugins],
     tools_locked: p.tools_locked, skills_locked: p.skills_locked, plugins_locked: p.plugins_locked,
   })
