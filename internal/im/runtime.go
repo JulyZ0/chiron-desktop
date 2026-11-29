@@ -739,6 +739,15 @@ func (r *Runtime) SendTest(ctx context.Context, connID, text string) error {
 	if st == nil {
 		return fmt.Errorf("连接未启动")
 	}
+	// 支持主动发送的适配器（钉钉 Webhook 通知机器人）不需要 owner 与历史会话：
+	// 它的目标地址就在连接凭据里。优先走这条路径，既让「仅通知」连接能测试，
+	// 也避免对 Stream 适配器额外放宽 owner 约束。
+	if ts, ok := st.adapter.(TestSender); ok {
+		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)
+		defer cancel()
+		_, err := ts.TestSend(sctx, text)
+		return err
+	}
 	if st.conn.OwnerRemoteID == "" {
 		return fmt.Errorf("尚未绑定 owner")
 	}

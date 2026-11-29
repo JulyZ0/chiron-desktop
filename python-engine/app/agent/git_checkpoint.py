@@ -44,6 +44,7 @@ import fnmatch
 import hashlib
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -107,6 +108,164 @@ NOISE_GLOBS: tuple[str, ...] = (
     ".next/**",
     ".nuxt/**",
     ".turbo/**",
+)
+
+#: 单条未跟踪路径的字节上限。
+#:
+#: 网关 `checkpoint_untracked.path` 是 varchar(1024) 且是 btree 主键的一部分，
+#: 超过它的路径会让**整次上报 500 并回滚**（一个文件毁掉整个还原点）。这里提前
+#: 跳过并计入 skipped_count，用户至少能在时间线上看到"有文件没被保护"。
+MAX_CHECKPOINT_PATH_BYTES = 1000
+
+#: 影响工作区字节（而非仓库对象）的 Git 配置项。
+#:
+#: 回滚用 ``cat-file --filters`` 把 blob 还原成"工作区应有的字节"，而这一步会读
+#: **当前**仓库配置。用户在两次检查点之间改了 ``core.autocrlf`` 之后，同一棵树
+#: 会还原出不同的换行符 —— ``git status`` 立刻变脏，而且这不是用户改的。
+#: 建点时记下这三项，回滚时用 ``git -c`` 重放建点时刻的解释规则。
+EOL_CONFIG_KEYS: tuple[str, ...] = ("core.autocrlf", "core.eol", "core.safecrlf")
+
+
+def read_eol_config(root: Path) -> dict[str, str]:
+    """读取影响 EOL 处理的仓库配置（未设置的不出现）。
+
+    用 ``--get-regexp`` 一次拿三项；没有匹配时 git 退出码是 1，按"未配置"返回空。
+    同一键在多级配置里重复出现时取**最后一条**（与 git 的覆盖顺序一致）。
+    """
+    proc = _run_git(root, "config", "--get-regexp", r"^core\.(autocrlf|eol|safecrlf)$")
+    if proc.returncode != 0:
+        return {}
+    out: dict[str, str] = {}
+    for raw in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        parts = raw.split(None, 1)
+        if not parts:
+            continue
+        key = parts[0].strip()
+        value = parts[1].strip() if len(parts) > 1 else ""
+        if key in EOL_CONFIG_KEYS and value:
+            out[key] = value
+    return out
+
+
+def _config_args(config: Mapping[str, str] | None) -> list[str]:
+    """把记录的配置转成 ``git -c k=v`` 参数；只认已知键，避免把任意配置注入 git。"""
+    args: list[str] = []
+    for key in EOL_CONFIG_KEYS:
+        value = (config or {}).get(key)
+        if value:
+            args += ["-c", f"{key}={value}"]
+    return args
+
+
+#: 无论项目是否信任自定义 filter，都必须放行的 driver。
+#:
+#: LFS 的 smudge 只从本地/远端对象库取回内容，不执行仓库内脚本；而回滚 LFS 文件
+#: 必须让 smudge 跑起来，否则工作区拿到的是指针文本。其它 driver 的 smudge/process
+#: 是**任意命令**，由仓库的 ``.gitattributes`` 指定 —— 恢复一个旧检查点时不该因为
+#: 那一刻的 attributes 就执行当前仓库配置里的命令。
+ALWAYS_TRUSTED_FILTERS: tuple[str, ...] = ("lfs",)
+
+#: LFS 指针文件的前缀（spec v1）。用来在 smudge 失败时判断"缺对象"而不是"文件损坏"。
+LFS_POINTER_PREFIX = b"version https://git-lfs.github.com/spec/v1"
+
+
+def configured_filter_drivers(root: Path) -> dict[str, dict[str, str]]:
+    """仓库里定义的 filter driver → 其 ``clean/smudge/process/required`` 配置。
+
+    必须走 ``_run_git_unchecked``：``_run_git`` 的共享 guard 会把**所有** filter
+    命令改成空串（见 :func:`app.tools.git_tools._config_overrides`），那样这里读到的
+    就全是空值，无法区分"未配置"和"被 guard 中和"，也就无法按信任策略恢复 LFS。
+    """
+    proc = _run_git_unchecked(root, "config", "--null", "--list")
+    if proc.returncode != 0:
+        return {}
+    drivers: dict[str, dict[str, str]] = {}
+    for entry in proc.stdout.decode("utf-8", errors="replace").split("\0"):
+        if not entry:
+            continue
+        key, separator, value = entry.partition("\n")
+        if not separator or not key.lower().startswith("filter."):
+            continue
+        parts = key.split(".")
+        if len(parts) < 3:
+            continue
+        attribute = parts[-1].lower()
+        if attribute not in ("clean", "smudge", "process", "required"):
+            continue
+        driver = ".".join(parts[1:-1])
+        if not driver:
+            continue
+        drivers.setdefault(driver, {})[attribute] = value
+    return drivers
+
+
+def filter_override_args(
+    root: Path, *, trust_all: bool
+) -> tuple[tuple[tuple[str, str], ...], list[str]]:
+    """按项目信任策略生成的 filter 覆盖项，以及被中和的 driver 名。
+
+    背景：共享 git guard 默认把**所有**仓库 filter 中和成空命令。这对普通工具调用
+    是对的（不执行仓库里声明的任意程序），但回滚 LFS 文件时必须让 ``git-lfs smudge``
+    跑起来，否则工作区得到的是指针文本。
+
+    因此这里显式给出**每一项**的取值：
+
+    * 受信任的 driver（``lfs``，或项目打开了 ``trust_filters``）：恢复真实命令；
+    * 未受信任的 driver：继续置空并 ``required=false``。
+
+    返回的覆盖项交给 :func:`_read_blob` 通过 ``_run_git_unchecked(overrides=...)``
+    使用 —— 只有这一条读取路径会绕过 guard 的 filter 中和，其它 git 调用不受影响。
+    """
+    overrides: list[tuple[str, str]] = []
+    neutralized: list[str] = []
+    for driver, entries in sorted(configured_filter_drivers(root).items()):
+        trusted = trust_all or driver in ALWAYS_TRUSTED_FILTERS
+        if trusted:
+            for attribute in ("smudge", "process", "required"):
+                if attribute in entries:
+                    overrides.append((f"filter.{driver}.{attribute}", entries[attribute]))
+            continue
+        neutralized.append(driver)
+        for attribute in ("clean", "smudge", "process"):
+            overrides.append((f"filter.{driver}.{attribute}", ""))
+        overrides.append((f"filter.{driver}.required", "false"))
+    return tuple(overrides), neutralized
+
+
+def is_lfs_pointer(data: bytes) -> bool:
+    """``data`` 是否是 LFS 指针（只看开头一小段，不解析整份文件）。"""
+    return data[:120].startswith(LFS_POINTER_PREFIX)
+
+
+#: 内置“不应纳入检查点”的路径。只作用于**未跟踪/忽略文件**；
+#: 已跟踪文件命中时由 `checkpoint_service` 阻止建点并给项目级警告。
+CHECKPOINT_BLACKLIST_GLOBS: tuple[str, ...] = (
+    # 二进制/构建产物
+    "*.exe",
+    "*.exe~",
+    "*.dll",
+    "*.dylib",
+    "*.test",
+    "*.out",
+    "go.work",
+    "build/**",
+    "out/**",
+    "dist/**",
+    # Python
+    "__pycache__/**",
+    "*.py[cod]",
+    ".pytest_cache/**",
+    ".ruff_cache/**",
+    "*.egg-info/**",
+    # Node / Vue
+    "node_modules/**",
+    ".next/**",
+    # IDE / 临时
+    ".idea/**",
+    ".vscode/**",
+    "*.swp",
+    "*.swo",
+    "*~",
 )
 
 #: 回滚时**永不删除**的路径。剔除类 + 用户 VCS 元数据 —— 删了 ``.git`` 是灾难级。
@@ -331,6 +490,8 @@ _GIT_INDEX_AND_IDENTITY_ENV = frozenset(
         "GIT_AUTHOR_EMAIL",
         "GIT_COMMITTER_NAME",
         "GIT_COMMITTER_EMAIL",
+        # 让 ``cat-file --filters`` 按目标快照的 attributes 解释。
+        "GIT_ATTR_SOURCE",
     }
 )
 
@@ -440,11 +601,16 @@ def _git_guard(root: Path) -> Iterator[None]:
     except ValueError as exc:
         raise GitError(f"git repository configuration probe failed: {exc}") from exc
 
-    top_probe = _run_git_unchecked(root, "rev-parse", "--show-toplevel", timeout=30, overrides=overrides)
-    top = Path(top_probe.stdout.decode("utf-8", errors="replace").strip()) if top_probe.returncode == 0 else root
-    if not top.is_absolute():
-        top = root
-    token = _ACTIVE_GIT_GUARD.set(_GitGuard(top=top, overrides=overrides))
+    # 守卫的 key 必须是**调用方传入的 root**，不能是 `--show-toplevel`。
+    #
+    # 旧实现把 top 设成仓库顶层：当 root 是 monorepo 子目录时，
+    #   `_run_git(inner)` 看到 active.top=outer ≠ inner → 再次 `_git_guard(inner)`
+    #   → 又把 top 设成 outer → 无限递归。子目录项目（以及任何在父仓库内的项目）
+    #   的检查点因此直接失败（maximum recursion depth exceeded）。
+    #
+    # 用 root 作为 key 后：同一次操作里的子进程调用共享同一份 overrides；
+    # 不同 root（例如普通目录的影子裸仓库）各探一次，这是正确且必要的。
+    token = _ACTIVE_GIT_GUARD.set(_GitGuard(top=root, overrides=overrides))
     try:
         yield
     finally:
@@ -488,6 +654,33 @@ def _must(proc: subprocess.CompletedProcess[bytes], what: str) -> bytes:
         detail = proc.stderr.decode("utf-8", errors="replace").strip()
         raise GitError(f"{what} failed (exit={proc.returncode}): {detail}")
     return proc.stdout
+
+
+def _has_head(root: Path, env: Mapping[str, str] | None = None) -> bool:
+    """仓库是否已有 HEAD（空仓库 / unborn branch 返回 False）。
+
+    **不能**用 ``read-tree HEAD`` 的退出码判断：对象库损坏、权限不足、索引被占用
+    同样返回非 0，而旧实现会把它静默降级成「空树」—— 快照随后缺失全部已跟踪
+    文件却仍标记为成功。这里先用 ``rev-parse --verify HEAD`` 把"真的没有 HEAD"
+    与"读失败"分开。
+    """
+    proc = _run_git(root, "rev-parse", "--verify", "--quiet", "HEAD", env=env)
+    return proc.returncode == 0
+
+
+def _is_junction(path: Path) -> bool:
+    """Windows junction 检测（Python 3.12+）；其它平台恒 False。
+
+    ``Path.is_symlink()`` 对 junction 返回 False，而 ``os.walk(followlinks=False)``
+    仍可能进入 junction —— 枚举/删除时必须单独挡一次，否则会把项目外内容收进
+    快照、或在回滚删除时穿过 junction 删到项目外。
+    """
+    checker = getattr(path, "is_junction", None)
+    try:
+        return bool(checker()) if callable(checker) else False
+    except OSError:
+        return False
+
 
 
 def _split_z(raw: bytes) -> list[str]:
@@ -706,6 +899,13 @@ class Snapshot:
     skipped_secrets: int = 0
     skipped_oversized: int = 0
     mode: UntrackedMode = "store"
+    #: D+ 敏感文件的原始工作区字节：path -> CAS sha256（绕过 smudge/filter）。
+    raw: Mapping[str, str] = field(default_factory=dict)
+    #: 与 ``raw`` 对应的 Git 模式（100644/100755）。
+    raw_modes: Mapping[str, str] = field(default_factory=dict)
+    #: 建点时刻影响 EOL 的仓库配置（``core.autocrlf`` 等）。回滚时重放，
+    #: 保证 tree → 工作区字节的转换与建点那一刻一致。
+    git_config: Mapping[str, str] = field(default_factory=dict)
 
     def paths(self) -> frozenset[str]:
         """完整路径集（树内 + CAS 内）。"""
@@ -755,6 +955,239 @@ def _tree_entries(
         else:
             special.add(path)
     return frozenset(regular), frozenset(special)
+
+
+def _tree_modes(root: Path, tree: str, *, prefix: str = "") -> dict[str, str]:
+    """树里常规文件的 ``path -> mode``（``100644`` / ``100755``）。
+
+    ``restore`` 用它恢复可执行位：``shutil.move`` 落地的新文件默认是 0644，
+    直接覆盖会把 0755 的脚本变成不可执行 —— 用户回滚后发现脚本"坏了"，而
+    ``git status`` 只显示权限变化（甚至不显示）。
+    """
+    args = ["ls-tree", "-r", "-z"]
+    if prefix:
+        args.append("--full-name")
+    proc = _run_git(root, *args, tree)
+    if proc.returncode != 0:
+        return {}
+    out: dict[str, str] = {}
+    for item in proc.stdout.split(b"\0"):
+        if not item:
+            continue
+        meta, _, raw_path = item.partition(b"\t")
+        parts = meta.split()
+        if len(parts) < 3:
+            continue
+        mode = parts[0].decode("ascii", errors="replace")
+        if mode not in ("100644", "100755"):
+            continue
+        path = os.fsdecode(raw_path).replace(os.sep, "/")
+        if prefix:
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+        out[path] = mode
+    return out
+
+
+def tree_size_bytes(root: Path, tree: str, *, prefix: str = "") -> int:
+    """树里常规文件的字节总量（``ls-tree -l`` 的 size 列）。
+
+    用于上报 ``byte_size``。只统计普通文件；symlink/gitlink 的体积不代表内容。
+    """
+    args = ["ls-tree", "-r", "-l", "-z"]
+    if prefix:
+        args.append("--full-name")
+    proc = _run_git(root, *args, tree)
+    if proc.returncode != 0:
+        return 0
+    total = 0
+    for item in proc.stdout.split(b"\0"):
+        if not item:
+            continue
+        meta, _, raw_path = item.partition(b"\t")
+        parts = meta.split()
+        if len(parts) < 4 or parts[0].decode("ascii", errors="replace") not in ("100644", "100755"):
+            continue
+        path = os.fsdecode(raw_path).replace(os.sep, "/")
+        if prefix and not path.startswith(prefix):
+            continue
+        try:
+            total += int(parts[3])
+        except ValueError:
+            continue
+    return total
+
+
+def latest_checkpoint_commit(
+    root: Path,
+    session_id: str,
+    *,
+    before_seq: int | None = None,
+    index_file: Path | None = None,
+) -> str | None:
+    """该会话在 ``before_seq`` 之前最大的检查点 commit（用作新点的父提交）。
+
+    ``checkpoint_hooks`` 此前从不传 ``parent_sha``，于是所有检查点都是根提交，
+    与模块头"父提交是上一个检查点"的设计不符；审计/增量能力因此缺失。
+    这里直接读当前仓库的 ref（shadow 裸仓库同样适用），取序号小于当前值的
+    最大一个。
+    """
+    prefix = checkpoint_ref_prefix(session_id)
+    proc = _run_git(
+        root,
+        "for-each-ref",
+        "--format=%(refname) %(objectname)",
+        prefix,
+        env=_git_env(index_file),
+    )
+    if proc.returncode != 0:
+        return None
+    best_seq = -1
+    best_sha: str | None = None
+    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        name, _, sha = line.strip().partition(" ")
+        if not name.startswith(prefix) or not sha:
+            continue
+        tail = name[len(prefix):]
+        head, _, _ = tail.partition("-")
+        if not head.isdigit():
+            continue
+        seq = int(head)
+        if before_seq is not None and seq >= before_seq:
+            continue
+        if seq > best_seq:
+            best_seq = seq
+            best_sha = sha
+    return best_sha
+
+
+def staged_paths(root: Path) -> list[str]:
+    """用户暂存区里与 HEAD 不同的路径（0=无 HEAD 时退回 index 全量）。
+
+    回滚不改 `.git/index`。如果被回滚的路径本来有暂存改动，之后执行
+    「只提交已暂存内容」会把**回滚前**的旧内容提交上去 —— 用户看到的提交结果
+    与工作区不一致。恢复端点用这个列表生成 ``index_stale`` 警告。
+    """
+    proc = _run_git(root, "diff", "--cached", "--name-only", "-z")
+    if proc.returncode != 0:
+        proc = _run_git(root, "ls-files", "-z")
+    if proc.returncode != 0:
+        return []
+    return sorted({p.replace(os.sep, "/") for p in _split_z(proc.stdout)})
+
+
+def index_patch(root: Path, paths: Sequence[str]) -> bytes:
+    """备份"当前暂存区相对 HEAD 的改动"为可 ``git apply --cached`` 的补丁。
+
+    回滚之后 index 仍是回滚前的内容；若用户选择把它同步到快照（或丢弃暂存），
+    先留下这份补丁，反悔时能原样装回。``--binary`` 让二进制文件也能进补丁；
+    ``--relative`` 让 monorepo 子目录里的路径就是项目根口径。
+    """
+    if not paths:
+        return b""
+    proc = _run_git(
+        root,
+        "diff", "--cached", "--binary", "--no-color", "--relative",
+        # 共享 guard 把 `diff.external` 置空；不带 `--no-ext-diff` 时 git 会尝试
+        # 启动一个空命令并报 "cannot spawn :"。补丁也不该用 textconv 输出。
+        "--no-ext-diff", "--no-textconv",
+        "--", *paths,
+    )
+    if proc.returncode != 0:
+        raise GitError(
+            "index patch failed: " + proc.stderr.decode("utf-8", errors="replace").strip()
+        )
+    return proc.stdout
+
+
+def apply_index_action(
+    root: Path, *, mode: str, paths: Sequence[str]
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """把 ``paths`` 的暂存区同步到工作区（``stage``）或退回 HEAD（``reset``）。
+
+    返回 ``(done, failed)``。逐路径失败会出现在 ``failed`` 里 —— 一个被占用的
+    文件不该让整批操作看起来完全没发生。
+
+    ``stage``：``git add --sparse``（cone 外路径也能暂存）；``reset``：
+    ``git reset -- <paths>``，HEAD 里没有的新文件会从索引里移除、工作区保留。
+    """
+    picked = [p for p in paths if p]
+    if not picked:
+        return [], []
+    if mode == "reset":
+        proc = _run_git(root, "reset", "-q", "--", *picked)
+        if proc.returncode == 0:
+            return picked, []
+        return [], [(p, proc.stderr.decode("utf-8", errors="replace").strip()) for p in picked]
+    if mode == "stage":
+        env = _git_env()
+        if _git_add_paths(root, picked, env=env, sparse=_sparse_enabled(root)):
+            return picked, []
+        return [], [(p, "git add failed") for p in picked]
+    raise GitError(f"unknown index mode: {mode!r}")
+
+
+def _restore_parts(rel: str) -> list[str]:
+    text = str(rel).replace("\\", "/").strip()
+    parts = text.split("/")
+    if (
+        not text
+        or text.startswith("/")
+        or (len(text) > 1 and text[1] == ":")
+        or any(part in {"", ".", ".."} for part in parts)
+    ):
+        raise GitError(f"invalid restore path: {rel!r}")
+    return parts
+
+
+def _restore_destination(root: Path, rel: str) -> Path:
+    """安全落地路径：逐级校验父目录不是 symlink/junction、且解析后仍在 root 内。
+
+    旧实现直接 ``root / path`` + ``dest.parent.mkdir``：工作区里某个父目录被换成
+    指向项目外的 symlink/junction 时，回滚会把文件写到项目外；目标路径恰好是
+    目录时 ``shutil.move`` 还会把文件**移进**那个目录（留下 ``0.bin``）。
+    """
+    root_real = Path(root).resolve()
+    parts = _restore_parts(rel)
+    current = root_real
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or _is_junction(current):
+            raise GitError(f"restore path escapes project root through symlink: {rel}")
+        if current.exists() and not current.is_dir():
+            raise GitError(f"restore parent is not a directory: {rel}")
+        current.mkdir(exist_ok=True)
+        if not current.resolve().is_relative_to(root_real):
+            raise GitError(f"restore path escapes project root: {rel}")
+    dest = current / parts[-1]
+    if dest.is_symlink():
+        # 目标是符号链接：替换链接本身，绝不写到链接指向的位置。
+        dest.unlink()
+    elif dest.is_dir():
+        raise GitError(f"restore destination is a directory: {rel}")
+    if not dest.parent.resolve().is_relative_to(root_real):
+        raise GitError(f"restore path escapes project root: {rel}")
+    return dest
+
+
+def _restore_delete_target(root: Path, rel: str) -> Path:
+    """删除前的安全解析：父目录必须是 root 内的真实目录。"""
+    root_real = Path(root).resolve()
+    parts = _restore_parts(rel)
+    current = root_real
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or _is_junction(current):
+            raise GitError(f"delete path escapes project root through symlink: {rel}")
+        if not current.exists():
+            raise FileNotFoundError(rel)
+        if not current.is_dir():
+            raise GitError(f"delete parent is not a directory: {rel}")
+    dest = current / parts[-1]
+    if not dest.parent.resolve().is_relative_to(root_real):
+        raise GitError(f"delete path escapes project root: {rel}")
+    return dest
 
 
 def _full_tree_paths(root: Path, tree: str) -> list[str]:
@@ -869,8 +1302,15 @@ def snapshot(
     limits = limits or Limits.resolve(settings, repo_objects_bytes=_repo_objects_bytes(root))
 
     # 1) 从 HEAD 起步，让未变更文件直接继承父树 —— write-tree 只写差异 blob。
-    if _run_git(root, "read-tree", "HEAD", env=env).returncode != 0:
-        _run_git(root, "read-tree", "--empty", env=env)
+    #
+    # **只有真的没有 HEAD 才能退回空树**。旧实现把所有 read-tree 失败都当成
+    # "空仓库"：对象库损坏/权限不足时索引是空的，`add -u` 也没有候选，于是
+    # 产出一个缺失全部已跟踪文件的树，却仍然上报 state=ok —— 后续预览/回滚
+    # 都会以这个错树为准。
+    if _has_head(root, env):
+        _must(_run_git(root, "read-tree", "HEAD", env=env), "read-tree HEAD")
+    else:
+        _must(_run_git(root, "read-tree", "--empty", env=env), "read-tree empty")
     # 1.5) monorepo：read-tree 是**仓库全局**口径，必须裁到项目根子树。
     if prefix:
         _restrict_index_to_prefix(layout, env)
@@ -946,13 +1386,20 @@ def snapshot(
             for p in _staged_added_paths(root)
             if not _is_excluded(p, SECRET_GLOBS) and p not in oversized and (root / p).is_file()
         ]
-        if staged_new:
-            proc = _run_git(root, "add", "--", *staged_new, env=env)
-            if proc.returncode != 0:
-                raise GitError(
-                    "git add (staged new) failed: "
-                    + proc.stderr.decode("utf-8", errors="replace").strip()
-                )
+        if staged_new and not _git_add_paths(root, staged_new, env=env, sparse=True):
+            raise GitError("git add (staged new) failed")
+        # sparse-checkout：cone 外的已跟踪文件默认被 add -u 忽略。只对**工作区
+        # 实际存在**的 skip-worktree 路径显式 add --sparse；缺失的不能传，否则
+        # 会被记成删除（实测），让检查点丢掉 cone 外的全部已有文件。
+        sparse_existing = [
+            p
+            for p in _outside_cone_paths(root, prefix=prefix)
+            if (root / p).is_file()
+            and not _is_excluded(p, SECRET_GLOBS)
+            and p not in oversized
+        ]
+        if sparse_existing:
+            _git_add_paths(root, sparse_existing, env=env, sparse=True)
 
     tree = _must(_run_git(root, "write-tree", env=env), "write-tree").decode("ascii").strip()
 
@@ -974,8 +1421,14 @@ def snapshot(
 
     untracked: dict[str, str] = {}
     skipped = 0
+    extra_blacklist = tuple(
+        str(item) for item in (settings or {}).get("extra_blacklist", ()) if item
+    )
     if untracked_mode == "store":
-        untracked, skipped = _collect_untracked(root, store_root, index_file, limits, oversized)
+        untracked, skipped = _collect_untracked(
+            root, store_root, index_file, limits, oversized,
+            extra_blacklist=extra_blacklist,
+        )
 
     tree_paths, non_regular = _tree_entries(root, tree, prefix=prefix)
     secrets = sum(1 for p in _untracked_candidates(root) if _is_excluded(p, SECRET_GLOBS))
@@ -988,6 +1441,7 @@ def snapshot(
         skipped_secrets=secrets,
         skipped_oversized=len(oversized) + skipped,
         mode=untracked_mode,
+        git_config=read_eol_config(root),
     )
 
 
@@ -1009,12 +1463,16 @@ def _staged_added_paths(root: Path) -> list[str]:
     这是 ``snapshot()`` 第 3.5 步的输入。不加 ``GIT_INDEX_FILE``（``_git_env()``
     已经把它清掉了），所以读到的是仓库默认 index —— 也就是用户真正的暂存区。
 
-    初始提交之前没有 HEAD，``diff --cached HEAD`` 会失败；此时把这些文件视为
-    "新增"更准确，但为了不把整个初始暂存区当成检查点内容，这里选择返回空：
-    没有 HEAD 的仓库本来就没有可回滚的历史，P1 会在建检查点前先做 ``git init`` 校验。
+    没有 HEAD 时（`git init` 后还没第一次提交），``diff --cached HEAD`` 无法工作；
+    此时返回 **index 里的全部路径**。旧实现返回空，导致用户在首次提交前
+    `git add` 的文件既不在 tree（无 HEAD）也不在 untracked（已进 index），
+    检查点直接变成 0 个文件。
     """
     if _run_git(root, "rev-parse", "--verify", "--quiet", "HEAD").returncode != 0:
-        return []
+        proc = _run_git(root, "ls-files", "-z")
+        if proc.returncode != 0:
+            return []
+        return [p.replace(os.sep, "/") for p in _split_z(proc.stdout)]
     # ``--relative`` 不能省：不带它时 ``diff --cached`` 输出的是**仓库根**口径
     # （``packages/foo/new.txt``），而其余一切路径都是项目根口径（``new.txt``）。
     # 混用会让恢复时去 ``cat-file <tree>:packages/foo/new.txt`` 取到错误对象。
@@ -1026,9 +1484,200 @@ def _staged_added_paths(root: Path) -> list[str]:
     return [p.replace(os.sep, "/") for p in _split_z(proc.stdout)]
 
 
+def _sparse_enabled(root: Path) -> bool:
+    proc = _run_git(root, "config", "--bool", "core.sparseCheckout")
+    return proc.returncode == 0 and proc.stdout.decode("ascii", errors="replace").strip() == "true"
+
+
+def cone_outside(root: Path, paths: Iterable[str], *, prefix: str = "") -> set[str]:
+    """``paths`` 中位于 sparse-checkout cone **之外**的项（项目根口径）。
+
+    与 :func:`_outside_cone_paths` 的区别是输入不是 ``ls-files`` 全集，而是调用方
+    关心的候选集（回滚的 ``restored``/``added``）。回滚必须尊重 sparse：cone 外
+    路径写进去之后会被 ``git sparse-checkout reapply`` 再次删掉，用户看到"回滚成功"
+    而文件依旧缺失。这里把它们提前挑出来，由调用方报告成 ``sparse_skipped``。
+
+    sparse 未启用、或老 Git 没有 ``check-rules`` 时返回空集合 —— 宁可多写一个
+    cone 外文件（现状行为），也不能凭空跳过本该恢复的路径。
+    """
+    items = [p.replace(os.sep, "/") for p in paths if p]
+    if not items or not _sparse_enabled(root):
+        return set()
+    repo_paths = [(prefix + p) if prefix else p for p in items]
+    payload = b"".join(os.fsencode(p) + b"\0" for p in repo_paths)
+    rules = _run_git(root, "sparse-checkout", "check-rules", "-z", stdin=payload)
+    if rules.returncode != 0:
+        return set()
+    in_cone = {p.replace(os.sep, "/") for p in _split_z(rules.stdout)}
+    return {p for p, repo_path in zip(items, repo_paths) if repo_path not in in_cone}
+
+
+def _outside_cone_paths(root: Path, *, prefix: str = "") -> list[str]:
+    """工作区内、位于 sparse-checkout cone **之外**的已跟踪文件（项目根口径）。
+
+    不能只看 index 的 skip-worktree 位：文件被 agent/外部重新创建后，Git 会把
+    ``S`` 位清掉（实测），于是"cone 外被修改"看起来和普通跟踪文件一样，而
+    ``add -u`` 仍不会更新它。这里用 ``git sparse-checkout check-rules`` 得到
+    cone 内集合，再取差集；只返回调用方随后会过滤"实际存在"的候选。
+    """
+    if not _sparse_enabled(root):
+        return []
+    listed = _run_git(root, "ls-files", "-z", "--full-name")
+    if listed.returncode != 0:
+        return []
+    full_paths = [p for p in _split_z(listed.stdout) if p]
+    if not full_paths:
+        return []
+    payload = b"".join(os.fsencode(p) + b"\0" for p in full_paths)
+    rules = _run_git(
+        root, "sparse-checkout", "check-rules", "-z",
+        stdin=payload,
+    )
+    if rules.returncode != 0:
+        # 老 Git 没有 check-rules：退回 skip-worktree 位（可能漏掉被重新创建的
+        # cone 外文件，但不会误删）。
+        return _skip_worktree_paths(root, prefix=prefix)
+    in_cone = {p.replace(os.sep, "/") for p in _split_z(rules.stdout)}
+    out: list[str] = []
+    for path in full_paths:
+        norm = path.replace(os.sep, "/")
+        if norm in in_cone:
+            continue
+        if prefix:
+            if not norm.startswith(prefix):
+                continue
+            norm = norm[len(prefix):]
+        out.append(norm)
+    return out
+
+
+def _skip_worktree_paths(root: Path, *, prefix: str = "") -> list[str]:
+    """用户 index 里标记为 skip-worktree 的路径（sparse-checkout 的 cone 外文件）。
+
+    ``git ls-files -v -z`` 的格式是 ``<flag> <path>\\0``；``S`` 表示 skip-worktree。
+    这些路径默认被 ``git add`` 忽略，因此快照需要单独判断它们是否实际存在。
+    ``--full-name`` + 剥前缀把路径统一成项目根口径（monorepo 子目录）。
+    """
+    proc = _run_git(root, "ls-files", "-v", "-z", "--full-name")
+    if proc.returncode != 0:
+        return []
+    out: list[str] = []
+    for item in _split_z(proc.stdout):
+        if len(item) <= 2 or item[0] != "S" or item[1] != " ":
+            continue
+        path = item[2:].replace(os.sep, "/")
+        if prefix:
+            if not path.startswith(prefix):
+                continue
+            path = path[len(prefix):]
+        out.append(path)
+    return out
+
+
+def _git_add_paths(root: Path, paths: list[str], *, env: Mapping[str, str], sparse: bool) -> bool:
+    """把一组显式路径加入独立 index；返回是否成功。
+
+    ``--sparse`` 允许更新 cone 外条目，但只应传**工作区实际存在**的路径：
+    传缺失路径会把它们记成删除（实测）。老 Git 不支持 ``--sparse`` 时回退普通
+    ``add``，失败只返回 False（调用方保留已有的 HEAD 内容）。
+    """
+    if not paths:
+        return True
+    payload = b"".join(os.fsencode(p) + b"\0" for p in paths)
+    args = ["add"]
+    if sparse:
+        args.append("--sparse")
+    args += ["--pathspec-from-file=-", "--pathspec-file-nul"]
+    proc = _run_git(root, *args, env=env, stdin=payload)
+    if proc.returncode == 0:
+        return True
+    if sparse:
+        # 老 Git 没有 --sparse：退回普通 add（cone 外会失败/被忽略）。
+        args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"]
+        proc = _run_git(root, *args, env=env, stdin=payload)
+        return proc.returncode == 0
+    return False
+
+
+def raw_diff(root: Path, raw: Mapping[str, str]) -> tuple[list[str], list[str]]:
+    """目标 raw 文件相对当前工作区的 ``(restored, added)``。
+
+    与 Git tree diff 分开：raw 路径必须按**工作区原始字节**比较，不能用 tree
+    （否则 .gitattributes 变更会让 tree 相同、字节不同，或反过来）。
+    """
+    restored: list[str] = []
+    added: list[str] = []
+    for path, digest in raw.items():
+        target = Path(root) / path
+        if not target.is_file():
+            added.append(path)
+            continue
+        try:
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        except OSError:
+            restored.append(path)
+            continue
+        if actual != digest:
+            restored.append(path)
+    return restored, added
+
+
+def merge_raw_plan(root: Path, plan: DiffPlan, raw: Mapping[str, str]) -> DiffPlan:
+    """把 raw 路径从 tree diff 中摘出来，再按原始字节重新分类。
+
+    raw 是 D+ 的“精确覆盖层”：同一路径若在 raw 里，tree diff 的
+    restored/added/removed 全部让位给 raw 比较，避免两套口径同时改同一个文件。
+    """
+    if not raw:
+        return plan
+    keys = set(raw)
+    raw_restored, raw_added = raw_diff(root, raw)
+    restored = tuple(dict.fromkeys(
+        [p for p in plan.restored if p not in keys] + raw_restored
+    ))
+    added = tuple(dict.fromkeys(
+        [p for p in plan.added if p not in keys] + raw_added
+    ))
+    removed = tuple(p for p in plan.removed if p not in keys)
+    return DiffPlan(
+        restored=restored,
+        added=added,
+        removed=removed,
+        protected_removed=plan.protected_removed,
+        unsupported=plan.unsupported,
+    )
+
+
+def tracked_blacklisted(
+    root: Path, *, extra: Sequence[str] = ()
+) -> list[str]:
+    """已跟踪、但命中黑名单的路径（项目根口径）。
+
+    这些文件不排除出 tree（排除会让 tree 不完整，allow_delete 时还可能误删），
+    但检查点创建会被阻止：用户必须先 `git rm --cached` + 加入忽略规则，或移出项目。
+
+    ``extra`` 是项目设置里的额外排除规则，与内置名单同权：命中同样阻止建点 ——
+    用户既然声明"这些不要进快照"，静默把已跟踪的它们放进 tree 就违背了设置。
+    """
+    proc = _run_git(root, "ls-files", "-z")
+    if proc.returncode != 0:
+        return []
+    blacklist = tuple(CHECKPOINT_BLACKLIST_GLOBS) + tuple(extra)
+    return sorted(
+        p.replace(os.sep, "/")
+        for p in _split_z(proc.stdout)
+        if _is_excluded(p, blacklist)
+    )
+
+
 def _untracked_candidates(root: Path) -> list[str]:
-    """git 眼中的未跟踪文件（遵守用户的 ``.gitignore``）。"""
-    proc = _run_git(root, "ls-files", "-o", "--exclude-standard", "-z")
+    """git 眼中的未跟踪文件（**包含** .gitignore 忽略的文件）。
+
+    产品决策：还原点覆盖 ignored 文件（本地配置、构建产物等），但由
+    `CHECKPOINT_BLACKLIST_GLOBS` 与 SECRET_GLOBS 再过滤一次。旧实现用
+    `--exclude-standard`，被 .gitignore 的本地文件完全不受保护。
+    """
+    proc = _run_git(root, "ls-files", "-o", "-z")
     if proc.returncode != 0:
         return []
     return _split_z(proc.stdout)
@@ -1040,6 +1689,7 @@ def _collect_untracked(
     index_file: Path,
     limits: Limits,
     oversized: Iterable[str],
+    extra_blacklist: Sequence[str] = (),
 ) -> tuple[dict[str, str], int]:
     """把未跟踪文件写进 CAS，返回 ``(path -> sha256, 跳过数)``。
 
@@ -1055,7 +1705,11 @@ def _collect_untracked(
     total = 0
     for rel in _untracked_candidates(root):
         norm = rel.replace(os.sep, "/")
-        if norm in skip or _is_excluded(norm, SECRET_GLOBS + NOISE_GLOBS):
+        if len(os.fsencode(norm)) > MAX_CHECKPOINT_PATH_BYTES:
+            skipped += 1
+            continue
+        excluded = SECRET_GLOBS + NOISE_GLOBS + CHECKPOINT_BLACKLIST_GLOBS + tuple(extra_blacklist)
+        if norm in skip or _is_excluded(norm, excluded):
             continue
         path = root / rel
         try:
@@ -1237,6 +1891,18 @@ class RestoreResult:
     skipped_removed: tuple[str, ...] = ()
     #: 因为命中保护列表而从未进入"可删除项"的路径（永远不删）。
     protected_removed: tuple[str, ...] = ()
+    #: 目标里有、但位于 sparse-checkout cone 之外而**没有写**的路径。
+    #: 写进去也会被下次 ``reapply`` 删掉，所以如实跳过并报告。
+    sparse_skipped: tuple[str, ...] = ()
+    #: 因为项目未信任自定义 filter 而被中和（不执行）的 driver 名。
+    #: 被中和的路径仍会落盘（按 EOL 转换后的原始 blob），只是不跑仓库里的脚本。
+    filters_neutralized: tuple[str, ...] = ()
+    #: 靠 ``git lfs fetch`` 懒加载后才恢复成功的路径。
+    lfs_fetched: tuple[str, ...] = ()
+    #: 恢复出来的空目录（快照里有、git 不跟踪）。
+    metadata_dirs: tuple[str, ...] = ()
+    #: 元数据恢复失败（mtime/硬链接/ADS）——内容已恢复，只是这些属性没设上。
+    metadata_failed: tuple[tuple[str, str], ...] = ()
     #: 目标里是 gitlink 等无法恢复的内容。
     unsupported: tuple[str, ...] = ()
 
@@ -1245,7 +1911,15 @@ class RestoreResult:
         return not self.failed
 
 
-def _read_blob(root: Path, tree: str, path: str) -> bytes:
+def _read_blob(
+    root: Path,
+    tree: str,
+    path: str,
+    *,
+    attr_source: str | None = None,
+    config: Mapping[str, str] | None = None,
+    filter_overrides: tuple[tuple[str, str], ...] | None = None,
+) -> bytes:
     """取树里的内容，并且**过 smudge 过滤器**。
 
     ``--filters`` 是这里唯一正确的选择（实测）：
@@ -1262,13 +1936,77 @@ def _read_blob(root: Path, tree: str, path: str) -> bytes:
     ``<tree>:src/a.txt`` 报 ``path does not exist``，``<tree>:./src/a.txt`` 正常）。
     手工拼 ``rev-parse --show-prefix`` 也能对，但多一次子进程且要处理分隔符。
     """
-    proc = _run_git(root, "cat-file", "--filters", f"{tree}:./{path}")
+    env = _git_env()
+    if attr_source:
+        # 让 smudge/clean 过滤器按**目标快照**的 .gitattributes 解释，而不是当前
+        # 工作区。否则还原一个同时改了 .gitattributes 的点时，其它文件可能按
+        # 新规则（EOL 等）落地，内容与那一刻不一致。老版本 git 会忽略这个变量，
+        # 行为退回现状，不会报错。
+        env["GIT_ATTR_SOURCE"] = attr_source
+    # 重放建点时刻的 EOL 配置：``cat-file --filters`` 会读**当前** ``core.autocrlf``，
+    # 用户在两次检查点之间改了它之后，同一棵树会还原出不同的换行符。
+    eol = tuple(
+        (key, value)
+        for key in EOL_CONFIG_KEYS
+        if (value := (config or {}).get(key))
+    )
+    if filter_overrides is None:
+        # 默认路径：共享 guard 的中和照旧生效（所有仓库 filter 都不执行）。
+        proc = _run_git(
+            root, *_config_args(config), "cat-file", "--filters", f"{tree}:./{path}", env=env
+        )
+    else:
+        # 显式给了信任策略：绕过 guard 的中和，只用调用方给的 filter 覆盖项 + EOL 重放。
+        proc = _run_git_unchecked(
+            root,
+            "cat-file", "--filters", f"{tree}:./{path}",
+            env=env,
+            overrides=(*eol, *filter_overrides),
+        )
     if proc.returncode != 0:
         raise GitError(
             f"cat-file failed for {path}: "
             + proc.stderr.decode("utf-8", errors="replace").strip()
         )
     return proc.stdout
+
+
+def _retry_after_lfs_fetch(
+    root: Path,
+    tree: str,
+    path: str,
+    *,
+    attr_source: str | None = None,
+    config: Mapping[str, str] | None = None,
+    filter_overrides: tuple[tuple[str, str], ...] | None = None,
+) -> bytes | None:
+    """smudge 失败且目标 blob 是 LFS 指针时，``git lfs fetch`` 后重试一次。
+
+    返回 ``None`` = 不是 LFS 指针 / 本机没有 git-lfs / 没有远端 / fetch 失败。
+    调用方据此保留原始错误 —— 这里不掩盖失败，只多给一条可能的恢复路径。
+    网络请求可能很慢，``fetch`` 用独立超时；它失败不影响其它文件回滚。
+    """
+    probe = _run_git(root, "cat-file", "blob", f"{tree}:./{path}")
+    if probe.returncode != 0 or not is_lfs_pointer(probe.stdout):
+        return None
+    fetch = _run_git(
+        root,
+        "lfs", "fetch", f"--include={path}", "--exclude=",
+        timeout=300,
+    )
+    if fetch.returncode != 0:
+        logger.info(
+            "checkpoint restore: lfs fetch failed path=%s: %s",
+            path, fetch.stderr.decode("utf-8", errors="replace").strip()[:300],
+        )
+        return None
+    try:
+        return _read_blob(
+            root, tree, path,
+            attr_source=attr_source, config=config, filter_overrides=filter_overrides,
+        )
+    except GitError:
+        return None
 
 
 @dataclass(frozen=True)
@@ -1317,6 +2055,217 @@ def _prune_empty_dirs(root: Path, paths: Iterable[str]) -> list[str]:
     return removed
 
 
+# ---------------------------------------------------------------------------
+# 文件系统元数据（空目录 / mtime / 硬链接 / ADS）
+# ---------------------------------------------------------------------------
+
+#: 元数据层级（`project_checkpoint_settings.metadata_tier`）。
+#:   1 = 只记空目录（最便宜，git 本来就不跟踪它们）；
+#:   2 = 再加 mode/mtime；
+#:   3 = 再加硬链接分组与 Windows ADS（需要读流内容进 CAS）。
+#: 层级越高，建点/上报越慢；默认 1，由项目设置显式调高。
+
+@dataclass(frozen=True)
+class FsMetadata:
+    """一条文件系统元数据。``kind`` 为 ``empty_dir`` 或 ``file``。"""
+
+    path: str
+    kind: str = "file"
+    mode: int = 0
+    size: int = 0
+    mtime_ns: int | None = None
+    link_group: str = ""
+    acl_sha256: str = ""
+    #: Windows 备用数据流：``(name, CAS sha256, size)``。
+    ads: tuple[tuple[str, str, int], ...] = ()
+
+
+def _empty_dirs(root: Path, extra_blacklist: Sequence[str] = ()) -> list[str]:
+    """工作区里的空目录（项目根口径），跳过密钥/噪声/黑名单目录。
+
+    不含项目根本身：回滚不该把"项目目录存在"当成快照内容。
+    """
+    root = Path(root)
+    out: list[str] = []
+    skip = SECRET_GLOBS + NOISE_GLOBS + CHECKPOINT_BLACKLIST_GLOBS + tuple(extra_blacklist)
+    for dirpath, dirnames, filenames in os.walk(root):
+        base = Path(dirpath)
+        kept: list[str] = []
+        for name in dirnames:
+            rel = (base / name).relative_to(root).as_posix()
+            if name == ".git" or _is_excluded(rel, skip):
+                continue
+            kept.append(name)
+        dirnames[:] = kept
+        if base == root:
+            continue
+        if not dirnames and not filenames:
+            out.append(base.relative_to(root).as_posix())
+    return sorted(out)
+
+
+def _ads_entries(path: Path, store: UntrackedStore) -> tuple[tuple[str, str, int], ...]:
+    """读取 Windows 备用数据流并写进 CAS；其它平台/无权限返回空。"""
+    if os.name != "nt" or not hasattr(os, "listxattr"):
+        return ()
+    try:
+        names = os.listxattr(path)
+    except OSError:
+        return ()
+    out: list[tuple[str, str, int]] = []
+    for name in names:
+        try:
+            data = os.getxattr(path, name)
+        except OSError:
+            continue
+        out.append((str(name), store.put(data), len(data)))
+    return tuple(out)
+
+
+def collect_fs_metadata(
+    root: Path,
+    paths: Iterable[str],
+    *,
+    tier: int = 1,
+    store: UntrackedStore | None = None,
+    extra_blacklist: Sequence[str] = (),
+) -> list[FsMetadata]:
+    """按层级采集元数据；``paths`` 是快照里实际存在的文件（项目根口径）。
+
+    只 stat 快照内的路径，不扫描整个工作区：``node_modules`` 之类被排除的目录
+    本来就不该为建点增加 I/O。
+    """
+    if tier <= 0:
+        return []
+    out: list[FsMetadata] = []
+    seen: set[str] = set()
+    if tier >= 1:
+        for rel in _empty_dirs(root, extra_blacklist):
+            if rel not in seen:
+                seen.add(rel)
+                out.append(FsMetadata(path=rel, kind="empty_dir"))
+    if tier < 2:
+        return out
+    for rel in paths:
+        norm = str(rel).replace(os.sep, "/")
+        if not norm or norm in seen:
+            continue
+        target = Path(root) / norm
+        try:
+            st = target.stat()
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        seen.add(norm)
+        link_group = ""
+        if tier >= 3 and getattr(st, "st_nlink", 1) > 1:
+            link_group = hashlib.sha256(
+                f"{st.st_dev}:{st.st_ino}".encode("ascii", errors="replace")
+            ).hexdigest()[:16]
+        ads = _ads_entries(target, store) if (tier >= 3 and store is not None) else ()
+        out.append(FsMetadata(
+            path=norm,
+            kind="file",
+            mode=stat.S_IMODE(st.st_mode),
+            size=int(st.st_size),
+            mtime_ns=int(st.st_mtime_ns),
+            link_group=link_group,
+            ads=ads,
+        ))
+    return out
+
+
+def _link_replace(src: Path, dst: Path) -> None:
+    """把 ``dst`` 变成 ``src`` 的硬链接，且不留下"已删除未链接"的窗口。
+
+    先在同目录建临时硬链接，再 ``os.replace`` 覆盖目标；链接失败时目标保持原样。
+    """
+    tmp = dst.with_name(dst.name + ".chiron-link")
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
+    os.link(src, tmp)
+    try:
+        os.replace(tmp, dst)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def apply_fs_metadata(
+    root: Path,
+    entries: Sequence[FsMetadata],
+    *,
+    store: UntrackedStore | None = None,
+    affected: set[str] | None = None,
+) -> tuple[list[str], list[tuple[str, str]]]:
+    """恢复空目录、mtime、硬链接分组与 ADS；逐项 best-effort。
+
+    ``affected`` 非空时只处理这些路径的文件元数据：没被回滚改动的文件不该被
+    改 mtime（用户可能刚保存过它）。空目录不受此限制 —— 它们不在快照文件集里。
+    """
+    root = Path(root)
+    dirs: list[str] = []
+    failed: list[tuple[str, str]] = []
+
+    def want(path: str) -> bool:
+        return affected is None or path in affected
+
+    # 空目录按深度升序创建（父目录先于子目录）。
+    for item in sorted(entries, key=lambda e: e.path.count("/")):
+        if item.kind != "empty_dir":
+            continue
+        try:
+            (root / item.path).mkdir(parents=True, exist_ok=True)
+            dirs.append(item.path)
+        except OSError as exc:
+            failed.append((item.path, str(exc)))
+
+    # 硬链接：同一 link_group 里找一个存在的代表，其余用链接指向它。
+    # 这里**不按 affected 过滤**：链接关系本身可能在回滚之外被打断，而内容相同
+    # 时重新链接不改变任何字节。内容不同的路径已被 restore 写回快照版本，
+    # 所以"存在的快照文件"必然与快照一致。
+    groups: dict[str, list[str]] = {}
+    for item in entries:
+        if item.kind == "file" and item.link_group:
+            if (root / item.path).is_file():
+                groups.setdefault(item.link_group, []).append(item.path)
+    for members in groups.values():
+        if len(members) < 2:
+            continue
+        rep = members[0]
+        for other in members[1:]:
+            try:
+                _link_replace(root / rep, root / other)
+            except OSError as exc:
+                failed.append((other, str(exc)))
+
+    for item in entries:
+        if item.kind != "file" or not want(item.path):
+            continue
+        target = root / item.path
+        if not target.is_file():
+            continue
+        if item.mtime_ns is not None:
+            try:
+                os.utime(target, ns=(item.mtime_ns, item.mtime_ns))
+            except OSError as exc:
+                failed.append((item.path, str(exc)))
+        for name, digest, _size in item.ads:
+            if store is None:
+                continue
+            try:
+                os.setxattr(target, name, store.get(digest))
+            except (OSError, GitError) as exc:
+                failed.append((item.path, str(exc)))
+    return dirs, failed
+
+
 @_guarded_git
 def restore(
     root: Path,
@@ -1326,8 +2275,10 @@ def restore(
     paths: Sequence[str] | None = None,
     allow_delete: bool | None = None,
     settings: Mapping[str, object] | None = None,
+    trust_filters: bool | None = None,
     protected: Sequence[str] | None = None,
     index_file: Path | None = None,
+    fs_metadata: Sequence[FsMetadata] = (),
 ) -> RestoreResult:
     """把 ``paths``（默认全部）恢复成 ``target`` 的样子。
 
@@ -1343,6 +2294,9 @@ def restore(
 
     if allow_delete is None:
         allow_delete = RollbackPolicy.from_settings(settings).allow_delete
+    if trust_filters is None:
+        trust_filters = bool(_as_bool((settings or {}).get("trust_filters")))
+    filter_overrides, neutralized = filter_override_args(root, trust_all=bool(trust_filters))
 
     if store_root is None:
         if index_file is None:
@@ -1365,22 +2319,66 @@ def restore(
         store_root=Path(store_root),
         untracked_mode=target.mode,
     )
-    plan = diff(root, current=current, target=target, protected=guard)
+    plan = merge_raw_plan(
+        root,
+        diff(root, current=current, target=target, protected=guard),
+        target.raw,
+    )
 
     wanted = set(paths) if paths is not None else None
     todo = [p for p in (*plan.restored, *plan.added) if wanted is None or p in wanted]
+
+    try:
+        mode_prefix = resolve_layout(root).prefix
+    except GitError:
+        mode_prefix = ""
+    # sparse-checkout：cone 外的目标路径不写。写了也会被 ``sparse-checkout
+    # reapply`` 删掉 —— 用户会看到"回滚成功"而文件仍不在。提前挑出来报告。
+    outside = cone_outside(root, todo, prefix=mode_prefix)
+    sparse_skipped = tuple(p for p in todo if p in outside)
+    if outside:
+        todo = [p for p in todo if p not in outside]
+
+    # 目标树的文件模式：新文件默认 0644，回滚 0755 脚本时必须显式 chmod。
+    target_modes = _tree_modes(root, target.tree, prefix=mode_prefix)
+    target_modes.update(target.raw_modes)
 
     # ---- 阶段 1：全部内容先取到临时目录 ----
     stage = Path(tempfile.mkdtemp(prefix="chiron-restore-"))
     staged: list[tuple[str, Path]] = []
     failed: list[tuple[str, str]] = []
+    lfs_fetched: list[str] = []
     try:
         for i, path in enumerate(todo):
             try:
-                if path in target.untracked:
+                if path in target.raw:
+                    data = store.get(target.raw[path])
+                elif path in target.untracked:
                     data = store.get(target.untracked[path])
                 else:
-                    data = _read_blob(root, target.tree, path)
+                    try:
+                        data = _read_blob(
+                            root,
+                            target.tree,
+                            path,
+                            attr_source=target.tree,
+                            config=target.git_config,
+                            filter_overrides=filter_overrides,
+                        )
+                    except GitError:
+                        # LFS 对象可能只在远端：本机优先，缺失时 lazy fetch 一次。
+                        recovered = _retry_after_lfs_fetch(
+                            root,
+                            target.tree,
+                            path,
+                            attr_source=target.tree,
+                            config=target.git_config,
+                            filter_overrides=filter_overrides,
+                        )
+                        if recovered is None:
+                            raise
+                        data = recovered
+                        lfs_fetched.append(path)
             except (GitError, OSError) as exc:
                 failed.append((path, str(exc)))
                 continue
@@ -1391,15 +2389,42 @@ def restore(
         # ---- 阶段 2：逐个落地 ----
         written: list[str] = []
         added: list[str] = []
+        written_real: set[str] = set()
         for path, blob in staged:
-            dest = root / path
             try:
+                dest = _restore_destination(root, path)
                 existed = dest.exists()
-                # added 类必须建父目录，否则 shutil.move 报 "No such file or directory"。
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.move(str(blob), str(dest))
+                data = blob.read_bytes()
+                # 在目标同卷写临时文件再 os.replace：跨盘时 shutil.move 会退化成
+                # copy2 直接写目标，崩溃会留下截断文件；os.replace 是原子的。
+                fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=".chiron-restore-")
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(data)
+                    # Windows 只读目标会让 os.replace 直接失败；先清只读位。
+                    if existed and dest.is_file():
+                        try:
+                            os.chmod(dest, stat.S_IWRITE | stat.S_IREAD)
+                        except OSError:
+                            pass
+                    os.replace(tmp_name, dest)
+                except BaseException:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                    raise
+                mode = target_modes.get(path)
+                if mode == "100755":
+                    os.chmod(dest, 0o755)
+                elif mode == "100644":
+                    os.chmod(dest, 0o644)
                 (written if existed else added).append(path)
-            except OSError as exc:
+                try:
+                    written_real.add(os.path.normcase(str(dest.resolve())))
+                except OSError:
+                    pass
+            except (OSError, GitError) as exc:
                 failed.append((path, str(exc)))
     finally:
         shutil.rmtree(stage, ignore_errors=True)
@@ -1411,18 +2436,37 @@ def restore(
         for path in plan.removed:
             if wanted is not None and path not in wanted:
                 continue
-            target_path = root / path
             try:
+                target_path = _restore_delete_target(root, path)
+                # Windows 大小写不敏感：若这个"待删除"路径物理上就是刚恢复的
+                # 文件（Foo.ts / foo.ts），删除会把恢复结果毁掉。跳过并如实
+                # 列进 skipped，用户至少知道它没被删。
+                try:
+                    key = os.path.normcase(str(target_path.resolve()))
+                except OSError:
+                    key = ""
+                if key and key in written_real:
+                    skipped.append(path)
+                    continue
                 target_path.unlink()
                 deleted.append(path)
             except FileNotFoundError:
                 continue
-            except OSError as exc:
+            except (OSError, GitError) as exc:
                 failed.append((path, str(exc)))
         # 删完再收空目录：先收会出现"目录非空所以留着"的中间态。
         pruned = _prune_empty_dirs(root, deleted)
     else:
         skipped = list(plan.removed)
+
+    # 元数据最后应用：硬链接需要文件已落地，mtime 需要在写完之后设。
+    # 只对本次真正写过的路径设 mtime/链接，避免改动用户没被回滚的文件。
+    metadata_dirs, metadata_failed = apply_fs_metadata(
+        root,
+        fs_metadata,
+        store=store,
+        affected=set(written) | set(added),
+    )
 
     return RestoreResult(
         written=tuple(written),
@@ -1432,6 +2476,11 @@ def restore(
         failed=tuple(failed),
         skipped_removed=tuple(skipped),
         protected_removed=tuple(plan.protected_removed),
+        sparse_skipped=sparse_skipped,
+        filters_neutralized=tuple(neutralized),
+        lfs_fetched=tuple(lfs_fetched),
+        metadata_dirs=tuple(metadata_dirs),
+        metadata_failed=tuple(metadata_failed),
         unsupported=plan.unsupported,
     )
 

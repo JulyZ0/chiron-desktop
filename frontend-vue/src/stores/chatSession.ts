@@ -35,6 +35,14 @@ export const useChatSessionStore = defineStore('chatSession', () => {
    * 后者是正常状态（未归入项目）。合并会让"刚拖进项目却显示未归入"变得无法解释。
    */
   const activeProjectError = ref('')
+  /**
+   * 当前会话的项目归属是否**已解析完**。
+   *
+   * `activeProject` 在每次查询开始时先被清空，所以"null"同时代表"还没查"与
+   * "确实没有项目"。项目标签必须区分这两者：切项目时先看到 null 就把标签
+   * 全部取消激活，会闪一下再复活；而真正未归入项目的会话又必须取消激活。
+   */
+  const activeProjectResolved = ref(true)
 
   const activeSession = computed(
     () => sessions.value.find(s => s.id === activeSessionId.value) || null,
@@ -51,7 +59,11 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     const sid = activeSessionId.value
     activeProject.value = null
     activeProjectError.value = ''
-    if (!sid) return
+    activeProjectResolved.value = false
+    if (!sid) {
+      activeProjectResolved.value = true
+      return
+    }
     try {
       const { sessionProject } = await import('../views/sessionmap/projectsApi')
       const project = await sessionProject(sid)
@@ -64,10 +76,12 @@ export const useChatSessionStore = defineStore('chatSession', () => {
         project && project.root_path
           ? { id: project.id, name: project.name || project.root_path }
           : null
+      activeProjectResolved.value = true
     } catch (e) {
       if (activeSessionId.value !== sid) return
       // 查询失败**不能**当成"没有项目"：留原文，让面板说明是哪一步坏了。
       activeProjectError.value = describeApiError(e)
+      activeProjectResolved.value = true
     }
   }
 
@@ -78,6 +92,7 @@ export const useChatSessionStore = defineStore('chatSession', () => {
     activeSessionId,
     activeProject,
     activeProjectError,
+    activeProjectResolved,
     activeSession,
     refreshActiveProject,
   }

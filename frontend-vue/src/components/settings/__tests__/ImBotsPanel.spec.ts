@@ -27,6 +27,10 @@ vi.mock('../../../api/imBots', () => ({
   rotateIMSecret: vi.fn(),
   testIMConnection: vi.fn(),
   unbindIMOwner: vi.fn(),
+  startFeishuRegistration: vi.fn(),
+  pollFeishuRegistration: vi.fn(),
+  startWeixinLogin: vi.fn(),
+  pollWeixinLogin: vi.fn(),
 }))
 vi.mock('../../../api', () => ({ listModels: () => listModels() }))
 vi.mock('../../../views/sessionmap/projectsApi', () => ({ listProjects: () => listProjects() }))

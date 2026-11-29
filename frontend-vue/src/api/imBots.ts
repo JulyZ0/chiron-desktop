@@ -41,7 +41,15 @@ export interface IMConnectionInput {
   label: string
   enabled?: boolean
   config: IMConnectionConfig
-  secret: { app_secret?: string; client_secret?: string; verification_token?: string }
+  secret: {
+    app_secret?: string
+    client_secret?: string
+    verification_token?: string
+    /** 钉钉 Webhook 模式：自定义机器人地址（含 access_token） */
+    webhook_url?: string
+    /** 钉钉 Webhook 模式：加签密钥（可选） */
+    sign_secret?: string
+  }
 }
 
 function normalize(raw: Record<string, unknown>): IMConnection {
@@ -146,6 +154,39 @@ export async function pollWeixinLogin(sessionKey: string): Promise<{ status: str
   const p = data?.data ?? {}
   return {
     status: String(p.status ?? ''),
+    connection: p.connection ? normalize(p.connection as Record<string, unknown>) : undefined,
+  }
+}
+
+export interface FeishuRegistrationStart {
+  session_key: string
+  qr_url: string
+  expires_at: string
+}
+
+/** 飞书/Lark 扫码一键创建应用：返回可直接渲染成二维码的链接。 */
+export async function startFeishuRegistration(
+  label: string,
+  domain: IMDomain,
+  config: IMConnectionConfig,
+): Promise<FeishuRegistrationStart> {
+  const { data } = await api.post('/v1/im/feishu/registration/start', { label, domain, config })
+  const p = data?.data ?? {}
+  return {
+    session_key: String(p.session_key ?? ''),
+    qr_url: String(p.qr_url ?? ''),
+    expires_at: String(p.expires_at ?? ''),
+  }
+}
+
+export async function pollFeishuRegistration(
+  sessionKey: string,
+): Promise<{ status: string; error?: string; connection?: IMConnection }> {
+  const { data } = await api.post('/v1/im/feishu/registration/poll', { session_key: sessionKey })
+  const p = data?.data ?? {}
+  return {
+    status: String(p.status ?? ''),
+    error: typeof p.error === 'string' ? p.error : undefined,
     connection: p.connection ? normalize(p.connection as Record<string, unknown>) : undefined,
   }
 }

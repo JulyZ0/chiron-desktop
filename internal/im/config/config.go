@@ -22,7 +22,13 @@ type FeishuBotConfig struct {
 	OutboundMediaRoots []string
 }
 
-// DingtalkBotConfig 是钉钉企业内部应用机器人（Stream 模式）配置。
+// DingtalkBotConfig 是钉钉机器人配置。
+//
+// 两种模式共用这一份结构：
+//   - Stream（ClientID + ClientSecret）：可接收消息、双向对话；
+//   - Webhook（WebhookURL + SignSecret）：自定义机器人只能发送，用于通知。
+//
+// 空字段被忽略，因此调用方按模式只填其中一组。
 type DingtalkBotConfig struct {
 	Enabled        bool
 	ClientID       string
@@ -31,6 +37,8 @@ type DingtalkBotConfig struct {
 	SecretEnv      string
 	BotName        string
 	RequireMention bool
+	WebhookURL     string
+	SignSecret     string
 }
 
 // WeixinBotConfig 是微信 iLink Bot 配置。

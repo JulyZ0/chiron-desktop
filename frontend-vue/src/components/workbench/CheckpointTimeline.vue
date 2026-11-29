@@ -25,13 +25,23 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Modal } from 'ant-design-vue'
 import {
+  applyCheckpointIndex,
+  downloadCheckpointIndexPatch,
+  getCheckpointSettings,
   listProjectCheckpoints,
+  getCheckpointHealth,
+  preflightCheckpoint,
   previewCheckpointDiff,
   restoreCheckpoint,
   runCheckpointGc,
+  saveCheckpointSettings,
   type CheckpointDiffPreview,
   type CheckpointGcResult,
+  type CheckpointHealth,
+  type CheckpointLane,
+  type CheckpointSettings,
   type CheckpointStats,
+  type CheckpointTransition,
   type ProjectCheckpoint,
   type RestoreResult,
 } from '../../api/checkpoints'
@@ -78,11 +88,34 @@ const items = ref<ProjectCheckpoint[]>([])
 const restoring = ref('')
 /** 最近一次回滚结果，就地展开显示动了什么 */
 const lastResult = ref<RestoreResult | null>(null)
+/** 最近一次回滚是否带 force：后续「删除新增文件」必须沿用，否则会再撞分支不一致 */
+const lastRestoreForce = ref(false)
 /** `lastResult` 属于哪个检查点：结果块里的「删除新增文件」要知道发给谁 */
 const lastCheckpoint = ref<ProjectCheckpoint | null>(null)
+/** 正在应用的暂存区动作（stage / reset），用来禁用重复点击 */
+const indexApplying = ref('')
+/**
+ * 改索引前导出的旧暂存补丁。用户可下载保存，反悔时
+ * `git apply --cached chiron-index-backup.patch` 装回去。
+ */
+const lastIndexPatch = ref('')
+/** 服务端留存的补丁摘要（内联内容超限时用它下载） */
+const lastIndexPatchSha = ref('')
+/** 项目级偏好（index_mode / trust_filters）；读不到时保持 null，不显示设置块 */
+const settings = ref<CheckpointSettings | null>(null)
+const settingsSaving = ref(false)
+/** 游标分页：还有更早的节点时显示"加载更早" */
+const hasMore = ref(false)
+const nextCursor = ref('')
+const loadingMore = ref(false)
 
 /** 规模统计（时间线头部）。`null` = 还没读到 / 老网关没有这个字段 */
 const stats = ref<CheckpointStats | null>(null)
+/** 分支车道与转移边（老网关为空时退回单一分组）。 */
+const lanes = ref<CheckpointLane[]>([])
+const transitions = ref<CheckpointTransition[]>([])
+/** 已跟踪黑名单命中：非空时禁止建点，并显示不可关闭警告。 */
+const health = ref<CheckpointHealth | null>(null)
 /** 正在预览的检查点 id，用来禁用重复点击 */
 const previewing = ref('')
 /** 当前展示的预览：属于哪个点 + 引擎算出的计划 */
@@ -134,10 +167,16 @@ async function load() {
   // vcs 的失败**不**进 error —— 读不出状态只影响"要不要显示启用入口"，
   // 不该把整个时间线变成一条红字。
   const vcsPromise = getProjectVcs(props.projectId).catch(() => null)
+  const healthPromise = getCheckpointHealth(props.projectId).catch(() => null)
+  const settingsPromise = getCheckpointSettings(props.projectId).catch(() => null)
   try {
     const list = await listProjectCheckpoints(props.projectId)
     if (gen !== generation) return
     items.value = list.checkpoints
+    lanes.value = list.lanes || []
+    transitions.value = list.transitions || []
+    hasMore.value = list.has_more
+    nextCursor.value = list.next_cursor
     // 统计与列表一起回来；老网关没有 `stats` 时保持 null（头部不显示）。
     stats.value = list.stats
   } catch (e) {
@@ -149,8 +188,42 @@ async function load() {
     // 会闪一下"还没有还原点"。
     if (gen === generation) loading.value = false
   }
+  // 偏好最先落地：它决定回滚后是否自动改索引，而 vcs 状态只是一条可选提示。
+  // 串在慢的 git 探测后面会让"回滚完成"时 settings 还是 null，自动动作被静默跳过。
+  const pref = await settingsPromise
+  if (gen === generation) settings.value = pref
+  const hstate = await healthPromise
+  if (gen === generation) health.value = hstate
   const state = await vcsPromise
   if (gen === generation) vcs.value = state
+}
+
+/**
+ * 加载更早的还原点（游标分页）。
+ *
+ * 追加而不是替换：用户是滚到底部才点的，替换会让已读内容跳走。按 id 去重，
+ * 翻页期间若有新检查点写入，同一节点可能跨页出现（游标只保证不重不漏地覆盖
+ * 快照时刻，新增节点落在游标之前）。
+ */
+async function loadMore() {
+  if (!props.projectId || loadingMore.value || !hasMore.value || !nextCursor.value) return
+  const gen = generation
+  loadingMore.value = true
+  try {
+    const list = await listProjectCheckpoints(props.projectId, { cursor: nextCursor.value })
+    if (gen !== generation) return
+    const seen = new Set(items.value.map(c => c.id))
+    items.value = [...items.value, ...list.checkpoints.filter(c => !seen.has(c.id))]
+    // 车道/转移边是全量列表，分页返回同样完整；空数组时保留已有（老网关兼容）。
+    if (list.lanes?.length) lanes.value = list.lanes
+    if (list.transitions?.length) transitions.value = list.transitions
+    hasMore.value = list.has_more
+    nextCursor.value = list.next_cursor
+  } catch (e) {
+    notify.error(describeApiError(e))
+  } finally {
+    loadingMore.value = false
+  }
 }
 
 watch(
@@ -161,16 +234,24 @@ watch(
     items.value = []
     lastResult.value = null
     lastCheckpoint.value = null
+    lastIndexPatch.value = ''
+    lastIndexPatchSha.value = ''
     // 预览与统计跟着项目走：留着上一个项目的预览，用户会以为那是当前项目的差异。
     preview.value = null
     previewError.value = ''
     previewing.value = ''
     stats.value = null
     gcResult.value = null
+    hasMore.value = false
+    nextCursor.value = ''
+    loadingMore.value = false
     // vcs 必须一起清空：否则切到新项目的那一瞬间，界面上还挂着上一个项目的
     // 状态，用户会对着"A 目录没有版本控制"的提示去给 B 目录启用。
     vcs.value = null
     enabling.value = false
+    // 偏好同样是项目级的：留着上一个项目的 trust_filters 会让人以为新项目也信任。
+    settings.value = null
+    settingsSaving.value = false
     error.value = ''
     loading.value = false
     void load()
@@ -186,8 +267,70 @@ function when(iso: string): string {
 function kindLabel(kind: string): string {
   if (kind === 'pre_turn') return tr('chat.checkpoint_kind_pre')
   if (kind === 'post_turn') return tr('chat.checkpoint_kind_post')
+  if (kind === 'pre_restore') return tr('chat.checkpoint_kind_pre_restore')
   return kind
 }
+
+/** 时间线第一行展示的版本身份：分支 → detached 的短 SHA → 未知。 */
+function branchText(c: ProjectCheckpoint): string {
+  if (c.branch_name) return c.branch_name
+  if (c.backend === 'plain') return tr('chat.checkpoint_branch_plain')
+  if (c.head_sha) return `@${c.head_sha.slice(0, 7)}`
+  return tr('chat.checkpoint_branch_unknown')
+}
+
+function branchHint(c: ProjectCheckpoint): string {
+  if (c.branch_name) return tr('chat.checkpoint_branch', { branch: c.branch_name })
+  if (c.backend === 'plain') return tr('chat.checkpoint_branch_plain_hint')
+  if (c.head_sha) return tr('chat.checkpoint_branch_detached', { sha: c.head_sha.slice(0, 7) })
+  return tr('chat.checkpoint_branch_unknown_hint')
+}
+
+interface LaneSection {
+  id: string
+  name: string
+  detached: boolean
+  items: ProjectCheckpoint[]
+  incoming?: CheckpointTransition
+}
+
+/**
+ * 按分支车道分组。老网关没有 lanes 时退回单一“全部”分组，不破坏旧视图。
+ */
+const laneSections = computed<LaneSection[]>(() => {
+  const groups = new Map<string, ProjectCheckpoint[]>()
+  for (const c of items.value) {
+    const key = c.lane_id || `__legacy__:${c.branch_name || ''}:${c.backend || ''}`
+    const list = groups.get(key)
+    if (list) list.push(c)
+    else groups.set(key, [c])
+  }
+  const laneByID = new Map(lanes.value.map(l => [l.id, l]))
+  const sections: LaneSection[] = []
+  for (const [id, list] of groups) {
+    const lane = laneByID.get(id)
+    const first = list[0]
+    const name = lane
+      ? (lane.branch_name || (lane.detached_sha ? `detached @${lane.detached_sha.slice(0, 7)}` : tr('chat.checkpoint_branch_unknown')))
+      : (first?.branch_name || tr('chat.checkpoint_branch_unknown'))
+    const ids = new Set(list.map(c => c.id))
+    const incoming = transitions.value.find(t => ids.has(t.to_node_id))
+    sections.push({
+      id,
+      name,
+      detached: !!lane?.detached_sha || (!first?.branch_name && !!first?.head_sha),
+      items: list,
+      incoming,
+    })
+  }
+  // 最近有节点的 lane 在前；节点本身已按 created_at 倒序。
+  sections.sort((a, b) => {
+    const at = a.items[0]?.created_at || ''
+    const bt = b.items[0]?.created_at || ''
+    return bt.localeCompare(at)
+  })
+  return sections
+})
 
 /** 可回滚 = 状态 ok。其它状态（写失败/半截）一律禁用。 */
 function canRestore(c: ProjectCheckpoint): boolean {
@@ -229,6 +372,7 @@ function previewSections(p: CheckpointDiffPreview): PreviewSection[] {
     { key: 'added', label: tr('chat.checkpoint_preview_added'), paths: p.added, tone: 'info' },
     { key: 'removed', label: tr('chat.checkpoint_preview_removed'), paths: p.removed, tone: 'warn' },
     { key: 'protected', label: tr('chat.checkpoint_preview_protected'), paths: p.protected_removed, tone: 'warn' },
+    { key: 'sparse', label: tr('chat.checkpoint_preview_sparse'), paths: p.sparse_skipped ?? [], tone: 'warn' },
     { key: 'unsupported', label: tr('chat.checkpoint_preview_unsupported'), paths: p.unsupported, tone: 'info' },
   ]
   return sections.filter(s => s.paths.length > 0)
@@ -429,8 +573,32 @@ async function doEnableVcs() {
   }
 }
 
-function requestRestore(c: ProjectCheckpoint) {
+async function requestRestore(c: ProjectCheckpoint) {
   if (!canRestore(c)) return
+  let pre: Awaited<ReturnType<typeof preflightCheckpoint>> | null = null
+  try {
+    pre = await preflightCheckpoint(c.id)
+  } catch {
+    pre = null // 预检失败不阻断：回退到当前确认框，服务端仍会兜底 409
+  }
+  if (pre && !pre.same_lane) {
+    if (pre.action_required === 'unsupported') {
+      notify.error(tr('chat.checkpoint_switch_unsupported'))
+      return
+    }
+    Modal.confirm({
+      title: tr('chat.checkpoint_switch_title'),
+      content: tr('chat.checkpoint_switch_body', {
+        target: pre.checkpoint_branch || (pre.checkpoint_head || '').slice(0, 7) || '—',
+        current: pre.current_branch || (pre.current_head || '').slice(0, 7) || '—',
+        stash: pre.clean ? '' : tr('chat.checkpoint_switch_stash_note'),
+      }),
+      okText: tr('chat.checkpoint_switch_ok'),
+      cancelText: tr('common.cancel'),
+      onOk: () => doRestore(c, false, { mode: 'switch', stashDirty: true }),
+    })
+    return
+  }
   Modal.confirm({
     title: tr('chat.checkpoint_restore_title'),
     content: tr('chat.checkpoint_restore_confirm', {
@@ -444,13 +612,24 @@ function requestRestore(c: ProjectCheckpoint) {
   })
 }
 
-async function doRestore(c: ProjectCheckpoint) {
+async function doRestore(
+  c: ProjectCheckpoint,
+  force = false,
+  options: { mode?: 'direct' | 'switch' | 'force'; stashDirty?: boolean } = {},
+) {
   if (restoring.value) return
   restoring.value = c.id
+  lastRestoreForce.value = force
   lastResult.value = null
   lastCheckpoint.value = null
+  lastIndexPatch.value = ''
+  lastIndexPatchSha.value = ''
   try {
-    const result = await restoreCheckpoint(c.id)
+    const result = await restoreCheckpoint(c.id, {
+      ...(force ? { force: true } : {}),
+      ...(options.mode ? { mode: options.mode } : {}),
+      ...(options.stashDirty ? { stashDirty: true } : {}),
+    })
     lastResult.value = result
     lastCheckpoint.value = c
     if (result.ok) {
@@ -460,12 +639,27 @@ async function doRestore(c: ProjectCheckpoint) {
       // **不 await**：刷新只是补一个时间戳标记，把它串在回滚后面会让按钮在
       // 列表请求回来之前一直显示"正在回滚…"——请求挂住时用户连再点一次都做不到。
       void load()
+      // 项目偏好设了自动动作时，回滚完成后直接改索引（服务端会先导出旧暂存补丁）。
+      // 仍然不阻塞回滚提示：索引动作失败会单独弹错，工作区已经恢复成功。
+      const pref = settings.value?.index_mode
+      if ((pref === 'stage' || pref === 'reset') && result.index_stale?.length) {
+        void doIndexAction(pref)
+      }
     } else {
       // 部分失败：不弹成功提示，让用户读就地展开的失败清单。
       notify.error(tr('chat.checkpoint_restore_partial', { n: result.failed.length }))
       emit('restored', result)
     }
   } catch (e) {
+    // 跨分支：网关返回 409 + 两个分支名。这里必须**再确认一次**，而不是
+    // 直接把失败摊给用户 —— 它既不是网络故障，也不是快照损坏，是一个
+    // 用户可能确实想做的动作（跨分支覆盖工作区）。
+    const mismatch = branchMismatch(e)
+    if (mismatch) {
+      restoring.value = ''
+      requestBranchOverride(c, mismatch)
+      return
+    }
     const msg = checkpointErrorText(e)
     lastResult.value = {
       ok: false,
@@ -477,6 +671,31 @@ async function doRestore(c: ProjectCheckpoint) {
   } finally {
     restoring.value = ''
   }
+}
+
+/** 网关 `checkpoint_branch_mismatch` 的 params；其它错误返回 null。 */
+function branchMismatch(e: unknown): { checkpoint: string; current: string } | null {
+  const data = (e as { response?: { data?: { code?: unknown; params?: unknown } } } | null)?.response?.data
+  if (!data || data.code !== 'checkpoint_branch_mismatch') return null
+  const params = (data.params ?? {}) as Record<string, unknown>
+  const checkpoint = typeof params.checkpoint_branch === 'string' ? params.checkpoint_branch : ''
+  const current = typeof params.current_branch === 'string' ? params.current_branch : ''
+  if (!checkpoint || !current) return null
+  return { checkpoint, current }
+}
+
+function requestBranchOverride(c: ProjectCheckpoint, mismatch: { checkpoint: string; current: string }) {
+  Modal.confirm({
+    title: tr('chat.checkpoint_branch_mismatch_title'),
+    content: tr('chat.checkpoint_branch_mismatch_body', {
+      checkpoint: mismatch.checkpoint,
+      current: mismatch.current,
+    }),
+    okText: tr('chat.checkpoint_branch_mismatch_force'),
+    okButtonProps: { danger: true },
+    cancelText: tr('common.cancel'),
+    onOk: () => doRestore(c, true),
+  })
 }
 
 /**
@@ -507,7 +726,13 @@ async function doDeleteNew() {
   if (!c || !paths.length || restoring.value) return
   restoring.value = c.id
   try {
-    const out = await restoreCheckpoint(c.id, { allowDelete: true, paths })
+    const out = await restoreCheckpoint(c.id, {
+      allowDelete: true,
+      paths,
+      // 强制跨分支回滚过之后，第二步「删除新增文件」仍是同一次回滚的延续；
+      // 不带 force 会再次 409，用户看到"删不掉"却不知道原因。
+      force: lastRestoreForce.value,
+    })
     // 用新结果整体替换：`skipped_removed` 现在应为空，`deleted` 里是真正删掉的。
     lastResult.value = out
     if (out.ok) {
@@ -522,6 +747,90 @@ async function doDeleteNew() {
   } finally {
     restoring.value = ''
   }
+}
+function requestIndexAction(mode: 'stage' | 'reset') {
+  const c = lastCheckpoint.value
+  const paths = lastResult.value?.index_stale ?? []
+  if (!c || !paths.length || indexApplying.value) return
+  // reset 会丢掉暂存内容（服务端已先导出补丁），确认一次；stage 只是把工作区
+  // 同步进索引，风险低但同样改变用户状态，用同一套文案说明。
+  Modal.confirm({
+    title: tr(mode === 'stage' ? 'chat.checkpoint_index_stage_title' : 'chat.checkpoint_index_reset_title'),
+    content: tr(mode === 'stage' ? 'chat.checkpoint_index_stage_body' : 'chat.checkpoint_index_reset_body', {
+      n: paths.length,
+    }),
+    okText: tr(mode === 'stage' ? 'chat.checkpoint_index_stage_ok' : 'chat.checkpoint_index_reset_ok'),
+    okButtonProps: { danger: mode === 'reset' },
+    cancelText: tr('common.cancel'),
+    onOk: () => doIndexAction(mode),
+  })
+}
+
+async function doIndexAction(mode: 'stage' | 'reset') {
+  const c = lastCheckpoint.value
+  const paths = lastResult.value?.index_stale ?? []
+  if (!c || !paths.length || indexApplying.value) return
+  indexApplying.value = mode
+  try {
+    const out = await applyCheckpointIndex(c.id, mode, paths)
+    if (out.patch_text) lastIndexPatch.value = out.patch_text
+    if (out.patch_sha) lastIndexPatchSha.value = out.patch_sha
+    if (out.ok) {
+      notify.success(
+        tr(mode === 'stage' ? 'chat.checkpoint_index_staged' : 'chat.checkpoint_index_reset_done', {
+          n: out.done.length,
+        }),
+      )
+      // 这批路径已经处理过：就地清掉警告，避免用户以为还需要再做一次。
+      if (lastResult.value) lastResult.value = { ...lastResult.value, index_stale: [] }
+    } else {
+      notify.error(tr('chat.checkpoint_restore_partial', { n: out.failed.length }))
+    }
+  } catch (e) {
+    notify.error(checkpointErrorText(e))
+  } finally {
+    indexApplying.value = ''
+  }
+}
+
+/** 保存项目级偏好（index_mode / trust_filters）。 */
+async function saveSettings() {
+  const current = settings.value
+  const projectId = props.projectId
+  if (!current || !projectId || settingsSaving.value) return
+  settingsSaving.value = true
+  try {
+    // 用服务端返回值覆盖：PUT 可能规整/裁剪了字段，界面必须以落库结果为准。
+    settings.value = await saveCheckpointSettings(projectId, current)
+    notify.success(tr('chat.checkpoint_settings_saved'))
+  } catch (e) {
+    notify.error(describeApiError(e))
+  } finally {
+    settingsSaving.value = false
+  }
+}
+
+/** 把服务端导出的旧暂存补丁存到本地（反悔时 `git apply --cached` 装回）。 */
+async function downloadIndexPatch() {
+  const c = lastCheckpoint.value
+  let text = lastIndexPatch.value
+  if (!text && c && lastIndexPatchSha.value) {
+    try {
+      text = await downloadCheckpointIndexPatch(c.id, lastIndexPatchSha.value)
+    } catch (e) {
+      // 保留期已过或补丁已回收：如实告诉用户，而不是下载一个空文件。
+      notify.error(describeApiError(e))
+      return
+    }
+  }
+  if (!text) return
+  const blob = new Blob([text], { type: 'text/x-patch' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'chiron-index-backup.patch'
+  a.click()
+  URL.revokeObjectURL(url)
 }
 </script>
 
@@ -546,6 +855,18 @@ async function doDeleteNew() {
     class="cp-empty"
   >{{ tr('common.loading') }}</div>
   <template v-else>
+    <!-- 主动刷新：停在还原点页签时，新回合产生的点不会自己出现 -->
+    <div class="cp-toolbar">
+      <button
+        type="button"
+        class="cp-btn"
+        :disabled="loading"
+        :aria-busy="loading"
+        @click="load"
+      >
+        {{ loading ? tr('common.loading') : tr('common.refresh') }}
+      </button>
+    </div>
     <!-- 头部指标：近 30 天的单检查点平均规模（来自 PG 的清单），以及（预览过之后）
          当前工作区快照与未跟踪 CAS 的实测规模。用户点回滚前先知道"面对多大"。 -->
     <div
@@ -594,18 +915,116 @@ async function doDeleteNew() {
         {{ enabling ? tr('chat.checkpoint_enable_vcs_running') : tr('chat.checkpoint_enable_vcs') }}
       </button>
     </div>
+    <!-- 已跟踪黑名单：不可关闭。只有路径不再被 git ls-files 跟踪才自动消失。 -->
+    <div
+      v-if="health && health.count > 0"
+      class="cp-blocked"
+      role="alert"
+    >
+      <div class="cp-blocked-title">
+        {{ tr('chat.checkpoint_blocked_title', { n: health.count }) }}
+      </div>
+      <div class="cp-blocked-body">
+        {{ tr('chat.checkpoint_blocked_body') }}
+      </div>
+      <ul class="cp-blocked-paths">
+        <li
+          v-for="p in health.tracked_blacklisted.slice(0, 6)"
+          :key="p"
+        >{{ p }}</li>
+      </ul>
+      <div
+        v-if="health.tracked_blacklisted.length > 6"
+        class="cp-hint"
+      >{{ tr('chat.checkpoint_blocked_more', { n: health.tracked_blacklisted.length - 6 }) }}</div>
+    </div>
+    <!-- 项目级偏好：默认折叠。改索引是用户可见状态，所以 index_mode 默认仍是
+         "每次询问"，只有用户显式改成自动才会在回滚后直接执行。 -->
+    <details
+      v-if="settings"
+      class="cp-settings"
+    >
+      <summary>{{ tr('chat.checkpoint_settings') }}</summary>
+      <label class="cp-setting-row">
+        <span>{{ tr('chat.checkpoint_settings_index') }}</span>
+        <select v-model="settings.index_mode">
+          <option value="ask">{{ tr('chat.checkpoint_settings_index_ask') }}</option>
+          <option value="stage">{{ tr('chat.checkpoint_settings_index_stage') }}</option>
+          <option value="reset">{{ tr('chat.checkpoint_settings_index_reset') }}</option>
+        </select>
+      </label>
+      <label class="cp-setting-row cp-setting-check">
+        <input
+          v-model="settings.trust_filters"
+          type="checkbox"
+        >
+        <span>{{ tr('chat.checkpoint_settings_trust') }}</span>
+      </label>
+      <button
+        type="button"
+        class="cp-btn"
+        :disabled="settingsSaving"
+        @click="saveSettings"
+      >{{ settingsSaving ? tr('chat.checkpoint_settings_saving') : tr('chat.checkpoint_settings_save') }}</button>
+    </details>
     <div
       v-if="!items.length"
       class="cp-empty"
     >{{ tr('chat.checkpoint_empty') }}</div>
-    <div
-      v-for="c in items"
-      :key="c.id"
-      class="cp-row"
+    <template
+      v-for="section in laneSections"
+      :key="section.id"
     >
+      <div class="cp-lane">
+        <div class="cp-lane-head">
+          <span class="cp-lane-name">{{ section.name }}</span>
+          <span class="cp-lane-count">{{ section.items.length }}</span>
+          <span
+            v-if="section.detached"
+            class="cp-badge"
+          >{{ tr('chat.checkpoint_lane_detached') }}</span>
+          <span
+            v-if="section.incoming"
+            class="cp-lane-switch"
+            :title="tr('chat.checkpoint_lane_switch_hint', {
+              from: section.incoming.from_branch || tr('chat.checkpoint_branch_unknown'),
+              to: section.incoming.to_branch || tr('chat.checkpoint_branch_unknown'),
+            })"
+          >
+            {{ tr('chat.checkpoint_lane_switch', {
+              from: section.incoming.from_branch || '—',
+              by: section.incoming.detected_by === 'tool'
+                ? tr('chat.checkpoint_lane_switch_tool')
+                : tr('chat.checkpoint_lane_switch_external'),
+            }) }}
+          </span>
+        </div>
+        <div
+          v-for="c in section.items"
+          :key="c.id"
+          class="cp-row"
+          :class="{ 'cp-row-changed': c.branch_changed }"
+        >
       <div class="cp-head">
         <span class="cp-seq">#{{ c.seq }}</span>
         <span class="cp-kind">{{ kindLabel(c.kind) }}</span>
+        <span
+          v-if="c.branch_changed"
+          class="cp-badge cp-badge-warn"
+          :title="tr('chat.checkpoint_branch_changed_hint')"
+        >{{ tr('chat.checkpoint_branch_changed') }}</span>
+        <!-- 快照属于哪个分支：回滚不切 HEAD，跨分支覆盖前必须先看见这个事实 -->
+        <span
+          class="cp-branch"
+          :class="{ 'cp-branch-unknown': !c.branch_name }"
+          :title="branchHint(c)"
+        >{{ branchText(c) }}</span>
+        <!-- 多会话项目里 seq 会重复；标注来源会话，避免把不同会话的点看成一串 -->
+        <span
+          v-if="c.session_id"
+          class="cp-session"
+          :title="tr('chat.checkpoint_session', { id: c.session_id })"
+        >{{ c.session_id.slice(0, 8) }}</span>
         <!-- 用户/系统起过名字就显示名字，否则只有 kind -->
         <span
           v-if="c.label"
@@ -666,7 +1085,18 @@ async function doDeleteNew() {
           {{ restoring === c.id ? tr('chat.checkpoint_restoring') : tr('chat.checkpoint_restore') }}
         </button>
       </div>
-    </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- 游标分页：时间线只保留最近一页，更早的按需加载 -->
+    <button
+      v-if="hasMore"
+      type="button"
+      class="cp-btn cp-load-more"
+      :disabled="loadingMore"
+      @click="loadMore"
+    >{{ loadingMore ? tr('common.loading') : tr('chat.checkpoint_load_more') }}</button>
 
     <!-- 差异预览抽屉（就地展开）。路径清单 + 每栏计数，空栏不显示。 -->
     <div
@@ -776,11 +1206,56 @@ async function doDeleteNew() {
         v-if="lastResult.protected_removed.length"
         class="cp-result-line cp-result-warn"
       >{{ tr('chat.checkpoint_result_protected', { n: lastResult.protected_removed.length }) }}</div>
+      <!-- sparse cone 之外的目标文件没有被写回：它们本来就不在检出范围内 -->
+      <div
+        v-if="lastResult.sparse_skipped?.length"
+        class="cp-result-line cp-result-warn"
+      >{{ tr('chat.checkpoint_result_sparse', { n: lastResult.sparse_skipped.length }) }}</div>
+      <!-- 项目未信任的自定义 filter 未执行：文件已落盘，但没跑仓库里的脚本 -->
+      <div
+        v-if="lastResult.filters_neutralized?.length"
+        class="cp-result-line"
+      >{{ tr('chat.checkpoint_result_filters_neutralized', { n: lastResult.filters_neutralized.length }) }}</div>
+      <!-- LFS 对象本机没有：通过 lazy fetch 取回后才恢复成功 -->
+      <div
+        v-if="lastResult.lfs_fetched?.length"
+        class="cp-result-line"
+      >{{ tr('chat.checkpoint_result_lfs_fetched', { n: lastResult.lfs_fetched.length }) }}</div>
       <!-- 符号链接等引擎不做处理：不列出来会被误当成"已经全部恢复了" -->
       <div
         v-if="lastResult.unsupported.length"
         class="cp-result-line"
       >{{ tr('chat.checkpoint_result_unsupported', { n: lastResult.unsupported.length }) }}</div>
+      <!-- 回滚不更新暂存区：这些路径直接提交会提交回滚前的旧内容 -->
+      <div
+        v-if="lastResult.index_stale?.length"
+        class="cp-result-line cp-result-warn"
+      >{{ tr('chat.checkpoint_result_index_stale', { n: lastResult.index_stale.length }) }}</div>
+      <!-- 暂存区三选一：不动（默认）/ 同步到快照 / 丢弃暂存。改索引前服务端
+           已导出旧暂存补丁，下载按钮在下面。 -->
+      <div
+        v-if="lastResult.index_stale?.length"
+        class="cp-result-actions"
+      >
+        <button
+          type="button"
+          class="cp-btn"
+          :disabled="!!indexApplying"
+          @click="requestIndexAction('stage')"
+        >{{ indexApplying === 'stage' ? tr('chat.checkpoint_restoring') : tr('chat.checkpoint_index_stage') }}</button>
+        <button
+          type="button"
+          class="cp-btn cp-btn-danger"
+          :disabled="!!indexApplying"
+          @click="requestIndexAction('reset')"
+        >{{ indexApplying === 'reset' ? tr('chat.checkpoint_restoring') : tr('chat.checkpoint_index_reset') }}</button>
+      </div>
+      <button
+        v-if="lastIndexPatch || lastIndexPatchSha"
+        type="button"
+        class="cp-btn"
+        @click="downloadIndexPatch"
+      >{{ tr('chat.checkpoint_index_patch_download') }}</button>
       <button
         v-if="lastResult.skipped_removed.length"
         type="button"
@@ -849,14 +1324,49 @@ async function doDeleteNew() {
 }
 .cp-vcs .cp-btn-primary { margin-block-start: 6px; }
 .cp-error { padding: 10px 12px; font-size: var(--fs-sm); color: var(--danger); }
+.cp-lane { border: var(--hairline-width) solid var(--border-subtle); border-radius: var(--sig-radius-card); margin-bottom: var(--space-3); overflow: hidden; }
+.cp-lane-head {
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  padding: 6px 12px; background: var(--bg-subtle);
+  border-bottom: var(--hairline-width) solid var(--border-subtle);
+  font-size: var(--fs-xs);
+}
+.cp-lane-name { color: var(--text-primary); font-weight: var(--fw-semibold); }
+.cp-lane-count { color: var(--text-tertiary); }
+.cp-lane-switch { color: var(--text-secondary); }
+.cp-row-changed { border-inline-start: 2px solid var(--warning); }
 .cp-row {
   padding: 6px 12px;
   border-bottom: var(--hairline-width) solid var(--border-subtle);
   font-size: var(--fs-sm);
 }
 .cp-head { display: flex; align-items: center; gap: 6px; }
+.cp-toolbar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
+.cp-blocked {
+  margin-bottom: var(--space-3); padding: var(--space-3);
+  border: var(--hairline-width) solid var(--danger);
+  border-radius: var(--sig-radius-card);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+}
+.cp-blocked-title { color: var(--danger); font-weight: var(--fw-semibold); font-size: var(--fs-sm); }
+.cp-blocked-body { margin-top: 4px; color: var(--text-secondary); font-size: var(--fs-xs); line-height: 1.5; }
+.cp-blocked-paths {
+  margin: 6px 0 0; padding-inline-start: 18px;
+  color: var(--text-primary); font-family: var(--font-mono, monospace); font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.cp-hint { margin-top: 4px; color: var(--text-tertiary); font-size: var(--fs-xs); }
 .cp-seq { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .cp-kind { color: var(--text-primary); }
+/* 分支标签：跨分支回滚的风险提示，必须和序号/类型同在第一眼可见的位置 */
+.cp-branch {
+  max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 5px; border-radius: var(--radius-sm);
+  background: var(--bg-subtle); color: var(--text-secondary);
+  font-family: var(--font-mono, monospace); font-size: var(--fs-xs);
+}
+.cp-branch-unknown { color: var(--text-tertiary); font-family: inherit; }
+.cp-session { color: var(--text-tertiary); font-family: var(--font-mono, monospace); font-size: var(--fs-xs); }
 .cp-label { color: var(--text-secondary); }
 .cp-time { margin-inline-start: auto; color: var(--text-tertiary); }
 .cp-badge {
@@ -896,6 +1406,22 @@ async function doDeleteNew() {
 .cp-result-head { font-weight: 500; margin-bottom: 4px; }
 .cp-result-line { line-height: 1.6; }
 .cp-result-warn { color: var(--warn, var(--danger)); }
+/* 暂存区动作按钮：与正文同栏，窄屏下换行而不是溢出 */
+.cp-result-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-block: 4px; }
+.cp-load-more { margin: 6px 12px; }
+/* 项目偏好：默认折叠，不抢时间线的注意力 */
+.cp-settings {
+  margin: 8px 12px; padding: 6px 8px;
+  border-radius: 4px; font-size: var(--fs-sm);
+  background: var(--bg-card); color: var(--text-secondary);
+}
+.cp-settings summary { cursor: pointer; }
+.cp-setting-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; margin-block-start: 6px;
+}
+.cp-setting-check { justify-content: flex-start; }
+.cp-setting-row select { max-width: 60%; }
 .cp-result-failed { margin: 4px 0 0; padding-inline-start: 18px; }
 /* 头部指标：一行小字，不与时间线争注意力 */
 .cp-stats {

@@ -39,6 +39,7 @@ root 只用来枚举 `refs/chiron/checkpoints/**` 做扫描统计（"扫了多�
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import shutil
@@ -73,6 +74,9 @@ class PreviewResult:
     removed: tuple[str, ...] = ()
     protected_removed: tuple[str, ...] = ()
     unsupported: tuple[str, ...] = ()
+    #: 目标里有、但位于 sparse-checkout cone 之外 —— 回滚会跳过它们，
+    #: 预览因此不能算进 ``restored``/``added``。
+    sparse_skipped: tuple[str, ...] = ()
     #: ``True`` = 这个检查点的未跟踪清单在库里读不到（或没有 checkpoint_id）。
     #: 此时预览**只覆盖 git 跟踪的文件**，未跟踪那部分既不算 added 也不算 removed。
     #: 必须如实告诉用户：否则"预览看起来没有差异"会被理解成"回滚不会动任何东西"。
@@ -92,6 +96,7 @@ class PreviewResult:
             "removed": list(self.removed),
             "protected_removed": list(self.protected_removed),
             "unsupported": list(self.unsupported),
+            "sparse_skipped": list(self.sparse_skipped),
             "untracked_omitted": self.untracked_omitted,
             "current_files": self.current_files,
             "current_bytes": self.current_bytes,
@@ -161,6 +166,9 @@ def preview_diff(
     session_id: str = "",
     settings: Mapping[str, object] | None = None,
     expected_files: int | None = None,
+    backend: str = "",
+    repo_key: str = "",
+    raw_files: Mapping[str, str] | None = None,
 ) -> PreviewResult:
     """算出"回到 ``commit_sha``"需要动哪些文件；**绝不修改工作区**。
 
@@ -187,16 +195,58 @@ def preview_diff(
         raise gc.GitError(f"invalid commit sha: {commit_sha!r}")
 
     # Git 项目用工作区仓库；普通目录用 create_checkpoint 写入的影子裸仓库。
+    # `backend` 来自建点时的记录：普通目录后来 `git init` 之后，旧快照仍在影子
+    # 仓库里，不能因为现在有 `.git` 就去新仓库找 commit。
+    shadow_root = cs.shadow_git_dir(root, state_dir)
     try:
         layout = gc.resolve_layout(root)
-        git_root, prefix, plain = root, layout.prefix, False
-    except gc.GitError as exc:
-        git_root, prefix, plain = cs.shadow_git_dir(root, state_dir), "", True
-        if not git_root.exists():
-            raise gc.GitError("checkpoint repository not found for this project") from exc
+        current_is_git = True
+    except gc.GitError:
+        current_is_git = False
 
-    proc = gc._run_git(git_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
-    if proc.returncode != 0:
+    if backend == "plain":
+        # 普通目录的差异完全由 DB 清单驱动；影子仓库只用来验证 commit 存在。
+        # 项目目录被移动后影子 ref 找不到，但清单 + 全局 CAS 仍足以预览。
+        git_root, prefix, plain = shadow_root, "", True
+    elif backend == "git":
+        if not current_is_git:
+            raise gc.GitError("checkpoint repository not found: this directory is no longer a git work tree")
+        if repo_key:
+            try:
+                _, cur_key = cs._repo_identity(
+                    root, plain=False, state_dir=state_dir, index_file=Path(state_dir) / "preview.idx"
+                )
+            except Exception:  # noqa: BLE001 — 计算不出来就不做这项阻断
+                cur_key = ""
+            if cur_key and cur_key != repo_key:
+                raise gc.GitError(
+                    "checkpoint belongs to a different repository (project was moved or re-initialized)"
+                )
+        git_root, prefix, plain = root, layout.prefix, False
+    elif current_is_git:
+        git_root, prefix, plain = root, layout.prefix, False
+    else:
+        git_root, prefix, plain = shadow_root, "", True
+        if not git_root.exists():
+            raise gc.GitError("checkpoint repository not found for this project")
+
+    if plain and backend == "plain" and not (shadow_root / "HEAD").exists():
+        # 普通目录移动后影子仓库不在：清单仍然完整，按空树继续（plain 分支
+        # 不使用 tree）。
+        tree = ""
+        proc = None
+    else:
+        proc = gc._run_git(git_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}")
+    # 旧数据（没有 backend）在普通目录后来 git init 之后会走到这里：commit 在
+    # 新仓库里不存在，但仍在影子仓库里。退回影子仓库，别让旧还原点凭空失效。
+    if proc is not None and proc.returncode != 0 and not backend and (shadow_root / "HEAD").exists():
+        shadow_probe = gc._run_git(
+            shadow_root, "rev-parse", "--verify", "--quiet", f"{commit}^{{commit}}"
+        )
+        if shadow_probe.returncode == 0:
+            git_root, prefix, plain = shadow_root, "", True
+            proc = shadow_probe
+    if proc is not None and proc.returncode != 0:
         raise gc.GitError(
             f"checkpoint commit not found in this repository: {commit_sha}"
         )
@@ -276,13 +326,33 @@ def preview_diff(
                 protected_removed=tuple(sorted(protected)),
             )
         else:
-            plan = gc.diff(root, current=current, target=target)
+            plan = gc.merge_raw_plan(
+                root, gc.diff(root, current=current, target=target), raw_files or {}
+            )
 
+        # sparse-checkout：cone 外的目标路径回滚时不会写（写了也会被 reapply 删掉），
+        # 预览必须同样排除，否则用户会以为它们会回来。
+        sparse_skipped: tuple[str, ...] = ()
+        if not plain:
+            outside = gc.cone_outside(root, (*plan.restored, *plan.added), prefix=prefix)
+            if outside:
+                sparse_skipped = tuple(
+                    p for p in (*plan.restored, *plan.added) if p in outside
+                )
+                plan = gc.DiffPlan(
+                    restored=tuple(p for p in plan.restored if p not in outside),
+                    added=tuple(p for p in plan.added if p not in outside),
+                    removed=plan.removed,
+                    protected_removed=plan.protected_removed,
+                    unsupported=plan.unsupported,
+                )
+
+        raw = raw_files or {}
         target_bytes = sum(target_sizes.values()) + (
             0
             if omitted
             else _store_bytes(Path(state_dir) / "untracked", target_untracked.values())
-        )
+        ) + _store_bytes(Path(state_dir) / "untracked", raw.values())
 
         return PreviewResult(
             restored=plan.restored,
@@ -290,11 +360,12 @@ def preview_diff(
             removed=plan.removed,
             protected_removed=plan.protected_removed,
             unsupported=plan.unsupported,
+            sparse_skipped=sparse_skipped,
             untracked_omitted=omitted,
             current_files=current_files,
             current_bytes=current_bytes,
             # 清单读不到时目标规模**不含**未跟踪部分：那是未知，不该算成已知。
-            target_files=len(target_paths) + (0 if omitted else len(target_untracked)),
+            target_files=len(target_paths) + (0 if omitted else len(target_untracked)) + len(raw),
             target_bytes=target_bytes,
         )
     finally:
@@ -310,6 +381,12 @@ _DIGEST_RE = re.compile(r"^[0-9a-f]{2}/[0-9a-f]{62}$")
 
 _DEFAULT_RETENTION_DAYS = 90
 _MAX_RETENTION_DAYS = 3650
+#: 未引用分片的**最小保留窗口**（秒）。
+#:
+#: 快照先写 CAS、后上报清单，两者之间有窗口。`retention_days=0` 时 cutoff 就是
+#: "现在"，刚写好的 blob mtime 必然略早于 now，会被立刻判成过期并删除 ——
+#: 那个检查点就永远找不回未跟踪文件。留 1 小时的硬下限，比"相信调用方不会传 0"可靠。
+_MIN_UNREFERENCED_AGE_SECONDS = 3600
 
 
 def clamp_retention_days(value: object) -> int:
@@ -535,15 +612,113 @@ def gc_plan(
         clamp_retention_days(retention_days) * 86400
     )
     out = _Candidates()
+    current = now if now is not None else time.time()
+    floor_cutoff = current - _MIN_UNREFERENCED_AGE_SECONDS
     for item in iter_store_files(store_root):
         if item.digest in live:
             continue
-        if item.mtime >= cutoff:
+        if item.mtime >= cutoff or item.mtime >= floor_cutoff:
             out.kept_young += 1
             continue
         out.expired.append(item)
     _ = all_manifest  # 只用于调用方统计；保留参数便于将来做分栏报告
     return out
+
+
+# ---------------------------------------------------------------------------
+# 暂存补丁留存（改索引前导出的 ``git diff --cached``）
+# ---------------------------------------------------------------------------
+
+_PATCH_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def patch_dir(patch_root: Path, checkpoint_id: str) -> Path:
+    """一个检查点一份目录：网关按 checkpoint 归属校验后才能取回。
+
+    不能只用全局 sha 平铺：那会让"知道摘要"变成读取他人补丁的全部条件。
+    """
+    safe = re.sub(r"[^0-9a-zA-Z_-]", "", checkpoint_id or "")[:64]
+    if not safe:
+        raise gc.GitError("invalid checkpoint id for patch store")
+    return Path(patch_root) / safe
+
+
+def put_patch(patch_root: Path, checkpoint_id: str, data: bytes) -> str:
+    """把补丁写进 CAS（按内容寻址）；返回 sha256。空补丁返回空串。"""
+    if not data:
+        return ""
+    digest = hashlib.sha256(data).hexdigest()
+    folder = patch_dir(patch_root, checkpoint_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    dest = folder / digest
+    if dest.exists():
+        return digest
+    tmp = folder / (digest + ".tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, dest)
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+    return digest
+
+
+def get_patch(patch_root: Path, checkpoint_id: str, sha: str) -> bytes | None:
+    """按 (checkpoint, sha) 取回补丁；不存在返回 None（不抛）。"""
+    digest = (sha or "").strip().lower()
+    if not _PATCH_SHA_RE.match(digest):
+        return None
+    try:
+        return (patch_dir(patch_root, checkpoint_id) / digest).read_bytes()
+    except OSError:
+        return None
+
+
+def gc_patches(
+    patch_root: Path,
+    *,
+    retention_days: int = 30,
+    dry_run: bool = True,
+    now: float | None = None,
+) -> dict[str, int]:
+    """删除超过保留期的暂存补丁；返回统计。
+
+    补丁不被数据库引用（用户可能从没下载过它），所以不能按引用集合判断死活；
+    过期即删。空目录顺手清掉。
+    """
+    root = Path(patch_root)
+    if not root.is_dir():
+        return {"scanned": 0, "deleted": 0, "freed_bytes": 0}
+    cutoff = (now if now is not None else time.time()) - max(0, retention_days) * 86400
+    scanned = deleted = freed = 0
+    for path in root.rglob("*"):
+        if not path.is_file():
+            continue
+        scanned += 1
+        try:
+            stat_result = path.stat()
+        except OSError:
+            continue
+        if stat_result.st_mtime >= cutoff:
+            continue
+        freed += stat_result.st_size
+        if dry_run:
+            continue
+        try:
+            path.unlink()
+            deleted += 1
+        except OSError:
+            continue
+    if not dry_run:
+        for folder in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+            if folder.is_dir():
+                try:
+                    folder.rmdir()  # 只删空目录
+                except OSError:
+                    pass
+    return {"scanned": scanned, "deleted": deleted, "freed_bytes": freed}
 
 
 def gc_execute(
@@ -617,6 +792,71 @@ def gc_execute(
         failed=tuple(failed),
         planned=tuple(f.digest for f in expired[:200]),
     )
+
+
+def prune_orphan_refs(
+    roots: Sequence[Path],
+    *,
+    live_keys: set[tuple[str, int, str]],
+    older_than_days: int = 7,
+    dry_run: bool = True,
+    now: float | None = None,
+    assume_repo: bool = False,
+) -> tuple[list[str], list[str]]:
+    """删除数据库里已经不存在的检查点 ref（返回 ``(planned, deleted)``）。
+
+    会话删除只删 `project_checkpoints` 行，`refs/chiron/checkpoints/**` 会永久
+    留在用户仓库里；对象因此一直被 ref 可达，`git gc` 也回收不了。这里用
+    数据库里的 ``(session_id, seq, kind)`` 做活引用集合，删掉：
+      * 不在集合里、且提交时间早于安全窗口的 ref；
+      * 悬空 ref（commit 已不存在）同样按"没有可用数据"处理。
+
+    **安全窗口 7 天**：刚建的检查点可能因为网关暂时不可用还没入库，不能立刻删。
+    """
+    cutoff = (now if now is not None else time.time()) - older_than_days * 86400
+    planned: list[str] = []
+    deleted: list[str] = []
+    for raw_root in roots:
+        root = Path(raw_root)
+        if not root.is_dir():
+            continue
+        if not assume_repo:
+            try:
+                gc.resolve_layout(root)
+            except gc.GitError:
+                continue
+        proc = gc._run_git(
+            root,
+            "for-each-ref",
+            "--format=%(refname) %(committerdate:unix)",
+            "refs/chiron/checkpoints/",
+        )
+        if proc.returncode != 0:
+            continue
+        for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+            name, _, raw_ts = line.strip().partition(" ")
+            tail = name[len("refs/chiron/checkpoints/"):] if name.startswith("refs/chiron/checkpoints/") else ""
+            if not tail:
+                continue
+            session, _, leaf = tail.rpartition("/")
+            seq_text, _, kind = leaf.partition("-")
+            if not session or not seq_text.isdigit() or not kind:
+                continue
+            try:
+                ts = int(raw_ts)
+            except ValueError:
+                ts = 0  # 悬空 ref：committerdate 读不出来
+            if (session, int(seq_text), kind) in live_keys:
+                continue
+            if ts and ts > cutoff:
+                continue
+            planned.append(name)
+            if dry_run:
+                continue
+            proc_del = gc._run_git(root, "update-ref", "-d", name)
+            if proc_del.returncode == 0:
+                deleted.append(name)
+    return planned, deleted
 
 
 def _prune_shard_dirs(store_root: Path) -> None:

@@ -105,6 +105,8 @@ func checkpointAverages(ctx context.Context, workspaceID string) checkpointScale
 // `user_id` 两颗条件缺任何一颗，"别人的检查点"就会被当成自己的 —— 而引擎拿到
 // root 后会把对方工作区的目录结构读出来返回。单测直接钉住这两颗条件。
 const checkpointDiffOwnershipSQL = `SELECT c.id, c.state, c.commit_sha,
+	       COALESCE(c.backend,'') AS backend,
+	       COALESCE(c.repo_key,'') AS repo_key,
 	       COALESCE(c.session_id,'') AS session_id,
 	       COALESCE(c.workspace_id,'') AS workspace_id,
 	       COALESCE(w.provider,'server') AS provider,
@@ -185,6 +187,20 @@ func CheckpointDiffHandler(python *engine.PythonClient) http.HandlerFunc {
 			"commit_sha":    commitSHA,
 			"session_id":    stringOf(owned["session_id"]),
 			"checkpoint_id": cid,
+			"backend":       stringOf(owned["backend"]),
+			"repo_key":      stringOf(owned["repo_key"]),
+		}
+		if rawRows, err := db.GlobalDBManager.FetchAll(r.Context(),
+			`SELECT path, sha256 FROM checkpoint_raw_files WHERE checkpoint_id = $1`,
+			cid); err == nil && len(rawRows) > 0 {
+			raw := make(map[string]string, len(rawRows))
+			for _, row := range rawRows {
+				p := stringOf(row["path"])
+				if p != "" {
+					raw[p] = stringOf(row["sha256"])
+				}
+			}
+			payload["raw_files"] = raw
 		}
 		var result map[string]interface{}
 		if err := python.PostJSON(r.Context(), "/v1/internal/checkpoints/diff", payload, &result); err != nil {

@@ -54,6 +54,11 @@ export interface CheckpointDiffPreview {
   /** 目标里是 gitlink 等无法恢复的内容 */
   unsupported: string[]
   /**
+   * 目标里有、但位于 sparse-checkout cone 之外 —— 回滚会**跳过**。
+   * 写进去也会被 `git sparse-checkout reapply` 删掉，所以预览如实剔除。
+   */
+  sparse_skipped: string[]
+  /**
    * `true` = 这个点的未跟踪清单读不到，预览**只覆盖 git 跟踪的文件**。
    * 必须显示：否则"预览里没有差异"会被理解成"回滚不会动任何东西"。
    */
@@ -93,7 +98,37 @@ export interface CheckpointGcResult {
 /** 时间线 + 规模统计。两者一起返回，省一次往返。 */
 export interface CheckpointListResult {
   checkpoints: ProjectCheckpoint[]
+  lanes: CheckpointLane[]
+  transitions: CheckpointTransition[]
   stats: CheckpointStats | null
+  /** 是否还有更早的节点（游标分页） */
+  has_more: boolean
+  /** 下一页游标；`has_more` 为 false 时为空串 */
+  next_cursor: string
+}
+
+/** 分支车道：一条分支线（detached 用 detached_sha 区分）。 */
+export interface CheckpointLane {
+  id: string
+  repo_key: string
+  branch_name: string
+  detached_sha: string
+  node_count: number
+  last_node_at: string
+}
+
+/** 车道之间的转移：受控 branch_switch 或外部 detected_switch。 */
+export interface CheckpointTransition {
+  id: string
+  from_node_id: string
+  to_node_id: string
+  kind: 'branch_switch' | 'detected_switch' | string
+  from_branch: string
+  to_branch: string
+  from_head: string
+  to_head: string
+  detected_by: 'tool' | 'external' | string
+  created_at: string
 }
 
 export interface ProjectCheckpoint {
@@ -106,6 +141,22 @@ export interface ProjectCheckpoint {
   label: string
   commit_sha: string
   ref_name: string
+  /** 快照创建时工作区所在分支；detached / 非 git / 旧数据为空串 */
+  branch_name: string
+  /** 建点时的后端：git | plain（普通目录影子仓库）；旧数据为空 */
+  backend?: string
+  /** 建点时的 HEAD；detached HEAD 时用它代替分支名展示 */
+  head_sha?: string
+  /** 分支车道与段：时间线按 lane 分泳道 */
+  lane_id?: string
+  segment_id?: number
+  trigger?: string
+  parent_node_id?: string
+  branch_from?: string
+  head_before?: string
+  head_after?: string
+  branch_changed?: boolean
+  exactness?: string
   session_id?: string
   file_count: number
   /** 因为体积/密钥被跳过的文件数。非 0 意味着这个点还原得**不完整** */
@@ -139,6 +190,25 @@ export interface RestoreResult {
   /** 命中保护名单（.env / 密钥类）而没有删除的文件 */
   protected_removed: string[]
   unsupported: string[]
+  /** 目标里有、但位于 sparse-checkout cone 之外而没有写回的路径 */
+  sparse_skipped?: string[]
+  /** 项目未信任、因此未执行的自定义 filter driver */
+  filters_neutralized?: string[]
+  /** 本机缺失、通过 `git lfs fetch` 懒加载后恢复的路径 */
+  lfs_fetched?: string[]
+  /**
+   * 回滚前有暂存改动、且被本次回滚覆盖的路径。
+   * 回滚不更新 `.git/index`，直接提交会提交回滚前的旧内容 —— 界面必须警告。
+   */
+  index_stale?: string[]
+  /** 整点回滚前自动创建的还原点（用于设备回写失败时撤回镜像） */
+  pre_restore?: {
+    session_id: string
+    seq: number
+    kind: string
+    repo_key: string
+    commit_sha: string
+  } | null
 }
 
 function str(v: unknown): string {
@@ -165,6 +235,18 @@ function normalizeCheckpoint(raw: unknown): ProjectCheckpoint | null {
     label: str(c.label),
     commit_sha: str(c.commit_sha),
     ref_name: str(c.ref_name),
+    branch_name: str(c.branch_name),
+    backend: str(c.backend) || undefined,
+    head_sha: str(c.head_sha) || undefined,
+    lane_id: str(c.lane_id) || undefined,
+    segment_id: num(c.segment_id),
+    trigger: str(c.trigger) || undefined,
+    parent_node_id: str(c.parent_node_id) || undefined,
+    branch_from: str(c.branch_from) || undefined,
+    head_before: str(c.head_before) || undefined,
+    head_after: str(c.head_after) || undefined,
+    branch_changed: !!c.branch_changed,
+    exactness: str(c.exactness) || undefined,
     session_id: str(c.session_id) || undefined,
     file_count: num(c.file_count),
     skipped_count: num(c.skipped_count),
@@ -200,20 +282,129 @@ function normalizeStats(raw: unknown): CheckpointStats | null {
  */
 export async function listProjectCheckpoints(
   projectId: string,
-  sessionId?: string,
+  options: { sessionId?: string; limit?: number; cursor?: string } = {},
 ): Promise<CheckpointListResult> {
-  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''
+  // 游标分页：`cursor` 原样回传服务端上一次给的 `next_cursor`。
+  const params = new URLSearchParams()
+  if (options.sessionId) params.set('session_id', options.sessionId)
+  if (options.limit && options.limit > 0) params.set('limit', String(options.limit))
+  if (options.cursor) params.set('cursor', options.cursor)
+  const query = params.toString() ? `?${params.toString()}` : ''
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/checkpoints${query}`,
   )
   const payload = data?.data ?? {}
   const list: unknown[] = Array.isArray(payload.checkpoints) ? payload.checkpoints : []
+  const laneList: unknown[] = Array.isArray(payload.lanes) ? payload.lanes : []
+  const transitionList: unknown[] = Array.isArray(payload.transitions) ? payload.transitions : []
   return {
     checkpoints: list
       .map(normalizeCheckpoint)
       .filter((c): c is ProjectCheckpoint => c !== null),
+    lanes: laneList.map((raw) => {
+      const l = (raw ?? {}) as Record<string, unknown>
+      return {
+        id: str(l.id),
+        repo_key: str(l.repo_key),
+        branch_name: str(l.branch_name),
+        detached_sha: str(l.detached_sha),
+        node_count: num(l.node_count),
+        last_node_at: str(l.last_node_at),
+      }
+    }).filter((l) => l.id),
+    transitions: transitionList.map((raw) => {
+      const t = (raw ?? {}) as Record<string, unknown>
+      return {
+        id: str(t.id),
+        from_node_id: str(t.from_node_id),
+        to_node_id: str(t.to_node_id),
+        kind: str(t.kind),
+        from_branch: str(t.from_branch),
+        to_branch: str(t.to_branch),
+        from_head: str(t.from_head),
+        to_head: str(t.to_head),
+        detected_by: str(t.detected_by),
+        created_at: str(t.created_at),
+      }
+    }).filter((t) => t.id),
     stats: normalizeStats(payload.stats),
+    has_more: payload.has_more === true,
+    next_cursor: str(payload.next_cursor),
   }
+}
+
+/** 检查点健康状态：已跟踪文件命中内置黑名单时阻止建点。 */
+export interface CheckpointHealth {
+  tracked_blacklisted: string[]
+  count: number
+  can_checkpoint: boolean
+}
+
+export async function getCheckpointHealth(projectId: string): Promise<CheckpointHealth> {
+  const { data } = await api.get(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/checkpoint-health`,
+  )
+  const p = data?.data ?? {}
+  const list = Array.isArray(p.tracked_blacklisted)
+    ? p.tracked_blacklisted.filter((x: unknown): x is string => typeof x === 'string')
+    : []
+  return {
+    tracked_blacklisted: list,
+    count: Number(p.count ?? list.length) || 0,
+    can_checkpoint: p.can_checkpoint !== false,
+  }
+}
+
+/**
+ * 项目级检查点偏好。
+ *
+ * - `index_mode`：回滚后暂存区怎么办。`ask`（默认）= 每次询问；
+ *   选 stage/reset 后前端会在回滚完成时自动执行。
+ * - `trust_filters`：是否信任仓库自定义 filter driver。默认只信任 LFS；
+ *   打开意味着回滚时会执行 `.git/config` 里的 smudge/process 命令。
+ */
+export interface CheckpointSettings {
+  index_mode: 'ask' | 'stage' | 'reset'
+  trust_filters: boolean
+  extra_blacklist: string[]
+  metadata_tier: number
+}
+
+function normalizeIndexMode(v: unknown): CheckpointSettings['index_mode'] {
+  return v === 'stage' || v === 'reset' ? v : 'ask'
+}
+
+function normalizeSettings(raw: unknown): CheckpointSettings {
+  const p = (raw ?? {}) as Record<string, unknown>
+  return {
+    index_mode: normalizeIndexMode(p.index_mode),
+    trust_filters: p.trust_filters === true,
+    extra_blacklist: strList(p.extra_blacklist),
+    metadata_tier: num(p.metadata_tier) || 1,
+  }
+}
+
+export async function getCheckpointSettings(projectId: string): Promise<CheckpointSettings> {
+  const { data } = await api.get(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/checkpoint-settings`,
+  )
+  return normalizeSettings(data?.data)
+}
+
+export async function saveCheckpointSettings(
+  projectId: string,
+  settings: CheckpointSettings,
+): Promise<CheckpointSettings> {
+  const { data } = await api.put(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/checkpoint-settings`,
+    {
+      index_mode: settings.index_mode,
+      trust_filters: settings.trust_filters,
+      extra_blacklist: settings.extra_blacklist,
+      metadata_tier: settings.metadata_tier,
+    },
+  )
+  return normalizeSettings(data?.data)
 }
 
 /**
@@ -228,6 +419,8 @@ export async function previewCheckpointDiff(
   const { data } = await api.post(
     `/v1/checkpoints/${encodeURIComponent(checkpointId)}/diff`,
     {},
+    // 大仓库的当前快照可能超过全局 30s；预览是只读的，放宽不会掩盖写入问题。
+    { timeout: 5 * 60 * 1000 },
   )
   const p = data?.data ?? {}
   return {
@@ -236,6 +429,7 @@ export async function previewCheckpointDiff(
     removed: strList(p.removed),
     protected_removed: strList(p.protected_removed),
     unsupported: strList(p.unsupported),
+    sparse_skipped: strList(p.sparse_skipped),
     // 缺省按 true 处理：看不到这个字段时**不能**声称"未跟踪部分也预览到了"。
     untracked_omitted: p.untracked_omitted === undefined ? true : !!p.untracked_omitted,
     stats: normalizeStats(p.stats) ?? {
@@ -299,16 +493,62 @@ export async function runCheckpointGc(options: {
  * 「把改过的文件改回去」，不是「删掉我之后新建的文件」。不删的路径会在
  * `skipped_removed` 里如实返回，让用户带着知情再决定要不要开这个开关。
  */
+export interface CheckpointPreflight {
+  checkpoint_id: string
+  checkpoint_branch: string
+  checkpoint_head: string
+  current_branch: string
+  current_head: string
+  clean: boolean
+  same_lane: boolean
+  branch_exists: boolean
+  action_required: 'none' | 'switch' | 'stash' | 'unsupported' | string
+}
+
+/** 跨分支回滚前置检查：目标/当前分支、工作区是否干净、是否需要 stash/switch。 */
+export async function preflightCheckpoint(checkpointId: string): Promise<CheckpointPreflight> {
+  const { data } = await api.post(
+    `/v1/checkpoints/${encodeURIComponent(checkpointId)}/preflight`,
+    {},
+  )
+  const p = data?.data ?? {}
+  return {
+    checkpoint_id: str(p.checkpoint_id),
+    checkpoint_branch: str(p.checkpoint_branch),
+    checkpoint_head: str(p.checkpoint_head),
+    current_branch: str(p.current_branch),
+    current_head: str(p.current_head),
+    clean: p.clean !== false,
+    same_lane: !!p.same_lane,
+    branch_exists: !!p.branch_exists,
+    action_required: str(p.action_required) || 'none',
+  }
+}
+
 export async function restoreCheckpoint(
   checkpointId: string,
-  options: { allowDelete?: boolean; paths?: string[] } = {},
+  options: {
+    allowDelete?: boolean
+    paths?: string[]
+    force?: boolean
+    mode?: 'direct' | 'switch' | 'force'
+    stashDirty?: boolean
+  } = {},
 ): Promise<RestoreResult> {
   const body: Record<string, unknown> = {}
   if (options.allowDelete !== undefined) body.allow_delete = options.allowDelete
   if (options.paths !== undefined) body.paths = options.paths
+  // 跨分支回滚需要显式 force（网关默认 409 checkpoint_branch_mismatch）：
+  // 这是二次确认之后才传的字段，不是页面的默认行为。
+  if (options.force === true) body.force = true
+  if (options.mode) body.mode = options.mode
+  if (options.stashDirty === true) body.stash_dirty = true
   const { data } = await api.post(
     `/v1/checkpoints/${encodeURIComponent(checkpointId)}/restore`,
     body,
+    // 全局 30s 会把"正在写大工作区"的回滚判成失败，而网关/引擎还在继续写。
+    // 与网关的 30 分钟上限对齐。
+    { timeout: 30 * 60 * 1000 },
   )
   const p = data?.data ?? {}
   const rawFailed: unknown[] = Array.isArray(p.failed) ? p.failed : []
@@ -328,5 +568,79 @@ export async function restoreCheckpoint(
     skipped_removed: strList(p.skipped_removed),
     protected_removed: strList(p.protected_removed),
     unsupported: strList(p.unsupported),
+    sparse_skipped: strList(p.sparse_skipped),
+    filters_neutralized: strList(p.filters_neutralized),
+    lfs_fetched: strList(p.lfs_fetched),
+    index_stale: strList(p.index_stale),
+    pre_restore: (p.pre_restore ?? null) as RestoreResult['pre_restore'],
   }
+}
+
+/**
+ * 回滚后的暂存区修正结果。
+ *
+ * `patch_text` 是**改动前**的旧暂存补丁（可 `git apply --cached` 装回）；
+ * 超过服务端上限时 `patch_truncated=true` 且不下发内容。
+ */
+export interface CheckpointIndexResult {
+  ok: boolean
+  mode: 'stage' | 'reset'
+  done: string[]
+  failed: Array<{ path: string; error: string }>
+  patch_bytes: number
+  patch_truncated: boolean
+  patch_text: string
+  /** 服务端留存的补丁摘要；内联内容超限时用它下载 */
+  patch_sha: string
+}
+
+/**
+ * 把回滚后"过期"的暂存区同步到工作区（`stage`）或退回 HEAD（`reset`）。
+ *
+ * `paths` 通常是 `RestoreResult.index_stale`：只有这些路径的暂存内容与工作区
+ * 不一致。改索引前服务端会先导出旧暂存补丁。
+ */
+export async function applyCheckpointIndex(
+  checkpointId: string,
+  mode: 'stage' | 'reset',
+  paths: string[],
+): Promise<CheckpointIndexResult> {
+  const { data } = await api.post(
+    `/v1/checkpoints/${encodeURIComponent(checkpointId)}/index`,
+    { mode, paths },
+    { timeout: 5 * 60 * 1000 },
+  )
+  const p = data?.data ?? {}
+  const rawFailed: unknown[] = Array.isArray(p.failed) ? p.failed : []
+  return {
+    ok: !!p.ok,
+    mode: p.mode === 'reset' ? 'reset' : 'stage',
+    done: strList(p.done),
+    failed: rawFailed
+      .map((f: unknown) => {
+        const o = (f ?? {}) as Record<string, unknown>
+        const path = str(o.path)
+        return path ? { path, error: str(o.error) } : null
+      })
+      .filter((f): f is { path: string; error: string } => f !== null),
+    patch_bytes: num(p.patch_bytes),
+    patch_truncated: !!p.patch_truncated,
+    patch_text: str(p.patch_text),
+    patch_sha: str(p.patch_sha),
+  }
+}
+
+/**
+ * 取回改索引前导出的暂存补丁（服务端留存，按保留期回收）。
+ *
+ * 内联内容超过 2 MB 时接口只返回 `patch_sha`，前端必须走这条路径下载。
+ */
+export async function downloadCheckpointIndexPatch(
+  checkpointId: string,
+  sha: string,
+): Promise<string> {
+  const { data } = await api.get(
+    `/v1/checkpoints/${encodeURIComponent(checkpointId)}/index-patch/${encodeURIComponent(sha)}`,
+  )
+  return str(data?.data?.text)
 }

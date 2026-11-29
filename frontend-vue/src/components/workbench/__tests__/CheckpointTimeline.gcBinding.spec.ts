@@ -31,10 +31,26 @@ vi.mock('../../../api/checkpoints', () => ({
     }),
   restoreCheckpoint: () => Promise.resolve({}),
   previewCheckpointDiff: () => new Promise(() => {}),
+  getCheckpointHealth: async () => ({ tracked_blacklisted: [], count: 0, can_checkpoint: true }),
+  preflightCheckpoint: async () => ({
+    checkpoint_id: '', checkpoint_branch: '', checkpoint_head: '',
+    current_branch: '', current_head: '', clean: true, same_lane: true,
+    branch_exists: false, action_required: 'none',
+  }),
   runCheckpointGc: (options: Record<string, unknown> = {}) =>
     new Promise((resolve, reject) => {
       net.gcCalls.push({ options, resolve, reject })
     }),
+  // 组件在 load() 里并行拉取偏好；这里给默认值即可，GC 用例不关心它。
+  downloadCheckpointIndexPatch: async () => '',
+  getCheckpointSettings: async () => ({
+    index_mode: 'ask', trust_filters: false, extra_blacklist: [], metadata_tier: 1,
+  }),
+  saveCheckpointSettings: async (_id: string, next: Record<string, unknown>) => next,
+  applyCheckpointIndex: async () => ({
+    ok: true, mode: 'stage', done: [], failed: [], patch_bytes: 0,
+    patch_truncated: false, patch_text: '',
+  }),
 }))
 
 vi.mock('../../../api/projectVcs', () => ({

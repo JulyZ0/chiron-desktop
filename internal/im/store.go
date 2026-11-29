@@ -27,6 +27,12 @@ type Secret struct {
 	Token             string `json:"token,omitempty"`
 	BaseURL           string `json:"base_url,omitempty"`
 	AccountID         string `json:"account_id,omitempty"`
+	// WebhookURL / SignSecret 用于钉钉自定义机器人（Webhook 模式）。
+	//
+	// 放在 Secret 而不是 Config：webhook 地址里的 access_token 本身就是凭据，
+	// 列表接口只回 has_secret，不把它暴露给任何读接口。
+	WebhookURL string `json:"webhook_url,omitempty"`
+	SignSecret string `json:"sign_secret,omitempty"`
 }
 
 // ConnectionConfig 是非敏感配置（会出现在列表接口里）。

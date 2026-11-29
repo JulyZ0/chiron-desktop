@@ -239,3 +239,212 @@ def test_missing_git_binary_failure_is_actionable(tmp_path: Path, monkeypatch) -
     assert "未找到 git" in rec.error, rec.error
     assert "CHIRON_GIT_BIN" in rec.error, "必须告诉用户可以用哪个设置补救"
 
+
+
+def test_checkpoint_records_current_branch(tmp_path: Path) -> None:
+    """还原点必须记录创建时所在分支。
+
+    回滚只覆盖文件、不切 HEAD；没有分支名就无法在跨分支时给出警告。
+    """
+    root = _repo(tmp_path)
+    branch = subprocess.run(
+        ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+        cwd=root, capture_output=True, check=True,
+    ).stdout.decode().strip()
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-branch", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.state == "ok", rec.error
+    assert rec.branch_name == branch
+
+
+def test_checkpoint_switched_branch_records_new_branch(tmp_path: Path) -> None:
+    """会话中途切分支后，下一个还原点记录的是**新**分支，旧点保留旧分支。"""
+    root = _repo(tmp_path)
+    first = cs.attempt_checkpoint(
+        root, session_id="s-switch", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert first is not None and first.state == "ok", first.error
+
+    _git(root, "checkout", "-q", "-b", "feature")
+    (root / "a.py").write_text("print(2)\n", encoding="utf-8")
+    second = cs.attempt_checkpoint(
+        root, session_id="s-switch", seq=2, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert second is not None and second.state == "ok", second.error
+
+    assert second.branch_name == "feature"
+    assert first.branch_name != second.branch_name
+
+
+def test_checkpoint_records_backend_repo_key_bytes_and_parent(tmp_path: Path) -> None:
+    """仓库身份、字节量与父提交必须真实落进记录。"""
+    root = _repo(tmp_path)
+    (root / "new.py").write_text("x = 1\n", encoding="utf-8")
+    first = cs.attempt_checkpoint(
+        root, session_id="s-meta", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert first is not None and first.succeeded, first.error
+    assert first.backend == "git"
+    assert len(first.repo_key) == 64
+    assert first.byte_size > 0
+    sizes = dict(first.untracked_sizes)
+    assert sizes.get("new.py", 0) > 0
+    assert first.parent_sha is None
+
+    (root / "a.py").write_text("print(2)\n", encoding="utf-8")
+    second = cs.attempt_checkpoint(
+        root, session_id="s-meta", seq=2, kind="post_turn", state_dir=tmp_path / "state"
+    )
+    assert second is not None and second.succeeded, second.error
+    assert second.parent_sha == first.commit_sha
+    assert second.repo_key == first.repo_key
+
+
+def test_plain_checkpoint_records_plain_backend_and_bytes(tmp_path: Path) -> None:
+    root = tmp_path / "plain"
+    root.mkdir()
+    (root / "a.txt").write_text("hello\n", encoding="utf-8")
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-plain", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.succeeded, rec.error
+    assert rec.backend == "plain"
+    assert len(rec.repo_key) == 64
+    expected = (root / "a.txt").stat().st_size
+    assert rec.byte_size == expected
+    assert dict(rec.untracked_sizes)["a.txt"] == expected
+
+
+def test_branch_change_during_snapshot_fails_checkpoint(tmp_path: Path, monkeypatch) -> None:
+    """快照前后 HEAD/分支不一致 ⇒ 不能落一个混合点。"""
+    root = _repo(tmp_path)
+    heads = iter(["a" * 40, "b" * 40])
+    monkeypatch.setattr(cs, "_head_sha", lambda *a, **k: next(heads, "b" * 40))
+    monkeypatch.setattr(cs, "_current_branch", lambda *a, **k: "main")
+
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-branch", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.state == "failed"
+    assert rec.error_code == "branch_changed"
+    assert rec.branch_changed is True
+    assert rec.head_before == "a" * 40 and rec.head_after == "b" * 40
+
+
+def test_tracked_blacklisted_blocks_checkpoint(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / "node_modules").mkdir()
+    (root / "node_modules" / "x.js").write_text("x\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "tracked node_modules")
+
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-block", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.state == "failed"
+    assert rec.error_code == "tracked_blacklisted"
+    assert "node_modules/x.js" in rec.error
+
+
+def test_ignored_blacklisted_file_is_not_captured(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / ".gitignore").write_text("node_modules/\n", encoding="utf-8")
+    (root / "node_modules").mkdir()
+    (root / "node_modules" / "x.js").write_text("x\n", encoding="utf-8")
+    (root / "local.conf").write_text("local\n", encoding="utf-8")
+
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-ignore", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.succeeded, rec.error
+    paths = dict(rec.untracked)
+    assert "node_modules/x.js" not in paths
+    # 产品决策：ignored 文件要纳入保护（非黑名单/密钥）。
+    assert "local.conf" in paths
+
+
+def test_selective_raw_captures_filtered_file_and_restores_bytes(tmp_path: Path) -> None:
+    """D+：带 filter 的跟踪文件存工作区原始字节，回滚绕过 smudge。"""
+    root = _repo(tmp_path)
+    (root / ".gitattributes").write_text("*.txt filter=crypt\n", encoding="utf-8")
+    (root / "a.txt").write_text("raw-content\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "filtered")
+
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-raw", seq=1, kind="pre_turn", state_dir=tmp_path / "state"
+    )
+    assert rec is not None and rec.succeeded, rec.error
+    assert rec.exactness == "selective"
+    raw = {path: digest for path, digest, _mode, _size in rec.raw_files}
+    assert "a.txt" in raw
+
+    (root / "a.txt").write_text("changed\n", encoding="utf-8")
+    from app.agent import git_checkpoint as gc
+
+    target = gc.Snapshot(
+        tree=rec.tree_sha,
+        untracked=dict(rec.untracked),
+        tree_paths=gc._tree_entries(root, rec.tree_sha)[0],
+        raw=raw,
+        raw_modes={path: mode for path, _digest, mode, _size in rec.raw_files},
+    )
+    result = gc.restore(
+        root,
+        target=target,
+        store_root=tmp_path / "state" / "untracked",
+        index_file=tmp_path / "state" / "restore.idx",
+    )
+    assert not result.failed, result.failed
+    assert (root / "a.txt").read_text(encoding="utf-8") == "raw-content\n"
+
+
+def test_cached_extra_blacklist_and_metadata_tier(tmp_path: Path) -> None:
+    """项目偏好缓存生效：额外黑名单阻止已跟踪/排除未跟踪，元数据按层级采集。
+
+    缓存是异步上报路径预热的（引擎建点是同步的），这里直接写文件固定协议。
+    """
+    import json
+
+    root = _repo(tmp_path)
+    state = tmp_path / "state"
+    (root / "a.log").write_text("tracked log\n", encoding="utf-8")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "log")
+
+    (root / "b.log").write_text("untracked log\n", encoding="utf-8")
+    (root / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    cache = cs._settings_cache_path(root, state)
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    cache.write_text(
+        json.dumps({"extra_blacklist": ["*.log"], "metadata_tier": 2}),
+        encoding="utf-8",
+    )
+
+    blocked = cs.attempt_checkpoint(
+        root, session_id="s-extra", seq=1, kind="pre_turn", state_dir=state
+    )
+    assert blocked is not None and blocked.state == "failed"
+    assert blocked.error_code == "tracked_blacklisted"
+    assert "a.log" in blocked.error
+
+    # 取消跟踪后：未跟踪的 b.log 被额外黑名单排除，keep.txt 仍纳入。
+    (root / "a.log").unlink()
+    _git(root, "rm", "-q", "--cached", "a.log")
+    (root / "empty-dir").mkdir()
+
+    rec = cs.attempt_checkpoint(
+        root, session_id="s-extra", seq=2, kind="pre_turn", state_dir=state
+    )
+    assert rec is not None and rec.succeeded, rec.error
+    untracked = dict(rec.untracked)
+    assert "b.log" not in untracked
+    assert "keep.txt" in untracked
+
+    # tier 2：至少包含空目录行与文件 mtime 行。
+    kinds = {row[1] for row in rec.fs_metadata}
+    assert "empty_dir" in kinds
+    assert "file" in kinds
+    assert any(row[4] is not None for row in rec.fs_metadata if row[1] == "file")

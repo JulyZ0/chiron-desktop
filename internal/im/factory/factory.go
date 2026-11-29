@@ -55,13 +55,19 @@ func adapterFor(dataDir string, conn im.Connection, secret im.Secret, logger *sl
 			AppSecret: secret.AppSecret,
 		}, logger), nil
 	case "dingtalk":
-		return dingtalk.New(config.DingtalkBotConfig{
+		cfg := config.DingtalkBotConfig{
 			Enabled:        conn.Enabled,
 			ClientID:       conn.Config.AppID,
 			ClientSecret:   secret.ClientSecret,
 			BotName:        conn.Label,
 			RequireMention: conn.Config.RequireMention,
-		}, logger), nil
+			WebhookURL:     secret.WebhookURL,
+			SignSecret:     secret.SignSecret,
+		}
+		if strings.EqualFold(strings.TrimSpace(conn.Config.Mode), "webhook") {
+			return dingtalk.NewWebhook(cfg, logger), nil
+		}
+		return dingtalk.New(cfg, logger), nil
 	default:
 		return nil, fmt.Errorf("im: unsupported provider %q", conn.Provider)
 	}

@@ -17,19 +17,39 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 
 const net = vi.hoisted(() => ({
-  listCalls: [] as Array<{ projectId: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }>,
+  listCalls: [] as Array<{
+    projectId: string
+    options: Record<string, unknown>
+    resolve: (v: unknown) => void
+    reject: (e: unknown) => void
+  }>,
   restoreCalls: [] as Array<{ id: string; options: Record<string, unknown> }>,
   restoreResult: {} as Record<string, unknown>,
   previewCalls: [] as Array<{ id: string; resolve: (v: unknown) => void; reject: (e: unknown) => void }>,
   gcCalls: [] as Array<{ options: Record<string, unknown> }>,
   gcResult: {} as Record<string, unknown>,
+  indexCalls: [] as Array<{ id: string; mode: string; paths: string[] }>,
+  indexResult: {} as Record<string, unknown>,
+  settings: {} as Record<string, unknown>,
 }))
 
 vi.mock('../../../api/checkpoints', () => ({
-  listProjectCheckpoints: (projectId: string) =>
+  listProjectCheckpoints: (projectId: string, options: Record<string, unknown> = {}) =>
     new Promise((resolve, reject) => {
-      net.listCalls.push({ projectId, resolve, reject })
+      net.listCalls.push({ projectId, options, resolve, reject })
     }),
+  getCheckpointHealth: async () => ({ tracked_blacklisted: [], count: 0, can_checkpoint: true }),
+  preflightCheckpoint: async (id: string) => ({
+    checkpoint_id: id,
+    checkpoint_branch: '',
+    checkpoint_head: '',
+    current_branch: '',
+    current_head: '',
+    clean: true,
+    same_lane: true,
+    branch_exists: false,
+    action_required: 'none',
+  }),
   restoreCheckpoint: (id: string, options: Record<string, unknown> = {}) => {
     net.restoreCalls.push({ id, options })
     return Promise.resolve(net.restoreResult)
@@ -42,6 +62,13 @@ vi.mock('../../../api/checkpoints', () => ({
     net.gcCalls.push({ options })
     return Promise.resolve(net.gcResult)
   },
+  applyCheckpointIndex: (id: string, mode: string, paths: string[]) => {
+    net.indexCalls.push({ id, mode, paths })
+    return Promise.resolve(net.indexResult)
+  },
+  downloadCheckpointIndexPatch: async () => '',
+  getCheckpointSettings: async () => net.settings,
+  saveCheckpointSettings: async (_id: string, next: Record<string, unknown>) => next,
 }))
 
 /** antd Modal.confirm 在 jsdom 里不会真渲染，拦下来后直接放行 onOk 即可 */
@@ -113,6 +140,9 @@ beforeEach(() => {
   net.previewCalls.length = 0
   net.gcCalls.length = 0
   net.gcResult = {}
+  net.indexCalls.length = 0
+  net.indexResult = { ok: true, mode: 'stage', done: [], failed: [], patch_bytes: 0, patch_truncated: false, patch_text: '' }
+  net.settings = { index_mode: 'ask', trust_filters: false, extra_blacklist: [], metadata_tier: 1 }
 })
 
 describe('还原点时间线', () => {
@@ -348,5 +378,109 @@ describe('还原点时间线', () => {
     // "空列表"与"读失败"是两件事：前者正常，后者要能重试
     expect(wrapper.find('.cp-error').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('还没有还原点')
+  })
+
+  it('按分支车道分组，并显示跨分支切换与徽标', async () => {
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({
+      checkpoints: [
+        cp({ id: 'n1', lane_id: 'l-main', branch_name: 'main', created_at: '2026-11-14T10:00:00Z' }),
+        cp({ id: 'n2', lane_id: 'l-feat', branch_name: 'feature', branch_changed: true, created_at: '2026-11-14T10:05:00Z' }),
+      ],
+      lanes: [
+        { id: 'l-main', repo_key: 'r', branch_name: 'main', detached_sha: '', node_count: 1, last_node_at: '2026-11-14T10:00:00Z' },
+        { id: 'l-feat', repo_key: 'r', branch_name: 'feature', detached_sha: '', node_count: 1, last_node_at: '2026-11-14T10:05:00Z' },
+      ],
+      transitions: [{
+        id: 't1', from_node_id: 'n1', to_node_id: 'n2', kind: 'detected_switch',
+        from_branch: 'main', to_branch: 'feature', from_head: 'a', to_head: 'b',
+        detected_by: 'external', created_at: '2026-11-14T10:05:00Z',
+      }],
+      stats: null,
+    })
+    await flush()
+
+    expect(wrapper.findAll('.cp-lane')).toHaveLength(2)
+    expect(wrapper.text()).toContain('main')
+    expect(wrapper.text()).toContain('feature')
+    expect(wrapper.text()).toContain('本回合跨分支')
+    expect(wrapper.find('.cp-lane-switch').exists()).toBe(true)
+  })
+
+  it('暂存区未同步时提供同步/丢弃两个动作，且只把 index_stale 作为 paths 发出去', async () => {
+    net.restoreResult = okResult({ index_stale: ['a.ts', 'b.ts'] })
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({ checkpoints: [cp()], stats: null })
+    await flush()
+
+    await wrapper.find('.cp-btn-primary').trigger('click')
+    await flush()
+    await nextTick()
+
+    const stage = wrapper.findAll('.cp-btn').find(b => b.text().includes('同步暂存区'))
+    expect(stage, '缺少同步暂存区入口').toBeTruthy()
+    await stage!.trigger('click')
+    await flush()
+
+    expect(net.indexCalls).toHaveLength(1)
+    expect(net.indexCalls[0]).toEqual({ id: 'cp-1', mode: 'stage', paths: ['a.ts', 'b.ts'] })
+    // 处理完这批路径后，警告应就地消失，避免用户以为还要再点一次。
+    expect(wrapper.find('.cp-result-actions').exists()).toBe(false)
+  })
+
+  it('项目偏好设为自动同步时，回滚后直接对 index_stale 执行 stage', async () => {
+    net.settings = { index_mode: 'stage', trust_filters: false, extra_blacklist: [], metadata_tier: 1 }
+    net.restoreResult = okResult({ index_stale: ['a.ts'] })
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({ checkpoints: [cp()], stats: null })
+    // 偏好是列表之外的第三个并行请求；多等一拍让它落到 settings.value。
+    await flush()
+    await flush()
+
+    await wrapper.find('.cp-btn-primary').trigger('click')
+    await flush()
+    await nextTick()
+
+    expect(net.indexCalls).toHaveLength(1)
+    expect(net.indexCalls[0]).toEqual({ id: 'cp-1', mode: 'stage', paths: ['a.ts'] })
+  })
+
+  it('还有更早的节点时按游标加载并追加，不替换已读内容', async () => {
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({
+      checkpoints: [cp({ id: 'cp-new', seq: 9 })],
+      stats: null,
+      has_more: true,
+      next_cursor: 'cursor-1',
+    })
+    await flush()
+    await nextTick()
+
+    const more = wrapper.findAll('.cp-load-more')
+    expect(more).toHaveLength(1)
+    await more[0].trigger('click')
+    await flush()
+
+    expect(net.listCalls).toHaveLength(2)
+    expect(net.listCalls[1].options).toEqual({ cursor: 'cursor-1' })
+
+    net.listCalls[1].resolve({
+      checkpoints: [cp({ id: 'cp-old', seq: 1 })],
+      stats: null,
+      has_more: false,
+      next_cursor: '',
+    })
+    await flush()
+    await nextTick()
+
+    const text = wrapper.text()
+    expect(text).toContain('#9')
+    expect(text).toContain('#1')
+    // 没有更多时入口消失，避免用户反复点一个空请求。
+    expect(wrapper.findAll('.cp-load-more')).toHaveLength(0)
   })
 })

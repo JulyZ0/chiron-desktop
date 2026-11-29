@@ -174,6 +174,7 @@ async def test_plain_project_create_preview_restore_cycle(
     assert fake.applied is True
 
     # 再建一个点：影子仓库里序号必须自增（钩子看不到影子 ref 时会重复传 1）。
+    # 第一次恢复前已自动建了 pre_restore 备份点，所以这里是 3 而不是 2。
     nxt = cs.attempt_checkpoint(
         root,
         session_id="s-e2e",
@@ -182,7 +183,7 @@ async def test_plain_project_create_preview_restore_cycle(
         state_dir=plain.state,
         parent_sha=rec.commit_sha,
     )
-    assert nxt is not None and nxt.succeeded and nxt.seq == 2, nxt.error
+    assert nxt is not None and nxt.succeeded and nxt.seq == 3, nxt.error
     assert not (root / ".git").exists()
 
 

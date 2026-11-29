@@ -25,18 +25,37 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import shutil
 import stat
 import tempfile
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.agent import git_checkpoint as gc
 
 logger = logging.getLogger(__name__)
+
+
+class BranchChangedError(RuntimeError):
+    """快照执行期间 branch/head 发生变化。"""
+
+
+class TrackedBlacklistedError(RuntimeError):
+    """已跟踪文件命中内置黑名单：按产品决策阻止建点，而不是静默排除。"""
+
+    def __init__(self, paths: list[str]) -> None:
+        preview = ", ".join(paths[:20])
+        if len(paths) > 20:
+            preview += f" ... (+{len(paths) - 20})"
+        super().__init__(
+            "已跟踪文件命中检查点黑名单，已停止建点；请先取消跟踪并加入忽略规则，"
+            f"或移出项目：{preview}"
+        )
+        self.paths = paths
 
 
 @dataclass(frozen=True)
@@ -60,6 +79,42 @@ class CheckpointRecord:
     untracked_count: int
     #: ``"ok"`` | ``"failed"``。失败态由 :func:`create_checkpoint` 填。
     state: str = "ok"
+    #: 快照创建时工作区所在的分支（detached HEAD / 非 git 目录为空）。
+    #:
+    #: 为什么必须记：回滚只覆盖文件、**不切换 HEAD**。会话中途切过分支时，
+    #: 用旧分支的快照覆盖新分支的工作区会得到"当前分支 + 另一分支内容"的混合体。
+    #: 网关据此在回滚前比对，前端据此在时间线上显示还原点属于哪个分支。
+    branch_name: str = ""
+    #: 快照所属后端：``git`` | ``plain``（普通目录的影子仓库）。
+    #: 回滚必须按创建时的后端找对象库：用户后来给普通目录 `git init` 之后，
+    #: 旧快照的 tree/commit 仍在影子仓库里，去新仓库找必然失败。
+    backend: str = ""
+    #: 仓库身份（路径散列）。用于识别"项目被移到另一个仓库/目录"以及在
+    #: 网关侧区分同名会话在不同仓库里的检查点。
+    repo_key: str = ""
+    #: 快照覆盖的字节数（树内 blob + 未跟踪文件）。此前恒为 0，统计面板失真。
+    byte_size: int = 0
+    #: 未跟踪文件的 ``(路径, 字节数)``。``checkpoint_untracked.size`` 用它落库。
+    untracked_sizes: tuple[tuple[str, int], ...] = ()
+    #: D+ 敏感文件的 ``(路径, sha256, mode, size)``；回滚直接写 CAS，绕过 filter。
+    raw_files: tuple[tuple[str, str, str, int], ...] = ()
+    #: 建点触发：pre_turn / post_turn / pre_restore / manual。
+    trigger: str = ""
+    #: 快照前后观察到的 HEAD/分支；用于识别"快照期间切了分支"。
+    head_before: str = ""
+    head_after: str = ""
+    branch_before: str = ""
+    branch_after: str = ""
+    branch_changed: bool = False
+    #: 内容保真级别：code（Git 语义）| selective（D+ 敏感文件 raw）| legacy。
+    exactness: str = "code"
+    #: 建点时刻影响工作区字节的 Git 配置（``core.autocrlf`` / ``core.eol`` /
+    #: ``core.safecrlf``）。回滚用 ``cat-file --filters`` 还原，而它会读当前配置 ——
+    #: 不重放的话，用户改过一次换行设置就会让回滚结果与建点那一刻不一致。
+    git_config: dict[str, str] = field(default_factory=dict)
+    #: 文件系统元数据行：``(path, kind, mode, size, mtime_ns, link_group,
+    #: acl_sha256, ads_json)``。层级由项目设置 ``metadata_tier`` 决定。
+    fs_metadata: tuple[tuple[str, str, int, int, int | None, str, str, str], ...] = ()
     #: 失败原因（人类可读）。成功时为空。
     error: str = ""
     #: 稳定错误码，供前端分类/翻译（``git`` / ``io`` / ``unknown``）。
@@ -77,16 +132,94 @@ class CheckpointRecord:
 
 
 def _classify_error(exc: BaseException) -> str:
-    """把异常归到一个稳定错误码。前端据此分类，比解析自然语言可靠。
+    """把异常归到一个稳定错误码。前端据此分类，比解析自然语言可靠。"""
 
-    只分三类：git 层失败（仓库损坏/权限/ref 冲突）、文件系统失败（磁盘满/占用）、
-    其余归 unknown。再细的分法对用户没有额外行动价值。
-    """
+    if isinstance(exc, BranchChangedError):
+        return "branch_changed"
+    if isinstance(exc, TrackedBlacklistedError):
+        return "tracked_blacklisted"
     if isinstance(exc, gc.GitError):
         return "git"
     if isinstance(exc, OSError):
         return "io"
     return "unknown"
+
+
+#: 项目偏好缓存目录（在 state_dir 下）。引擎的建点钩子是**同步**的，而偏好存在
+#: PG 里 —— 只能在异步的上报路径上预热，建点时同步读文件。读不到就用默认值：
+#: 检查点不能因为"偏好没缓存"而失败。
+_SETTINGS_CACHE_DIR = "project-settings"
+
+
+def _settings_cache_path(root: Path, state_dir: Path) -> Path:
+    digest = hashlib.sha256(str(Path(root).resolve()).encode("utf-8", errors="replace"))
+    return Path(state_dir) / _SETTINGS_CACHE_DIR / (digest.hexdigest()[:32] + ".json")
+
+
+def cached_project_settings(root: Path, state_dir: Path) -> dict[str, object]:
+    """同步读取项目偏好缓存；缺失/损坏返回空字典。"""
+    import json
+
+    path = _settings_cache_path(root, state_dir)
+    try:
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def cache_project_settings(session_id: str, root: Path, state_dir: Path) -> None:
+    """按会话反查项目偏好并写成本地缓存（供同步建点路径使用）。
+
+    与网关 ingest 用同一张映射表（`session_map_nodes` → `session_map_workspaces`），
+    所以偏好缓存与"这个会话属于哪个项目"不会出现两套口径。
+    失败只记日志 —— 这只是优化，不是建检查点的前提。
+    """
+    import json
+
+    from app.db_client import get_db_client
+
+    try:
+        row = await get_db_client().fetch_one(
+            """SELECT w.root_path,
+                      COALESCE(s.extra_blacklist, '[]'::jsonb)::text AS extra_blacklist,
+                      COALESCE(s.metadata_tier, 1) AS metadata_tier,
+                      COALESCE(s.trust_filters, false) AS trust_filters
+                 FROM session_map_nodes n
+                 JOIN session_map_workspaces w ON w.id = n.workspace_id
+                 LEFT JOIN project_checkpoint_settings s ON s.workspace_id = w.id
+                WHERE n.session_id = $1 AND n.edge_kind = 'project'
+                LIMIT 1""",
+            [session_id],
+        )
+    except Exception as exc:  # noqa: BLE001 — 缓存失败不影响检查点
+        logger.warning("checkpoint settings cache lookup failed session=%s: %s", session_id, exc)
+        return
+    if not row:
+        return
+    raw_list = row.get("extra_blacklist")
+    blacklist: list[str] = []
+    if isinstance(raw_list, str) and raw_list:
+        try:
+            parsed = json.loads(raw_list)
+            if isinstance(parsed, list):
+                blacklist = [str(x) for x in parsed if str(x).strip()]
+        except ValueError:
+            blacklist = []
+    payload = {
+        "extra_blacklist": blacklist,
+        "metadata_tier": int(row.get("metadata_tier") or 1),
+        "trust_filters": bool(row.get("trust_filters")),
+    }
+    path = _settings_cache_path(root, state_dir)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        logger.warning("checkpoint settings cache write failed root=%s: %s", root, exc)
 
 
 def _head_sha(root: Path, index_file: Path) -> str | None:
@@ -99,6 +232,140 @@ def _head_sha(root: Path, index_file: Path) -> str | None:
         return sha or None
     except (OSError, ValueError):
         return None
+
+
+def _current_branch(root: Path, index_file: Path) -> str:
+    """当前分支名；detached HEAD、空仓库或非 git 目录返回空串。
+
+    不能用 ``rev-parse --abbrev-ref HEAD`` 的 ``HEAD`` 结果当分支名 —— 那是
+    detached HEAD 的占位，拿它去和另一个 detached 状态比较会误判成"同一分支"。
+    """
+    try:
+        proc = gc._run_git(
+            root, "rev-parse", "--abbrev-ref", "HEAD", env=gc._git_env(index_file)
+        )
+        if proc.returncode != 0:
+            return ""
+        name = proc.stdout.decode("utf-8", errors="replace").strip()
+        return "" if not name or name == "HEAD" else name
+    except (OSError, ValueError):
+        return ""
+
+
+def _repo_identity(root: Path, *, plain: bool, state_dir: Path, index_file: Path) -> tuple[str, str]:
+    """返回 ``(backend, repo_key)``。
+
+    `repo_key` 用**对象库位置**散列：git 项目取 ``--git-common-dir``（worktree
+    共享同一对象库时会相同），普通目录取影子裸仓库路径。这样：
+
+    * 项目被移到另一个目录/另一个仓库 → key 改变，回滚可以明确拒绝；
+    * 普通目录后来 `git init` → backend 仍是 ``plain``，回滚继续去影子仓库找；
+    * 会话在同一仓库内移动 → key 不变，检查点仍可识别。
+    """
+    if plain:
+        shadow = shadow_git_dir(root, state_dir)
+        return "plain", hashlib.sha256(os.fsencode(str(shadow.resolve()))).hexdigest()
+    try:
+        proc = gc._run_git(root, "rev-parse", "--git-common-dir", env=gc._git_env(index_file))
+        raw = proc.stdout.decode("utf-8", errors="replace").strip()
+        if proc.returncode != 0 or not raw:
+            return "git", ""
+        common = Path(raw)
+        if not common.is_absolute():
+            common = (Path(root) / common).resolve()
+        return "git", hashlib.sha256(os.fsencode(str(common))).hexdigest()
+    except (OSError, ValueError):
+        return "git", ""
+
+
+def _manifest_sizes(root: Path, untracked: Mapping[str, str]) -> tuple[tuple[str, int], ...]:
+    """未跟踪文件的 ``(路径, 字节数)``；读不到按 0（只是统计，不阻断检查点）。"""
+    out: list[tuple[str, int]] = []
+    for path in untracked:
+        try:
+            out.append((path, (Path(root) / path).stat().st_size))
+        except OSError:
+            out.append((path, 0))
+    return tuple(sorted(out))
+
+
+def _sensitive_paths(root: Path, tree: str, prefix: str) -> tuple[dict[str, str], dict[str, str]]:
+    """D+ 敏感路径：返回 ``(path -> attr_value, path -> mode)``。
+
+    只处理 tree 里的常规文件；属性来源用 ``GIT_ATTR_SOURCE=<tree>``，避免用户在
+    建点后改了工作区 `.gitattributes` 导致判定漂移。
+    """
+    import os as _os
+
+    try:
+        paths = sorted(gc._tree_entries(root, tree, prefix=prefix)[0])
+    except Exception:  # noqa: BLE001
+        return {}, {}
+    if not paths:
+        return {}, {}
+    env = gc._git_env()
+    env["GIT_ATTR_SOURCE"] = tree
+    payload = b"".join(_os.fsencode(p) + b"\0" for p in paths)
+    proc = gc._run_git(
+        root, "check-attr", "-z", "--stdin",
+        "filter", "working-tree-encoding", "ident",
+        env=env, stdin=payload,
+    )
+    if proc.returncode != 0:
+        return {}, {}
+    fields = [f for f in proc.stdout.split(b"\0")]
+    sensitive: dict[str, str] = {}
+    for i in range(0, len(fields) - 2, 3):
+        path = _os.fsdecode(fields[i]).replace(_os.sep, "/")
+        attr = fields[i + 1].decode("ascii", errors="replace")
+        value = _os.fsdecode(fields[i + 2])
+        if value in ("", "unspecified", "unset", "false"):
+            continue
+        if attr in ("filter", "working-tree-encoding"):
+            sensitive[path] = value
+        elif attr == "ident" and value == "set":
+            sensitive[path] = "ident"
+    modes = gc._tree_modes(root, tree, prefix=prefix)
+    return sensitive, modes
+
+
+def _capture_raw(
+    root: Path,
+    tree: str,
+    *,
+    prefix: str,
+    store_root: Path,
+    settings: Mapping[str, object] | None,
+) -> tuple[tuple[tuple[str, str, str, int], ...], int]:
+    """把敏感路径的工作区原始字节写进 CAS，返回 ``((path,sha,mode,size), bytes)``。
+
+    LFS pointer **不存**：它不是真实内容，回滚时由 LFS 策略处理；存 pointer 只会
+    让“精确覆盖层”给出一个错误内容。
+    """
+    sensitive, modes = _sensitive_paths(root, tree, prefix)
+    if not sensitive:
+        return (), 0
+    store = gc.UntrackedStore(Path(store_root))
+    limits = gc.Limits.resolve(settings)
+    out: list[tuple[str, str, str, int]] = []
+    total = 0
+    for path in sorted(sensitive):
+        full = Path(root) / path
+        try:
+            if not full.is_file():
+                continue
+            size = full.stat().st_size
+            if size > limits.max_file_bytes or total + size > limits.max_checkpoint_bytes:
+                continue
+            data = full.read_bytes()
+        except OSError:
+            continue
+        if data.startswith(b"version https://git-lfs.github.com/spec/"):
+            continue
+        digest = store.put(data)
+        out.append((path, digest, modes.get(path, "100644"), size))
+        total += size
+    return tuple(out), total
 
 
 def shadow_git_dir(root: Path, state_dir: Path) -> Path:
@@ -131,19 +398,24 @@ def _plain_manifest(
         for name in dirnames:
             child = current / name
             rel = child.relative_to(root).as_posix()
-            if child.is_symlink() or gc._is_excluded(f"{rel}/.chiron-probe", gc.NOISE_GLOBS):
+            # junction 在 Windows 上不是 symlink，但 os.walk 仍可能进入它：
+            # 不挡会把项目外内容读进 CAS，allow_delete 时还可能删到项目外。
+            if child.is_symlink() or gc._is_junction(child) or gc._is_excluded(f"{rel}/.chiron-probe", gc.NOISE_GLOBS + gc.CHECKPOINT_BLACKLIST_GLOBS):
                 continue
             kept.append(name)
         dirnames[:] = kept
         for name in filenames:
             path = current / name
             rel = path.relative_to(root).as_posix()
+            if len(os.fsencode(rel)) > gc.MAX_CHECKPOINT_PATH_BYTES:
+                skipped_oversized += 1
+                continue
             if path.is_symlink() or not path.is_file():
                 continue
             if gc._is_excluded(rel, gc.SECRET_GLOBS):
                 skipped_secrets += 1
                 continue
-            if rel == ".git" or gc._is_excluded(rel, gc.NOISE_GLOBS):
+            if rel == ".git" or gc._is_excluded(rel, gc.NOISE_GLOBS + gc.CHECKPOINT_BLACKLIST_GLOBS):
                 continue
             try:
                 size = path.stat().st_size
@@ -233,6 +505,30 @@ def _plain_destination(root: Path, rel: str) -> Path:
     return dest
 
 
+def _plain_delete_target(root: Path, rel: str) -> Path:
+    """普通目录回滚删除前的安全解析（不创建父目录）。
+
+    与 :func:`_plain_destination` 同一条判据：父目录不得是 symlink/junction，
+    解析后必须仍在 root 内。删除路径同样不能穿过 junction 删到项目外。
+    """
+    rel = _normal_manifest_path(rel)
+    root_real = Path(root).resolve()
+    parts = rel.split("/")
+    current = root_real
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink() or gc._is_junction(current):
+            raise gc.GitError(f"delete path escapes project root through symlink: {rel}")
+        if not current.exists():
+            raise FileNotFoundError(rel)
+        if not current.is_dir():
+            raise gc.GitError(f"delete parent is not a directory: {rel}")
+    dest = current / parts[-1]
+    if not dest.parent.resolve().is_relative_to(root_real):
+        raise gc.GitError(f"delete path escapes project root: {rel}")
+    return dest
+
+
 def restore_plain_directory(
     root: Path,
     *,
@@ -240,6 +536,7 @@ def restore_plain_directory(
     store_root: Path,
     paths: Sequence[str] | None = None,
     allow_delete: bool = False,
+    fs_metadata: Sequence[gc.FsMetadata] = (),
 ) -> gc.RestoreResult:
     """把普通目录恢复到 CAS 清单；两阶段取回/落地，默认不删除新增文件。"""
     root = Path(root)
@@ -288,6 +585,13 @@ def restore_plain_directory(
                     # 使用普通源码文件权限，避免 POSIX 下回滚把 0755 脚本变成 0600。
                     mode = stat.S_IMODE(dest.stat().st_mode) if dest.is_file() else 0o644
                     os.chmod(tmp_name, mode)
+                    if dest.is_file():
+                        # Windows 只读目标会让 os.replace 失败；先加写位，替换后
+                        # 临时文件本身仍按目标 mode 落位。
+                        try:
+                            os.chmod(dest, mode | stat.S_IWRITE)
+                        except OSError:
+                            pass
                     os.replace(tmp_name, dest)
                 except BaseException:
                     try:
@@ -308,16 +612,23 @@ def restore_plain_directory(
             if wanted is not None and rel not in wanted:
                 continue
             try:
-                (root / rel).unlink()
+                _plain_delete_target(root, rel).unlink()
                 deleted.append(rel)
             except FileNotFoundError:
                 continue
-            except OSError as exc:
+            except (OSError, gc.GitError) as exc:
                 failed.append((rel, str(exc)))
         pruned = gc._prune_empty_dirs(root, deleted)
     else:
         skipped = sorted(rel for rel in removed if wanted is None or rel in wanted)
         pruned = []
+
+    metadata_dirs, metadata_failed = gc.apply_fs_metadata(
+        root,
+        fs_metadata,
+        store=store,
+        affected=set(written) | set(added),
+    )
 
     return gc.RestoreResult(
         written=tuple(written),
@@ -327,6 +638,8 @@ def restore_plain_directory(
         failed=tuple(failed),
         skipped_removed=tuple(skipped),
         protected_removed=tuple(sorted(protected)),
+        metadata_dirs=tuple(metadata_dirs),
+        metadata_failed=tuple(metadata_failed),
     )
 
 
@@ -389,6 +702,36 @@ def attempt_checkpoint(
 
     index_file = state_dir / f"snap-{session_id}.idx"
     store_root = state_dir / "untracked"
+    branch_name = ""
+    backend = ""
+    repo_key = ""
+    byte_size = 0
+    untracked_sizes: tuple[tuple[str, int], ...] = ()
+    raw_files: tuple[tuple[str, str, str, int], ...] = ()
+    exactness = "code"
+    git_config: dict[str, str] = {}
+    head_before = ""
+    head_after = ""
+    branch_before = ""
+    branch_after = ""
+    branch_changed = False
+    trigger = kind
+    fs_metadata: tuple[tuple[str, str, int, int, int | None, str, str, str], ...] = ()
+
+    # 项目偏好（额外黑名单 / 元数据层级）只在异步上报时预热进本地缓存；
+    # 同步建点路径读不到就用默认值，绝不因此失败。
+    cached = cached_project_settings(root, state_dir)
+    extra_blacklist = [
+        str(item) for item in (cached.get("extra_blacklist") or []) if str(item).strip()
+    ]
+    try:
+        metadata_tier = int(cached.get("metadata_tier") or 1)
+    except (TypeError, ValueError):
+        metadata_tier = 1
+    effective_settings: Mapping[str, object] = {
+        **(settings or {}),
+        "extra_blacklist": extra_blacklist,
+    }
 
     try:
         state_dir.mkdir(parents=True, exist_ok=True)
@@ -397,6 +740,13 @@ def attempt_checkpoint(
             plain = False
         except gc.GitError:
             plain = True
+        backend, repo_key = _repo_identity(
+            root, plain=plain, state_dir=state_dir, index_file=index_file
+        )
+        if not plain:
+            blocked = gc.tracked_blacklisted(root, extra=extra_blacklist)
+            if blocked:
+                raise TrackedBlacklistedError(blocked)
 
         if plain:
             if state_dir.resolve().is_relative_to(Path(root).resolve()):
@@ -405,9 +755,9 @@ def attempt_checkpoint(
             shadow_index = state_dir / "shadow-index" / f"snap-{session_id}.idx"
             tree = _ensure_shadow_tree(root, git_dir, shadow_index)
             seq = max(seq, _next_shadow_seq(git_dir, session_id))
-            manifest, skipped_secrets, skipped_oversized, _ = _plain_manifest(
+            manifest, skipped_secrets, skipped_oversized, plain_bytes = _plain_manifest(
                 root,
-                limits=gc.Limits.resolve(settings),
+                limits=gc.Limits.resolve(effective_settings),
                 store=gc.UntrackedStore(store_root),
             )
             snap = gc.Snapshot(
@@ -419,16 +769,84 @@ def attempt_checkpoint(
             head_sha = None
             commit_root = git_dir
             commit_index = shadow_index
+            byte_size = plain_bytes
+            untracked_sizes = _manifest_sizes(root, manifest)
         else:
-            head_sha = _head_sha(root, index_file)
+            head_before = _head_sha(root, index_file) or ""
+            branch_before = _current_branch(root, index_file)
+            head_sha = head_before or None
+            branch_name = branch_before
             snap = gc.snapshot(
                 root,
                 index_file=index_file,
                 store_root=store_root,
-                settings=settings,
+                settings=effective_settings,
             )
+            head_after = _head_sha(root, index_file) or ""
+            branch_after = _current_branch(root, index_file)
             commit_root = root
             commit_index = index_file
+            if head_before != head_after or branch_before != branch_after:
+                branch_changed = True
+                raise BranchChangedError(
+                    "branch/HEAD changed during checkpoint snapshot: "
+                    f"{branch_before or 'detached'}@{head_before[:8]} -> "
+                    f"{branch_after or 'detached'}@{head_after[:8]}"
+                )
+            untracked_sizes = _manifest_sizes(root, snap.untracked)
+            try:
+                prefix = gc.resolve_layout(root).prefix
+            except gc.GitError:
+                prefix = ""
+            raw_files, _raw_bytes = _capture_raw(
+                root, snap.tree,
+                prefix=prefix,
+                store_root=store_root,
+                settings=effective_settings,
+            )
+            if raw_files:
+                exactness = "selective"
+            git_config = dict(snap.git_config)
+            byte_size = gc.tree_size_bytes(root, snap.tree, prefix=prefix) + sum(
+                size for _, size in untracked_sizes
+            )
+
+        # 元数据采集放在快照之后：只需要 stat 已在快照里的路径，不额外扫描工作区。
+        try:
+            fs_meta = gc.collect_fs_metadata(
+                root,
+                snap.paths(),
+                tier=metadata_tier,
+                store=gc.UntrackedStore(store_root) if metadata_tier >= 3 else None,
+                extra_blacklist=extra_blacklist,
+            )
+            fs_metadata = tuple(
+                (
+                    item.path,
+                    item.kind,
+                    item.mode,
+                    item.size,
+                    item.mtime_ns,
+                    item.link_group,
+                    item.acl_sha256,
+                    json.dumps(
+                        [{"name": n, "sha256": h, "size": sz} for n, h, sz in item.ads],
+                        ensure_ascii=False,
+                    ),
+                )
+                for item in fs_meta
+            )
+        except OSError as exc:  # noqa: BLE001 — 元数据是增强项，失败不阻断建点
+            logger.warning("checkpoint fs metadata failed root=%s: %s", root, exc)
+
+        # 父提交默认取本会话上一个检查点：模块头承诺的检查点链此前从未真正建立。
+        if parent_sha is None:
+            parent_sha = gc.latest_checkpoint_commit(
+                commit_root,
+                session_id,
+                before_seq=seq,
+                index_file=commit_index,
+            )
 
         commit = gc.commit_tree(
             commit_root,
@@ -460,6 +878,15 @@ def attempt_checkpoint(
             skipped_count=0,
             untracked_count=0,
             state="failed",
+            branch_name=branch_name,
+            backend=backend,
+            repo_key=repo_key,
+            trigger=trigger,
+            head_before=head_before,
+            head_after=head_after,
+            branch_before=branch_before,
+            branch_after=branch_after,
+            branch_changed=branch_changed,
             # 截断到 500 字符：网关侧 error_msg 是 text，但一条完整 traceback 对用户
             # 没有行动价值，真正的定位线索在引擎日志里。
             error=str(exc)[:500],
@@ -480,6 +907,21 @@ def attempt_checkpoint(
         # 注意这两个字段是**计数**（int），不是路径集合。
         skipped_count=snap.skipped_secrets + snap.skipped_oversized,
         untracked_count=len(snap.untracked),
+        branch_name=branch_name,
+        backend=backend,
+        repo_key=repo_key,
+        trigger=trigger,
+        head_before=head_before,
+        head_after=head_after,
+        branch_before=branch_before,
+        branch_after=branch_after,
+        branch_changed=branch_changed,
+        byte_size=byte_size,
+        untracked_sizes=untracked_sizes,
+        raw_files=raw_files,
+        exactness=exactness,
+        git_config=git_config,
+        fs_metadata=fs_metadata,
         # 按路径排序后带走：网关落表不关心顺序，但固定顺序让重复上报的清单
         # 在测试与日志里可比对，也让"同一快照两次上报"的 diff 干净。
         untracked=tuple(sorted(snap.untracked.items())),

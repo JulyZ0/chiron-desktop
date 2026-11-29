@@ -104,12 +104,18 @@ func checkpointGcOnce(
 		roots = nil
 	}
 
+	// 保留期必须与用户配置一致：此前定时任务写死 90 天，用户把 checkpoint_days
+	// 调到 365 后，每日 GC 仍会按 90 天清理未引用分片。读不到配置时
+	// loadRetentionConfig 会回落到默认值。
+	retentionDays := loadRetentionConfig(cctx).CheckpointDays
 	payload := map[string]interface{}{
 		"roots":          roots,
-		"retention_days": checkpointGcDefaultRetentionDays,
+		"retention_days": retentionDays,
 		// 定时任务的语义就是"真的删"：预演没有意义，用户不会来看这份计划。
 		// 安全性由引擎侧的三道闸门保证（引用集合 / 保留期 / 只删未引用）。
 		"dry_run": false,
+		// 顺带清理会话删除后遗留的孤儿 ref（引擎按 DB 活引用集合 + 7 天安全窗口）。
+		"prune_refs": true,
 	}
 	var result map[string]interface{}
 	if err := postCheckpointGc(cctx, python, payload, &result); err != nil {
@@ -163,7 +169,7 @@ func StartCheckpointGcScheduler(ctx context.Context, python *engine.PythonClient
 		defer ticker.Stop()
 		slog.Info("checkpoint gc scheduler started",
 			"interval_hours", interval.Hours(),
-			"retention_days", checkpointGcDefaultRetentionDays)
+			"retention_days", "configured per round")
 		for {
 			select {
 			case <-ctx.Done():

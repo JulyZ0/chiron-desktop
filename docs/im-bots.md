@@ -2,27 +2,48 @@
 
 > 单用户集成：每个连接只属于创建它的 Chiron 用户，并且只服务一个绑定后的远端 owner。
 
-## 1. 创建飞书/Lark 应用
+## 1. 飞书/Lark：扫码一键创建（推荐）
+
+Chiron 接入了飞书官方 SDK 的 Device Authorization Grant 流程（`registration.RegisterApp`）：
+
+1. 设置 → IM 机器人 → 添加机器人，平台选飞书/Lark，接入方式保持「扫码创建」。
+2. 点击保存，页面显示二维码（或用飞书/Lark 打开链接）。
+3. 在飞书/Lark 中确认创建应用。Chiron 已预置：
+   - 权限：`im:message`、`im:message:send_as_bot`
+   - 事件：`im.message.receive_v1`
+   - 回调：`card.action.trigger`
+4. 确认后 Chiron 自动拿到 App ID/App Secret 并建立长连接，无需手动去开放平台。
+5. 如果用户拒绝了授权、二维码过期或网络失败，重新生成即可。
+
+手动创建应用仍保留在「手动填写凭据」下（适合无外网、需要复用已有应用的场景）：
 
 1. 在飞书开放平台创建**企业自建应用**（Lark 用 Lark 开发者后台）。
-2. 开启机器人能力。
-3. 权限至少包含：
-   - `im:message`（接收消息）
-   - `im:message:send_as_bot`（以机器人发送消息）
-   - `contact:user.base:readonly`（可选，用于显示发送者名字）
-4. 事件订阅选择**长连接**，订阅：
-   - `im.message.receive_v1`
-   - `card.action.trigger`（审批按钮回调）
-5. 发布应用版本，并确保机器人对目标用户可见。
+2. 开启机器人能力，配置上面的权限、事件与回调。
+3. 事件订阅选择**长连接**，发布应用版本，并确保机器人对目标用户可见。
 
-不需要公网回调地址；Chiron 使用飞书 WebSocket 长连接。
+两种方式都不需要公网回调地址；Chiron 使用飞书 WebSocket 长连接。
 
-## 2. 创建钉钉应用
+## 2. 钉钉
+
+### 2.1 企业内部应用（Stream，可对话）
 
 1. 在钉钉开放平台创建**企业内部应用**，开启机器人能力。
 2. 记录 AppKey（Client ID）与 AppSecret（Client Secret）。
 3. 消息接收选择 **Stream 模式**，不需要公网回调地址。
 4. 把机器人添加到目标单聊/群聊。
+
+### 2.2 Webhook 自定义机器人（仅发送通知）
+
+钉钉自定义机器人官方只提供**出站** webhook，不能接收用户消息；因此这条接入方式
+只用于让 Chiron 主动推送，不能在钉钉里对话。
+
+1. 在群设置 → 机器人 → 添加自定义机器人。
+2. 安全设置可选「加签」（推荐）或关键词；加签密钥以 `SEC` 开头。
+3. 复制 Webhook 地址（形如 `https://oapi.dingtalk.com/robot/send?access_token=...`）。
+4. 在 Chiron 设置里：平台选钉钉 → 接入方式选「Webhook 通知机器人」，
+   粘贴地址与加签密钥（可选），保存后点「测试发送」验证。
+
+需要双向对话请使用 2.1 的 Stream 模式。
 
 ## 3. 创建 QQ 机器人
 
@@ -44,15 +65,18 @@
 ## 5. 在 Chiron 里连接
 
 1. 打开 设置 → IM 机器人 → 添加机器人。
-2. 选择飞书、Lark、钉钉或 QQ，填 App ID / App Secret（钉钉填 Client ID / Client Secret）；微信走扫码登录。
+2. 选择平台与接入方式：
+   - 飞书/Lark：扫码创建（默认）或手动填 App ID / App Secret；
+   - 钉钉：Stream 应用填 Client ID / Client Secret，或 Webhook 通知机器人填 Webhook 地址；
+   - QQ：填 App ID / App Secret；微信走扫码登录。
 3. 可选：选择默认项目、默认模型。工具授权默认「每次询问」，建议保持。
-4. 保存并启动。
-5. 点击「绑定账号」，页面会显示：
+4. 保存并启动（飞书扫码方式会显示二维码，确认后自动创建连接）。
+5. 可对话的连接点击「绑定账号」，页面会显示：
    ```
    /bind AB12CD34
    ```
 6. 在飞书/Lark 里找到这个机器人，发送上面这条消息，10 分钟内有效。
-7. 看到「绑定成功」后即可直接发消息。
+7. 看到「绑定成功」后即可直接发消息。Webhook 通知机器人没有入站消息，不显示绑定入口，用「测试发送」验证即可。
 
 ## 6. 命令
 

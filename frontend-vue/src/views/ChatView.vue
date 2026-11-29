@@ -56,7 +56,9 @@ import {
   activateProjectTab,
   closeOtherProjectTabs,
   closeProjectTab,
+  deactivateProjectTab,
   ensureProjectTab,
+  forgetProjectSession,
   isProjectPinned,
   moveProjectTab,
   toggleProjectPinned,
@@ -69,7 +71,7 @@ import {
   setProjectWorkbench,
   useProjectWorkspace,
 } from '../composables/useProjectWorkspace'
-import { listProjects, listProjectSessions } from './sessionmap/projectsApi'
+import { listProjects, listProjectSessions, listUnassignedSessions } from './sessionmap/projectsApi'
 import type { ProjectSummary } from './sessionmap/types'
 import SessionMapView from './sessionmap/SessionMapView.vue'
 import { pickStreamPreview } from './sessionmap/streamPreview'
@@ -393,6 +395,56 @@ const splitTitle = computed(() => {
   return s?.title || splitSessionId.value.slice(0, 8)
 })
 
+// ── 参考栏会话选择：按项目分组 ─────────────────────────────────────────────
+//
+// 扁平的会话下拉在会话多时不可用：同名会话、跨项目同名标题都分不出来。
+// 这里在**打开选择器时**才拉一次「项目 → 会话」映射（含未归入分组），
+// 失败则退回扁平的 `sessions`（参考栏仍可切换，只是没有分组）。
+interface SessionPickerGroup {
+  id: string
+  name: string
+  sessions: ChatSession[]
+}
+
+const sessionPickerGroups = ref<SessionPickerGroup[] | null>(null)
+const sessionPickerLoading = ref(false)
+
+function toPickerSession(s: { id: string; title: string; updated_at: string }): ChatSession {
+  return {
+    id: s.id,
+    title: s.title,
+    created_at: s.updated_at,
+    updated_at: s.updated_at,
+  }
+}
+
+async function loadSessionPickerGroups(): Promise<void> {
+  if (sessionPickerLoading.value) return
+  sessionPickerLoading.value = true
+  try {
+    const projects = allProjects.value.length ? allProjects.value : await listProjects()
+    if (!allProjects.value.length) allProjects.value = projects
+    const results = await Promise.all([
+      listUnassignedSessions().catch(() => []),
+      ...projects.map(p => listProjectSessions(p.id).catch(() => [])),
+    ])
+    const unassigned = results[0]
+    const groups: SessionPickerGroup[] = projects.map((p, i) => ({
+      id: p.id,
+      name: p.name || p.root_path || p.id,
+      sessions: results[i + 1].map(toPickerSession),
+    }))
+    groups.push({
+      id: '__unassigned__',
+      name: t('chat.projects_unassigned'),
+      sessions: unassigned.map(toPickerSession),
+    })
+    sessionPickerGroups.value = groups
+  } finally {
+    sessionPickerLoading.value = false
+  }
+}
+
 /**
  * 底部预留高度（输入区 + 状态栏）—— 传给浮层当限高基准，
  * 使浮层"向上长高到输入区顶部即止"，从而**不遮挡正在写的草稿**。
@@ -434,6 +486,7 @@ const {
   activeSessionId,
   activeProject,
   activeProjectError,
+  activeProjectResolved,
   activeSession,
 } = storeToRefs(chatSessionStore)
 const refreshActiveProject = chatSessionStore.refreshActiveProject
@@ -504,7 +557,11 @@ const convTitle = computed(() =>
 const openProjectTabs = computed(() =>
   projectWorkspace.open.map((id) => {
     const name = projectNames.value[id] || id
-    const merged = projectWorkspace.active === id && convTitle.value
+    // 只有**当前会话真的属于这个项目**时才把会话名并进标签。
+    // 此前只判断 `active === id`：点开一个未归入项目的会话时，第一个项目标签
+    // 仍然是 active，于是标签显示成「项目 · 未归入会话」——看起来就像那个
+    // 会话属于第一个项目。归属以服务端解析出的 activeProjectId 为准。
+    const merged = projectWorkspace.active === id && activeProjectId.value === id && convTitle.value
       ? `${name} · ${convTitle.value}`
       : name
     return { id, name, label: merged }
@@ -533,22 +590,45 @@ async function refreshProjectCatalogue(): Promise<boolean> {
 async function switchProjectTab(projectId: string): Promise<void> {
   if (!projectId) return
   activateProjectTab(projectId)
-  const remembered = lastProjectSession(projectId)
   // 工作台开合按项目恢复（默认关）；等 activeProject 落定后再应用，避免写到旧项目上。
   pendingWorkbenchRestore = projectId
+
+  // 服务端列表是"会话归属哪个项目"的唯一事实源。本地记的会话可能已经被
+  // 移出项目/移到别的项目（localStorage 不知道），直接切过去会让本标签打开
+  // 一个不属于它的会话 —— 正是"未归入会话被视作某个项目的会话"的另一面。
+  // 因此有本地记录时先校验；校验请求失败才退回信任本地记录（无法判断 ≠ 不一致）。
+  let list: Awaited<ReturnType<typeof listProjectSessions>> | null = null
+  let triedList = false
+  const remembered = lastProjectSession(projectId)
   if (remembered && sessions.value.some(s => s.id === remembered)) {
-    await switchSession(remembered)
-  } else {
-    // 本地没记过/记的会话已删：退到服务端列表里的第一个，再不行就新建（归属会写进后端）。
-    let target = ''
     try {
-      const list = await listProjectSessions(projectId)
-      target = list[0]?.id || ''
+      triedList = true
+      list = await listProjectSessions(projectId)
     } catch {
-      target = ''
+      list = null
     }
-    if (target) await switchSession(target)
-    else await createSession(projectId)
+    if (list && list.some(s => s.id === remembered)) {
+      await switchSession(remembered)
+      return
+    }
+  }
+  if (!triedList) {
+    try {
+      list = await listProjectSessions(projectId)
+    } catch {
+      list = null
+    }
+  }
+  const target = list?.[0]?.id || ''
+  if (target) {
+    await switchSession(target)
+  } else if (list === null) {
+    // 列表读不到：不要静默新建（可能只是网络故障），保持标签激活，
+    // 等用户手动新建或下次刷新。
+    pendingWorkbenchRestore = ''
+  } else {
+    // 服务端确认项目里没有会话：新建一个并写入归属。
+    await createSession(projectId)
   }
 }
 
@@ -702,9 +782,19 @@ async function focusAdjacentProjectTab(delta: number): Promise<void> {
 
 // 当前会话属于哪个项目：自动化地保证该项目的标签存在并激活，同时记住会话。
 watch(
-  () => [activeProject.value?.id || '', activeSessionId.value] as const,
+  () => [activeProject.value?.id || '', activeSessionId.value, activeProjectResolved.value] as const,
   ([projectId, sessionId]) => {
-    if (!projectId) return
+    if (!projectId) {
+      // 未归入项目：**不能**让任何项目标签继续处于激活态。否则第一个项目标签
+      // 会把未归入会话显示成"我的会话"，切换项目时也会错误地恢复它。
+      // 只在归属查询完成后处理：查询开始时 activeProject 会先被清空，
+      // 那不代表"没有项目"。
+      if (activeProjectResolved.value && !activeProjectError.value) {
+        deactivateProjectTab()
+        if (sessionId) forgetProjectSession(sessionId)
+      }
+      return
+    }
     ensureProjectTab(projectId)
     activateProjectTab(projectId)
     if (sessionId) rememberProjectSession(projectId, sessionId)
@@ -3202,11 +3292,14 @@ function continueGeneration() {
       :reference-session-id="splitSessionId"
       :reference-title="splitTitle"
       :sessions="sessions"
+      :session-groups="sessionPickerGroups"
+      :session-groups-loading="sessionPickerLoading"
       :exclude-session-id="activeSessionId"
       :handle-side="layoutSwapped ? 'left' : 'right'"
       :live-events="subagentLiveEvents"
       :focus-run-id="subagentFocusRequest?.runId || ''"
       :focus-seq="subagentFocusRequest?.seq || 0"
+      @load-groups="loadSessionPickerGroups"
       @update:session-id="splitSessionId = $event"
       @close-reference="splitSessionId = ''"
       @close-subagent="setSubagentDockOpen(false)"

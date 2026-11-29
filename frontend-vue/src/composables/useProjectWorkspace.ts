@@ -137,8 +137,43 @@ export function closeProjectTab(projectId: string): string {
 
 export function rememberProjectSession(projectId: string, sessionId: string): void {
   if (!projectId || !sessionId) return
-  if (state.sessions[projectId] === sessionId) return
+  // 「一个会话只能打开一个标签」：把同一会话从其它项目的历史记录里摘掉。
+  // 否则会话被移出/移动后，旧项目的标签仍会指向它，切回去就像"这个会话
+  // 同时属于两个项目"。
+  let changed = false
+  for (const pid of Object.keys(state.sessions)) {
+    if (pid !== projectId && state.sessions[pid] === sessionId) {
+      delete state.sessions[pid]
+      changed = true
+    }
+  }
+  if (state.sessions[projectId] === sessionId && !changed) return
   state.sessions[projectId] = sessionId
+  persist()
+}
+
+/** 从所有项目标签里摘掉某个会话（会话被移出项目时用）。 */
+export function forgetProjectSession(sessionId: string): void {
+  if (!sessionId) return
+  let changed = false
+  for (const pid of Object.keys(state.sessions)) {
+    if (state.sessions[pid] === sessionId) {
+      delete state.sessions[pid]
+      changed = true
+    }
+  }
+  if (changed) persist()
+}
+
+/**
+ * 让所有项目标签进入"未激活"状态。
+ *
+ * 用于当前会话**未归入项目**：这不是项目标签的现场，任何高亮的项目标签都会
+ * 让用户以为这个会话属于它（此前的 bug 正是"未归入会话被视作第一个项目的会话"）。
+ */
+export function deactivateProjectTab(): void {
+  if (state.active === '') return
+  state.active = ''
   persist()
 }
 

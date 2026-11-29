@@ -19,6 +19,9 @@ const props = defineProps<{
   referenceSessionId: string
   referenceTitle: string
   sessions: ChatSession[]
+  /** 参考栏选择器按项目分组的数据（打开下拉时由父级懒加载） */
+  sessionGroups?: { id: string; name: string; sessions: ChatSession[] }[] | null
+  sessionGroupsLoading?: boolean
   excludeSessionId: string
   handleSide: 'left' | 'right'
   liveEvents: SubagentEvent[]
@@ -33,6 +36,8 @@ const emit = defineEmits<{
   (e: 'close-reference'): void
   (e: 'close-subagent'): void
   (e: 'retry-run', payload: { runId: string; text: string }): void
+  /** 下拉打开：请求父级拉取「项目 → 会话」分组 */
+  (e: 'load-groups'): void
 }>()
 
 const both = computed(() => props.referenceOpen && props.subagentOpen)
@@ -79,8 +84,11 @@ const showSubagent = computed(
       :session-id="referenceSessionId"
       :title="referenceTitle"
       :sessions="sessions"
+      :session-groups="sessionGroups"
+      :session-groups-loading="sessionGroupsLoading"
       :exclude-session-id="excludeSessionId"
       :handle-side="handleSide"
+      @load-groups="emit('load-groups')"
       @update:session-id="emit('update:session-id', $event)"
     />
     <SubAgentPane

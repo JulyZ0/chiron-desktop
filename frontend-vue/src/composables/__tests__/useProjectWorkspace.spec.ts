@@ -6,6 +6,8 @@ import {
   closeOtherProjectTabs,
   closeProjectTab,
   ensureProjectTab,
+  deactivateProjectTab,
+  forgetProjectSession,
   isProjectPinned,
   moveProjectTab,
   toggleProjectPinned,
@@ -122,5 +124,35 @@ describe('useProjectWorkspace（N7 项目标签）', () => {
     closeOtherProjectTabs('p1')
     expect(useProjectWorkspace().open).toEqual(['p1'])
     expect(useProjectWorkspace().active).toBe('p1')
+  })
+
+  it('同一会话只保留在一个项目标签里（移动归属后旧记录被清掉）', () => {
+    ensureProjectTab('p1')
+    ensureProjectTab('p2')
+    rememberProjectSession('p1', 's1')
+    rememberProjectSession('p2', 's1')
+
+    expect(lastProjectSession('p1')).toBe('')
+    expect(lastProjectSession('p2')).toBe('s1')
+  })
+
+  it('forgetProjectSession 从所有项目摘掉会话', () => {
+    ensureProjectTab('p1')
+    ensureProjectTab('p2')
+    rememberProjectSession('p1', 's1')
+    rememberProjectSession('p2', 's2')
+
+    forgetProjectSession('s1')
+    expect(lastProjectSession('p1')).toBe('')
+    expect(lastProjectSession('p2')).toBe('s2')
+  })
+
+  it('deactivateProjectTab 让未归入会话不再点亮任何项目标签', () => {
+    ensureProjectTab('p1')
+    activateProjectTab('p1')
+    deactivateProjectTab()
+    expect(useProjectWorkspace().active).toBe('')
+    // 标签本身仍打开着，用户可以随时点回去
+    expect(useProjectWorkspace().open).toEqual(['p1'])
   })
 })

@@ -214,8 +214,8 @@ func conversationSharesRetentionTable() *sqlRetentionTable {
 	const predicate = `((expires_at IS NOT NULL AND expires_at < $1)
 	                     OR (revoked_at IS NOT NULL AND revoked_at < $1))`
 	return &sqlRetentionTable{
-		name:      "conversation_shares",
-		countSQL:  `SELECT COUNT(*) FROM conversation_shares WHERE ` + predicate,
+		name:     "conversation_shares",
+		countSQL: `SELECT COUNT(*) FROM conversation_shares WHERE ` + predicate,
 		deleteSQL: `DELETE FROM conversation_shares WHERE id IN (` +
 			`SELECT id FROM conversation_shares WHERE ` + predicate +
 			` ORDER BY COALESCE(revoked_at, expires_at) LIMIT $2)`,
@@ -334,6 +334,7 @@ func runCheckpointRetention(ctx context.Context, python *engine.PythonClient, da
 		"roots":          roots,
 		"retention_days": days,
 		"dry_run":        false,
+		"prune_refs":     true,
 	}
 	var result map[string]interface{}
 	if err := python.PostJSON(ctx, "/v1/internal/checkpoints/gc", payload, &result); err != nil {

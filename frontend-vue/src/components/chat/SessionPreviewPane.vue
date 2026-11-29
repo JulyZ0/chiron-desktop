@@ -21,7 +21,8 @@
  *
  * 传入 `sessions` 后，头部会出现下拉，可以直接换分屏显示哪个会话（无需先收起再开）。
  */
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Dropdown, Menu, MenuItem, SubMenu, Spin } from 'ant-design-vue'
 import { api } from '../../api'
 import MessageList from './MessageList.vue'
 import { mergeHistory } from './chat-history'
@@ -33,6 +34,13 @@ const props = withDefaults(
     title?: string
     /** 可选会话列表；提供后头部出现下拉，可自主切换分屏显示哪个会话 */
     sessions?: ChatSession[]
+    /**
+     * 按项目分组的会话（父级懒加载）。为空时退回扁平的 `sessions` ——
+     * 分组数据只是增强，拉不到也必须能切换会话。
+     */
+    sessionGroups?: { id: string; name: string; sessions: ChatSession[] }[] | null
+    /** 分组正在加载（下拉里显示 loading，而不是"什么项目都没有"） */
+    sessionGroupsLoading?: boolean
     /** 主区域的会话：从下拉里排除，避免两栏显示同一个会话 */
     excludeSessionId?: string
     /**
@@ -41,19 +49,51 @@ const props = withDefaults(
      */
     handleSide?: 'left' | 'right'
   }>(),
-  { sessions: () => [], excludeSessionId: '', handleSide: 'right' },
+  {
+    sessions: () => [],
+    sessionGroups: null,
+    sessionGroupsLoading: false,
+    excludeSessionId: '',
+    handleSide: 'right',
+  },
 )
 
-const emit = defineEmits<{ (e: 'update:sessionId', id: string): void }>()
+const emit = defineEmits<{
+  (e: 'update:sessionId', id: string): void
+  /** 菜单打开：父级据此懒加载「项目 → 会话」分组 */
+  (e: 'loadGroups'): void
+}>()
 
 const items = ref<ChatItem[]>([])
 const loading = ref(false)
 const failed = ref(false)
+/** MessageList 暴露的"回到底部"意图；参考栏打开时应当停在最新消息。 */
+const messageListRef = ref<{ scrollToBottom: () => void } | null>(null)
 
 /** 可切换的目标：排除主区域正在看的那个会话 */
 const switchable = computed(() =>
   (props.sessions || []).filter(s => s.id && s.id !== props.excludeSessionId),
 )
+
+/**
+ * 下拉菜单的分组。
+ *
+ * 优先用父级按项目拉到的 `sessionGroups`（保留空项目与未归入分组，用户能看见
+ * "这个会话在哪个项目"）；没有分组数据时退回扁平列表，保证功能不因拉取失败而消失。
+ */
+const pickerGroups = computed(() => {
+  const groups = (props.sessionGroups && props.sessionGroups.length)
+    ? props.sessionGroups
+    : [{ id: '__all__', name: '', sessions: props.sessions || [] }]
+  return groups
+    .map(g => ({
+      ...g,
+      sessions: g.sessions.filter(
+        s => s.id && s.id !== props.excludeSessionId && s.id !== props.sessionId,
+      ),
+    }))
+    .filter(g => g.sessions.length > 0)
+})
 
 async function load() {
   if (!props.sessionId) {
@@ -67,6 +107,9 @@ async function load() {
     const data = res.data?.data || res.data
     // ★ 与主区域同一条管线（含格式标签剥离、工具调用、日期分隔线）
     items.value = mergeHistory(data?.messages || [], data?.tool_calls || [])
+    // 参考栏是"对照最新进展"，不是从头读：默认停在底部（与主区域的贴底意图一致）。
+    await nextTick()
+    messageListRef.value?.scrollToBottom?.()
   } catch {
     // 只读参考栏失败不该打扰主线：降级成一行提示
     failed.value = true
@@ -82,9 +125,16 @@ async function refresh() {
   await load()
 }
 
-function onPick(e: Event) {
-  const id = (e.target as HTMLSelectElement).value
+function onPick(id: string) {
   if (id && id !== props.sessionId) emit('update:sessionId', id)
+}
+
+function onMenuClick(info: { key: string | number }) {
+  onPick(String(info.key))
+}
+
+function onPickerOpenChange(open: boolean) {
+  if (open) emit('loadGroups')
 }
 
 // ── 分栏宽度：可拖拽 + 本地记忆 ────────────────────────────────────────────
@@ -229,8 +279,34 @@ const paneStyle = computed(() =>
   paneWidth.value ? { width: `${paneWidth.value}px`, flex: '0 0 auto' } : {},
 )
 
+// ── 可见性变化后补一次贴底 ───────────────────────────────────────────────
+//
+// 参考栏与子 Agent 共用一栏、切换 tab 用 v-show。隐藏时 clientHeight=0，
+// MessageList 的贴底写入会被浏览器钳制成 0；重新显示后如果没人再提交意图，
+// 用户看到的是"停在最上面、滚不到最新" —— 表现就是"对照栏不能向下滚"。
+// 这里只处理 0 → 非 0 的转变，用户手动向上阅读后的重新显示不应该被抢位置。
+let paneObserver: ResizeObserver | null = null
+let lastPaneHeight = 0
+
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined' || !paneRef.value) return
+  paneObserver = new ResizeObserver(() => {
+    const h = paneRef.value?.clientHeight ?? 0
+    const becameVisible = lastPaneHeight <= 0 && h > 0
+    lastPaneHeight = h
+    if (becameVisible) {
+      void nextTick().then(() => messageListRef.value?.scrollToBottom?.())
+    }
+  })
+  paneObserver.observe(paneRef.value)
+})
+
 // 兜底：组件卸载时摘掉可能还挂着的拖拽 Escape（正常路径已在 end/cancel 里摘过）
-onUnmounted(() => window.removeEventListener('keydown', onResizeEscape, true))
+onUnmounted(() => {
+  window.removeEventListener('keydown', onResizeEscape, true)
+  paneObserver?.disconnect()
+  paneObserver = null
+})
 
 defineExpose({ refresh })
 </script>
@@ -258,25 +334,42 @@ defineExpose({ refresh })
       @keydown="onResizeKey"
     />
     <header class="pp-head">
-      <!-- 自主切换：列出其它会话；当前显示的会话固定为第一项，保证下拉始终有值 -->
-      <select
-        v-if="switchable.length"
-        class="pp-select"
-        :value="sessionId"
-        :title="$t('chat.switch_the_split_view_session')"
-        @change="onPick"
+      <!-- 自主切换：按项目分组的多级菜单。扁平 select 在会话多时无法区分
+           同名会话，也看不出会话归属哪个项目；这里用 SubMenu 分组。 -->
+      <Dropdown
+        v-if="switchable.length || pickerGroups.length || sessionGroupsLoading"
+        trigger="click"
+        placement="bottomLeft"
+        @open-change="onPickerOpenChange"
       >
-        <option :value="sessionId">
-          {{ title || sessionId.slice(0, 8) }}
-        </option>
-        <option
-          v-for="s in switchable"
-          :key="s.id"
-          :value="s.id"
+        <button
+          type="button"
+          class="pp-select"
+          :title="$t('chat.switch_the_split_view_session')"
         >
-          {{ s.title || $t('chat.new_conversation') }}
-        </option>
-      </select>
+          <span class="pp-select-label">{{ title || sessionId.slice(0, 8) }}</span>
+          <span class="pp-select-caret">▾</span>
+        </button>
+        <template #overlay>
+          <Menu class="pp-menu" @click="onMenuClick">
+            <div v-if="sessionGroupsLoading" class="pp-menu-loading">
+              <Spin size="small" />
+            </div>
+            <SubMenu
+              v-for="g in pickerGroups"
+              :key="g.id"
+              :title="g.name || $t('chat.reference_session')"
+            >
+              <MenuItem
+                v-for="s in g.sessions"
+                :key="s.id"
+              >
+                {{ s.title || $t('chat.new_conversation') }}
+              </MenuItem>
+            </SubMenu>
+          </Menu>
+        </template>
+      </Dropdown>
       <span
         v-else
         class="pp-title"
@@ -312,6 +405,7 @@ defineExpose({ refresh })
       <!-- 与主区域同一个渲染组件：标签剥离 / 工具分组 / 窗口化都一致 -->
       <MessageList
         v-else
+        ref="messageListRef"
         :items="items"
         :loading="loading"
         :session-key="sessionId"
@@ -339,28 +433,34 @@ defineExpose({ refresh })
 /* 会话切换下拉：尽量轻，融进头部而不喧宾夺主 */
 .pp-select {
   flex: 1; min-width: 0; max-width: 100%;
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
   font-size: var(--fs-sm); font-weight: var(--fw-semibold);
   color: var(--text-primary); background: transparent;
   border: none; outline: none; cursor: pointer;
   padding: 2px 0;
   transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
+.pp-select-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pp-select-caret { flex: none; color: var(--text-tertiary); font-size: var(--fs-xs); }
 .pp-select:hover { color: var(--accent); }
-/* 焦点环落在 select 自己身上：它的父容器是整个 pp-head（加环会圈住整条头部），
-   而 .pp-select 自己 outline: none 后此前没有任何焦点指示。 */
+/* 焦点环落在触发器自己身上：它的父容器是整个 pp-head（加环会圈住整条头部）。 */
 .pp-select:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); border-radius: var(--radius-sm); }
+.pp-menu { max-height: 60vh; overflow-y: auto; }
+.pp-menu-loading { display: flex; justify-content: center; padding: var(--space-2) 0; }
 .pp-btn {
   flex: none; border: none; background: transparent; color: var(--text-tertiary);
   cursor: pointer; font-size: var(--fs-sm); padding: 0 4px;
   transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .pp-btn:hover { color: var(--text-primary); }
-/* MessageList 自带滚动与窗口化，这里只给高度与最小内边距 */
-.pp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 8px 4px; }
-/* MessageList 是它自己的滚动容器；显式把高度传下去，避免参考栏在 flex 嵌套里
-   被内容撑高、看起来"不能滚"。 */
-.pp-body :deep(.message-list-wrap) { flex: 1 1 auto; min-height: 0; height: 100%; }
-.pp-body :deep(.message-list) { min-height: 0; height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+/* MessageList 自带滚动与窗口化，这里只给高度与最小内边距。
+   **不要用 height:100%**：`.pp-body` 是 flex 列容器，子级 100% 高度会参与
+   flex 基准的循环计算（父级高度由 flex 分发而来），某些布局下被解析成 auto，
+   于是滚动容器与内容同高、滚不动。改用 `flex: 1 1 0` + `min-height: 0`
+   才是嵌套 flex 里给滚动容器的确定尺寸。 */
+.pp-body { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 8px 4px; }
+.pp-body :deep(.message-list-wrap) { flex: 1 1 0; min-height: 0; height: auto; }
+.pp-body :deep(.message-list) { flex: 1 1 0; min-width: 0; min-height: 0; height: auto; overflow-y: auto; overscroll-behavior: contain; }
 .pp-empty { padding: 16px 12px; color: var(--text-tertiary); font-size: var(--fs-xs); }
 
 /* 分栏手柄：平时不可见（避免多一条视觉噪声），悬停/拖动/聚焦时才显形。

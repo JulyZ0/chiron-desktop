@@ -271,13 +271,14 @@ def test_gc_deletes_only_expired_unreferenced(tmp_path: Path) -> None:
     assert again.freed_bytes == 0
 
 
-def test_gc_retention_zero_deletes_all_unreferenced(tmp_path: Path) -> None:
+def test_gc_retention_zero_deletes_unreferenced_after_safety_floor(tmp_path: Path) -> None:
+    """保留期 0 也不能删刚写进去的分片（CAS 写入与清单上报之间有窗口）。"""
     env = Env(tmp_path)
     env.checkpoint()
     fresh = _digest("e")
     _put(env.store, fresh, b"f" * 6, age_days=0)
 
-    report = cm.gc_execute(
+    kept = cm.gc_execute(
         env.store,
         roots=[env.root],
         referenced=set(),
@@ -285,9 +286,21 @@ def test_gc_retention_zero_deletes_all_unreferenced(tmp_path: Path) -> None:
         retention_days=0,
         dry_run=True,
     )
+    assert kept.deleted == 0
+    assert kept.kept_young == 1
 
+    old = _digest("d")
+    _put(env.store, old, b"g" * 6, age_days=0.1)  # 2.4 小时，超过 1 小时安全下限
+    report = cm.gc_execute(
+        env.store,
+        roots=[env.root],
+        referenced=set(),
+        manifest_digests={fresh, old},
+        retention_days=0,
+        dry_run=True,
+    )
     assert report.deleted == 1
-    assert report.kept_young == 0
+    assert report.kept_young == 1
 
 
 def test_gc_scans_refs_and_reports_dangling(tmp_path: Path) -> None:
@@ -312,3 +325,72 @@ def test_gc_scans_refs_and_reports_dangling(tmp_path: Path) -> None:
     assert scan2.refs == 2
     assert len(scan2.dangling) == 1
     assert scan2.commits == 1
+
+
+def test_prune_orphan_refs_respects_live_set_and_safety_window(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    _snap, commit = env.checkpoint()
+    ref = "refs/chiron/checkpoints/s1/000001-pre_turn"
+
+    # 未来 30 天看：ref 已超过 7 天安全窗口，且 DB 没有对应行 ⇒ 计划删除。
+    planned, deleted = cm.prune_orphan_refs(
+        [env.root], live_keys=set(), older_than_days=7, dry_run=True, now=time.time() + 30 * 86400
+    )
+    assert ref in planned and deleted == []
+
+    # 活引用集合包含它 ⇒ 不删。
+    planned2, _ = cm.prune_orphan_refs(
+        [env.root],
+        live_keys={("s1", 1, "pre_turn")},
+        older_than_days=7,
+        dry_run=True,
+        now=time.time() + 30 * 86400,
+    )
+    assert ref not in planned2
+
+    # 真删。
+    _, removed = cm.prune_orphan_refs(
+        [env.root], live_keys=set(), older_than_days=7, dry_run=False, now=time.time() + 30 * 86400
+    )
+    assert ref in removed
+    assert gc.read_ref(env.root, ref) is None
+
+
+# ---------------------------------------------------------------------------
+# 暂存补丁留存
+# ---------------------------------------------------------------------------
+
+
+def test_patch_store_is_scoped_by_checkpoint(tmp_path: Path) -> None:
+    """补丁按检查点分目录：只知道摘要不能读别的检查点的补丁。"""
+    root = tmp_path / "patches"
+    data = b"diff --git a/x b/x\n"
+    sha = cm.put_patch(root, "cp-1", data)
+    assert len(sha) == 64
+
+    assert cm.get_patch(root, "cp-1", sha) == data
+    assert cm.get_patch(root, "cp-2", sha) is None
+    # 形状非法的摘要不进入文件系统路径拼接。
+    assert cm.get_patch(root, "cp-1", "../../etc/passwd") is None
+    # 空补丁不落盘也不产生摘要。
+    assert cm.put_patch(root, "cp-1", b"") == ""
+
+
+def test_gc_patches_respects_retention_and_dry_run(tmp_path: Path) -> None:
+    root = tmp_path / "patches"
+    old_sha = cm.put_patch(root, "cp-1", b"old")
+    new_sha = cm.put_patch(root, "cp-2", b"new")
+    assert old_sha and new_sha
+
+    old_path = root / "cp-1" / old_sha
+    old_ts = time.time() - 40 * 86400
+    os.utime(old_path, (old_ts, old_ts))
+
+    dry = cm.gc_patches(root, retention_days=30, dry_run=True)
+    assert dry["deleted"] == 0 and dry["scanned"] == 2
+    assert old_path.exists()
+
+    real = cm.gc_patches(root, retention_days=30, dry_run=False)
+    assert real["deleted"] == 1
+    assert not old_path.exists()
+    assert (root / "cp-2" / new_sha).exists()

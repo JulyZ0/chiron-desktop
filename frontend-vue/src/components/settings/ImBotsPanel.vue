@@ -4,6 +4,10 @@
  *
  * 单用户语义：一个连接绑定一个 Chiron 用户，再用一次性绑定码绑定远端 owner。
  * 凭据只在这里提交一次；列表只显示 has_secret，绝不回显。
+ *
+ * 接入方式随平台不同：
+ *  - 飞书/Lark：默认走官方 SDK 扫码一键创建应用（权限/事件预置），仍保留手动填凭据；
+ *  - 钉钉：Stream 应用可对话；Webhook 自定义机器人只能发通知（官方限制）。
  */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Button, Form, Input, Modal, Select, Spin, Switch, Tag, message } from 'ant-design-vue'
@@ -14,7 +18,9 @@ import {
   deleteIMConnection,
   issueBindCode,
   listIMConnections,
+  pollFeishuRegistration,
   rotateIMSecret,
+  startFeishuRegistration,
   testIMConnection,
   unbindIMOwner,
   updateIMConnection,
@@ -44,6 +50,20 @@ const editing = ref<IMConnection | null>(null)
 const bindCode = ref('')
 const bindExpires = ref('')
 const rotateSecret = ref('')
+const rotateWebhookURL = ref('')
+const rotateSignSecret = ref('')
+
+/** 飞书新建：扫码创建（默认）或手动填凭据。 */
+const feishuMethod = ref<'scan' | 'manual'>('scan')
+/** 钉钉：stream（可对话）或 webhook（仅通知）。 */
+const dingtalkMode = ref<'stream' | 'webhook'>('stream')
+
+const feishuOpen = ref(false)
+const feishuQR = ref('')
+const feishuSession = ref('')
+const feishuStatus = ref('pending')
+const feishuError = ref('')
+let feishuTimer: ReturnType<typeof setInterval> | null = null
 
 const form = reactive({
   provider: 'feishu' as IMProvider,
@@ -51,6 +71,8 @@ const form = reactive({
   domain: 'feishu' as IMDomain,
   app_id: '',
   app_secret: '',
+  webhook_url: '',
+  sign_secret: '',
   project_id: '',
 })
 
@@ -64,12 +86,36 @@ const domainOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_domain_feishu') },
   { value: 'lark', label: t('settings.im_bots_domain_lark') },
 ])
+const feishuMethodOptions = computed(() => [
+  { value: 'scan', label: t('settings.im_bots_method_scan') },
+  { value: 'manual', label: t('settings.im_bots_method_manual') },
+])
+const dingtalkMethodOptions = computed(() => [
+  { value: 'stream', label: t('settings.im_bots_dingtalk_stream') },
+  { value: 'webhook', label: t('settings.im_bots_dingtalk_webhook') },
+])
+
+const isWebhook = computed(() => {
+  if (form.provider !== 'dingtalk') return false
+  if (editing.value) return editing.value.config.mode === 'webhook'
+  return dingtalkMode.value === 'webhook'
+})
+const feishuScanCreate = computed(
+  () => form.provider === 'feishu' && !editing.value && feishuMethod.value === 'scan',
+)
+const manualCredentials = computed(
+  () => form.provider !== 'weixin' && !feishuScanCreate.value && !isWebhook.value,
+)
 
 function platformLabel(c: IMConnection): string {
   if (c.provider === 'dingtalk') return t('settings.im_bots_provider_dingtalk')
   if (c.provider === 'qq') return t('settings.im_bots_provider_qq')
   if (c.provider === 'weixin') return t('settings.im_bots_provider_weixin')
   return c.domain === 'lark' ? t('settings.im_bots_domain_lark') : t('settings.im_bots_domain_feishu')
+}
+
+function isNotificationOnly(c: IMConnection): boolean {
+  return c.provider === 'dingtalk' && c.config.mode === 'webhook'
 }
 
 function statusColor(status: string): string {
@@ -94,44 +140,96 @@ async function load() {
 
 function openCreate() {
   editing.value = null
-  Object.assign(form, { provider: 'feishu', label: '', domain: 'feishu', app_id: '', app_secret: '', project_id: '', model_ref: '', tools_mode: 'ask' })
+  feishuMethod.value = 'scan'
+  dingtalkMode.value = 'stream'
+  Object.assign(form, {
+    provider: 'feishu', label: '', domain: 'feishu',
+    app_id: '', app_secret: '', webhook_url: '', sign_secret: '', project_id: '',
+  })
   modalOpen.value = true
 }
 
 function openEdit(c: IMConnection) {
   editing.value = c
+  feishuMethod.value = 'manual'
+  dingtalkMode.value = c.config.mode === 'webhook' ? 'webhook' : 'stream'
   Object.assign(form, {
     provider: c.provider,
     label: c.label,
     domain: c.domain,
     app_id: c.config.app_id || '',
     app_secret: '',
+    webhook_url: '',
+    sign_secret: '',
     project_id: c.config.project_id || '',
   })
   modalOpen.value = true
 }
 
-async function submit() {
-  if (saving.value) return
-  if (!form.label.trim()) {
-    message.warning(t('settings.im_bots_required'))
-    return
-  }
-  if (form.provider !== 'weixin' && !form.app_id.trim()) {
-    message.warning(t('settings.im_bots_required'))
-    return
-  }
-  if (form.provider !== 'weixin' && !editing.value && !form.app_secret.trim()) {
-    message.warning(t('settings.im_bots_secret_required'))
-    return
-  }
-  const provider = form.provider
-  const config = {
-    app_id: form.app_id.trim(),
-    mode: 'websocket',
+function buildConfig(provider: IMProvider): Record<string, unknown> {
+  const base = {
+    mode: provider === 'dingtalk' ? (isWebhook.value ? 'webhook' : 'stream') : 'websocket',
     project_id: form.project_id,
     require_mention: true,
   }
+  if (provider === 'weixin') return { ...base, mode: 'polling' }
+  if (provider === 'feishu') return { ...base, app_id: form.app_id.trim(), mode: 'websocket' }
+  if (provider === 'dingtalk' && isWebhook.value) return { ...base, mode: 'webhook' }
+  return { ...base, app_id: form.app_id.trim() }
+}
+
+function validateForm(): boolean {
+  if (!form.label.trim()) {
+    message.warning(t('settings.im_bots_required'))
+    return false
+  }
+  if (feishuScanCreate.value || form.provider === 'weixin') return true
+  if (isWebhook.value) {
+    if (!editing.value && !form.webhook_url.trim()) {
+      message.warning(t('settings.im_bots_webhook_required'))
+      return false
+    }
+    return true
+  }
+  if (!form.app_id.trim()) {
+    message.warning(t('settings.im_bots_required'))
+    return false
+  }
+  if (!editing.value && !form.app_secret.trim()) {
+    message.warning(t('settings.im_bots_secret_required'))
+    return false
+  }
+  return true
+}
+
+async function submit() {
+  if (saving.value || !validateForm()) return
+  const provider = form.provider
+  const config = buildConfig(provider)
+
+  if (feishuScanCreate.value) {
+    saving.value = true
+    try {
+      const res = await startFeishuRegistration(form.label.trim(), form.domain, config)
+      if (!res.session_key || !res.qr_url) {
+        message.error(t('settings.im_bots_feishu_failed'))
+        return
+      }
+      feishuSession.value = res.session_key
+      feishuQR.value = await QRCode.toDataURL(res.qr_url, { width: 260, margin: 1 })
+      feishuStatus.value = 'pending'
+      feishuError.value = ''
+      feishuOpen.value = true
+      modalOpen.value = false
+      startFeishuPoll()
+    } catch (e) {
+      message.error(serverErrorMessage(e, t('settings.im_bots_feishu_failed')))
+    } finally {
+      saving.value = false
+    }
+    return
+  }
+
   if (provider === 'weixin' && !editing.value) {
     saving.value = true
     try {
@@ -149,6 +247,7 @@ async function submit() {
     }
     return
   }
+
   saving.value = true
   try {
     if (editing.value) {
@@ -159,13 +258,16 @@ async function submit() {
       message.success(t('settings.im_bots_saved'))
     } else {
       const domain = provider === 'dingtalk' ? 'dingtalk' : (provider === 'qq' ? 'qq' : form.domain)
+      const secret = isWebhook.value
+        ? { webhook_url: form.webhook_url.trim(), sign_secret: form.sign_secret.trim() }
+        : (provider === 'dingtalk' ? { client_secret: form.app_secret.trim() } : { app_secret: form.app_secret.trim() })
       await createIMConnection({
         provider,
         domain,
         label: form.label.trim(),
         enabled: true,
         config,
-        secret: provider === 'dingtalk' ? { client_secret: form.app_secret.trim() } : { app_secret: form.app_secret.trim() },
+        secret,
       })
       message.success(t('settings.im_bots_saved'))
     }
@@ -239,13 +341,29 @@ function remove(c: IMConnection) {
 function openRotate(c: IMConnection) {
   editing.value = c
   rotateSecret.value = ''
+  rotateWebhookURL.value = ''
+  rotateSignSecret.value = ''
   rotateOpen.value = true
 }
 
 async function submitRotate() {
-  if (!editing.value || !rotateSecret.value.trim()) return
+  if (!editing.value) return
+  const webhook = editing.value.provider === 'dingtalk' && editing.value.config.mode === 'webhook'
+  if (webhook) {
+    if (!rotateWebhookURL.value.trim()) {
+      message.warning(t('settings.im_bots_webhook_required'))
+      return
+    }
+  } else if (!rotateSecret.value.trim()) {
+    return
+  }
   try {
-    await rotateIMSecret(editing.value.id, editing.value.provider === 'dingtalk' ? { client_secret: rotateSecret.value.trim() } : { app_secret: rotateSecret.value.trim() })
+    const secret = webhook
+      ? { webhook_url: rotateWebhookURL.value.trim(), sign_secret: rotateSignSecret.value.trim() }
+      : (editing.value.provider === 'dingtalk'
+        ? { client_secret: rotateSecret.value.trim() }
+        : { app_secret: rotateSecret.value.trim() })
+    await rotateIMSecret(editing.value.id, secret)
     message.success(t('settings.im_bots_rotated'))
     rotateOpen.value = false
     await load()
@@ -285,8 +403,44 @@ function startWeixinPoll() {
   }, 3000)
 }
 
+function stopFeishuPoll() {
+  if (feishuTimer) {
+    clearInterval(feishuTimer)
+    feishuTimer = null
+  }
+}
+
+function startFeishuPoll() {
+  stopFeishuPoll()
+  feishuTimer = setInterval(async () => {
+    if (!feishuSession.value) return
+    try {
+      const res = await pollFeishuRegistration(feishuSession.value)
+      feishuStatus.value = res.status
+      if (res.error) feishuError.value = res.error
+      if (res.status === 'confirmed') {
+        stopFeishuPoll()
+        feishuOpen.value = false
+        message.success(t('settings.im_bots_feishu_confirmed'))
+        await load()
+        return
+      }
+      if (res.status === 'denied' || res.status === 'expired' || res.status === 'error') {
+        stopFeishuPoll()
+        message.error(res.error || t('settings.im_bots_feishu_failed'))
+      }
+    } catch (e) {
+      stopFeishuPoll()
+      message.error(serverErrorMessage(e, t('settings.im_bots_feishu_failed')))
+    }
+  }, 2000)
+}
+
 onMounted(() => { void load() })
-onUnmounted(stopWeixinPoll)
+onUnmounted(() => {
+  stopWeixinPoll()
+  stopFeishuPoll()
+})
 </script>
 
 <template>
@@ -307,19 +461,21 @@ onUnmounted(stopWeixinPoll)
             <div class="im-name">
               {{ c.label }}
               <Tag>{{ platformLabel(c) }}</Tag>
+              <Tag v-if="isNotificationOnly(c)" color="orange">{{ $t('settings.im_bots_notification_only') }}</Tag>
               <Tag :color="statusColor(c.status)">{{ $t(`settings.im_bots_status_${c.status}`) }}</Tag>
             </div>
-            <div class="im-meta">{{ c.config.app_id }} · {{ c.config.model || $t('settings.im_bots_model_default') }}</div>
+            <div class="im-meta">{{ c.config.app_id || c.config.mode }} · {{ c.config.model || $t('settings.im_bots_model_default') }}</div>
             <div class="im-meta">
-              <template v-if="c.owner_bound">{{ $t('settings.im_bots_bound_to', { name: c.owner_display_name || '—' }) }}</template>
+              <template v-if="isNotificationOnly(c)">{{ $t('settings.im_bots_notification_hint') }}</template>
+              <template v-else-if="c.owner_bound">{{ $t('settings.im_bots_bound_to', { name: c.owner_display_name || '—' }) }}</template>
               <template v-else>{{ $t('settings.im_bots_not_bound') }}</template>
             </div>
             <div v-if="c.last_error" class="im-error">{{ c.last_error }}</div>
           </div>
           <div class="im-actions">
             <Switch :checked="c.enabled" size="small" @change="(v: unknown) => toggle(c, !!v)" />
-            <Button v-if="!c.owner_bound" size="small" type="primary" @click="showBind(c)">{{ $t('settings.im_bots_bind') }}</Button>
-            <Button v-else size="small" @click="test(c)">{{ $t('settings.im_bots_test') }}</Button>
+            <Button v-if="!c.owner_bound && !isNotificationOnly(c)" size="small" type="primary" @click="showBind(c)">{{ $t('settings.im_bots_bind') }}</Button>
+            <Button v-if="c.owner_bound || isNotificationOnly(c)" size="small" @click="test(c)">{{ $t('settings.im_bots_test') }}</Button>
             <Button size="small" @click="openEdit(c)">{{ $t('common.edit') }}</Button>
             <Button size="small" @click="openRotate(c)">{{ $t('settings.im_bots_rotate') }}</Button>
             <Button v-if="c.owner_bound" size="small" @click="unbind(c)">{{ $t('settings.im_bots_unbind') }}</Button>
@@ -345,13 +501,36 @@ onUnmounted(stopWeixinPoll)
         <Form.Item v-if="form.provider === 'feishu'" :label="$t('settings.im_bots_domain')">
           <Select v-model:value="form.domain" :options="domainOptions" :disabled="!!editing" />
         </Form.Item>
-        <template v-if="form.provider !== 'weixin'">
+        <Form.Item
+          v-if="form.provider === 'feishu' && !editing"
+          :label="$t('settings.im_bots_connect_method')"
+        >
+          <Select v-model:value="feishuMethod" :options="feishuMethodOptions" />
+        </Form.Item>
+        <p v-if="feishuScanCreate" class="im-hint">{{ $t('settings.im_bots_feishu_scan_hint') }}</p>
+        <Form.Item
+          v-if="form.provider === 'dingtalk' && !editing"
+          :label="$t('settings.im_bots_connect_method')"
+        >
+          <Select v-model:value="dingtalkMode" :options="dingtalkMethodOptions" />
+        </Form.Item>
+        <p v-if="isWebhook" class="im-hint">{{ $t('settings.im_bots_dingtalk_webhook_hint') }}</p>
+        <template v-if="manualCredentials">
           <Form.Item :label="$t('settings.im_bots_app_id')"><Input v-model:value="form.app_id" /></Form.Item>
           <Form.Item :label="editing ? $t('settings.im_bots_new_secret_optional') : $t('settings.im_bots_app_secret')">
             <Input.Password v-model:value="form.app_secret" autocomplete="new-password" />
           </Form.Item>
         </template>
-        <p v-else class="im-hint">{{ $t('settings.im_bots_weixin_hint') }}</p>
+        <template v-if="isWebhook && !editing">
+          <Form.Item :label="$t('settings.im_bots_webhook_url')">
+            <Input v-model:value="form.webhook_url" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
+          </Form.Item>
+          <Form.Item :label="$t('settings.im_bots_sign_secret_optional')">
+            <Input.Password v-model:value="form.sign_secret" autocomplete="new-password" />
+          </Form.Item>
+        </template>
+        <p v-else-if="isWebhook" class="im-hint">{{ $t('settings.im_bots_rotate_webhook_hint') }}</p>
+        <p v-if="form.provider === 'weixin'" class="im-hint">{{ $t('settings.im_bots_weixin_hint') }}</p>
         <Form.Item :label="$t('settings.im_bots_project')">
           <Select v-model:value="form.project_id" allow-clear :options="projectOptions" />
         </Form.Item>
@@ -371,6 +550,14 @@ onUnmounted(stopWeixinPoll)
       <div v-else class="im-bind-code">{{ weixinQRCode }}</div>
     </Modal>
 
+    <Modal v-model:open="feishuOpen" :title="$t('settings.im_bots_feishu_scan_title')" :footer="null">
+      <p>{{ $t('settings.im_bots_feishu_scan') }}</p>
+      <img v-if="feishuQR" :src="feishuQR" alt="Feishu QR" class="im-qr">
+      <p class="im-hint">
+        {{ feishuStatus === 'pending' ? $t('settings.im_bots_feishu_waiting') : (feishuError || feishuStatus) }}
+      </p>
+    </Modal>
+
     <Modal
       v-model:open="rotateOpen"
       :title="$t('settings.im_bots_rotate')"
@@ -378,7 +565,17 @@ onUnmounted(stopWeixinPoll)
       :cancel-text="$t('common.cancel')"
       @ok="submitRotate"
     >
-      <Input.Password v-model:value="rotateSecret" :placeholder="$t('settings.im_bots_app_secret')" autocomplete="new-password" />
+      <template v-if="editing && editing.provider === 'dingtalk' && editing.config.mode === 'webhook'">
+        <Form layout="vertical">
+          <Form.Item :label="$t('settings.im_bots_webhook_url')">
+            <Input v-model:value="rotateWebhookURL" placeholder="https://oapi.dingtalk.com/robot/send?access_token=..." />
+          </Form.Item>
+          <Form.Item :label="$t('settings.im_bots_sign_secret_optional')">
+            <Input.Password v-model:value="rotateSignSecret" autocomplete="new-password" />
+          </Form.Item>
+        </Form>
+      </template>
+      <Input.Password v-else v-model:value="rotateSecret" :placeholder="$t('settings.im_bots_app_secret')" autocomplete="new-password" />
     </Modal>
   </div>
 </template>

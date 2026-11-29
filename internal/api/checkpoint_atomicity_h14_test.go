@@ -53,7 +53,7 @@ func TestCheckpointIngestRollsBackOnManifestFailure(t *testing.T) {
 func TestCheckpointIngestCommitsBeforeResponding(t *testing.T) {
 	src := checkpointIngestSrc(t)
 	commitAt := strings.Index(src, "tx.Commit(ctx)")
-	okAt := strings.Index(src, `out := map[string]interface{}{"stored": true`)
+	okAt := strings.Index(src, `OK(w, map[string]interface{}{"stored": true`)
 	if commitAt == -1 || okAt == -1 {
 		t.Fatal("找不到提交点或响应点")
 	}

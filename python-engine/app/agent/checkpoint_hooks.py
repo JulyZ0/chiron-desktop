@@ -137,6 +137,29 @@ def checkpoint_state_dir() -> Path:
 INGEST_UNTRACKED_MAX = 5000
 
 
+def _parse_ads(raw: str) -> list[dict[str, object]]:
+    """把 ``checkpoint_fs_metadata.ads_manifest`` 的 JSON 字符串还原成列表。"""
+    if not raw:
+        return []
+    import json
+
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    out: list[dict[str, object]] = []
+    for item in parsed:
+        if isinstance(item, dict) and item.get("name") and item.get("sha256"):
+            out.append({
+                "name": str(item["name"]),
+                "sha256": str(item["sha256"]),
+                "size": int(item.get("size") or 0),
+            })
+    return out
+
+
 async def report_checkpoint(
     rec: cs.CheckpointRecord,
     *,
@@ -183,13 +206,16 @@ async def report_checkpoint(
         return False
 
     untracked = list(rec.untracked)
+    truncated = 0
     if len(untracked) > INGEST_UNTRACKED_MAX:
+        truncated = len(untracked) - INGEST_UNTRACKED_MAX
         logger.warning(
             "checkpoint report: untracked manifest truncated %d -> %d (session=%s seq=%s)",
             len(untracked), INGEST_UNTRACKED_MAX, session_id, rec.seq,
         )
         untracked = untracked[:INGEST_UNTRACKED_MAX]
 
+    size_map = dict(rec.untracked_sizes)
     payload = {
         "session_id": session_id,
         "turn_id": turn_id,
@@ -200,17 +226,50 @@ async def report_checkpoint(
         "parent_sha": rec.parent_sha or "",
         "head_sha": rec.head_sha or "",
         "ref_name": rec.ref_name,
+        "branch_name": rec.branch_name,
+        "backend": rec.backend,
+        "repo_key": rec.repo_key,
+        "trigger": rec.trigger or rec.kind,
+        "head_before": rec.head_before,
+        "head_after": rec.head_after,
+        "branch_before": rec.branch_before,
+        "branch_after": rec.branch_after,
+        "branch_changed": rec.branch_changed,
+        "exactness": rec.exactness,
+        # 建点时刻的 EOL 配置：回滚按它重放，不随用户后来改设置而漂移。
+        "git_config": dict(rec.git_config),
         "file_count": rec.file_count,
-        "skipped_count": rec.skipped_count,
+        "skipped_count": rec.skipped_count + truncated,
         # 失败态字段：`state != 'ok'` 时 commit/tree/ref 为空，网关据此不要求它们非空。
         # `error` 给用户看，`error_code` 给前端分类（git / io / unknown）。
         "state": rec.state,
         "error": rec.error,
         "error_code": rec.error_code,
-        # 未跟踪文件按字节算：网关的 byte_size 是"这次快照覆盖了多少内容"的粗估。
-        "byte_size": 0,
+        # 快照覆盖的字节数：树内 blob + 未跟踪文件（引擎采集时已经算好）。
+        "byte_size": rec.byte_size,
         "untracked": [
-            {"path": path, "sha256": digest, "size": 0} for path, digest in untracked
+            {"path": path, "sha256": digest, "size": size_map.get(path, 0)}
+            for path, digest in untracked
+        ],
+        "raw_files": [
+            {"path": path, "sha256": digest, "mode": mode, "size": size}
+            for path, digest, mode, size in rec.raw_files
+        ],
+        # 文件系统元数据（空目录/mtime/硬链接/ADS）。网关落 checkpoint_fs_metadata，
+        # 回滚时由引擎按层级应用；层级 1 只有空目录。
+        "fs_metadata": [
+            {
+                "path": path,
+                "kind": kind,
+                "mode": mode,
+                "size": size,
+                "mtime_ns": mtime_ns,
+                "link_group": link_group,
+                "acl_sha256": acl_sha256,
+                "ads": _parse_ads(ads_json),
+            }
+            for path, kind, mode, size, mtime_ns, link_group, acl_sha256, ads_json
+            in rec.fs_metadata
         ],
     }
 
@@ -230,6 +289,15 @@ async def report_checkpoint(
                 session_id, rec.seq, resp.status_code, resp.text[:200],
             )
             return False
+        # 上报成功说明网关/DB 可用：顺手把项目偏好预热到本地缓存（异步路径才能查库）。
+        try:
+            root = project_root()
+            if root is not None:
+                await cs.cache_project_settings(
+                    session_id, root, checkpoint_state_dir()
+                )
+        except Exception as exc:  # noqa: BLE001 — 缓存失败不影响上报结果
+            logger.debug("checkpoint settings warm-up failed session=%s: %s", session_id, exc)
         return True
     except Exception as exc:  # noqa: BLE001 — 见 docstring
         logger.warning(

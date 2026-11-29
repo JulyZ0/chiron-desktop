@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -306,14 +307,16 @@ def test_untracked_dedup_by_content(env: Env) -> None:
     assert snap.untracked["one.txt"] == snap.untracked["two.txt"]
 
 
-def test_untracked_respects_gitignore(env: Env) -> None:
+def test_untracked_includes_ignored_but_not_blacklisted(env: Env) -> None:
+    """产品决策：ignored 文件要保护；内置黑名单仍排除。"""
     env.write("a.py", "print(1)\n")
-    env.write(".gitignore", "ignored.txt\n")
+    env.write(".gitignore", "ignored.txt\nnode_modules/\n")
     _commit_all(env.root)
     env.write("ignored.txt", "x\n")
+    env.write("node_modules/x.js", "x\n")
     snap = env.snap()
-    # 用户自己的 .gitignore 说了不算数，这里就听它的：检查点是"用户认知中的项目"。
-    assert "ignored.txt" not in snap.untracked
+    assert "ignored.txt" in snap.untracked
+    assert "node_modules/x.js" not in snap.untracked
 
 
 def test_untracked_store_detects_corruption(env: Env) -> None:
@@ -479,6 +482,33 @@ def test_restore_preserves_crlf(env: Env, tmp_path: Path) -> None:
     assert crlf_env.status() == ""
 
 
+def test_restore_replays_capture_time_eol_config(tmp_path: Path) -> None:
+    """建点后用户改了 ``core.autocrlf``：回滚仍按建点时刻的规则还原字节。
+
+    ``cat-file --filters`` 读的是**当前**配置。不重放时，同一棵树会在改过设置的
+    仓库里还原出不同换行符 —— ``git status`` 立刻变脏，且不是用户改的。
+    """
+    env = Env(tmp_path, autocrlf="true")
+    env.write("f.txt", b"line1\nline2\n")
+    _commit_all(env.root)
+    # 让工作区变成真正的 "autocrlf=true 检出" 结果（CRLF）。
+    (env.root / "f.txt").unlink()
+    checkout = _git(env.root, "checkout", "--", "f.txt")
+    assert checkout.returncode == 0, checkout.stderr
+    assert (env.root / "f.txt").read_bytes() == b"line1\r\nline2\r\n"
+
+    target = env.snap()
+    assert target.git_config.get("core.autocrlf") == "true"
+
+    # 用户在建点之后改了 EOL 设置。
+    assert _git(env.root, "config", "core.autocrlf", "false").returncode == 0
+    env.write("f.txt", b"changed\n")
+    result = env.restore(target)
+
+    assert not result.failed, result.failed
+    assert (env.root / "f.txt").read_bytes() == b"line1\r\nline2\r\n"
+
+
 def test_restore_reports_partial_failure(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -494,16 +524,16 @@ def test_restore_reports_partial_failure(
     env.write("a.py", "v2\n")
     env.write("b.py", "v2\n")
 
-    real_move = shutil.move
+    real_replace = os.replace
     calls = {"n": 0}
 
-    def flaky(src: str, dst: str) -> str:
+    def flaky(src: str, dst: str) -> None:
         calls["n"] += 1
         if calls["n"] == 2:
             raise OSError("Permission denied")
-        return real_move(src, dst)
+        return real_replace(src, dst)
 
-    monkeypatch.setattr(gc.shutil, "move", flaky)
+    monkeypatch.setattr(gc.os, "replace", flaky)
     result = env.restore(target)
 
     assert not result.ok
@@ -954,3 +984,272 @@ def test_untracked_mode_tree_puts_everything_in_tree(env: Env) -> None:
     assert "notes.txt" in snap.tree_paths
     assert snap.untracked == {}
     assert gc._read_blob(env.root, snap.tree, "notes.txt") == b"in tree mode\n"
+
+
+def test_restore_refuses_to_move_file_into_directory(tmp_path: Path) -> None:
+    """目标路径当前是目录：不能 shutil.move 把文件塞进去。"""
+    env = Env(tmp_path)
+    env.write("a.py", "one\n")
+    _commit_all(env.root)
+    target = env.snap()
+
+    (env.root / "a.py").unlink()
+    (env.root / "a.py").mkdir()
+    (env.root / "a.py" / "keep.txt").write_text("keep\n", encoding="utf-8")
+
+    result = env.restore(target)
+    assert any(path == "a.py" for path, _ in result.failed), result
+    assert (env.root / "a.py" / "keep.txt").exists()
+    # 绝不能把临时 blob 变成 a.py/0.bin
+    assert not list((env.root / "a.py").glob("*.bin"))
+
+
+def test_restore_rejects_symlink_parent_escape(tmp_path: Path) -> None:
+    """父目录被换成指向项目外的 symlink 时，回滚必须拒绝写入。"""
+    env = Env(tmp_path)
+    env.write("sub/x.txt", "one\n")
+    _commit_all(env.root)
+    target = env.snap()
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "x.txt").write_text("outside\n", encoding="utf-8")
+    import shutil
+
+    shutil.rmtree(env.root / "sub")
+    try:
+        (env.root / "sub").symlink_to(outside, target_is_directory=True)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"symlink unavailable: {exc}")
+
+    result = env.restore(target)
+    assert any(path == "sub/x.txt" for path, _ in result.failed), result
+    assert (outside / "x.txt").read_text(encoding="utf-8") == "outside\n"
+
+
+def test_unborn_head_staged_file_is_captured(tmp_path: Path) -> None:
+    """`git init` 后只 add、还没 commit 的文件必须进 tree。"""
+    root = tmp_path / "repo"
+    root.mkdir()
+    assert _git(root, "init", "-q").returncode == 0
+    (root / "a.txt").write_text("hello\n", encoding="utf-8")
+    assert _git(root, "add", "a.txt").returncode == 0
+
+    state = tmp_path / "state"
+    state.mkdir()
+    snap = gc.snapshot(
+        root,
+        index_file=state / "snap.idx",
+        store_root=state / "untracked",
+    )
+    assert "a.txt" in snap.tree_paths
+    assert gc._read_blob(root, snap.tree, "a.txt").startswith(b"hello")
+
+
+def test_sparse_checkout_captures_existing_out_of_cone_edit(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.write("a/keep.txt", "keep\n")
+    env.write("b/other.txt", "other\n")
+    _commit_all(env.root)
+    proc = _git(env.root, "sparse-checkout", "set", "a")
+    if proc.returncode != 0:
+        pytest.skip("sparse-checkout unavailable")
+
+    # cone 外文件被直接修改（agent 通过绝对路径写入的典型场景）。
+    (env.root / "b").mkdir(exist_ok=True)
+    (env.root / "b" / "other.txt").write_text("changed\n", encoding="utf-8")
+
+    snap = env.snap()
+    assert "b/other.txt" in snap.tree_paths
+    assert gc._read_blob(env.root, snap.tree, "b/other.txt").startswith(b"changed")
+
+    # 缺失的 cone 外文件不能因为未加 --sparse 而丢失（这里先删除再快照）。
+    (env.root / "b" / "other.txt").unlink()
+    (env.root / "b").rmdir()
+    snap2 = env.snap()
+    assert "b/other.txt" in snap2.tree_paths
+
+
+def test_restore_overwrites_readonly_file(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    env.write("a.txt", "one\n")
+    _commit_all(env.root)
+    target = env.snap()
+
+    env.write("a.txt", "two\n")
+    import os as _os
+    import stat as _stat
+
+    _os.chmod(env.root / "a.txt", _stat.S_IREAD)
+    result = env.restore(target)
+    assert not result.failed, result.failed
+    assert (env.root / "a.txt").read_text(encoding="utf-8") == "one\n"
+
+
+def test_restore_skips_paths_outside_sparse_cone(tmp_path: Path) -> None:
+    """cone 外的目标路径不写回：写了也会被 reapply 删掉，只会造成"假成功"。"""
+    env = Env(tmp_path)
+    env.write("a/keep.txt", "keep\n")
+    env.write("b/other.txt", "other\n")
+    _commit_all(env.root)
+    if _git(env.root, "sparse-checkout", "set", "a").returncode != 0:
+        pytest.skip("sparse-checkout unavailable")
+    target = env.snap()
+
+    env.write("a/keep.txt", "changed\n")
+    env.write("b/other.txt", "changed\n")
+    result = env.restore(target)
+
+    assert not result.failed, result.failed
+    assert "a/keep.txt" in result.written
+    assert "b/other.txt" in result.sparse_skipped
+    assert "b/other.txt" not in result.written + result.added
+    # cone 外文件保持回滚前的字节：没有被"回滚成功"的假象覆盖。
+    assert (env.root / "b" / "other.txt").read_text(encoding="utf-8") == "changed\n"
+
+
+def test_untrusted_filter_is_not_executed(tmp_path: Path) -> None:
+    """未受信任的自定义 smudge 不执行；文件仍按 blob 落盘。
+
+    smudge 命令来自本机配置、由仓库的 ``.gitattributes`` 选中 —— 恢复一个旧检查点
+    时不该顺带执行它。这里用一条**不存在**的命令 + ``required=true`` 做探针：
+    只要它被执行，``cat-file --filters`` 必然失败。
+    """
+    env = Env(tmp_path)
+    env.write(".gitattributes", "f.txt filter=evil\n")
+    env.write("f.txt", "hello\n")
+    for key, value in (
+        ("filter.evil.clean", "cat"),
+        ("filter.evil.smudge", "definitely-not-a-real-command-xyz"),
+        ("filter.evil.required", "true"),
+    ):
+        assert _git(env.root, "config", key, value).returncode == 0
+    _commit_all(env.root)
+    tree = env.snap().tree
+
+    # 默认路径：共享 guard 中和所有仓库 filter，命令不存在也能读出原始内容。
+    assert b"hello" in gc._read_blob(env.root, tree, "f.txt")
+
+    overrides, neutralized = gc.filter_override_args(env.root, trust_all=False)
+    assert "evil" in neutralized
+    assert b"hello" in gc._read_blob(
+        env.root, tree, "f.txt", filter_overrides=overrides
+    )
+
+
+def test_trusted_filters_and_lfs_are_never_neutralized(tmp_path: Path) -> None:
+    env = Env(tmp_path)
+    for key in ("filter.lfs.smudge", "filter.custom.smudge"):
+        assert _git(env.root, "config", key, "cat").returncode == 0
+
+    overrides, neutralized = gc.filter_override_args(env.root, trust_all=False)
+    pairs = dict(overrides)
+    assert neutralized == ["custom"]
+    # LFS 永远受信任：恢复到真实命令，而不是被 guard 中和成空。
+    assert pairs["filter.lfs.smudge"] == "cat"
+    assert pairs["filter.custom.smudge"] == ""
+
+    all_overrides, all_neutralized = gc.filter_override_args(env.root, trust_all=True)
+    assert all_neutralized == []
+    assert dict(all_overrides)["filter.custom.smudge"] == "cat"
+
+
+def test_lfs_pointer_detection_and_non_lfs_retry_is_noop(tmp_path: Path) -> None:
+    assert gc.is_lfs_pointer(
+        b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 3\n"
+    )
+    assert not gc.is_lfs_pointer(b"hello\n")
+
+    env = Env(tmp_path)
+    env.write("f.txt", "hello\n")
+    _commit_all(env.root)
+    target = env.snap()
+    # 普通 blob 不该触发任何 fetch 尝试。
+    assert gc._retry_after_lfs_fetch(env.root, target.tree, "f.txt") is None
+
+
+def test_index_actions_backup_stage_and_reset(tmp_path: Path) -> None:
+    """回滚后的 index 修正：先导出补丁，再 stage/reset。"""
+    env = Env(tmp_path)
+    env.write("f.txt", "one\n")
+    _commit_all(env.root)
+
+    # 造一个暂存改动，回滚会把它覆盖掉。
+    env.write("f.txt", "staged\n")
+    assert _git(env.root, "add", "f.txt").returncode == 0
+    patch = gc.index_patch(env.root, ["f.txt"])
+    assert b"+staged" in patch
+
+    done, failed = gc.apply_index_action(env.root, mode="reset", paths=["f.txt"])
+    assert done == ["f.txt"] and not failed
+    assert _git(env.root, "diff", "--cached", "--name-only").stdout == b""
+    # reset 只动索引：工作区内容保持原样，等用户决定。
+    assert (env.root / "f.txt").read_text(encoding="utf-8") == "staged\n"
+
+    done, failed = gc.apply_index_action(env.root, mode="stage", paths=["f.txt"])
+    assert done == ["f.txt"] and not failed
+    assert _git(env.root, "diff", "--cached", "--name-only").stdout.decode().strip() == "f.txt"
+
+
+
+
+
+def test_fs_metadata_captures_empty_dir_and_mtime(tmp_path: Path) -> None:
+    """空目录与 mtime 按层级采集，并在回滚时恢复。"""
+    import os as _os
+
+    env = Env(tmp_path)
+    env.write("f.txt", "one\n")
+    _commit_all(env.root)
+    (env.root / "empty-dir").mkdir()
+    fixed = 1_600_000_000_000_000_000
+    _os.utime(env.root / "f.txt", ns=(fixed, fixed))
+
+    target = env.snap()
+    meta = gc.collect_fs_metadata(env.root, target.paths(), tier=2)
+
+    assert any(e.kind == "empty_dir" and e.path == "empty-dir" for e in meta)
+    entry = next(e for e in meta if e.path == "f.txt")
+    assert entry.mtime_ns is not None and entry.mode
+
+    env.write("f.txt", "two\n")
+    (env.root / "empty-dir").rmdir()
+    result = env.restore(target, fs_metadata=meta)
+
+    assert not result.failed, result.failed
+    assert (env.root / "empty-dir").is_dir()
+    assert "empty-dir" in result.metadata_dirs
+    # Windows/POSIX 文件系统的时间精度不同，给 2ms 容差。
+    assert abs((env.root / "f.txt").stat().st_mtime_ns - fixed) <= 2_000_000
+
+
+def test_fs_metadata_hardlink_group_is_restored(tmp_path: Path) -> None:
+    """同一 inode 的两个快照路径在回滚后仍是硬链接。"""
+    import os as _os
+
+    env = Env(tmp_path)
+    env.write("a.txt", "same\n")
+    _commit_all(env.root)
+    os_link = getattr(_os, "link", None)
+    if os_link is None:
+        pytest.skip("hardlinks unavailable")
+    try:
+        os_link(env.root / "a.txt", env.root / "b.txt")
+    except OSError:
+        pytest.skip("hardlinks not supported on this filesystem")
+
+    target = env.snap()
+    meta = gc.collect_fs_metadata(
+        env.root, target.paths(), tier=3, store=gc.UntrackedStore(env.store)
+    )
+    groups = {e.link_group for e in meta if e.path in ("a.txt", "b.txt")}
+    assert len(groups) == 1 and "" not in groups
+
+    # 打断链接：b 变成独立文件（内容相同，但 inode 不同）。
+    (env.root / "b.txt").unlink()
+    env.write("b.txt", "same\n")
+    assert (env.root / "a.txt").stat().st_ino != (env.root / "b.txt").stat().st_ino
+
+    result = env.restore(target, fs_metadata=meta)
+    assert not result.failed, result.failed
+    assert (env.root / "a.txt").stat().st_ino == (env.root / "b.txt").stat().st_ino

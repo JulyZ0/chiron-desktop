@@ -10,6 +10,7 @@ import (
 	"github.com/athenavi/chiron/internal/db"
 	"github.com/athenavi/chiron/internal/id"
 	"github.com/athenavi/chiron/internal/im"
+	"github.com/athenavi/chiron/internal/im/dingtalk"
 	"github.com/athenavi/chiron/internal/im/weixin"
 )
 
@@ -24,6 +25,9 @@ type IMHandler struct {
 
 	mu       sync.Mutex
 	weixinQR map[string]*weixinLogin
+	// feishuReg 是飞书扫码创建应用的会话表（见 im_feishu_registration.go）。
+	// 与 weixinQR 同锁：两者都是短期扫码状态，量小、无争用热点。
+	feishuReg map[string]*feishuRegistrationState
 }
 
 type weixinLogin struct {
@@ -36,7 +40,11 @@ type weixinLogin struct {
 }
 
 func NewIMHandler(store *im.Store, rt *im.Runtime, dataDir string) *IMHandler {
-	return &IMHandler{store: store, rt: rt, dataDir: dataDir, weixinQR: make(map[string]*weixinLogin)}
+	return &IMHandler{
+		store: store, rt: rt, dataDir: dataDir,
+		weixinQR:  make(map[string]*weixinLogin),
+		feishuReg: make(map[string]*feishuRegistrationState),
+	}
 }
 
 func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
@@ -52,6 +60,9 @@ func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddlew
 	h.profileRoutes(mux, authMW, rlMW)
 	mux.Handle("POST /v1/im/weixin/login/start", authMW(rlMW(http.HandlerFunc(h.WeixinLoginStart))))
 	mux.Handle("POST /v1/im/weixin/login/poll", authMW(rlMW(http.HandlerFunc(h.WeixinLoginPoll))))
+	// 飞书/Lark 扫码一键创建应用：start 拿二维码，poll 查授权结果。
+	mux.Handle("POST /v1/im/feishu/registration/start", authMW(rlMW(http.HandlerFunc(h.FeishuRegisterStart))))
+	mux.Handle("POST /v1/im/feishu/registration/poll", authMW(rlMW(http.HandlerFunc(h.FeishuRegisterPoll))))
 }
 
 type imConnectionView struct {
@@ -131,6 +142,26 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 			body.Config.Mode = "websocket"
 		}
 	case "dingtalk":
+		mode := strings.ToLower(strings.TrimSpace(body.Config.Mode))
+		if mode == "" {
+			mode = "stream"
+		}
+		if mode == "webhook" {
+			// 钉钉自定义机器人：只需要 webhook 地址（+ 可选加签密钥），
+			// 没有 AppKey/AppSecret，也没有入站消息。
+			if strings.TrimSpace(body.Secret.WebhookURL) == "" {
+				BadRequest(w, "secret.webhook_url is required")
+				return
+			}
+			if err := dingtalk.ValidateWebhookURL(body.Secret.WebhookURL); err != nil {
+				BadRequest(w, err.Error())
+				return
+			}
+			body.Domain = "dingtalk"
+			body.Config.Mode = "webhook"
+			body.Config.ToolsMode = "ask"
+			break
+		}
 		if strings.TrimSpace(body.Secret.ClientSecret) == "" {
 			BadRequest(w, "secret.client_secret is required")
 			return
@@ -155,7 +186,8 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "provider is not implemented yet (feishu, dingtalk, qq, weixin)")
 		return
 	}
-	if strings.TrimSpace(body.Label) == "" || strings.TrimSpace(body.Config.AppID) == "" {
+	webhookOnly := body.Provider == "dingtalk" && body.Config.Mode == "webhook"
+	if strings.TrimSpace(body.Label) == "" || (strings.TrimSpace(body.Config.AppID) == "" && !webhookOnly) {
 		BadRequest(w, "label and config.app_id are required")
 		return
 	}
@@ -284,9 +316,20 @@ func (h *IMHandler) Rotate(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "secret.app_secret is required")
 		return
 	}
-	if conn.Provider == "dingtalk" && strings.TrimSpace(body.Secret.ClientSecret) == "" {
-		BadRequest(w, "secret.client_secret is required")
-		return
+	if conn.Provider == "dingtalk" {
+		if conn.Config.Mode == "webhook" {
+			if strings.TrimSpace(body.Secret.WebhookURL) == "" {
+				BadRequest(w, "secret.webhook_url is required")
+				return
+			}
+			if err := dingtalk.ValidateWebhookURL(body.Secret.WebhookURL); err != nil {
+				BadRequest(w, err.Error())
+				return
+			}
+		} else if strings.TrimSpace(body.Secret.ClientSecret) == "" {
+			BadRequest(w, "secret.client_secret is required")
+			return
+		}
 	}
 	if conn.Provider == "qq" && strings.TrimSpace(body.Secret.AppSecret) == "" {
 		BadRequest(w, "secret.app_secret is required")

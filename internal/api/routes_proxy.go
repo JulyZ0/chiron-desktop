@@ -409,9 +409,16 @@ func registerProxyRoutes(
 	// 所以归属校验必须发生在网关（见 checkpoint_restore.go 文件头），handler 自己
 	// 查一次 `(id, tenant, user)` 再转发。
 	mux.Handle("POST /v1/checkpoints/{cid}/restore", authMW(rlMW(http.HandlerFunc(CheckpointRestoreHandler(pythonClient)))))
+	mux.Handle("POST /v1/checkpoints/{cid}/preflight", authMW(rlMW(http.HandlerFunc(CheckpointPreflightHandler()))))
 
 	// 还原点差异预览：**只读**，回答"回滚会动哪些文件"。归属校验与回滚同一判据
 	// （见 checkpoint_diff.go 文件头）—— 引擎拿到 root 就会去读工作区，
 	// 少了这道校验，猜到的 id 就能让引擎去快照别人的目录。
 	mux.Handle("POST /v1/checkpoints/{cid}/diff", authMW(rlMW(http.HandlerFunc(CheckpointDiffHandler(pythonClient)))))
+
+	// 回滚后的暂存区修正（stage/reset）。改的是用户索引，与回滚同级：
+	// 归属校验 + 项目写锁 + 活跃 run 阻断（见 checkpoint_index.go 文件头）。
+	mux.Handle("POST /v1/checkpoints/{cid}/index", authMW(rlMW(http.HandlerFunc(CheckpointIndexHandler(pythonClient)))))
+	// 暂存补丁下载：只读，按 checkpoint 归属授权（补丁按检查点分目录存放）。
+	mux.Handle("GET /v1/checkpoints/{cid}/index-patch/{sha}", authMW(rlMW(http.HandlerFunc(CheckpointIndexPatchHandler(pythonClient)))))
 }

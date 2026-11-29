@@ -123,3 +123,47 @@ async def test_restore_tolerates_null_manifest_from_gateway(
 
     assert result["ok"] is True, result["failed"]
     assert fake_db.applied is True
+
+
+def _git(root: Path, *args: str) -> None:
+    import subprocess
+
+    proc = subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+    )
+    assert proc.returncode == 0, proc.stderr
+
+
+@pytest.mark.asyncio
+async def test_index_endpoint_exports_patch_before_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """改索引前必须导出旧暂存补丁；stage 只处理给定路径。"""
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+    root = tmp_path / "repo"
+    root.mkdir()
+    _git(root, "init", "-q")
+    _git(root, "config", "user.email", "t@t")
+    _git(root, "config", "user.name", "t")
+    _git(root, "config", "commit.gpgsign", "false")
+    (root / "a.txt").write_text("one\n", encoding="utf-8")
+    _git(root, "add", "a.txt")
+    _git(root, "commit", "-qm", "base")
+
+    # 回滚前用户已暂存的内容：补丁里必须出现它。
+    (root / "a.txt").write_text("staged\n", encoding="utf-8")
+    _git(root, "add", "a.txt")
+
+    fake_db = _DB({"backend": "git", "root_path": str(root)}, [])
+    monkeypatch.setattr(checkpoints, "_verify_gateway_key", lambda _request: None)
+    monkeypatch.setattr("app.db_client.get_db_client", lambda: fake_db)
+
+    out = await checkpoints.checkpoint_index(
+        _Request(),
+        checkpoints.IndexRequest(checkpoint_id="cp1", mode="stage", paths=["a.txt"]),
+    )
+
+    assert out["ok"] is True, out["failed"]
+    assert out["done"] == ["a.txt"]
+    assert "+staged" in out["patch_text"]
+    assert out["patch_truncated"] is False

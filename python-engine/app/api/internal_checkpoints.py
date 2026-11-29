@@ -52,6 +52,12 @@ class DiffRequest(BaseModel):
     session_id: str = Field("", max_length=128)
     #: 有它就能精确取回未跟踪清单；没有则退化为按 (commit, session) 反查。
     checkpoint_id: str = Field("", max_length=64)
+    #: 建点时的后端（git / plain）：普通目录后来 git init 时用于找对影子仓库。
+    backend: str = Field("", max_length=16)
+    #: 建点时的仓库身份；git 仓库被移动/重建后预览应明确失败，而不是给出误导差异。
+    repo_key: str = Field("", max_length=64)
+    #: D+ 敏感文件的 path -> sha256；预览按原始字节比较这些路径。
+    raw_files: dict[str, str] = Field(default_factory=dict)
 
 
 class GcRequest(BaseModel):
@@ -60,6 +66,8 @@ class GcRequest(BaseModel):
     roots: list[str] = Field(default_factory=list)
     retention_days: int = Field(90, description="保留期（天）；0 = 未引用即删")
     dry_run: bool = Field(True, description="默认只预演，不删文件")
+    #: 同时清理数据库里已不存在的检查点 ref（会话删除后的孤儿 ref）。
+    prune_refs: bool = Field(False, description="删除数据库中已不存在的检查点 ref")
 
 
 def _abs_dir(raw: str) -> Path:
@@ -158,6 +166,9 @@ async def checkpoint_diff(body: DiffRequest, request: Request) -> dict[str, Any]
             state_dir=checkpoint_hooks.checkpoint_state_dir(),
             session_id=body.session_id,
             expected_files=expected_files,
+            backend=body.backend,
+            repo_key=body.repo_key,
+            raw_files=body.raw_files,
         )
     except gc.GitError as exc:
         logger.warning("checkpoint diff failed root=%s: %s", root, exc)
@@ -179,9 +190,17 @@ async def _reference_sets() -> tuple[set[str], set[str]]:
     live_rows = await db.fetch_all(
         """SELECT DISTINCT u.sha256 AS sha256
              FROM checkpoint_untracked u
-             JOIN project_checkpoints c ON c.id = u.checkpoint_id"""
+             JOIN project_checkpoints c ON c.id = u.checkpoint_id
+           UNION
+           SELECT DISTINCT r.sha256 AS sha256
+             FROM checkpoint_raw_files r
+             JOIN project_checkpoints c ON c.id = r.checkpoint_id"""
     )
-    all_rows = await db.fetch_all("SELECT DISTINCT sha256 FROM checkpoint_untracked")
+    all_rows = await db.fetch_all(
+        """SELECT DISTINCT sha256 FROM checkpoint_untracked
+           UNION
+           SELECT DISTINCT sha256 FROM checkpoint_raw_files"""
+    )
     live = {str(r.get("sha256") or "").strip() for r in live_rows}
     every = {str(r.get("sha256") or "").strip() for r in all_rows}
     live.discard("")
@@ -233,4 +252,50 @@ async def checkpoint_gc(body: GcRequest, request: Request) -> dict[str, Any]:
 
     out = report.as_dict()
     out["retention_days"] = retention
+    # 暂存补丁单独回收：它们不被数据库引用，只看 mtime 是否超过保留期。
+    patch_report = cm.gc_patches(
+        checkpoint_hooks.checkpoint_state_dir() / "patches",
+        retention_days=retention,
+        dry_run=bool(body.dry_run),
+    )
+    out["patches_scanned"] = patch_report["scanned"]
+    out["patches_deleted"] = patch_report["deleted"]
+    out["patches_freed_bytes"] = patch_report["freed_bytes"]
+    if body.prune_refs:
+        try:
+            from app.db_client import get_db_client
+
+            rows = await get_db_client().fetch_all(
+                "SELECT session_id, seq, kind FROM project_checkpoints"
+            ) or []
+            live_keys = {
+                (str(r.get("session_id") or ""), int(r.get("seq") or 0), str(r.get("kind") or ""))
+                for r in rows
+            }
+            planned, deleted = cm.prune_orphan_refs(
+                roots,
+                live_keys=live_keys,
+                older_than_days=7,
+                dry_run=bool(body.dry_run),
+            )
+            # 普通目录的 refs 在影子裸仓库里，不在项目根下；同样按 DB 活引用清理。
+            shadow_root = checkpoint_hooks.checkpoint_state_dir() / "shadow"
+            shadow_repos = [
+                p for p in shadow_root.iterdir() if p.is_dir() and (p / "HEAD").exists()
+            ] if shadow_root.is_dir() else []
+            if shadow_repos:
+                planned2, deleted2 = cm.prune_orphan_refs(
+                    shadow_repos,
+                    live_keys=live_keys,
+                    older_than_days=7,
+                    dry_run=bool(body.dry_run),
+                    assume_repo=True,
+                )
+                planned += planned2
+                deleted += deleted2
+            out["refs_pruned_planned"] = planned
+            out["refs_pruned"] = deleted
+        except Exception as exc:  # noqa: BLE001 — 清理 ref 是附加项，失败不影响 CAS 结果
+            logger.warning("checkpoint ref prune failed: %s", exc)
+            out["refs_prune_error"] = "ref prune failed"
     return out
