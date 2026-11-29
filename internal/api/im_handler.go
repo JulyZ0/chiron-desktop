@@ -3,12 +3,14 @@ package api
 import (
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/athenavi/chiron/internal/auth"
 	"github.com/athenavi/chiron/internal/db"
 	"github.com/athenavi/chiron/internal/id"
 	"github.com/athenavi/chiron/internal/im"
+	"github.com/athenavi/chiron/internal/im/weixin"
 )
 
 // IMHandler 管理个人 IM 机器人连接（N15，单用户）。
@@ -16,12 +18,25 @@ import (
 // 连接只属于创建者：tenant_id/user_id 全部来自登录态，列表与删除都按二者过滤。
 // 凭据写入即单向 —— 列表只回 has_secret，任何接口都不回传明文。
 type IMHandler struct {
-	store *im.Store
-	rt    *im.Runtime
+	store   *im.Store
+	rt      *im.Runtime
+	dataDir string
+
+	mu       sync.Mutex
+	weixinQR map[string]*weixinLogin
 }
 
-func NewIMHandler(store *im.Store, rt *im.Runtime) *IMHandler {
-	return &IMHandler{store: store, rt: rt}
+type weixinLogin struct {
+	session *weixin.LoginSession
+	label   string
+	config  im.ConnectionConfig
+	userID  string
+	tenant  int16
+	expires time.Time
+}
+
+func NewIMHandler(store *im.Store, rt *im.Runtime, dataDir string) *IMHandler {
+	return &IMHandler{store: store, rt: rt, dataDir: dataDir, weixinQR: make(map[string]*weixinLogin)}
 }
 
 func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
@@ -34,6 +49,8 @@ func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddlew
 	mux.Handle("POST /v1/im/connections/{id}/unbind", authMW(rlMW(http.HandlerFunc(h.Unbind))))
 	mux.Handle("POST /v1/im/connections/{id}/test", authMW(rlMW(http.HandlerFunc(h.Test))))
 	mux.Handle("GET /v1/im/connections/{id}/chats", authMW(rlMW(http.HandlerFunc(h.Chats))))
+	mux.Handle("POST /v1/im/weixin/login/start", authMW(rlMW(http.HandlerFunc(h.WeixinLoginStart))))
+	mux.Handle("POST /v1/im/weixin/login/poll", authMW(rlMW(http.HandlerFunc(h.WeixinLoginPoll))))
 }
 
 type imConnectionView struct {
@@ -126,8 +143,15 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 		}
 		body.Domain = "qq"
 		body.Config.Mode = "websocket"
+	case "weixin":
+		if strings.TrimSpace(body.Secret.Token) == "" {
+			BadRequest(w, "secret.token is required")
+			return
+		}
+		body.Domain = "weixin"
+		body.Config.Mode = "polling"
 	default:
-		BadRequest(w, "provider is not implemented yet (feishu, dingtalk, qq)")
+		BadRequest(w, "provider is not implemented yet (feishu, dingtalk, qq, weixin)")
 		return
 	}
 	if strings.TrimSpace(body.Label) == "" || strings.TrimSpace(body.Config.AppID) == "" {
@@ -253,6 +277,10 @@ func (h *IMHandler) Rotate(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "secret.app_secret is required")
 		return
 	}
+	if conn.Provider == "weixin" && strings.TrimSpace(body.Secret.Token) == "" {
+		BadRequest(w, "secret.token is required")
+		return
+	}
 	cipher, err := h.store.EncryptSecret(body.Secret)
 	if err != nil {
 		InternalError(w, "encrypt secret failed")
@@ -315,6 +343,115 @@ func (h *IMHandler) Chats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	OK(w, map[string]any{"chats": chats})
+}
+
+func (h *IMHandler) WeixinLoginStart(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
+	if claims.APIKey {
+		Forbidden(w, "IM bot configuration requires interactive login")
+		return
+	}
+	var body struct {
+		Label  string              `json:"label"`
+		Config im.ConnectionConfig `json:"config"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	if strings.TrimSpace(body.Label) == "" {
+		body.Label = "微信"
+	}
+	weixin.SetDataRoot(h.dataDir)
+	session, err := weixin.StartLogin(r.Context())
+	if err != nil {
+		BadRequest(w, "微信扫码登录启动失败："+err.Error())
+		return
+	}
+	key, err := id.UUID()
+	if err != nil {
+		InternalError(w, "generate id failed")
+		return
+	}
+	if body.Config.ToolsMode == "" {
+		body.Config.ToolsMode = "ask"
+	}
+	h.mu.Lock()
+	h.weixinQR[key] = &weixinLogin{
+		session: session, label: strings.TrimSpace(body.Label), config: body.Config,
+		userID: claims.UserID, tenant: claims.TenantID,
+		expires: time.Now().Add(8 * time.Minute),
+	}
+	h.mu.Unlock()
+	OK(w, map[string]any{
+		"session_key": key, "qrcode": session.QRCode, "qr_url": session.QRCodeURL,
+		"expires_at": time.Now().Add(8 * time.Minute).UTC().Format(time.RFC3339),
+	})
+}
+
+func (h *IMHandler) WeixinLoginPoll(w http.ResponseWriter, r *http.Request) {
+	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
+	var body struct {
+		SessionKey string `json:"session_key"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	h.mu.Lock()
+	pending := h.weixinQR[body.SessionKey]
+	h.mu.Unlock()
+	if pending == nil || pending.userID != claims.UserID || time.Now().After(pending.expires) {
+		BadRequest(w, "扫码会话已过期，请重新生成二维码")
+		return
+	}
+	result, status, err := weixin.PollLogin(r.Context(), pending.session)
+	if err != nil {
+		h.mu.Lock()
+		delete(h.weixinQR, body.SessionKey)
+		h.mu.Unlock()
+		OK(w, map[string]any{"status": "error", "error": err.Error()})
+		return
+	}
+	if result == nil {
+		OK(w, map[string]any{"status": status})
+		return
+	}
+	secret := im.Secret{Token: result.Token, BaseURL: result.BaseURL, AccountID: result.AccountID}
+	cipher, err := h.store.EncryptSecret(secret)
+	if err != nil {
+		InternalError(w, "encrypt secret failed")
+		return
+	}
+	connID, err := id.UUID()
+	if err != nil {
+		InternalError(w, "generate id failed")
+		return
+	}
+	conn := im.Connection{
+		ID: connID, TenantID: pending.tenant, UserID: pending.userID,
+		Provider: "weixin", Domain: "weixin", Label: pending.label,
+		Enabled: true, Status: "disabled", SecretCipher: cipher, Config: pending.config,
+	}
+	conn.Config.AppID = ""
+	conn.Config.Mode = "polling"
+	if err := h.store.InsertConnection(r.Context(), conn); err != nil {
+		BadRequest(w, "connection already exists or is invalid")
+		return
+	}
+	h.mu.Lock()
+	delete(h.weixinQR, body.SessionKey)
+	h.mu.Unlock()
+	h.rt.StartConnection(r.Context(), conn)
+	OK(w, map[string]any{"status": "confirmed", "connection": imView(conn)})
 }
 
 func (h *IMHandler) owned(w http.ResponseWriter, r *http.Request) (*auth.Claims, *im.Connection, bool) {

@@ -537,10 +537,10 @@ func NewGatewayRouter(
 			return im.NewLocalAPI(mux, authenticator, conn.UserID, email, role, conn.TenantID), nil
 		}
 		imRuntime := im.NewRuntime(im.RuntimeConfig{
-			Store: imStore, Hub: eventHub, Adapter: imfactory.Adapter, API: imAPI,
+			Store: imStore, Hub: eventHub, Adapter: imfactory.Adapter(cfg.DataDir), API: imAPI,
 			Logger: slog.Default(),
 		})
-		NewIMHandler(imStore, imRuntime).RegisterRoutes(mux, authMW, rlMW)
+		NewIMHandler(imStore, imRuntime, cfg.DataDir).RegisterRoutes(mux, authMW, rlMW)
 		imRuntime.Start(lifecycleCtx)
 		go func() {
 			<-lifecycleCtx.Done()

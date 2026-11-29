@@ -14,9 +14,16 @@ import (
 	"github.com/athenavi/chiron/internal/im/dingtalk"
 	"github.com/athenavi/chiron/internal/im/feishu"
 	"github.com/athenavi/chiron/internal/im/qq"
+	"github.com/athenavi/chiron/internal/im/weixin"
 )
 
-func Adapter(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adapter, error) {
+func Adapter(dataDir string) im.AdapterFactory {
+	return func(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adapter, error) {
+		return adapterFor(dataDir, conn, secret, logger)
+	}
+}
+
+func adapterFor(dataDir string, conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adapter, error) {
 	switch strings.ToLower(conn.Provider) {
 	case "feishu":
 		mode := strings.TrimSpace(conn.Config.Mode)
@@ -32,6 +39,14 @@ func Adapter(conn im.Connection, secret im.Secret, logger *slog.Logger) (im.Adap
 			Mode:              mode,
 			WebhookPort:       conn.Config.WebhookPort,
 			RequireMention:    conn.Config.RequireMention,
+		}, logger), nil
+	case "weixin":
+		return weixin.New(config.WeixinBotConfig{
+			Enabled:   conn.Enabled,
+			AccountID: secret.AccountID,
+			Token:     secret.Token,
+			APIBase:   secret.BaseURL,
+			DataDir:   dataDir,
 		}, logger), nil
 	case "qq":
 		return qq.New(config.QQBotConfig{

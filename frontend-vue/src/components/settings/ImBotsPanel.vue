@@ -5,7 +5,7 @@
  * 单用户语义：一个连接绑定一个 Chiron 用户，再用一次性绑定码绑定远端 owner。
  * 凭据只在这里提交一次；列表只显示 has_secret，绝不回显。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Button, Form, Input, Modal, Select, Spin, Switch, Tag, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -19,6 +19,8 @@ import {
   updateIMConnection,
   type IMConnection,
   type IMDomain,
+  pollWeixinLogin,
+  startWeixinLogin,
   type IMProvider,
 } from '../../api/imBots'
 import { listModels } from '../../api'
@@ -33,6 +35,11 @@ const projectOptions = ref<{ label: string; value: string }[]>([])
 const modelOptions = ref<{ label: string; value: string }[]>([])
 const modalOpen = ref(false)
 const bindOpen = ref(false)
+const weixinOpen = ref(false)
+const weixinQR = ref('')
+const weixinQRCode = ref('')
+const weixinSession = ref('')
+let weixinTimer: ReturnType<typeof setInterval> | null = null
 const rotateOpen = ref(false)
 const editing = ref<IMConnection | null>(null)
 const bindCode = ref('')
@@ -54,6 +61,7 @@ const providerOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_provider_feishu') },
   { value: 'dingtalk', label: t('settings.im_bots_provider_dingtalk') },
   { value: 'qq', label: t('settings.im_bots_provider_qq') },
+  { value: 'weixin', label: t('settings.im_bots_provider_weixin') },
 ])
 const domainOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_domain_feishu') },
@@ -109,23 +117,45 @@ function openEdit(c: IMConnection) {
 
 async function submit() {
   if (saving.value) return
-  if (!form.label.trim() || !form.app_id.trim()) {
+  if (!form.label.trim()) {
     message.warning(t('settings.im_bots_required'))
     return
   }
-  if (!editing.value && !form.app_secret.trim()) {
+  if (form.provider !== 'weixin' && !form.app_id.trim()) {
+    message.warning(t('settings.im_bots_required'))
+    return
+  }
+  if (form.provider !== 'weixin' && !editing.value && !form.app_secret.trim()) {
     message.warning(t('settings.im_bots_secret_required'))
     return
   }
-  const [provider, model] = form.model_ref ? form.model_ref.split('/', 2) : ['', '']
+  const provider = form.provider
+  const [mp, model] = form.model_ref ? form.model_ref.split('/', 2) : ['', '']
   const config = {
     app_id: form.app_id.trim(),
     mode: 'websocket',
     project_id: form.project_id,
     model,
-    provider,
+    provider: mp,
     tools_mode: form.tools_mode,
     require_mention: true,
+  }
+  if (provider === 'weixin' && !editing.value) {
+    saving.value = true
+    try {
+      const qr = await startWeixinLogin(form.label.trim(), config)
+      weixinSession.value = qr.session_key
+      weixinQR.value = qr.qr_url
+      weixinQRCode.value = qr.qrcode
+      weixinOpen.value = true
+      modalOpen.value = false
+      startWeixinPoll()
+    } catch (e) {
+      message.error(serverErrorMessage(e, t('settings.im_bots_save_failed')))
+    } finally {
+      saving.value = false
+    }
+    return
   }
   saving.value = true
   try {
@@ -136,7 +166,6 @@ async function submit() {
       }
       message.success(t('settings.im_bots_saved'))
     } else {
-      const provider = form.provider
       const domain = provider === 'dingtalk' ? 'dingtalk' : (provider === 'qq' ? 'qq' : form.domain)
       await createIMConnection({
         provider,
@@ -233,7 +262,39 @@ async function submitRotate() {
   }
 }
 
+function stopWeixinPoll() {
+  if (weixinTimer) {
+    clearInterval(weixinTimer)
+    weixinTimer = null
+  }
+}
+
+function startWeixinPoll() {
+  stopWeixinPoll()
+  weixinTimer = setInterval(async () => {
+    if (!weixinSession.value) return
+    try {
+      const res = await pollWeixinLogin(weixinSession.value)
+      if (res.status === 'confirmed') {
+        stopWeixinPoll()
+        weixinOpen.value = false
+        message.success(t('settings.im_bots_saved'))
+        await load()
+        return
+      }
+      if (res.status === 'expired' || res.status === 'error') {
+        stopWeixinPoll()
+        message.error(t('settings.im_bots_weixin_expired'))
+      }
+    } catch {
+      stopWeixinPoll()
+      message.error(t('settings.im_bots_weixin_expired'))
+    }
+  }, 3000)
+}
+
 onMounted(() => { void load() })
+onUnmounted(stopWeixinPoll)
 </script>
 
 <template>
@@ -292,10 +353,13 @@ onMounted(() => { void load() })
         <Form.Item v-if="form.provider === 'feishu'" :label="$t('settings.im_bots_domain')">
           <Select v-model:value="form.domain" :options="domainOptions" :disabled="!!editing" />
         </Form.Item>
-        <Form.Item :label="$t('settings.im_bots_app_id')"><Input v-model:value="form.app_id" /></Form.Item>
-        <Form.Item :label="editing ? $t('settings.im_bots_new_secret_optional') : $t('settings.im_bots_app_secret')">
-          <Input.Password v-model:value="form.app_secret" autocomplete="new-password" />
-        </Form.Item>
+        <template v-if="form.provider !== 'weixin'">
+          <Form.Item :label="$t('settings.im_bots_app_id')"><Input v-model:value="form.app_id" /></Form.Item>
+          <Form.Item :label="editing ? $t('settings.im_bots_new_secret_optional') : $t('settings.im_bots_app_secret')">
+            <Input.Password v-model:value="form.app_secret" autocomplete="new-password" />
+          </Form.Item>
+        </template>
+        <p v-else class="im-hint">{{ $t('settings.im_bots_weixin_hint') }}</p>
         <Form.Item :label="$t('settings.im_bots_project')">
           <Select v-model:value="form.project_id" allow-clear :options="projectOptions" />
         </Form.Item>
@@ -313,6 +377,12 @@ onMounted(() => { void load() })
       <p>{{ $t('settings.im_bots_bind_instruction') }}</p>
       <div class="im-bind-code">/bind {{ bindCode }}</div>
       <p class="im-hint">{{ $t('settings.im_bots_bind_expires', { at: bindExpires }) }}</p>
+    </Modal>
+
+    <Modal v-model:open="weixinOpen" :title="$t('settings.im_bots_weixin_login')" :footer="null">
+      <p>{{ $t('settings.im_bots_weixin_scan') }}</p>
+      <img v-if="weixinQR" :src="weixinQR" alt="WeChat QR" class="im-qr">
+      <div v-else class="im-bind-code">{{ weixinQRCode }}</div>
     </Modal>
 
     <Modal
@@ -340,6 +410,7 @@ onMounted(() => { void load() })
 .im-meta { margin-top: 4px; color: var(--text-secondary); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .im-error { margin-top: 4px; color: var(--danger); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .im-actions { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; }
+.im-qr { display: block; width: 220px; height: 220px; margin: var(--space-3) auto; object-fit: contain; }
 .im-bind-code { margin: var(--space-3) 0; padding: var(--space-3); border-radius: var(--sig-radius-card); background: var(--bg-subtle); font-family: var(--font-mono, monospace); font-size: var(--fs-lg); text-align: center; user-select: all; }
 @media (max-width: 720px) {
   .im-row { align-items: flex-start; flex-direction: column; }

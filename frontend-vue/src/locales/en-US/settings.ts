@@ -466,4 +466,9 @@ export default {
   im_bots_provider_feishu: 'Feishu',
   im_bots_provider_dingtalk: 'DingTalk',
   im_bots_provider_qq: 'QQ',
+  im_bots_provider_weixin: 'WeChat',
+  im_bots_weixin_hint: 'Save and scan the QR code with WeChat to sign in.',
+  im_bots_weixin_login: 'WeChat sign-in',
+  im_bots_weixin_scan: 'Scan the QR code with WeChat to sign in.',
+  im_bots_weixin_expired: 'The QR code expired or sign-in failed; generate a new one.',
 }

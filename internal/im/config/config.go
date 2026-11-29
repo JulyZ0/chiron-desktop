@@ -33,6 +33,16 @@ type DingtalkBotConfig struct {
 	RequireMention bool
 }
 
+// WeixinBotConfig 是微信 iLink Bot 配置。
+type WeixinBotConfig struct {
+	Enabled   bool
+	AccountID string
+	Token     string
+	TokenEnv  string
+	APIBase   string
+	DataDir   string
+}
+
 // QQBotConfig 是 QQ 官方 Bot API v2 配置。
 type QQBotConfig struct {
 	Enabled      bool

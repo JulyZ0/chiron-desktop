@@ -468,4 +468,9 @@ export default {
   im_bots_provider_feishu: 'Feishu',
   im_bots_provider_dingtalk: 'DingTalk',
   im_bots_provider_qq: 'QQ',
+  im_bots_provider_weixin: 'WeChat',
+  im_bots_weixin_hint: 'احفظ ثم امسح رمز QR باستخدام WeChat لتسجيل الدخول.',
+  im_bots_weixin_login: 'تسجيل الدخول عبر WeChat',
+  im_bots_weixin_scan: 'امسح رمز QR باستخدام WeChat لتسجيل الدخول.',
+  im_bots_weixin_expired: 'انتهت صلاحية الرمز أو فشل تسجيل الدخول؛ أنشئ رمزًا جديدًا.',
 }

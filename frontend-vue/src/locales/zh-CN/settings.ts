@@ -465,4 +465,9 @@ export default {
   im_bots_provider_feishu: '飞书',
   im_bots_provider_dingtalk: '钉钉',
   im_bots_provider_qq: 'QQ',
+  im_bots_provider_weixin: '微信',
+  im_bots_weixin_hint: '保存后点击添加，使用微信扫码完成登录。',
+  im_bots_weixin_login: '微信扫码登录',
+  im_bots_weixin_scan: '请使用微信扫描二维码完成登录。',
+  im_bots_weixin_expired: '二维码已过期或登录失败，请重新生成。',
 }

@@ -1,8 +1,8 @@
 /** IM 机器人连接（N15）：凭据写入即单向，响应永不包含 secret。 */
 import { api } from './index'
 
-export type IMProvider = 'feishu' | 'dingtalk' | 'qq'
-export type IMDomain = 'feishu' | 'lark' | 'dingtalk' | 'qq'
+export type IMProvider = 'feishu' | 'dingtalk' | 'qq' | 'weixin'
+export type IMDomain = 'feishu' | 'lark' | 'dingtalk' | 'qq' | 'weixin'
 
 export interface IMConnectionConfig {
   app_id?: string
@@ -121,4 +121,31 @@ export async function listIMChats(id: string): Promise<IMChat[]> {
   const { data } = await api.get(`/v1/im/connections/${encodeURIComponent(id)}/chats`)
   const list = data?.data?.chats
   return Array.isArray(list) ? list : []
+}
+
+export interface WeixinLoginStart {
+  session_key: string
+  qrcode: string
+  qr_url: string
+  expires_at: string
+}
+
+export async function startWeixinLogin(label: string, config: IMConnectionConfig): Promise<WeixinLoginStart> {
+  const { data } = await api.post('/v1/im/weixin/login/start', { label, config })
+  const p = data?.data ?? {}
+  return {
+    session_key: String(p.session_key ?? ''),
+    qrcode: String(p.qrcode ?? ''),
+    qr_url: String(p.qr_url ?? ''),
+    expires_at: String(p.expires_at ?? ''),
+  }
+}
+
+export async function pollWeixinLogin(sessionKey: string): Promise<{ status: string; connection?: IMConnection }> {
+  const { data } = await api.post('/v1/im/weixin/login/poll', { session_key: sessionKey })
+  const p = data?.data ?? {}
+  return {
+    status: String(p.status ?? ''),
+    connection: p.connection ? normalize(p.connection as Record<string, unknown>) : undefined,
+  }
 }
