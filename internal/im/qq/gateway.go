@@ -412,6 +412,9 @@ func (a *adapter) appSecretEnvName() string {
 }
 
 func (a *adapter) appSecret() string {
+	if secret := strings.TrimSpace(a.cfg.AppSecret); secret != "" {
+		return secret
+	}
 	return strings.TrimSpace(os.Getenv(a.appSecretEnvName()))
 }
 
