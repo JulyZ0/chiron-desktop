@@ -27,7 +27,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.api.isolation import _verify_gateway_key
+from app.api.internal_auth import _verify_gateway_key
 from app.tools.ssrf import fetch_url_safe, make_safe_async_client, post_json_safe
 
 logger = logging.getLogger(__name__)

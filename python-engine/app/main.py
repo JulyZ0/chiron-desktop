@@ -17,7 +17,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from app import crash_forensics
 from app.config import settings
 from app.deps import (
-    verify_isolation_level,
     verify_media_store,
     verify_sandbox_backend,
     verify_sandbox_root,
@@ -443,10 +442,8 @@ def _verify_deployment_preconditions() -> None:
     verify_sandbox_backend()
     verify_sandbox_root()
     verify_media_store()
-    # 桌面端不跑容器 ⇒ `service` 后端在本机只能是降级路径；真正约束执行的是
-    # Windows 原生隔离层（app/isolation）。放进同一组前置校验，让"隔离没生效"
-    # 在启动时就暴露，而不是等到模型跑出一条 rm -rf 才发现。
-    verify_isolation_level()
+    # 工作区隔离改为“无/影子”两挡；影子在每回合开始时按项目按需创建，
+    # 不再需要启动期校验旧的 SANDBOX_ISOLATION_LEVEL 档位。
 
 
 async def _start_file_backend() -> None:
@@ -2325,6 +2322,13 @@ async def agent_submit(
                 async for ev in runtime.run(task):
                     await merged.put(("runtime", ev))
             finally:
+                if str((task.workbench_context or {}).get("workspace_mode") or "none").lower() == "shadow":
+                    project = (task.workbench_context or {}).get("project_locator") or {}
+                    pid = project.get("id") if isinstance(project, dict) else ""
+                    if pid:
+                        from app.shadow.manager import mark_turn_inactive
+
+                        mark_turn_inactive(str(pid))
                 await merged.put(("eof", None))
 
         def _frame(payload: dict[str, Any]) -> str:

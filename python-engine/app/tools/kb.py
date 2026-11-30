@@ -132,6 +132,22 @@ async def kb_search(kb_id: str, query: str, top_k: int = 5) -> dict[str, Any]:
         return {"error": f"knowledge base not found: {kb_id}"}
     if not kb_access_allowed(kb_row, user_id, get_tenant_id_int()):
         return {"error": "not authorized to query this knowledge base"}
+    # 禁外网：本地/内置 provider 仍可查；云 provider 直接拒绝（否则“禁网”只挡住了
+    # web 工具，知识库却照样出网）。
+    from app.isolation_policy import policy_from_context
+
+    policy = policy_from_context()
+    provider_value = str(kb_row["provider"] or "").strip().lower()
+    if policy.offline and provider_value not in {"local", "embedded", "builtin"}:
+        return {
+            "error": (
+                "isolation_network_denied: knowledge base provider "
+                f"'{provider_value or 'unknown'}' requires network access, but the "
+                f"session policy is {policy.network.value} "
+                f"(source={policy.source_network})"
+            ),
+            "error_code": "isolation_network_denied",
+        }
 
     owner_id = str(kb_row["user_id"] or "")
     try:

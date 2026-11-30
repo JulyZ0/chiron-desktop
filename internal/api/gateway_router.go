@@ -344,6 +344,11 @@ func NewGatewayRouter(
 	// 系统设置变更订阅（批 B-2′）：rate_limit / cors / storage 跨副本即时热更。
 	StartSettingsSubscriber(lifecycleCtx, atomicRedis, distLimiter, settingsStore, fileStore)
 
+	// 工作区/网络/凭证隔离：设置、影子状态与应用。
+	isolationHandler := NewIsolationHandler(pythonClient, settingsStore)
+	isolationHandler.RegisterRoutes(mux, authMW, rlMW)
+	SetShadowPythonClient(pythonClient)
+
 	// Skill handler (proxies to Python)
 	skillHandler := NewSkillHandler(pythonClient)
 

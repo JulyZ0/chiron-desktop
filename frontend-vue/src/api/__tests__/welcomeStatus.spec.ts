@@ -11,14 +11,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   listModels: vi.fn(),
-  getIsolationStatus: vi.fn(),
+  getWorkspaceIsolation: vi.fn(),
   fetchComponentsHealth: vi.fn(),
   listKnowledgeBases: vi.fn(),
 }))
 
 vi.mock('../index', () => ({
   listModels: () => mocks.listModels(),
-  getIsolationStatus: () => mocks.getIsolationStatus(),
+  getWorkspaceIsolation: () => mocks.getWorkspaceIsolation(),
 }))
 
 vi.mock('../systemHealth', async importOriginal => {
@@ -189,22 +189,22 @@ describe('探测：连通性', () => {
 })
 
 describe('探测：可选能力', () => {
-  it('只有 ready 且未被停用的知识库才算就绪；隔离档位只读读取', async () => {
+  it('只有 ready 且未被停用的知识库才算就绪；工作区隔离只读读取', async () => {
     mocks.listKnowledgeBases.mockResolvedValue([
       { id: 'kb1', status: 'ready', enabled: true },
       { id: 'kb2', status: 'ready', enabled: false },
       { id: 'kb3', status: 'indexing', enabled: true },
     ])
-    mocks.getIsolationStatus.mockResolvedValue({ effective: 'job', below_floor: false, reasons: [] })
+    mocks.getWorkspaceIsolation.mockResolvedValue({ workspace_mode: 'none', network_policy: 'default', credential_policy: 'standard' })
 
     const probe = await probeCapabilities()
     expect(probe.knowledge).toMatchObject({ ok: true, total: 3, ready: 1, indexing: 1 })
-    expect(probe.isolation).toMatchObject({ ok: true, effective: 'job', belowFloor: false })
+    expect(probe.isolation).toMatchObject({ ok: true, effective: 'none', belowFloor: false })
   })
 
   it('接口失败不抛错（这一步本来就是可跳过的）', async () => {
     mocks.listKnowledgeBases.mockRejectedValue(new Error('500'))
-    mocks.getIsolationStatus.mockRejectedValue(new Error('403'))
+    mocks.getWorkspaceIsolation.mockRejectedValue(new Error('403'))
     const probe = await probeCapabilities()
     expect(probe.knowledge.ok).toBe(false)
     expect(probe.isolation.ok).toBe(false)

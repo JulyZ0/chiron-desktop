@@ -759,7 +759,8 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	personaID, _ := workbenchCtx["persona_id"].(string)
 	persona, hasPersona := personaForContext(ctx, tenantID, personaID)
 	if hasRoot && root != "" || hasProject || hasLocator || workbenchCtx["project"] != nil ||
-		hasPersona || workbenchCtx["persona_id"] != nil || workbenchCtx["persona"] != nil {
+		hasPersona || workbenchCtx["persona_id"] != nil || workbenchCtx["persona"] != nil ||
+		workbenchCtx["workspace_mode"] != nil || workbenchCtx["isolation"] != nil {
 		wb := make(map[string]interface{}, len(workbenchCtx)+3)
 		for k, v := range workbenchCtx {
 			wb[k] = v
@@ -789,6 +790,20 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		} else {
 			delete(wb, "persona")
 		}
+		// 工作区/网络/凭证隔离：权威值由服务端解析，客户端自报一律覆盖。
+		iso := effectiveIsolation(ctx, projectClaims, projectID, sessionID)
+		if !hasProject || !hasRoot || root == "" ||
+			(hasLocatorRow && loc.Provider == smProviderClient) {
+			// 影子需要本地 Git 项目根；设备项目已经走镜像/回写链路，不再叠影子。
+			iso.WorkspaceMode = WorkspaceModeNone
+			iso.SourceWorkspace = "unavailable"
+		}
+		if iso.WorkspaceMode != WorkspaceModeShadow && iso.CredentialPolicy == CredentialPolicyIsolated {
+			iso.CredentialPolicy = CredentialPolicyStandard
+			iso.SourceCredentials = "downgraded:shadow_required"
+		}
+		wb["workspace_mode"] = iso.WorkspaceMode
+		wb["isolation"] = isolationContext(iso)
 		workbenchCtx = wb
 	}
 	// 工作台上下文原样透传：引擎侧决定如何消费（RAG 注入、技能装配、Agent 覆盖）

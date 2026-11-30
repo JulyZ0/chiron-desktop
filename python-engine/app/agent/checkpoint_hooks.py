@@ -62,6 +62,13 @@ def turn_checkpoint_record(kind: str, *, state_dir: Path) -> cs.CheckpointRecord
     **从不抛异常**：调用点同样在 `run()` 的主路径上。
     """
     try:
+        # 影子模式下本轮改动都在影子副本里；给真实项目建点只会产生
+        # “时间线上有保护、实际没有本轮改动”的噪音。影子的可回滚性由
+        # base manifest + discard 保证。
+        from app.tools.context import get_tool_context
+
+        if get_tool_context("shadow_root"):
+            return None
         root = project_root()
         if root is None:
             # 未绑定项目：沙箱内容不是用户的代码，建检查点只会产生噪音。

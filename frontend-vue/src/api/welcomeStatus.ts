@@ -4,7 +4,7 @@
  * 这一层**不新增任何后端端点**，只把四条既有链路收拢成引导需要的形状：
  *   1. 模型   —— `GET /v1/models`（`api/index.ts:listModels`，只含 enabled 行）；
  *   2. 连通性 —— `GET /v1/system/components`（`api/systemHealth.ts`，逐组件健康态）；
- *   3. 可选能力 —— `GET /v1/kb`（`api/knowledge.ts`）+ `GET /v1/system/isolation`（只读展示）；
+ *   3. 可选能力 —— `GET /v1/kb`（`api/knowledge.ts`）+ `GET /v1/system/workspace-isolation`（只读展示）；
  *   4. 第一条消息 —— 纯前端跳转 `/chat`，没有探测。
  *
  * 进度存 localStorage 且**按 userId 隔离**：同一台机器换个账号登录，不该继承上一个
@@ -16,9 +16,7 @@
  */
 import {
   listModels,
-  getIsolationStatus,
-  type IsolationLevel,
-  type IsolationStatus,
+  getWorkspaceIsolation,
   type LlmModel,
 } from './index'
 import { fetchComponentsHealth, isComponentUp, type ComponentsHealth } from './systemHealth'
@@ -338,9 +336,11 @@ export interface KnowledgeProbe {
 
 export interface IsolationProbe {
   ok: boolean
-  effective: IsolationLevel | null
+  effective: string | null
   belowFloor: boolean
   reasons: string[]
+  network?: string
+  credentials?: string
   error?: string
 }
 
@@ -365,12 +365,14 @@ async function probeKnowledge(): Promise<KnowledgeProbe> {
 
 async function probeIsolation(): Promise<IsolationProbe> {
   try {
-    const status: IsolationStatus = await getIsolationStatus()
+    const status = await getWorkspaceIsolation()
     return {
       ok: true,
-      effective: status?.effective ?? null,
-      belowFloor: status?.below_floor === true,
-      reasons: Array.isArray(status?.reasons) ? status.reasons : [],
+      effective: status?.workspace_mode ?? null,
+      belowFloor: false,
+      reasons: [],
+      network: status?.network_policy,
+      credentials: status?.credential_policy,
     }
   } catch (err) {
     return { ok: false, effective: null, belowFloor: false, reasons: [], error: errorText(err) }

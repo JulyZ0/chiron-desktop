@@ -92,6 +92,11 @@ EXEMPT = {
         "列表形式调用不经 shell，只作用于引擎自己的 venv；结果作为后台任务日志返回给用户。"
         "把它混进 exec_audit 会把「agent 跑过什么命令」与运维操作混成一条线"
     ),
+    "shadow/worktree.py": (
+        "影子工作区**自身的投影实现**，不是 agent 执行的命令：git 子命令与参数由代码常量"
+        "拼出，列表形式调用、不经 shell，且只在创建/删除/apply 基线时运行；影子状态由"
+        "meta/manifest 记录，不需要混进 exec_audit 的“agent 跑过什么命令”线索"
+    ),
     "tools/lsp/session.py": (
         "LSP 语言服务器进程：可执行文件与参数来自**服务端语言配置**（不是模型/用户输入），"
         "列表形式调用、不经 shell，且已走 `sandboxed_env()` + 隔离档位 + Job Object。"

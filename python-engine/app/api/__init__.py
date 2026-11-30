@@ -16,13 +16,13 @@ from app.api.internal_git import router as internal_git_router
 from app.api.internal_knowledge import router as internal_knowledge_router
 from app.api.internal_market import router as internal_market_router
 from app.api.internal_subagent import router as internal_subagent_router
-from app.api.isolation import router as isolation_router
 from app.api.knowledge import public_router as knowledge_public_router
 from app.api.knowledge import router as knowledge_router
 from app.api.memory import router as memory_router
 from app.api.openai_compat import router as openai_compat_router
 from app.api.output_controls import router as output_controls_router
 from app.api.plugins import router as plugins_router
+from app.api.shadow import router as shadow_router
 from app.api.skills import router as skills_router
 from app.api.superagent import router as superagent_router
 from app.api.system import router as system_router
@@ -55,7 +55,7 @@ api_router.include_router(openai_compat_router)
 api_router.include_router(memory_router)
 api_router.include_router(output_controls_router)
 api_router.include_router(system_router)
-api_router.include_router(isolation_router)
+api_router.include_router(shadow_router)
 api_router.include_router(checkpoints_router)
 api_router.include_router(superagent_router)
 # 本地语音转写（POST /v1/audio/transcribe，见 app/api/audio.py）

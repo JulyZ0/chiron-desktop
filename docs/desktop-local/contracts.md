@@ -170,3 +170,26 @@ Electron 的 session 分区是 `persist:chiron-local`。它只隔离渲染进程
 **为什么设备不可用要跳过**：这道确认是加固，不是访问控制前提。让它拦住启动，等于让一部分机器永远进不去应用。
 
 这道确认挡不住"账户本人主动点了通过"，它防的是**旁人**。
+
+## §10 工作区影子与隔离属性
+
+工作区隔离只有两挡：`none` / `shadow`（设备级）。影子按项目创建，落在
+`SANDBOX_ROOT/{tenant}/{user}/shadows/{project_id}`，不放进 `workspace/` ——
+画布会话的 `safe_join` 以 `workspace` 为边界，影子放进去会跨项目可读。
+
+v1 影子只支持 **Git 仓库根且有至少一个提交**。创建时用
+`git worktree add --no-checkout` + 逐字节复制 tracked/untracked/小型 ignored
+配置；`credential=isolated` 时项目密钥文件在影子里只保留脱敏占位。
+`apply` 先做基线漂移检测，再两阶段写入并支持回滚；`discard` 只删影子，
+真实项目不变。
+
+网络与凭证是两个**独立属性**，作用域是「项目默认 + 会话覆盖」：
+
+| 属性 | 值 | 说明 |
+|---|---|---|
+| `network_policy` | `default` / `offline` | offline 禁用网页、浏览器、MCP 与云端知识库；引擎自身模型调用始终可用 |
+| `credential_policy` | `standard` / `isolated` | isolated 需要影子；影子内 `.env`/密钥只保留 key + `[redacted]`，apply 不写回 |
+
+生效值由 Go 网关解析（`session > project > global`）后放进
+`workbench_context.isolation`；引擎不信任客户端自报值。切换只影响后续回合，
+运行中的 shell/LSP 不受影响。

@@ -2500,12 +2500,76 @@ class AgentRuntime:
         # 每会话复用，那会给上一个项目的目录建检查点。
         from app.tools.context import set_tool_context
 
+        wb_context = task.workbench_context if isinstance(task.workbench_context, dict) else {}
+        workspace_mode = str(wb_context.get("workspace_mode") or "none").strip().lower()
+        real_project_root = _project_root_of(task.workbench_context)
+        project_id = _project_locator_of(task.workbench_context).get("id", "")
+        isolation_raw = wb_context.get("isolation")
+        isolation_raw = isolation_raw if isinstance(isolation_raw, dict) else {}
+        credential_value = str(isolation_raw.get("credentials") or "standard").strip().lower()
+        try:
+            from app.isolation_policy import CredentialPolicy
+
+            credential_policy = CredentialPolicy(credential_value)
+        except ValueError:
+            credential_policy = CredentialPolicy.STANDARD
+
+        shadow_root_path = ""
+        if workspace_mode == "shadow":
+            if not real_project_root or not project_id:
+                yield AgentEvent(
+                    type="error",
+                    content="",
+                    error=(
+                        "shadow_unavailable: 影子模式需要绑定本地项目；"
+                        "请在已绑定文件夹的项目里使用，或切回“无”隔离"
+                    ),
+                    trace_id="",
+                )
+                return
+            try:
+                from pathlib import Path
+
+                from app.shadow.manager import ensure_shadow
+                from app.shadow.worktree import ShadowError
+
+                shadow_root_path = str(
+                    await ensure_shadow(
+                        Path(real_project_root),
+                        project_id,
+                        credential_policy=credential_policy,
+                    )
+                )
+                # 只有顶层回合计数；子 Agent 共享父级的“影子正在使用”状态，
+                # 否则子 runtime 没有对应的 finally 去减计数，影子会永久 busy。
+                if not getattr(task, "subagent_depth", 0):
+                    from app.shadow.manager import mark_turn_active
+
+                    mark_turn_active(project_id)
+            except Exception as exc:  # noqa: BLE001 — 影子创建失败必须 fail-closed
+                reason = str(exc) if isinstance(exc, ShadowError) else f"{type(exc).__name__}: {exc}"
+                logger.warning("shadow ensure failed project=%s: %s", project_id, reason)
+                yield AgentEvent(
+                    type="error",
+                    content="",
+                    error=(
+                        "shadow_unavailable: 无法创建项目影子工作区；"
+                        f"请在设置里切回“无”隔离或修好原因后重试（{reason}）"
+                    ),
+                    trace_id="",
+                )
+                return
+
         set_tool_context(
             session_id=task.session_id,
             user_id=task.user_id,
             tenant_id=task.tenant_id,
-            project_root=_project_root_of(task.workbench_context),
+            project_root=real_project_root,
             project_locator=_project_locator_of(task.workbench_context),
+            # 空串必须显式传：合并语义下省略会保留上一轮（可能是别的项目）的影子根。
+            shadow_root=shadow_root_path,
+            isolation=dict(isolation_raw),
+            workspace_mode=workspace_mode,
         )
 
         # 回合起点检查点（fail-open）：钩子内部吞掉所有异常，未绑定项目时直接跳过。
@@ -2514,17 +2578,22 @@ class AgentRuntime:
         # 建完**立刻上报**，但**不 await**：`report_checkpoint` 的超时是 5s，而这里在
         # 首字之前。网关正常时是回环毫秒级，可一旦网关慢/在重启，那 5s 会直接变成
         # 用户感知的"发出去半天不出字"。检查点上报是辅助能力，慢不该拖住对话。
+        #
+        # 影子模式下跳过：检查点写的是真实项目时间线，而这一轮改动都在影子里；
+        # 建点只会产生“看起来有保护、实际没有记录本轮改动”的噪音。影子的可回滚性
+        # 由 base manifest + discard 保证。
         from app.agent import checkpoint_hooks
 
-        _rec = checkpoint_hooks.turn_checkpoint_record(
-            "pre_turn", state_dir=checkpoint_hooks.checkpoint_state_dir()
-        )
-        if _rec is not None:
-            self._spawn_checkpoint_report(
-                _rec,
-                session_id=task.session_id,
-                turn_id=str(getattr(task, "turn_id", "") or ""),
+        if not shadow_root_path:
+            _rec = checkpoint_hooks.turn_checkpoint_record(
+                "pre_turn", state_dir=checkpoint_hooks.checkpoint_state_dir()
             )
+            if _rec is not None:
+                self._spawn_checkpoint_report(
+                    _rec,
+                    session_id=task.session_id,
+                    turn_id=str(getattr(task, "turn_id", "") or ""),
+                )
 
         start_time = time.time()
         total_input_tokens = 0
@@ -2693,6 +2762,11 @@ class AgentRuntime:
                 # 工具侧（`sandbox.workspace_dir()`）据此把工作根从沙箱切到用户项目；
                 # 为空时回退沙箱。**只有字符串才收**，避免把结构体当成路径。
                 project_root=_project_root_of(task.workbench_context),
+                # 影子活动根：为空时工具侧回退真实项目根。显式传空串以清掉上一轮残留。
+                shadow_root=shadow_root_path,
+                # 会话/项目隔离策略（网络/凭证）。子 Agent 通过同一 contextvar 继承。
+                isolation=dict(isolation_raw),
+                workspace_mode=workspace_mode,
                 # M19：网关的 turn id（提交载荷透传）。checkpoint 的 `turn_id` 一格与
                 # 子 Agent 的归属都从这里取；此前**没有任何地方设置它**，于是
                 # `agent_runs.turn_id` 恒空、对账无法把 run 与已计费回合对应起来。

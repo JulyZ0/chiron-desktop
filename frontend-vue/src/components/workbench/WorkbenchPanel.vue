@@ -59,6 +59,8 @@ import { listAvailableGitCredentials, type GitCredential } from '../../api/gitCr
 // 还原点时间线独立成组件：回滚是写磁盘的操作，自带确认与结果展开，
 // 塞进这个已经千余行的面板只会让两边都难改。
 import CheckpointTimeline from './CheckpointTimeline.vue'
+import ShadowBar from './ShadowBar.vue'
+import ProjectIsolationMenu from './ProjectIsolationMenu.vue'
 import { pathKey, projectRelative } from './paths'
 import { describeApiError } from '../../utils/apiError'
 import { notify } from '../../utils/notify'
@@ -1478,6 +1480,11 @@ async function openWithSystem(entry: ProjectFileEntry) {
         class="wb-title"
         :title="rootPath || projectName"
       >{{ projectName || tr('chat.workbench_title') }}</span>
+      <ProjectIsolationMenu
+        v-if="projectId"
+        :project-id="projectId"
+        :project-name="projectName"
+      />
       <label
         class="wb-toggle"
         :title="tr('chat.workbench_show_hidden')"
@@ -1501,6 +1508,8 @@ async function openWithSystem(entry: ProjectFileEntry) {
         @click="emit('close')"
       >×</button>
     </header>
+
+    <ShadowBar :project-id="projectId || ''" />
 
     <!-- 只读横幅：常驻而不是首次提示。用户随时可能忘了这件事，
          而"改了没生效"的下一步动作是怀疑软件坏了。 -->

@@ -251,6 +251,23 @@ class ToolRegistry:
                 "invalid_arguments": errors,
             }
 
+        # 会话/项目隔离：网络工具闸门。放在 handler 之前，保证 MCP/浏览器/网页工具
+        # 在 offline 下连“尝试连接”都不会发生；返回结构化错误，前端可据此展示策略来源。
+        try:
+            from app.isolation_policy import network_tool_denial
+
+            denial = network_tool_denial(name, source=tool.source)
+        except Exception as exc:  # noqa: BLE001 — 策略层自身异常不阻断普通工具
+            logger.warning("isolation policy gate failed for %s: %s", name, exc)
+            denial = None
+        if denial:
+            return {
+                "error": denial,
+                "error_code": "isolation_network_denied",
+                "tool": name,
+                "source": tool.source,
+            }
+
         # R7：租户级沙箱并发槽。只在"当前没有持有槽位"时获取 —— run_code 内部再调
         # shell_exec 时沿用外层槽位，避免把配额变成"限制嵌套次数"。Redis 故障时
         # acquire 返回空租约（放行），不让配额组件拖垮代码执行。

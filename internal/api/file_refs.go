@@ -721,6 +721,13 @@ func expandFileRefs(ctx context.Context, sessionID, text string) string {
 	if !hasRoot {
 		return text
 	}
+	// 影子活跃时 `@文件` 必须读影子：Agent 刚创建/修改的文件在真实项目里还不存在，
+	// 从真实根展开会让用户引用不到自己刚看到的结果。
+	if loc.Provider != smProviderClient && loc.ID != "" {
+		if shadowRoot, err := activeShadowRoot(ctx, shadowPythonClient, loc.ID, root); err == nil && shadowRoot != "" {
+			root = shadowRoot
+		}
+	}
 	// 数量与字节两种预算都交给 renderRefBlocks：它同时负责把被省略的路径
 	// 列进 `<refs-omitted>`。在这里先裁剪等于把超出的引用静默丢掉 —— 模型会
 	// 把"没看到"当成"文件不存在"，这正是那个函数存在的理由。

@@ -209,7 +209,7 @@ router = APIRouter(prefix="/internal/deps", tags=["deps"])
 def require_internal_token(request: Request) -> None:
     """校验 ``X-Internal-Token``（与 Go 网关 ``internalTokenMW`` 同一凭据）。
 
-    与 ``app/api/isolation.py::_verify_gateway_key`` 同款策略：未配置 ⇒ 503
+    与 ``app/api/internal_auth.py::verify_gateway_key`` 同款策略：未配置 ⇒ 503
     （fail-closed，不存在"没配就放行"），不匹配 ⇒ 401。
     """
     expected = (settings.internal_token or "").strip()

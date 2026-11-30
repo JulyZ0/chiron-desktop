@@ -6,7 +6,7 @@
  * 三条设计约束（都来自"这份页面会被第一次打开软件的人看到"）：
  *  1. **每一步都能跳过**。装好就用是硬需求，任何一个组件今天不可用都不该把用户锁在引导里；
  *  2. **状态只从真实接口来**。模型看 `/v1/models`、连通性看 `/v1/system/components`、
- *     能力看 `/v1/kb` 与 `/v1/system/isolation` —— 不读上一次的界面缓存，
+ *     能力看 `/v1/kb` 与 `/v1/system/workspace-isolation` —— 不读上一次的界面缓存，
  *     否则用户会在"看起来已就绪"的引导里反复撞墙；
  *  3. **进度按 userId 隔离**，存在 localStorage（见 `api/welcomeStatus.ts`）。
  *     引导是"本机 + 本账号"的一次性体验，不需要后端新表。
@@ -160,7 +160,9 @@ const knowledgeSummary = computed(() => {
 const isolationLabel = computed(() => {
   const isolation = capabilities.value?.isolation
   if (!isolation?.ok || !isolation.effective) return t('welcome.isolation_unknown')
-  return t(`settings.isolation_level_${isolation.effective}`)
+  return isolation.effective === 'shadow'
+    ? t('settings.workspace_mode_shadow')
+    : t('settings.workspace_mode_none')
 })
 
 const isolationBelowFloor = computed(() => capabilities.value?.isolation.belowFloor === true)

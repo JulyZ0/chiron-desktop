@@ -346,11 +346,11 @@ onMounted(async () => {
       <RunModePanel />
     </a-tab-pane>
 
-    <!-- ── 执行隔离：档位查看 / 切换 / 撤销。桌面端才有本机沙箱，Web 端不显示 ── -->
+    <!-- ── 工作区隔离：无/影子 + 网络/凭证属性。桌面端才有本机执行环境，Web 端不显示 ── -->
     <a-tab-pane
       v-if="deviceStore.isDesktop"
       key="isolation"
-      :tab="$t('settings.isolation_title')"
+      :tab="$t('settings.workspace_mode_title')"
     >
       <IsolationPanel />
     </a-tab-pane>

@@ -116,6 +116,7 @@ import AskCard from '../components/chat/AskCard.vue'
 import ChatAttentionTray from '../components/chat/ChatAttentionTray.vue'
 import InteractionInbox from '../components/chat/InteractionInbox.vue'
 import InteractionBadge from '../components/chat/InteractionBadge.vue'
+import SessionIsolationMenu from '../components/chat/SessionIsolationMenu.vue'
 import CallChainTimeline from '../components/CallChainTimeline.vue'
 import { HistoryOutlined, ExportOutlined, BulbOutlined, BulbFilled, MoreOutlined, FontSizeOutlined, SearchOutlined, PartitionOutlined, RobotOutlined, DatabaseOutlined, SwapOutlined, SplitCellsOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
 import { effortLabelOf, normalizeEffort } from '../components/chat/effort'
@@ -3488,6 +3489,10 @@ function continueGeneration() {
             <InteractionBadge
               :live-ids="livePendingIds"
               @select="switchSession"
+            />
+            <SessionIsolationMenu
+              :session-id="activeSessionId"
+              :project-id="activeProjectId"
             />
             <!-- 分屏 6a：并排参考另一个会话（只读）。与"项目文件"同属视图开关，
                  所以排在会话导航之前。 -->

@@ -247,6 +247,16 @@ async def replace_in_files(
             continue
 
         # ── 真正落盘 ──
+        from app.isolation_policy import credential_write_denial
+
+        secret_denial = credential_write_denial(path)
+        if secret_denial:
+            entry["error"] = secret_denial
+            entry.pop("replacements", None)
+            files.append(entry)
+            total_replacements -= applied
+            matched -= 1
+            continue
         target = safe_join(path)
         conflict = check_before_write(target)
         if conflict:

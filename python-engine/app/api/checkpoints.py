@@ -41,7 +41,7 @@ from app.agent import checkpoint_hooks
 from app.agent import checkpoint_maintenance as cm
 from app.agent import checkpoint_service as cs
 from app.agent import git_checkpoint as gc
-from app.api.isolation import _verify_gateway_key
+from app.api.internal_auth import _verify_gateway_key
 
 logger = logging.getLogger(__name__)
 

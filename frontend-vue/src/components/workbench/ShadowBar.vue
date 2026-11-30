@@ -1,0 +1,362 @@
+<script setup lang="ts">
+/**
+ * 项目影子状态条：影子有改动时提示，并提供应用/丢弃/重建入口。
+ *
+ * 挂在项目工作台顶部；无项目或全局未开启影子时保持静默，不占空间。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { message, Modal } from 'ant-design-vue'
+import { useI18n } from 'vue-i18n'
+import {
+  applyShadow,
+  discardShadow,
+  getShadowDiff,
+  getShadowStatus,
+  rebuildShadow,
+  type ShadowChange,
+  type ShadowStatus,
+} from '../../api'
+import { serverErrorMessage } from '../../utils/apiError'
+
+const props = defineProps<{ projectId: string }>()
+const { t } = useI18n()
+
+const loading = ref(false)
+const busy = ref(false)
+const status = ref<ShadowStatus | null>(null)
+const expanded = ref(false)
+const allowDelete = ref(false)
+const selected = ref<ShadowChange | null>(null)
+const diffText = ref('')
+const diffLoading = ref(false)
+
+const visible = computed(() => {
+  const value = status.value
+  if (!value) return false
+  return value.workspace_mode === 'shadow' || value.state !== 'missing'
+})
+const count = computed(() => {
+  const changes = status.value?.changes
+  if (!changes) return 0
+  return changes.added + changes.modified + changes.deleted
+})
+const stateLabel = computed(() => {
+  const value = status.value
+  if (!value) return ''
+  if (value.state === 'missing') return t('settings.shadow_missing')
+  if (value.state === 'dirty') return t('settings.shadow_dirty', { n: count.value })
+  return t('settings.shadow_ready')
+})
+
+async function load() {
+  if (!props.projectId) {
+    status.value = null
+    return
+  }
+  loading.value = true
+  try {
+    status.value = await getShadowStatus(props.projectId)
+  } catch {
+    status.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
+function confirm(title: string, content: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    Modal.confirm({
+      title,
+      content,
+      okText: t('common.confirm'),
+      cancelText: t('common.cancel'),
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    })
+  })
+}
+
+async function apply() {
+  if (busy.value || !props.projectId) return
+  if (!(await confirm(t('settings.shadow_apply'), t('settings.shadow_confirm_apply')))) return
+  busy.value = true
+  try {
+    const result = await applyShadow(props.projectId, { allow_delete: allowDelete.value })
+    if (!result.ok) {
+      const detail = result.error === 'shadow_busy'
+        ? t('settings.shadow_busy')
+        : result.conflicts?.length
+          ? t('settings.shadow_conflicts', { n: result.conflicts.length })
+          : result.errors?.[0] || t('settings.shadow_apply_failed')
+      message.error(detail)
+    } else {
+      message.success(t('settings.shadow_applied', { n: result.applied?.length ?? 0 }))
+      if (result.skipped_delete?.length || result.skipped_sensitive?.length) {
+        message.warning(
+          t('settings.shadow_skipped', {
+            deleted: result.skipped_delete?.length ?? 0,
+            sensitive: result.skipped_sensitive?.length ?? 0,
+          }),
+        )
+      }
+    }
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_apply_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function discard() {
+  if (busy.value || !props.projectId) return
+  if (!(await confirm(t('settings.shadow_discard'), t('settings.shadow_confirm_discard')))) return
+  busy.value = true
+  try {
+    const result = await discardShadow(props.projectId)
+    if (!result.ok) {
+      message.error(result.error === 'shadow_busy' ? t('settings.shadow_busy') : t('settings.shadow_discard_failed'))
+      return
+    }
+    message.success(t('settings.shadow_discarded'))
+    selected.value = null
+    diffText.value = ''
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_discard_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function rebuild() {
+  if (busy.value || !props.projectId) return
+  busy.value = true
+  try {
+    await rebuildShadow(props.projectId)
+    message.success(t('settings.shadow_rebuilt'))
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_apply_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function showDiff(change: ShadowChange) {
+  if (!props.projectId) return
+  selected.value = change
+  diffLoading.value = true
+  diffText.value = ''
+  try {
+    const result = await getShadowDiff(props.projectId, change.path)
+    diffText.value = result.binary ? t('settings.shadow_binary') : result.diff || t('settings.shadow_empty_diff')
+  } catch (err) {
+    diffText.value = serverErrorMessage(err, t('settings.shadow_diff_failed'))
+  } finally {
+    diffLoading.value = false
+  }
+}
+
+let timer: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  void load()
+  timer = setInterval(() => void load(), 8000)
+})
+onBeforeUnmount(() => {
+  if (timer) clearInterval(timer)
+})
+watch(() => props.projectId, () => {
+  expanded.value = false
+  selected.value = null
+  diffText.value = ''
+  void load()
+})
+</script>
+
+<template>
+  <div v-if="visible" class="shadow-bar" :class="{ dirty: status?.state === 'dirty' }">
+    <div class="shadow-head">
+      <span class="shadow-title">{{ t('settings.shadow_title') }}</span>
+      <span class="shadow-state">{{ stateLabel }}</span>
+      <span v-if="status?.conflicts?.length" class="shadow-conflicts">
+        {{ t('settings.shadow_conflicts', { n: status.conflicts.length }) }}
+      </span>
+      <span class="spacer" />
+      <button
+        v-if="status?.state === 'dirty'"
+        type="button"
+        class="link"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? t('settings.shadow_hide') : t('settings.shadow_view') }}
+      </button>
+      <button
+        v-if="status?.state === 'missing'"
+        type="button"
+        class="link"
+        :disabled="busy"
+        @click="rebuild"
+      >
+        {{ t('settings.shadow_rebuild') }}
+      </button>
+      <button
+        v-if="status?.state === 'dirty'"
+        type="button"
+        class="primary"
+        :disabled="busy"
+        @click="apply"
+      >
+        {{ t('settings.shadow_apply') }}
+      </button>
+      <button
+        v-if="status?.state === 'dirty'"
+        type="button"
+        class="danger"
+        :disabled="busy"
+        @click="discard"
+      >
+        {{ t('settings.shadow_discard') }}
+      </button>
+    </div>
+
+    <div v-if="expanded && status" class="shadow-body">
+      <label v-if="status.changes.deleted" class="allow-delete">
+        <input v-model="allowDelete" type="checkbox">
+        {{ t('settings.shadow_allow_delete', { n: status.changes.deleted }) }}
+      </label>
+      <p v-if="status.changes.sensitive" class="hint">
+        {{ t('settings.shadow_sensitive', { n: status.changes.sensitive }) }}
+      </p>
+      <ul v-if="status.change_list.length" class="changes">
+        <li v-for="change in status.change_list" :key="change.path">
+          <button type="button" class="change" @click="showDiff(change)">
+            <span class="kind" :class="change.kind">{{ change.kind }}</span>
+            <span class="path">{{ change.path }}</span>
+            <span v-if="change.sensitive" class="sensitive">secret</span>
+          </button>
+        </li>
+      </ul>
+      <p v-else class="hint">{{ t('settings.shadow_no_changes') }}</p>
+      <div v-if="selected" class="diff">
+        <div class="diff-head">
+          <span>{{ selected.path }}</span>
+          <a-spin v-if="diffLoading" size="small" />
+        </div>
+        <pre>{{ diffText }}</pre>
+      </div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.shadow-bar {
+  border-bottom: 1px solid var(--border-color, #e5e7eb);
+  padding: 8px 12px;
+  font-size: var(--fs-xs);
+  background: var(--bg-elevated, #fafafa);
+}
+.shadow-bar.dirty {
+  background: var(--color-warning-bg, #fffbeb);
+}
+.shadow-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.shadow-title {
+  font-weight: 600;
+}
+.shadow-state {
+  color: var(--text-secondary, #6b7280);
+}
+.shadow-conflicts {
+  color: var(--color-danger, #dc2626);
+}
+.spacer {
+  flex: 1;
+}
+.link,
+.primary,
+.danger {
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  padding: 2px 6px;
+}
+.primary {
+  color: var(--text-inverse);
+  background: var(--color-primary, #2563eb);
+  border-radius: 4px;
+}
+.danger {
+  color: var(--color-danger, #dc2626);
+}
+.link {
+  color: var(--color-primary, #2563eb);
+}
+.shadow-body {
+  margin-top: 8px;
+}
+.allow-delete {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  color: var(--text-secondary);
+}
+.hint {
+  margin: 4px 0;
+  color: var(--text-secondary, #6b7280);
+}
+.changes {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  max-height: 180px;
+  overflow: auto;
+}
+.change {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+  padding: 2px 0;
+}
+.kind {
+  width: 64px;
+  color: var(--text-secondary, #6b7280);
+}
+.kind.added { color: var(--color-success, #16a34a); }
+.kind.deleted { color: var(--color-danger, #dc2626); }
+.path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sensitive {
+  color: var(--color-warning, #b45309);
+}
+.diff-head {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-weight: 500;
+}
+.diff pre {
+  max-height: 260px;
+  overflow: auto;
+  background: var(--bg-code);
+  color: var(--text-primary);
+  padding: 8px;
+  border-radius: 4px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+</style>

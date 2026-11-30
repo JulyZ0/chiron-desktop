@@ -255,6 +255,11 @@ async def write_file(
     from app.tools.sandbox import safe_join
 
     target = safe_join(path)  # 沙箱隔离
+    from app.isolation_policy import credential_write_denial
+
+    secret_denial = credential_write_denial(path)
+    if secret_denial:
+        return {"error": secret_denial, "error_code": "isolation_credential_denied"}
     # 横切逻辑留在工具层，且**顺序不变**：冲突检查 → undo 快照 → 写入
     conflict = check_before_write(target)
     if conflict:

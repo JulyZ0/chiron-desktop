@@ -37,6 +37,11 @@ async def edit_file(
     # 沙箱隔离：路径一律 clamp 到工作区（此前有个 `root` 参数被传进来又被忽略 ——
     # schema 说它能改"path safety 的根"，实现根本不看它。已移除，免得模型以为能改根）
     target = safe_join(path)
+    from app.isolation_policy import credential_write_denial
+
+    secret_denial = credential_write_denial(path)
+    if secret_denial:
+        return {"error": secret_denial, "error_code": "isolation_credential_denied"}
 
     # 批 B：读**全文原文**经后端（`limit=0` 的语义见 `ReadResult` 的文档）——
     # 这里不能用默认分页：唯一性校验与 diff 都要求完整且逐字节精确的内容。

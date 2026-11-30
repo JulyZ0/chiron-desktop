@@ -9,7 +9,7 @@
 ## 鉴权与参数来源
 
 两者都用 ``X-Internal-Token``（与 ``/v1/checkpoints/restore`` 同款，见
-:func:`app.api.isolation._verify_gateway_key`）。**归属校验在网关**：这里只认
+:func:`app.api.internal_auth.verify_gateway_key`）。**归属校验在网关**：这里只认
 ``root`` / ``commit_sha``，无法判断调用者是否有权操作那个工作区。所以这两个端点
 **绝不能**直接暴露给浏览器 —— 网关侧分别是「按 checkpoint_id 查归属」与
 「平台 owner 写权限」两条路由。
@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 from app.agent import checkpoint_hooks
 from app.agent import checkpoint_maintenance as cm
 from app.agent import git_checkpoint as gc
-from app.api.isolation import _verify_gateway_key
+from app.api.internal_auth import _verify_gateway_key
 
 logger = logging.getLogger(__name__)
 

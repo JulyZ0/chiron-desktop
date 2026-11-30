@@ -84,21 +84,51 @@ def project_root() -> Path | None:
 
 
 def workspace_dir() -> Path:
-    """agent 文件操作的唯一根目录。
+    """agent 文件操作的唯一根目录（兼容别名）。
 
-    优先返回会话项目根（D6 单仓库模式）；没有项目根时回退到沙箱 workspace。
-    ``safe_join`` / ``git_tools`` / ``run_code`` 等都以此为边界，因此这一处切换
-    就决定了"agent 改的是用户的项目，还是沙箱里的副本"。
+    真正解析在 :func:`active_workspace_root`：影子 > 真实项目根 > 沙箱 workspace。
+    保留这个函数名是因为 ``safe_join`` / ``git_tools`` / ``run_code`` 等调用点很多，
+    逐处改名只会制造无意义的 diff。
     """
-    root = project_root()
-    if root is not None:
-        return root
+    return active_workspace_root()
+
+
+def sandbox_workspace() -> Path:
+    """沙箱 scratch 根：画布/无项目会话与 ``.tmp`` 使用，**永远不是影子**。"""
     d = get_sandbox_dir() / "workspace"
     try:
         d.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         logger.warning("workspace dir create failed: %s", e)
     return d
+
+
+def active_workspace_root() -> Path:
+    """本回合工具真正读写的根。
+
+    优先级：
+
+    1. ``shadow_root``（runtime 在创建影子后注入的会话上下文）；
+    2. 真实项目根；
+    3. 沙箱 workspace。
+
+    注意 ``project_root()`` 仍然只回答“真实项目根”——检查点、审批票据、``@`` 引用
+    归属需要它，不能因为 Agent 在影子里工作就改成影子路径。
+    """
+    from app.tools.context import get_tool_context
+
+    raw = get_tool_context("shadow_root")
+    if raw:
+        try:
+            candidate = Path(str(raw))
+            if candidate.is_absolute() and candidate.is_dir():
+                return candidate
+        except OSError:
+            pass
+    root = project_root()
+    if root is not None:
+        return root
+    return sandbox_workspace()
 
 
 def _sandbox_tmp_dir() -> Path:
@@ -118,9 +148,9 @@ def _sandbox_tmp_dir() -> Path:
     d = get_sandbox_dir() / "workspace" / ".tmp"
     try:
         d.mkdir(parents=True, exist_ok=True)
-    except OSError as e:  # noqa: BLE001 — 建不出来时退回 workspace 根，不阻断执行
+    except OSError as e:  # noqa: BLE001 — 建不出来时退回沙箱 scratch，不阻断执行
         logger.warning("sandbox tmp dir create failed: %s", e)
-        return workspace_dir()
+        return sandbox_workspace()
     return d
 
 

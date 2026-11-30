@@ -42,7 +42,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.agent import takeover as l0
-from app.api.isolation import _verify_gateway_key
+from app.api.internal_auth import _verify_gateway_key
 from app.config import settings
 from app.queue import takeover_job as job
 

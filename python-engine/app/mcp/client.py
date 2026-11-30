@@ -95,6 +95,14 @@ class ServerDef:
 
 def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> None:
     """Only the isolated broker role may connect directly to a non-read-only server."""
+    from app.isolation_policy import policy_from_context
+
+    policy = policy_from_context()
+    if policy.offline:
+        raise PermissionError(
+            f"MCP server '{server.name}' is blocked because the session network policy "
+            f"is {policy.network.value} (source={policy.source_network})."
+        )
     if role == "broker" or server.read_only:
         return
     raise PermissionError(

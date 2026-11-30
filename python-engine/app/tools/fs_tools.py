@@ -91,6 +91,12 @@ async def delete_file(path: str) -> dict[str, Any]:
     except ValueError:
         return {"error": "path escapes sandbox", "deleted": False}
 
+    from app.isolation_policy import credential_write_denial
+
+    secret_denial = credential_write_denial(path)
+    if secret_denial:
+        return {"error": secret_denial, "deleted": False, "error_code": "isolation_credential_denied"}
+
     conflict = check_before_write(target)
     if conflict:
         return {"error": conflict}

@@ -23,14 +23,14 @@ vi.mock('../../stores/auth', () => ({
 
 const mocks = vi.hoisted(() => ({
   listModels: vi.fn(),
-  getIsolationStatus: vi.fn(),
+  getWorkspaceIsolation: vi.fn(),
   fetchComponentsHealth: vi.fn(),
   listKnowledgeBases: vi.fn(),
 }))
 
 vi.mock('../../api', () => ({
   listModels: () => mocks.listModels(),
-  getIsolationStatus: () => mocks.getIsolationStatus(),
+  getWorkspaceIsolation: () => mocks.getWorkspaceIsolation(),
 }))
 
 vi.mock('../../api/systemHealth', async importOriginal => {
@@ -89,7 +89,7 @@ beforeEach(() => {
   mocks.listModels.mockResolvedValue([])
   mocks.fetchComponentsHealth.mockResolvedValue(healthyComponents())
   mocks.listKnowledgeBases.mockResolvedValue([])
-  mocks.getIsolationStatus.mockResolvedValue({ effective: 'job', below_floor: false, reasons: [] })
+  mocks.getWorkspaceIsolation.mockResolvedValue({ workspace_mode: 'none', network_policy: 'default', credential_policy: 'standard' })
 })
 
 describe('WelcomeView 四步流转', () => {
@@ -117,7 +117,7 @@ describe('WelcomeView 四步流转', () => {
     // ③ 可选能力：知识库已就绪 + 隔离档位只读展示
     expect(wrapper.find('[data-testid="welcome-panel-capabilities"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('1 个知识库已就绪')
-    expect(wrapper.text()).toContain('作业对象')
+    expect(wrapper.text()).toContain('本机隔离档位')
 
     await wrapper.get('[data-testid="welcome-primary"]').trigger('click')
     await flushPromises()

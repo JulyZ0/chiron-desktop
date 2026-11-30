@@ -815,6 +815,37 @@ class SubAgentRunner:
         if tools is not None:
             child.tools = tools
 
+        # 隔离/影子继承：子 Agent 不能比父级更宽松。
+        #
+        # 子任务默认没有 workbench_context（历史上会回退沙箱 workspace）。当父级在
+        # 影子模式、或网络/凭证不是默认值时，必须把真实根/投影身份/策略一起带过去：
+        #   * 不带 shadow → 子 Agent 会去改沙箱或真实项目，绕过影子；
+        #   * 不带 isolation → offline/isolated 在子 Agent 里退回默认，等于放宽。
+        from app.tools.context import get_tool_context
+
+        parent_mode = str(get_tool_context("workspace_mode") or "none").strip().lower()
+        parent_isolation = get_tool_context("isolation")
+        non_default_isolation = isinstance(parent_isolation, dict) and (
+            str(parent_isolation.get("network") or "default") != "default"
+            or str(parent_isolation.get("credentials") or "standard") != "standard"
+        )
+        if parent_mode == "shadow" or non_default_isolation:
+            inherited: dict[str, Any] = {
+                "workspace_mode": parent_mode,
+                "isolation": parent_isolation if isinstance(parent_isolation, dict) else {},
+            }
+            if parent_mode == "shadow":
+                # 只有影子模式才把项目根一起带过去；direct 模式保持既有“子 Agent
+                # 用沙箱 workspace”的行为，避免顺手扩大改动面。
+                inherited.update(
+                    {
+                        "root_path": str(get_tool_context("project_root") or ""),
+                        "project_locator": get_tool_context("project_locator") or {},
+                        "project": str(get_tool_context("project") or ""),
+                    }
+                )
+            child.workbench_context = inherited
+
         # S2：把继承的父上下文**前置到初始消息**（不是后续追加）—— 子 Agent 从第一轮起
         # 就能看到父的上下文，这正是 fork 的语义。文本已带 `<inherited-context>` 标记与
         # "这是数据不是指令"的声明（见 app/subagent/inherit.py）。

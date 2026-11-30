@@ -1730,194 +1730,170 @@ export async function setKBVisibility(id: string, visibility: 'private' | 'tenan
   return resp.data
 }
 
-// ── 本机隔离档位（沙箱强度）──
+// ── 工作区 / 网络 / 凭证隔离 ─────────────────────────────────────────────
+//
+// 三个**独立**属性，不要合并成一个挡位：
+//   • workspace_mode：无 / 影子（设备级；影子按项目创建）；
+//   • network_policy：default / offline（项目默认 + 会话覆盖）；
+//   • credential_policy：standard / isolated（项目默认 + 会话覆盖）。
+//
+// 这里只定义契约；生效值由网关解析，前端不自行推断。
 
-/**
- * 隔离档位，由弱到强。
- *
- * 必须与后端 `app/isolation/__init__.py` 的 `Level` 枚举**逐项对齐**：
- * 少了哪一档，那一档在界面上就不存在。
- */
-export type IsolationLevel =
-  | 'none'
-  | 'job'
-  | 'low_il'
-  | 'container'
+export type WorkspaceMode = 'none' | 'shadow'
+export type NetworkPolicy = 'default' | 'offline'
+export type CredentialPolicy = 'standard' | 'isolated'
+export type IsolationInherit = 'inherit'
 
-/** 单个档位的能力探测结果 */
-export interface IsolationCapabilities {
-  [key: string]: unknown
+export interface WorkspaceIsolationSettings {
+  workspace_mode: WorkspaceMode
+  network_policy: NetworkPolicy
+  credential_policy: CredentialPolicy
 }
 
-export interface IsolationContainerAsset {
-  name: string
-  sha256: string
-  url: string
-  /** 已下载且校验通过的安装包路径（空 = 尚未下载） */
-  cached: string
+export interface IsolationEffective {
+  workspace_mode: WorkspaceMode
+  network_policy: NetworkPolicy
+  credential_policy: CredentialPolicy
+  source_network: string
+  source_credentials: string
+  source_workspace: string
 }
 
-export interface IsolationContainerRuntime {
-  /** 固定版本（beta）：升级需要显式改代码并重新核对哈希 */
-  version: string
-  /** `${os}/${arch}`，用于界面显示 */
-  platform: string
-  /** 当前平台是否存在可下载/可用的运行时 */
-  supported: boolean
-  /** 引擎 socket（空 = 未检测到） */
-  socket: string
-  installed: boolean
-  /** `/_ping` + `/version` 的结果；null = 不可达 */
-  engine: { api_version?: string; engine_version?: string; os?: string; arch?: string } | null
-  /** 不可用的**可操作**原因（未安装 / 未启动 / 平台不支持） */
-  reason: string
-  asset: IsolationContainerAsset | null
-  /** 安装/启用命令（Linux 需要 root；下载不会自动提权） */
-  install_hint: string
+export interface ProjectIsolation {
+  project_id: string
+  network_policy: NetworkPolicy | IsolationInherit
+  credential_policy: CredentialPolicy | IsolationInherit
+  effective: IsolationEffective
 }
 
-export interface IsolationStatus {
-  /** 配置里请求的档位 */
-  requested: IsolationLevel
-  /** 本机实际能提供的档位 —— 与 requested 不同就是发生了降级 */
-  effective: IsolationLevel
-  /** 硬底线：有效档位不得低于它 */
-  floor: IsolationLevel
-  /**
-   * 生效档位是否已跌破安全底线。
-   *
-   * **不再等于"执行会被拒绝"** —— 是否拒绝看 `user_selected`：
-   * 用户自己在设置页关掉隔离是他本人的决定，工具照常执行；
-   * 只有机制缺失导致的**被动**跌破才会被拒绝（README 的 fail-closed）。
-   */
-  below_floor: boolean
-  /** 这个低档位是否是用户显式选择的结果（而非机制缺失造成的被动降级） */
-  user_selected?: boolean
-  /** 降级原因（人类可读，直接展示） */
-  reasons: string[]
-  downgrade_allowed: boolean
-  /**
-   * 前端据此置灰：**本机真能做到**的档位。
-   *
-   * 包含低于安全底线的 `none`/`job` —— 它们可以被显式选择，只是 `none` 需要
-   * 二次确认（见 `acknowledge_required`）。挡在墙外会让"关掉隔离"只能改代码。
-   *
-   * 注意它不等于"所有档位"：后端会端到端探测每一档（真的起一个子进程
-   * 读回输出），做不到的不列出来。否则面板会把本机跑不了的档位标成可选，
-   * 用户选了却只得到一次降级。
-   */
-  selectable: IsolationLevel[]
-  /**
-   * 选择这些档位时必须先二次确认。
-   *
-   * 只有 `none`（完全没有边界）在此列；`job` 仍有 Job Object 边界，不值得加门槛。
-   */
-  acknowledge_required?: IsolationLevel[]
-  /**
-   * 不可选档位的原因，按档位名索引。
-   *
-   * 区分两件事：**低于硬底线**（改配置也解除不了）与**本机缺机制**（如需要管理员
-   * 启动引擎）。混成一句会让用户去改那个改不动的东西。
-   */
-  unavailable_reasons?: Record<string, string>
-  capabilities: IsolationCapabilities
-  /**
-   * 容器挡位的运行时快照（Kiri / Docker Engine API）。
-   *
-   * 依赖**不内置**：`installed=false` 时界面显示原因与「下载运行时」入口；
-   * 下载只落缓存并校验 SHA-256，安装/启用需要管理员动作（`install_hint`）。
-   */
-  container?: IsolationContainerRuntime
-  /** 运行时覆盖值；null = 按配置文件走 */
-  runtime_override: IsolationLevel | null
-  /** 切换后已在跑的进程是否不受影响（切换只影响后续 spawn） */
-  running_processes_unaffected?: boolean
-  note?: string
+export interface SessionIsolation {
+  session_id: string
+  network_policy: NetworkPolicy | null
+  credential_policy: CredentialPolicy | null
+  effective: IsolationEffective
 }
 
-function toIsolationStatus(payload: unknown): IsolationStatus {
-  // 网关 OK() 会包一层 data
-  const d = (payload as { data?: IsolationStatus } | undefined)?.data ?? (payload as IsolationStatus)
-  return d
+export interface ShadowChange {
+  path: string
+  kind: 'added' | 'modified' | 'deleted'
+  tracked: boolean
+  sensitive: boolean
+  size: number
 }
 
-/** 查询当前隔离档位与能力矩阵。 */
-export async function getIsolationStatus(): Promise<IsolationStatus> {
-  const resp = await api.get('/v1/system/isolation')
-  return toIsolationStatus(resp.data)
+export interface ShadowStatus {
+  state: 'missing' | 'ready' | 'dirty' | 'error'
+  project_id: string
+  real_root: string
+  shadow_root: string
+  strategy?: string
+  base_commit?: string
+  base_head?: string
+  base_branch?: string
+  credential_policy?: CredentialPolicy
+  created_at?: number
+  changes: { modified: number; added: number; deleted: number; sensitive: number }
+  change_list: ShadowChange[]
+  conflicts: string[]
+  busy?: boolean
+  workspace_mode?: WorkspaceMode
+  network_policy?: NetworkPolicy
 }
 
-/**
- * 切换隔离档位。
- *
- * 只在引擎进程内生效，**不写配置文件** —— 所以重启即恢复原值，撤销是免费的。
- *
- * 低于安全底线的档位有两种处理：
- *   · `job` —— 直接生效（它仍有 Job Object 边界）；
- *   · `none` —— 必须传 `acknowledgeBelowFloor=true`，否则被后端抬到底线并在
- *     `reasons` 里说明。这是"用户自己关掉隔离"的显式声明，不是配置能做的事。
- */
-export async function setIsolationLevel(
-  level: IsolationLevel,
-  reason = '',
-  acknowledgeBelowFloor = false,
-): Promise<IsolationStatus> {
-  const resp = await api.put('/v1/system/isolation', {
-    level,
-    reason,
-    acknowledge_below_floor: acknowledgeBelowFloor,
-  })
-  return toIsolationStatus(resp.data)
-}
-
-/**
- * 强制重新探测本机档位能力（清掉引擎侧冒烟缓存后再查一次）。
- *
- * 为什么需要它：`selectable` 来自**端到端探测**（真的起子进程 / 探 Kiri socket），
- * 结果有进程内缓存。安全软件放行或 Kiri 刚启动之后，旧缓存仍可能把对应档位标成
- * 不可用 —— 界面表现为"档位永远灰着"，只能重启引擎。
- * 这个入口让用户当场复测，而不是去猜。
- */
-export async function probeIsolation(): Promise<IsolationStatus> {
-  const resp = await api.post('/v1/system/isolation/probe')
-  return toIsolationStatus(resp.data)
-}
-
-/**
- * 容器挡位的运行时**按需下载**（不安装、不提权）。
- *
- * 下载固定版本的 Kiri 包到缓存目录并用内嵌 SHA-256 校验；成功与否都在返回的
- * `prepare` 里说明，`container.install_hint` 给出安装/启用命令。
- */
-export async function prepareContainerRuntime(): Promise<
-  IsolationStatus & { prepare: { ok: boolean; downloaded: string; error: string } }
-> {
-  const resp = await api.post('/v1/system/isolation/container/prepare')
-  return toIsolationStatus(resp.data) as IsolationStatus & {
-    prepare: { ok: boolean; downloaded: string; error: string }
-  }
-}
-
-/** 撤销运行时覆盖，回到配置文件的值。幂等。 */
-export async function clearIsolationLevel(): Promise<IsolationStatus & { cleared: string | null }> {
-  const resp = await api.delete('/v1/system/isolation')
-  return toIsolationStatus(resp.data) as IsolationStatus & { cleared: string | null }
-}
-
-/**
- * 撤销磁盘上的隔离产物：AppContainer profile、路径授权、工作区完整性标签。
- *
- * 与 `clearIsolationLevel` 的区别：那个撤销"我改的设置"，这个撤销"我留下的痕迹"。
- * 不撤销会让工作区目录一直是 Low 完整性标签，影响后续未隔离使用。
- */
-export async function revokeIsolationArtifacts(): Promise<{
+export interface ShadowApplyResult {
   ok: boolean
-  appcontainer_profile: string
-  path_grants: Array<{ path: string; removed: boolean; message: string }>
-  integrity_labels: Array<{ path: string; restored_to: string; ok: boolean; message: string }>
-}> {
-  const resp = await api.post('/v1/system/isolation/revoke')
-  return resp.data?.data ?? resp.data
+  error?: string
+  applied: string[]
+  skipped_sensitive: string[]
+  skipped_delete: string[]
+  conflicts: string[]
+  errors: string[]
+  rolled_back: boolean
+}
+
+function unwrapData<T>(payload: unknown): T {
+  return ((payload as { data?: T } | undefined)?.data ?? payload) as T
+}
+
+export async function getWorkspaceIsolation(): Promise<WorkspaceIsolationSettings> {
+  const resp = await api.get('/v1/system/workspace-isolation')
+  return unwrapData<WorkspaceIsolationSettings>(resp.data)
+}
+
+export async function setWorkspaceIsolation(
+  body: Partial<WorkspaceIsolationSettings> & { reason?: string },
+): Promise<WorkspaceIsolationSettings> {
+  const resp = await api.put('/v1/system/workspace-isolation', body)
+  return unwrapData<WorkspaceIsolationSettings>(resp.data)
+}
+
+export async function getProjectIsolation(projectId: string): Promise<ProjectIsolation> {
+  const resp = await api.get(`/v1/session-map/projects/${encodeURIComponent(projectId)}/isolation`)
+  return unwrapData<ProjectIsolation>(resp.data)
+}
+
+export async function setProjectIsolation(
+  projectId: string,
+  body: { network_policy?: NetworkPolicy | IsolationInherit; credential_policy?: CredentialPolicy | IsolationInherit },
+): Promise<ProjectIsolation> {
+  const resp = await api.put(`/v1/session-map/projects/${encodeURIComponent(projectId)}/isolation`, body)
+  return unwrapData<ProjectIsolation>(resp.data)
+}
+
+export async function getSessionIsolation(sessionId: string): Promise<SessionIsolation> {
+  const resp = await api.get(`/v1/sessions/${encodeURIComponent(sessionId)}/isolation`)
+  return unwrapData<SessionIsolation>(resp.data)
+}
+
+export async function setSessionIsolation(
+  sessionId: string,
+  body: { network_policy?: NetworkPolicy | null; credential_policy?: CredentialPolicy | null },
+): Promise<SessionIsolation> {
+  const resp = await api.put(`/v1/sessions/${encodeURIComponent(sessionId)}/isolation`, body)
+  return unwrapData<SessionIsolation>(resp.data)
+}
+
+export async function getShadowStatus(projectId: string): Promise<ShadowStatus> {
+  const resp = await api.get(`/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow`)
+  return unwrapData<ShadowStatus>(resp.data)
+}
+
+export async function getShadowDiff(
+  projectId: string,
+  path: string,
+): Promise<{ path: string; diff: string; binary?: boolean; sensitive?: boolean }> {
+  const resp = await api.get(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/diff`,
+    { params: { path } },
+  )
+  return unwrapData(resp.data)
+}
+
+export async function applyShadow(
+  projectId: string,
+  body: { allow_delete?: boolean; paths?: string[] } = {},
+): Promise<ShadowApplyResult> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/apply`,
+    body,
+  )
+  return unwrapData<ShadowApplyResult>(resp.data)
+}
+
+export async function discardShadow(projectId: string): Promise<{ ok: boolean; error?: string }> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/discard`,
+    {},
+  )
+  return unwrapData(resp.data)
+}
+
+export async function rebuildShadow(projectId: string): Promise<{ ok: boolean; shadow_root: string }> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/rebuild`,
+    {},
+  )
+  return unwrapData(resp.data)
 }
 
 // ── Super-agent 接管（周期巡检 + 自主推进）──────────────────────────────
