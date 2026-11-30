@@ -1253,3 +1253,20 @@ def test_fs_metadata_hardlink_group_is_restored(tmp_path: Path) -> None:
     result = env.restore(target, fs_metadata=meta)
     assert not result.failed, result.failed
     assert (env.root / "a.txt").stat().st_ino == (env.root / "b.txt").stat().st_ino
+
+
+def test_fs_metadata_acl_is_captured_and_reapplied(tmp_path: Path) -> None:
+    """层级 3 采集 ACL（Windows 安全描述符 / POSIX ACL xattr）并能幂等写回。"""
+    env = Env(tmp_path)
+    env.write("f.txt", "one\n")
+    _commit_all(env.root)
+
+    store = gc.UntrackedStore(env.store)
+    meta = gc.collect_fs_metadata(env.root, ["f.txt"], tier=3, store=store)
+    entry = next(e for e in meta if e.path == "f.txt")
+    if not entry.acl_sha256:
+        pytest.skip("ACL capture unavailable on this platform/filesystem")
+    assert store.exists(entry.acl_sha256)
+
+    dirs, failed = gc.apply_fs_metadata(env.root, [entry], store=store, affected={"f.txt"})
+    assert not failed

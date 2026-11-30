@@ -80,15 +80,25 @@ type deviceStat struct {
 	Mode  string `json:"mode,omitempty"`
 }
 
+// deviceMeta 是设备侧文件元数据（可选字段，旧设备代理不会返回）。
+//
+// 只用 mtime/mode：ACL 与硬链接要设备代理配合读安全描述符/建链接，跨机器语义
+// 也不成立，留待 S3 的逐操作 ProjectFS。缺省为零值表示"设备没提供"。
+type deviceMeta struct {
+	MtimeNS int64 `json:"mtime_ns,omitempty"`
+	Mode    int   `json:"mode,omitempty"`
+}
+
 type deviceEntry struct {
-	Name  string `json:"name"`
-	IsDir bool   `json:"is_dir"`
-	Size  int64  `json:"size"`
+	Name  string      `json:"name"`
+	IsDir bool        `json:"is_dir"`
+	Size  int64       `json:"size"`
+	Meta  *deviceMeta `json:"meta,omitempty"`
 }
 
 type deviceOpRequest struct {
 	ID           string `json:"id"`
-	Op           string `json:"op"` // canonicalize | stat | list | read | walk | hash | write | mkdir | remove | rename | git
+	Op           string `json:"op"` // canonicalize | stat | list | read | walk | hash | write | mkdir | remove | rename | setmeta | git
 	Root         string `json:"root,omitempty"`
 	Path         string `json:"path,omitempty"`
 	To           string `json:"to,omitempty"`
@@ -96,6 +106,9 @@ type deviceOpRequest struct {
 	Offset       int64  `json:"offset,omitempty"`
 	DataB64      string `json:"data_b64,omitempty"`
 	ExpectedHash string `json:"expected_hash,omitempty"`
+	// Meta 用于 setmeta（只改 mtime/mode，不动内容）与 write 的附带元数据。
+	// 旧设备代理不认识 setmeta 会返回 OK=false —— 服务端只记 debug 日志。
+	Meta *deviceMeta `json:"meta,omitempty"`
 	// Args 只用于 git op：由服务端构造，设备端不解释其语义，只负责在项目根内执行。
 	Args []string `json:"args,omitempty"`
 	// TimeoutMS 是 git op 的执行上限（毫秒）；缺省/越界时设备端用自己的默认值。

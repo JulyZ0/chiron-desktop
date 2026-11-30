@@ -653,11 +653,11 @@ GET       /v1/session-map/projects/{id}/checkpoint-health
   - 层级 3：再加硬链接分组与 Windows ADS（流内容进 CAS）。
   建点只 stat 快照内路径；回滚最后应用元数据（空目录 → 硬链接 → mtime/ADS），硬链接用"同目录临时链接 + `os.replace`"避免"删了没链上"的窗口。
 - **上报/落库**：hooks 上报 `fs_metadata`，网关在同一事务内整体替换 `checkpoint_fs_metadata`。
-- **ACL**：表保留 `acl_sha256` 列，但当前不采集（跨机器无意义；同机 ACL 留待设备协议阶段）。
+- **ACL**（层级 3）：Windows 用 ctypes 调 `GetNamedSecurityInfoW` 取安全描述符（owner/group/DACL）自相对二进制、POSIX 读 `system.posix_acl_access` xattr；字节写进 CAS，`acl_sha256` 即摘要。回滚用 `SetFileSecurityW` / `os.setxattr` 写回；无权限/不支持都只记入 `metadata_failed`，不影响内容恢复。
+- **设备镜像元数据协议**：设备 `walk` 条目新增可选 `meta{mtime_ns,mode}`；新建镜像时把设备 mtime/mode 落到镜像并存入 `<project>.meta.json` 基线；回写阶段对"内容未变但元数据变了"的文件发 `setmeta` op（旧代理返回 unsupported，只记一次 debug，不发内容、不覆盖数据）。设备元数据为空时不进入该阶段，避免对旧代理刷无用 RPC。
 
 尚未完成（Phase 4 剩余）：
 
-- 设备镜像协议：client 项目的元数据仍需随文件同步协议下发（当前只同步内容）。
-- `checkpoint_fs_metadata.acl_sha256` 的采集与应用（Windows 安全描述符/POSIX ACL）。
 - 跨机器降级策略的显式提示（哪些元数据在目标机器上无法复现）。
+- 设备侧 ACL/硬链接：需要设备代理支持读取安全描述符与建链接，当前协议只传 mtime/mode。
 - 设置页的其它入口（目前只在还原点面板内）。

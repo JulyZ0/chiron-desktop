@@ -74,6 +74,23 @@ func fakeProjectDeviceHooks(
 	t *testing.T, tenant, user, device string, files map[string]string, onWrite func(rel string) string,
 ) {
 	t.Helper()
+	fakeProjectDeviceWith(t, tenant, user, device, files, fakeDeviceOpts{onWrite: onWrite})
+}
+
+// fakeDeviceOpts 是 fake 设备的可选行为：
+//   - walkMeta：walk 时为这些文件返回设备元数据（模拟新版设备代理）；
+//   - onSetMeta：记录 setmeta 调用（旧代理会走默认分支回 unsupported）。
+type fakeDeviceOpts struct {
+	onWrite   func(rel string) string
+	walkMeta  map[string]*deviceMeta
+	onSetMeta func(rel string, meta *deviceMeta)
+}
+
+func fakeProjectDeviceWith(
+	t *testing.T, tenant, user, device string, files map[string]string, opts fakeDeviceOpts,
+) {
+	t.Helper()
+	onWrite := opts.onWrite
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		up := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
 		conn, err := up.Upgrade(w, r, nil)
@@ -125,7 +142,11 @@ func fakeProjectDeviceHooks(
 			case "walk":
 				resp.OK = true
 				for name := range files {
-					resp.Entries = append(resp.Entries, deviceEntry{Name: name})
+					entry := deviceEntry{Name: name}
+					if m := opts.walkMeta[name]; m != nil {
+						entry.Meta = m
+					}
+					resp.Entries = append(resp.Entries, entry)
 				}
 			case "read":
 				if content, ok := files[rel]; ok {
@@ -161,6 +182,15 @@ func fakeProjectDeviceHooks(
 				}
 				sum := sha256.Sum256([]byte(content))
 				resp.OK, resp.Hash = true, hex.EncodeToString(sum[:])
+			case "setmeta":
+				if req.Meta == nil {
+					resp.Error = "meta required"
+					break
+				}
+				if opts.onSetMeta != nil {
+					opts.onSetMeta(rel, req.Meta)
+				}
+				resp.OK = true
 			case "remove":
 				delete(files, rel)
 				resp.OK = true
@@ -462,5 +492,84 @@ func TestMirrorWriteBackFailureIsVisible(t *testing.T) {
 	// 同一批次的其它文件仍然要正常回写（失败不阻断）。
 	if files["b.txt"] != "v2" {
 		t.Fatalf("其它文件应正常回写: %q", files["b.txt"])
+	}
+}
+
+
+// ── 设备镜像元数据协议 ──
+
+func TestProjectMirrorMetadataRoundTrip(t *testing.T) {
+	t.Setenv("CHIRON_MIRROR_ROOT", t.TempDir())
+	files := map[string]string{"a.txt": "hello"}
+	fixed := time.Now().Add(-time.Hour).UnixNano()
+
+	var setMetaPaths []string
+	var setMetaValues []*deviceMeta
+	fakeProjectDeviceWith(t, "ten", "usr", "dev-meta", files, fakeDeviceOpts{
+		walkMeta: map[string]*deviceMeta{"a.txt": {MtimeNS: fixed, Mode: 0o644}},
+		onSetMeta: func(rel string, meta *deviceMeta) {
+			setMetaPaths = append(setMetaPaths, rel)
+			setMetaValues = append(setMetaValues, meta)
+		},
+	})
+
+	loc := projectLocator{
+		ID: "proj-meta-test", Provider: smProviderClient, DeviceID: "dev-meta",
+		RootPath: `D:\proj`,
+	}
+	root, err := ensureProjectMirror(context.Background(), "ten", "usr", loc)
+	if err != nil {
+		t.Fatalf("ensureProjectMirror: %v", err)
+	}
+	// 设备 mtime 必须落到镜像上：否则快照会记成"下载时刻"。
+	st, err := os.Stat(filepath.Join(root, "a.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ModTime().UnixNano() != fixed {
+		t.Fatalf("镜像 mtime = %d，期望 %d", st.ModTime().UnixNano(), fixed)
+	}
+
+	// 模拟回滚只改元数据（内容与基线一致）。
+	restored := fixed + int64(10*time.Minute)
+	ts := time.Unix(0, restored)
+	if err := os.Chtimes(filepath.Join(root, "a.txt"), ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncProjectMirrorBack(context.Background(), "ten", "usr", loc); err != nil {
+		t.Fatalf("syncProjectMirrorBack: %v", err)
+	}
+	if len(setMetaPaths) != 1 || setMetaPaths[0] != "a.txt" {
+		t.Fatalf("setmeta 调用 = %v，期望 [a.txt]", setMetaPaths)
+	}
+	if setMetaValues[0].MtimeNS != restored {
+		t.Fatalf("setmeta mtime = %d，期望 %d", setMetaValues[0].MtimeNS, restored)
+	}
+
+	// 基线已更新：再同步一次不应重复发 setmeta。
+	if err := syncProjectMirrorBack(context.Background(), "ten", "usr", loc); err != nil {
+		t.Fatalf("second sync: %v", err)
+	}
+	if len(setMetaPaths) != 1 {
+		t.Fatalf("基线更新后不应重复 setmeta：%v", setMetaPaths)
+	}
+}
+
+func TestProjectMirrorSkipsMetadataWithoutDeviceSupport(t *testing.T) {
+	t.Setenv("CHIRON_MIRROR_ROOT", t.TempDir())
+	files := map[string]string{"a.txt": "hello"}
+	// 没有 walkMeta：模拟旧设备代理（不提供元数据）。
+	fakeProjectDevice(t, "ten", "usr", "dev-old", files)
+
+	loc := projectLocator{
+		ID: "proj-old-meta", Provider: smProviderClient, DeviceID: "dev-old",
+		RootPath: `D:\proj`,
+	}
+	if _, err := ensureProjectMirror(context.Background(), "ten", "usr", loc); err != nil {
+		t.Fatalf("ensureProjectMirror: %v", err)
+	}
+	// 空基线时同步不应发任何 setmeta，也不应报错（旧代理不认识该 op）。
+	if err := syncProjectMirrorBack(context.Background(), "ten", "usr", loc); err != nil {
+		t.Fatalf("syncProjectMirrorBack: %v", err)
 	}
 }

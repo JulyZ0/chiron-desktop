@@ -67,6 +67,43 @@ func mirrorPaths(projectID string) (root, manifest string) {
 	return root, manifest
 }
 
+// mirrorMetaPath 是设备侧元数据基线（mtime/mode）。与内容清单分开存：
+// 内容摘要的语义是"设备确认的字节"，元数据是"设备确认的属性"，两者的
+// 更新时机不同（setmeta 可能失败而内容已写成功）。
+func mirrorMetaPath(projectID string) string {
+	return filepath.Join(mirrorBaseDir(), projectID+".meta.json")
+}
+
+// mirrorMeta 是一条设备侧元数据基线。
+type mirrorMeta struct {
+	MtimeNS int64 `json:"mtime_ns,omitempty"`
+	Mode    int   `json:"mode,omitempty"`
+}
+
+func loadMirrorMeta(path string) (map[string]mirrorMeta, error) {
+	out := map[string]mirrorMeta{}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return out, err
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]mirrorMeta{}, nil // 坏清单按空处理，跳过元数据同步
+	}
+	return out, nil
+}
+
+func saveMirrorMeta(path string, m map[string]mirrorMeta) error {
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func fileSHA256(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -218,6 +255,7 @@ func ensureProjectMirror(ctx context.Context, tenant, user string, loc projectLo
 		return "", err
 	}
 	manifest := make(map[string]string, len(walkResp.Entries))
+	meta := make(map[string]mirrorMeta, len(walkResp.Entries))
 	skipped := 0
 	for _, ent := range walkResp.Entries {
 		rel, ok := safeMirrorRel(ent.Name)
@@ -246,13 +284,29 @@ func ensureProjectMirror(ctx context.Context, tenant, user string, loc projectLo
 		if err := os.WriteFile(target, data, 0o600); err != nil {
 			return "", err
 		}
+		// 设备提供的 mtime/mode 落到镜像上：引擎快照采集的是镜像，不应用就会
+		// 把"下载时刻"当成用户文件的修改时间，回滚时再写回设备也是错的。
+		if ent.Meta != nil && (ent.Meta.MtimeNS > 0 || ent.Meta.Mode > 0) {
+			if ent.Meta.MtimeNS > 0 {
+				ts := time.Unix(0, ent.Meta.MtimeNS)
+				_ = os.Chtimes(target, ts, ts)
+			}
+			if ent.Meta.Mode > 0 {
+				_ = os.Chmod(target, os.FileMode(ent.Meta.Mode))
+			}
+			meta[rel] = mirrorMeta{MtimeNS: ent.Meta.MtimeNS, Mode: ent.Meta.Mode}
+		}
 		sum := sha256.Sum256(data)
 		manifest[rel] = hex.EncodeToString(sum[:])
 	}
 	if err := saveMirrorManifest(manifestPath, manifest); err != nil {
 		return "", err
 	}
-	slog.Info("project mirror ready", "project", loc.ID, "files", len(manifest), "skipped_large", skipped)
+	// 空元数据也写：它表示"设备没提供元数据"，同步回写时据此跳过整个元数据阶段
+	// （而不是把每个文件都当成"元数据变了"去发一次 setmeta）。
+	_ = saveMirrorMeta(mirrorMetaPath(loc.ID), meta)
+	slog.Info("project mirror ready", "project", loc.ID, "files", len(manifest),
+		"with_meta", len(meta), "skipped_large", skipped)
 	return root, nil
 }
 
@@ -276,6 +330,7 @@ func syncProjectMirrorBack(ctx context.Context, tenant, user string, loc project
 	var conflicts, failures []string
 	changed := 0
 	seen := map[string]bool{}
+	curMeta := map[string]mirrorMeta{}
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return nil
@@ -296,16 +351,19 @@ func syncProjectMirrorBack(ctx context.Context, tenant, user string, loc project
 			return nil
 		}
 		seen[rel] = true
+		st, err := os.Stat(path)
+		if err != nil {
+			return nil
+		}
+		// 内容不变也记录当前元数据：回滚可能只改 mtime（内容与基线一致），
+		// 那种情况必须走 setmeta，而不是因为"摘要相同"就跳过。
+		curMeta[rel] = mirrorMeta{MtimeNS: st.ModTime().UnixNano(), Mode: int(st.Mode().Perm())}
 		sum, err := fileSHA256(path)
 		if err != nil {
 			return nil
 		}
 		base, existed := manifest[rel]
 		if existed && base == sum {
-			return nil
-		}
-		st, err := os.Stat(path)
-		if err != nil {
 			return nil
 		}
 		if st.Size() > mirrorMaxWriteFile {
@@ -389,6 +447,43 @@ func syncProjectMirrorBack(ctx context.Context, tenant, user string, loc project
 		changed++
 	}
 	_ = saveMirrorManifest(manifestPath, manifest)
+
+	// 元数据回写（setmeta）。只在**建镜像时设备确实给了元数据**时才做：否则空基线
+	// 会被当成"每个文件的元数据都变了"，对旧设备代理发一堆它不认识的 op。
+	metaPath := mirrorMetaPath(loc.ID)
+	baselineMeta, _ := loadMirrorMeta(metaPath)
+	if len(baselineMeta) > 0 {
+		metaSynced, metaFailed := 0, 0
+		for rel, cur := range curMeta {
+			base, ok := baselineMeta[rel]
+			if ok && base == cur {
+				continue
+			}
+			abs := filepath.Join(loc.RootPath, filepath.FromSlash(rel))
+			resp, callErr := deviceHubSingleton.Call(ctx, tenant, user, loc.DeviceID, deviceOpRequest{
+				Op:   "setmeta",
+				Root: loc.RootPath,
+				Path: abs,
+				Meta: &deviceMeta{MtimeNS: cur.MtimeNS, Mode: cur.Mode},
+			})
+			if callErr != nil || !resp.OK {
+				metaFailed++
+				// 旧设备不认识 setmeta：记一次 debug 就够，不必每个文件刷屏。
+				if metaFailed == 1 {
+					slog.Debug("device setmeta unsupported or failed",
+						"project", loc.ID, "path", rel, "error", callErr)
+				}
+				continue
+			}
+			baselineMeta[rel] = cur
+			metaSynced++
+		}
+		_ = saveMirrorMeta(metaPath, baselineMeta)
+		if metaSynced > 0 {
+			slog.Info("project mirror metadata synced", "project", loc.ID, "files", metaSynced)
+		}
+	}
+
 	if walkErr != nil {
 		slog.Warn("mirror scan failed", "project", loc.ID, "error", walkErr)
 	}

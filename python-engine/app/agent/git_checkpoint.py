@@ -2122,6 +2122,87 @@ def _ads_entries(path: Path, store: UntrackedStore) -> tuple[tuple[str, str, int
     return tuple(out)
 
 
+def _windows_security_descriptor(path: Path) -> bytes | None:
+    """读 Windows 安全描述符（owner/group/DACL）的自相对二进制。
+
+    用 ctypes 直接调 ``GetNamedSecurityInfoW``：pywin32 不是依赖，而 ``icacls``
+    每个文件起一个进程在大仓库上不可接受。任何失败都返回 ``None`` —— ACL 是
+    增强项，不能因为它让建点失败。
+    """
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    se_file_object = 1
+    info = 0x00000001 | 0x00000002 | 0x00000004  # OWNER | GROUP | DACL
+    sd = ctypes.c_void_p()
+    advapi32.GetNamedSecurityInfoW.restype = wintypes.DWORD
+    advapi32.GetNamedSecurityInfoW.argtypes = [
+        wintypes.LPCWSTR, ctypes.c_int, wintypes.DWORD,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+    ]
+    advapi32.GetSecurityDescriptorLength.restype = wintypes.ULONG
+    advapi32.GetSecurityDescriptorLength.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    try:
+        code = advapi32.GetNamedSecurityInfoW(
+            str(path), se_file_object, info, None, None, None, None, ctypes.byref(sd)
+        )
+        if code != 0 or not sd.value:
+            return None
+        length = int(advapi32.GetSecurityDescriptorLength(sd))
+        if length <= 0 or length > 64 * 1024:
+            return None
+        return ctypes.string_at(sd, length)
+    except OSError:
+        return None
+    finally:
+        if sd.value:
+            kernel32.LocalFree(sd)
+
+
+def _read_acl_bytes(path: Path) -> bytes | None:
+    """读 ACL 的原始字节（Windows 安全描述符 / POSIX ACL xattr）。"""
+    sd = _windows_security_descriptor(path)
+    if sd is not None:
+        return sd
+    if hasattr(os, "getxattr"):
+        for name in ("system.posix_acl_access", "system.posix_acl_default"):
+            try:
+                data = os.getxattr(path, name)
+            except OSError:
+                continue
+            if data:
+                return data
+    return None
+
+
+def _apply_acl_bytes(path: Path, data: bytes) -> None:
+    """把 ACL 字节写回；不支持的平台/无权限时抛 OSError（由调用方记录）。"""
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        info = 0x00000001 | 0x00000002 | 0x00000004
+        advapi32.SetFileSecurityW.restype = wintypes.BOOL
+        advapi32.SetFileSecurityW.argtypes = [
+            wintypes.LPCWSTR, wintypes.DWORD, ctypes.c_void_p,
+        ]
+        buffer = ctypes.create_string_buffer(data, len(data))
+        if not advapi32.SetFileSecurityW(str(path), info, ctypes.cast(buffer, ctypes.c_void_p)):
+            raise OSError(ctypes.get_last_error(), "SetFileSecurityW failed")
+        return
+    if hasattr(os, "setxattr"):
+        os.setxattr(path, "system.posix_acl_access", data)
+        return
+    raise OSError("ACL is not supported on this platform")
+
+
 def collect_fs_metadata(
     root: Path,
     paths: Iterable[str],
@@ -2164,6 +2245,11 @@ def collect_fs_metadata(
                 f"{st.st_dev}:{st.st_ino}".encode("ascii", errors="replace")
             ).hexdigest()[:16]
         ads = _ads_entries(target, store) if (tier >= 3 and store is not None) else ()
+        acl_sha256 = ""
+        if tier >= 3 and store is not None:
+            acl = _read_acl_bytes(target)
+            if acl:
+                acl_sha256 = store.put(acl)
         out.append(FsMetadata(
             path=norm,
             kind="file",
@@ -2171,6 +2257,7 @@ def collect_fs_metadata(
             size=int(st.st_size),
             mtime_ns=int(st.st_mtime_ns),
             link_group=link_group,
+            acl_sha256=acl_sha256,
             ads=ads,
         ))
     return out
@@ -2255,6 +2342,11 @@ def apply_fs_metadata(
             try:
                 os.utime(target, ns=(item.mtime_ns, item.mtime_ns))
             except OSError as exc:
+                failed.append((item.path, str(exc)))
+        if item.acl_sha256 and store is not None:
+            try:
+                _apply_acl_bytes(target, store.get(item.acl_sha256))
+            except (OSError, GitError) as exc:
                 failed.append((item.path, str(exc)))
         for name, digest, _size in item.ads:
             if store is None:
