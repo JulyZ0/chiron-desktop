@@ -1,6 +1,7 @@
 """检查点 v2：分支车道、段、转移边、D+ raw 与文件系统元数据。
 
-设计见 `docs/checkpoint-redesign.md`。本迁移只做结构与回填，不改变现有读写路径：
+实现与不变量见 `internal/api/checkpoint_restore.go` 与 `python-engine/app/agent/git_checkpoint.py`。
+本迁移只做结构与回填，不改变现有读写路径：
 
 - `checkpoint_lanes`：按 `(workspace, repo_key, branch, detached_sha)` 分支车道；
 - `checkpoint_transitions`：lane 之间的切换边；

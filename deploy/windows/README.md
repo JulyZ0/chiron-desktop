@@ -41,37 +41,14 @@ Get-ScheduledTask -TaskName Chiron | Get-ScheduledTaskInfo
 Get-Process Chiron -ErrorAction SilentlyContinue
 ```
 
-## 备份
+## 备份 / 升级 / 反代
 
-停机一致性备份（会检查进程是否在跑）：
+停机备份：`.\deploy\windows\backup.ps1 -BackupDir D:\ChironBackups`，**必须先退出
+Chiron**（运行中复制 PGDATA 会损坏）。备份含用户数据与密文配置；`APP_SECRET` /
+`KMS_KEK_KEYS` 不在其中，需单独托管。
 
-```powershell
-.\deploy\windows\backup.ps1 -BackupDir D:\ChironBackups
-```
+升级、恢复、日志、团队 Web 反代与验收的完整流程见
+[运维手册](../../docs/ops-runbook.md)（团队 Web 见第 8 节）。
 
-- 默认打包 `%APPDATA%\gh_Athenavi_chiron`（含嵌入式 PG/Redis 数据、日志、配置）。
-- **必须先退出 Chiron**：运行中复制 PGDATA 会得到损坏快照。脚本检测到进程默认拒绝，
-  维护窗口内可加 `-Force`（风险自负）。
-- 备份包含用户内容与密文配置；`APP_SECRET`/`KMS_KEK_KEYS` **不在其中**，需单独托管。
-- 恢复：停应用 → 解压覆盖数据目录 → 启动 → `python scripts/team_smoke.py --sse` 验收。
-
-## 日志
-
-- 应用/网关/引擎日志由 `run.py` 写入 `logs/*.stdout.log`、`*.stderr.log`，
-  **追加 + 10MB × 5 份轮转**（不再每次启动截断）。
-- 嵌入式 PG/Redis 日志在数据目录 `local/logs/`。
-- 不要用 `logs` 目录做长期审计：审计事实在数据库 `audit_logs`。
-
-## 升级
-
-1. 备份（上一节）；
-2. 退出 Chiron（托盘 → 退出，或 `Stop-Process -Name Chiron`）；
-3. 运行新安装包覆盖安装（数据目录不变）；
-4. 启动 → 登录 → 发一条消息确认模型可用；
-5. 失败回滚：卸载新版本 → 安装旧版本 → 必要时用备份恢复数据目录。
-
-## 需要确认的边界
-
-- 单机部署没有副本冗余：主机宕机 = 服务中断。备份与定期恢复演练是唯一保障。
-- 反向代理/TLS/域名按 `docs/team-domain-deployment.md` 配置（Caddy 推荐）。
-- 自动更新只校验同一发布仓库的 SHA-512，未接入发布签名（H51）。
+单机部署没有副本冗余：主机宕机 = 服务中断。自动更新只校验同一发布仓库的 SHA-512，
+未接入发布签名（H51）。

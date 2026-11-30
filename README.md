@@ -25,9 +25,21 @@
 - **知识库**：PageIndex 自托管或 Cloud；批量/文件夹导入、内容去重、引用带页码深链。
 - **记忆**：结构化条目（slot/key/value）、冲突待裁决、整理与摘要。
 - **扩展**：技能、Agent Profile、MCP 插件、资源市场（安装前展示权限声明）。
+- **IM 机器人**：飞书/Lark/钉钉/QQ/微信私聊；飞书扫码创建、`/bind` 绑定 owner；
+  群聊 @ 门控与媒体能力按平台支持（缺口见 [开发计划](docs/plan.md)）。
 - **团队模式**：账号/邀请/角色、会话分享、会话地图、后台运维（用户/配额/审计/模型/服务商）。
 - **安全与合规**：Provider 密钥信封加密 + 可插拔 KMS + 轮换；审计日志；`no_retention`
   隐私模式；敏感操作审批。
+
+## 范围与非目标
+
+- 部署：Windows 桌面是唯一承诺形态；同一程序可作团队 Web（浏览器 + 本机反代）；
+  容器/WSL/Kiri 真机编排不承诺。
+- 单机无副本冗余：宕机即中断，保障靠备份/恢复演练，不做 HA。
+- Git 只提供**人触发**的本地写（暂存/提交/丢弃/分支）与受控 push/PR；不提供
+  `reset --hard`、rebase、merge、冲突解决或历史改写；无内嵌终端。
+- 不做公有 SaaS 多租户、第三方代码的不可信执行市场。
+- 发布只校验同一仓库清单的 SHA-512，未接入发布签名。
 
 ## 架构
 
@@ -78,8 +90,8 @@ cd frontend-vue && pnpm install && pnpm dev   # http://localhost:5173
 .\deploy\windows\backup.ps1 -BackupDir D:\ChironBackups
 ```
 
-- 域名 / TLS / Caddy 反代：[团队域名部署](docs/team-domain-deployment.md)
-- 备份恢复、升级回滚、告警、故障速查、KMS 轮换：[运维手册](docs/ops-runbook.md)
+- 团队 Web（域名/TLS/反代）、备份恢复、升级回滚、告警、故障速查、KMS 轮换：
+  [运维手册](docs/ops-runbook.md)
 - 升级前必须先跑 `alembic upgrade head`；schema 不匹配时网关拒绝启动。
 
 ## 目录结构
@@ -116,13 +128,13 @@ transcript 单写者、RTL 逻辑属性。
 
 | 想知道 | 去哪 |
 |---|---|
-| 产品范围、现状与后续路线 | [PRD](docs/prd-remote-team.md) |
+| **接下来的开发任务与验收判据** | [开发计划](docs/plan.md) |
 | 本地模式契约（运行模式、preload、数据隔离、组件、推理代理） | [desktop-local/contracts.md](docs/desktop-local/contracts.md) |
-| 开发环境、配置、常用命令 | [CONTRIBUTING.md](docs/CONTRIBUTING.md) |
-| 团队域名与反代部署 | [team-domain-deployment.md](docs/team-domain-deployment.md) |
-| 备份恢复 / 升级回滚 / 告警 / 故障处置 | [ops-runbook.md](docs/ops-runbook.md) |
-| 主题与前端设计契约 | [style.md](frontend-vue/src/style.md) |
-| i18n 与 RTL 约定 | [i18n/README.md](frontend-vue/src/i18n/README.md) |
+| 开发环境、配置、常用命令、注释约定 | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| 团队 Web 部署 / 备份恢复 / 升级回滚 / 告警 / 故障处置 | [ops-runbook.md](docs/ops-runbook.md) |
+
+前端主题 token、i18n/RTL 等约定以 `frontend-vue/src/style.css` 的分节注释、
+`src/i18n/languages.ts` 与 `pnpm run check:ui` 的守卫为准（不再单独维护说明文档）。
 
 ## 致谢
 

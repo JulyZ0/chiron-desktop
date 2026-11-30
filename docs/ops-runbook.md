@@ -30,7 +30,7 @@
 超限时直连返回 429、自动续跑跳过本轮。队列 worker 的并发另由
 `QUEUE_WORKER_CONCURRENCY` / `QUEUE_WORKER_GLOBAL_CONCURRENCY` 控制。
 
-反向代理的 SSE 配置见 `team-domain-deployment.md`（关闭缓冲、放宽读写超时）。
+反向代理的 SSE 配置见第 8 节（关闭缓冲、放宽读写超时）。
 
 ## 3. 备份与恢复（上线前必须演练一次）
 
@@ -109,7 +109,39 @@ DLQ 增长、限流降级、内存异常）。先接这组，再按事故复盘�
 4. 网关与引擎都更新后，再删旧 KEK；
 5. `APP_SECRET` 轮换会让所有 JWT 失效（全员重新登录），且旧 v1 密文需要先完成迁移，按维护窗口执行。
 
-## 8. 已知未覆盖
+## 8. 团队 Web 模式（Windows 主机 + 反向代理）
+
+目标：成员不装客户端，浏览器打开 `https://<域名>`，用邮箱/用户名 + 密码登录。主机运行
+Chiron 桌面程序（owner = 首个 Windows 用户），本机反向代理终止 TLS 并转发给网关。
+
+1. **前置**：安装并运行 Chiron；owner 在「个人资料 → 修改密码」设置密码；域名 A/AAAA
+   指向主机；防火墙只开 80/443，**网关端口不对外**。
+2. **固定端口**：桌面壳默认随机端口，反代无法稳定指向。`setx CHIRON_GATEWAY_PORT 8088`
+   后重启，`netstat -ano | findstr :8088` 确认监听。
+3. **后台「服务」**：团队服务模式=开；绑定地址 `127.0.0.1`；对外地址
+   `https://<域名>`；保存后重启网关。服务模式关闭公开注册，成员由「后台 → 用户管理」创建。
+4. **反代**：Caddy 推荐（SSE 不缓冲、放宽超时）：
+
+   ```caddyfile
+   chiron.example.com {
+       encode zstd gzip
+       reverse_proxy 127.0.0.1:8088 {
+           flush_interval -1
+           transport http { read_timeout 10m; write_timeout 10m }
+       }
+   }
+   ```
+
+   Nginx 等价要点：`proxy_buffering off`、`client_max_body_size 70m`、
+   `proxy_read_timeout 600s`，并传 `Host` / `X-Forwarded-For` / `X-Forwarded-Proto`。
+5. **验收**：`https://<域名>` 是登录页且无注册入口；owner 建成员 → 首登强制改密 →
+   刷新保持登录；分享链接匿名可开；禁用成员后下一次请求退回登录；对话逐帧流式输出。
+6. 客户端用 **http 明文**连非回环地址时，必须在客户端「连接 Chiron 服务」页显式勾选
+   「允许不安全连接」（token 会明文传输）；生产团队模式应始终使用 HTTPS。
+
+## 9. 已知未覆盖
+
+任务编号与验收判据见 [plan.md](plan.md)（OPS-1/OPS-2、C1/C1b/C2、H51）。
 
 - 多实例演练（C2）、Kiri 容器挡位真机 E2E（C1b）、团队主机压测（C1）仍需环境；
 - 发布签名（H51）未落地：自动更新只校验同一仓库清单的 SHA-512；

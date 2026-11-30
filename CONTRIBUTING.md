@@ -1,6 +1,7 @@
 # 贡献指南
 
-面向本仓库开发者的入口：怎么跑起来、关键配置是什么、常用命令有哪些、目录怎么划分。
+面向本仓库开发者的补充说明：开发态登录、关键配置、常用命令、注释与迁移约定。
+启动步骤、前置依赖与目录结构见根 [README.md](README.md)。
 
 ## 开发环境登录标志位
 
@@ -13,23 +14,6 @@ VITE_DEV_AUTH_BYPASS=1                     # 环境变量
 localStorage.setItem('chiron.dev.auth-bypass', '1')
 ```
 **撤销**：`?devAuthBypass=0`，或控制台 `__chironDisableAuthBypass()` 后刷新。
-## 快速开始
-
-```bash
-python scripts/init.py           # 交互式初始化：生成 APP_SECRET、写 .env、自检依赖
-python run.py setup              # 安装 Python / 前端依赖
-python -m alembic upgrade head   # 建库到基线（需 PostgreSQL 可达）
-python run.py start              # 网关 :8080 + 引擎 :8000 + MCP Broker :8001
-# 打开前端注册第一个账号 —— 它自动成为系统管理员（owner）
-# （仅源码态如此：桌面端没有注册概念，见[本地模式契约](desktop-local/contracts.md)）
-```
-
-> **本机需要先退出沙箱隔离**：引擎默认 `SANDBOX_BACKEND=service`（工具执行下沉到独立
-> 受限容器），本机通常没有该容器，探测失败会**拒绝启动**（fail-closed）。
-> 请在 `.env` 设 `SANDBOX_BACKEND=local`（或 `DEGRADED_MODE=true` 允许回退进程内执行）。
-
-> 非交互场景：`python scripts/init.py --check`（只自检）、
-> `python scripts/init.py --set POSTGRES_DSN=... --migrate`（写 .env 并执行迁移）。
 
 ## 关键配置
 
@@ -61,20 +45,11 @@ make check-all                            # 全量：再加 Python(pytest/ruff/m
 > Go 只要看到 `vendor/` 就按 vendor 模式做一致性检查并报 `inconsistent vendoring`。
 > `run.py`、`Makefile`、`Dockerfile` 已在编译入口显式排除该目录。
 
-## 目录结构
+## 前端 i18n
 
-```
-cmd/               网关与 CLI（chiron 网关；chiron-cli 管理本地启动的进程）
-internal/          Go 网关实现（api、auth、bloom、broadcast、db、engine、session、storage…）
-python-engine/     引擎实现（app/agent、queue、api、tools、knowledge、memory…）
-desktop-local/     数据栈引导器（embedded PG + bundled Redis）与本机组件管理（`python -m app.launcher`）
-frontend-vue/      Vue 3 前端（Vite + Electron）
-migrations/        Alembic 迁移（单一权威基线 + 手写 SQL）
-market/skills/     内置技能资产（`{name}/SKILL.md` 目录型技能），运行时经内置源读取
-shared/            跨端契约事实源（如 workstations.json，由三端契约测试比对）
-pageindex-service/ 文档索引服务（知识库页面级检索）
-sandbox-service/   工具执行沙箱服务
-```
+源语言 `zh-CN`，支持 `zh-CN` / `en-US` / `ar`（RTL）；语言清单唯一来源是
+`frontend-vue/src/i18n/languages.ts`。新增文案先写 `src/locales/zh-CN/`，再补其它语言；
+不得硬编码中文 UI 文案 —— `pnpm run check:ui` 的 `check-i18n` 会拦截。
 
 ## 代码注释
 
@@ -92,10 +67,10 @@ sandbox-service/   工具执行沙箱服务
 
 | 想知道 | 去哪 |
 |---|---|
-| 本地模式的完整契约（运行模式、preload 暴露面、本地身份、数据隔离、组件、推理代理、用量） | [本地模式契约](desktop-local/contracts.md) |
-| 产品范围、现状与后续路线 | [PRD](prd-remote-team.md) |
-| 团队域名部署（证书、反向代理、验收脚本） | [团队部署](team-domain-deployment.md) |
-| 备份恢复 / 升级回滚 / 告警 / 故障处置 | [运维手册](ops-runbook.md) |
+| 启动步骤、目录结构、部署入口 | [README.md](README.md) |
+| 本地模式的完整契约（运行模式、preload 暴露面、本地身份、数据隔离、组件、推理代理、用量） | [本地模式契约](docs/desktop-local/contracts.md) |
+| 接下来的开发任务与验收判据 | [开发计划](docs/plan.md) |
+| 团队 Web 部署 / 备份恢复 / 升级回滚 / 告警 / 故障处置 | [运维手册](docs/ops-runbook.md) |
 
 ## 数据库迁移
 
