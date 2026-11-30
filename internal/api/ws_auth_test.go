@@ -123,9 +123,32 @@ func newWSAuthTestEnv(t *testing.T) *wsAuthTestEnv {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	mux.Handle("GET /v1/business", protected)
-	env.server = httptest.NewServer(mux)
-	t.Cleanup(env.server.Close)
+	env.server = newDrainableTestServer(t, mux)
 	return env
+}
+
+// newDrainableTestServer 起一个 httptest.Server，并在 cleanup 里等**所有** handler 返回。
+//
+// `httptest.Server.Close` 只等非 hijack 的请求；WebSocket 升级后连接被 hijack，
+// handler 在 Close 返回时可能还在收尾（defer 里的 monitor stop、撤销广播遍历）。
+// 这些用例会在 cleanup 里把包级 `db.Redis` 恢复成上一个值 —— 只要 handler 还在跑，
+// `-race` 就会把"测试改全局、handler 读全局"判成数据竞争。
+//
+// cleanup 注册顺序：调用方（本 helper）在测试里注册得比"恢复 db.Redis"晚，
+// LIFO 保证这里先于恢复执行；各连接自身的 Close 注册得更晚，所以先于这里执行。
+func newDrainableTestServer(t *testing.T, h http.Handler) *httptest.Server {
+	t.Helper()
+	var inflight sync.WaitGroup
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inflight.Add(1)
+		defer inflight.Done()
+		h.ServeHTTP(w, r)
+	}))
+	t.Cleanup(func() {
+		srv.Close()
+		inflight.Wait()
+	})
+	return srv
 }
 
 func (e *wsAuthTestEnv) issueToken(t *testing.T, mustChange bool) {

@@ -117,12 +117,12 @@ jobs:
           go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"
           "$(go env GOPATH)/bin/govulncheck" ./...
       # 并发缺陷只在 -race 下暴露；只挑并发重的包，控制时长。
+      # 此前这里还列了 `./internal/queue/...`，该包已不存在 —— 它让整条命令
+      # 以 "setup failed" 失败，再靠 `||` 重跑一次才拿到真实结果，白白多跑一遍。
       - name: Race detector (concurrency-heavy packages)
         run: |
           go test -mod=mod -race -count=1 -parallel 1 \
-            ./internal/api/ ./internal/session/ ./internal/auth/ ./internal/queue/... 2>/dev/null \
-            || go test -mod=mod -race -count=1 -parallel 1 \
-                 ./internal/api/ ./internal/session/ ./internal/auth/
+            ./internal/api/ ./internal/session/ ./internal/auth/
       # live/diag 用例要**真机** PostgreSQL/Redis（由下面的 integration job 用 services 提供）。
       # 这里按测试名过滤：仓内 live 用例没有 //go:build 标记，靠"环境缺失即自跳过"，
       # 混在一起只会让"跳过"与"通过"分不清。口径与 scripts/ci-smoke.sh 一致。

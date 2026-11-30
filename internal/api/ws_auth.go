@@ -111,7 +111,9 @@ func monitorWebSocketAuth(conn *websocket.Conn, claims *auth.Claims, a *auth.Aut
 
 	ctx, cancel := context.WithCancel(context.Background())
 	revalidateWait := wsAuthRevalidateInterval
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		ticker := time.NewTicker(revalidateWait)
 		defer ticker.Stop()
 		for {
@@ -130,8 +132,14 @@ func monitorWebSocketAuth(conn *websocket.Conn, claims *auth.Claims, a *auth.Aut
 			}
 		}
 	}()
+	// stop 必须是**屏障**：返回后不再有本连接的读取（`db.Redis`、连接表）。
+	//
+	// 只 cancel 不等退出的话，goroutine 可能正停在 `tokenRevokedByEpoch` 的读里：
+	// 测试在 handler 返回后恢复 `db.Redis`，就会与这次读撞成数据竞争；
+	// 生产侧则表现为"连接已摘除、后台还在用旧凭据查一次"。
 	return func() {
 		cancel()
+		<-stopped
 		wsAuthConnections.Delete(entry)
 	}
 }

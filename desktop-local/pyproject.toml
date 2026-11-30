@@ -26,6 +26,11 @@ dependencies = [
   "SQLAlchemy>=2.0",
   "psycopg2-binary>=2.9",
   "python-dotenv>=1.0",
+  # 组件 manifest 验签（H51）：`app/components/manifest_signature.py` 用 Ed25519 校验
+  # 发布者签名。它是**安装路径的强制项**（缺依赖即 fail-closed 拒绝安装），所以必须
+  # 在这里声明，而不是靠"碰巧环境里有"。`requirements.lock` 里也要有对应哈希条目，
+  # 否则桌面端按锁文件装出来的 venv 仍会在验签时报"缺少验签依赖"。
+  "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]

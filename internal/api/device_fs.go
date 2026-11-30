@@ -459,7 +459,9 @@ func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func()
 
 	ctx, cancel := context.WithCancel(context.Background())
 	issuedAt := ticket.issuedAt.Unix()
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		ticker := time.NewTicker(wsAuthRevalidateInterval)
 		defer ticker.Stop()
 		for {
@@ -491,8 +493,10 @@ func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func()
 			}
 		}
 	}()
+	// 与 `monitorWebSocketAuth` 同一个理由：stop 返回后不得再有一次 `db.Redis` 读取。
 	return func() {
 		cancel()
+		<-stopped
 		wsAuthConnections.Delete(entry)
 	}
 }

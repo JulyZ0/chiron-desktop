@@ -48,8 +48,9 @@ func newDeviceFSTestEnv(t *testing.T, timings deviceFSTimings) *deviceFSTestEnv 
 	}
 	// H46：WS 只认票据（`?ticket=`），query token 已删除。
 	tickets := newDeviceTicketStore()
-	srv := httptest.NewServer(DeviceFSHandler(hub, tickets))
-	t.Cleanup(srv.Close)
+	// 与 ws_auth_test 同一套 drain 语义：cleanup 里先等 hijack 的 handler 退出，
+	// 再把包级 `db.Redis` 恢复成上一个值（否则 `-race` 会判成测试改全局的竞争）。
+	srv := newDrainableTestServer(t, DeviceFSHandler(hub, tickets))
 	return &deviceFSTestEnv{hub: hub, srv: srv, token: token, tickets: tickets, tenant: "1"}
 }
 

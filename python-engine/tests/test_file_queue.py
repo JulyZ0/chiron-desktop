@@ -68,12 +68,21 @@ def test_same_file_different_spellings_share_one_key(workspace: Path):
     assert keys.pop()  # 非空
 
 
-def test_key_is_normcased_for_windows_case(workspace: Path):
-    """Windows 上大小写不敏感：`A.TXT` 与 `a.txt` 是同一个文件。"""
+def test_key_is_normcased(workspace: Path):
+    """key 必须与 `os.path.normcase` 同口径 —— 折叠规则由文件系统决定，不由我们发明。
+
+    Windows 上大小写不敏感：`A.TXT` 与 `a.txt` 是同一个文件，必须同一条队；
+    POSIX 上它们是两个文件，折叠成同一条队反而会让互不相关的写互相等待。
+    两种情况都断言"key 已按 normcase 折叠"，Windows 分支再断言大小写确实被折掉。
+    """
     upper = file_queue.mutation_key("write_file", {"path": "A.TXT"})
     lower = file_queue.mutation_key("write_file", {"path": "a.txt"})
 
-    assert upper == lower == os.path.normcase(upper)
+    assert upper == os.path.normcase(upper)
+    if os.path.normcase("A") == "a":
+        assert upper == lower
+    else:
+        assert upper != lower
 
 
 def test_different_files_have_different_keys(workspace: Path):

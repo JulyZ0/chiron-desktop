@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,7 +13,12 @@ import (
 )
 
 // flushRecorder 是 handleSSE 需要的 ResponseWriter：支持 Flush 并记录写出的字节。
+//
+// `handleSSE` 在自己的 goroutine 里写，测试在另一个 goroutine 里读（等 connected
+// 事件）。http.ResponseWriter 在生产路径上由 net/http 保证"单请求单 goroutine"，
+// 这里是测试自造的共享缓冲，必须自己上锁 —— 否则 `-race` 会把测试脚手架判成数据竞争。
 type flushRecorder struct {
+	mu      sync.Mutex
 	header  http.Header
 	body    bytes.Buffer
 	flushed int
@@ -20,10 +26,28 @@ type flushRecorder struct {
 
 func newFlushRecorder() *flushRecorder { return &flushRecorder{header: http.Header{}} }
 
-func (f *flushRecorder) Header() http.Header         { return f.header }
-func (f *flushRecorder) Write(p []byte) (int, error) { return f.body.Write(p) }
-func (f *flushRecorder) WriteHeader(int)             {}
-func (f *flushRecorder) Flush()                      { f.flushed++ }
+func (f *flushRecorder) Header() http.Header { return f.header }
+
+func (f *flushRecorder) Write(p []byte) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.body.Write(p)
+}
+
+func (f *flushRecorder) WriteHeader(int) {}
+
+func (f *flushRecorder) Flush() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.flushed++
+}
+
+// bodyString 返回当前已写出的内容（加锁读取，可与 handleSSE 的写并发）。
+func (f *flushRecorder) bodyString() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.body.String()
+}
 
 // TestHandleSSEReturnsOnDrain 钉住"停机时 SSE 会主动收尾"。
 //
@@ -46,10 +70,10 @@ func TestHandleSSEReturnsOnDrain(t *testing.T) {
 
 	// 等连接就绪（handleSSE 会先写 connected 事件），再触发停机。
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !strings.Contains(rec.body.String(), "connected") {
+	for time.Now().Before(deadline) && !strings.Contains(rec.bodyString(), "connected") {
 		time.Sleep(5 * time.Millisecond)
 	}
-	if !strings.Contains(rec.body.String(), "connected") {
+	if !strings.Contains(rec.bodyString(), "connected") {
 		t.Fatal("SSE 连接未就绪：没有收到 connected 事件")
 	}
 
@@ -61,7 +85,7 @@ func TestHandleSSEReturnsOnDrain(t *testing.T) {
 		t.Fatal("BeginDrain 后 handleSSE 仍未返回：停机时会被 Shutdown 宽限期强杀")
 	}
 
-	if !strings.Contains(rec.body.String(), "server_shutdown") {
+	if !strings.Contains(rec.bodyString(), "server_shutdown") {
 		t.Error("收尾时未告知客户端 server_shutdown，前端只能看到静默断流并等待重连退避")
 	}
 }
