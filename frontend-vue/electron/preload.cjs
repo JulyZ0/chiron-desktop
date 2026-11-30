@@ -6,7 +6,7 @@
  */
 const { contextBridge, ipcRenderer } = require('electron')
 const shared = require('./shared.cjs')
-const { API_URL_ARG_PREFIX, MODE_ARG_PREFIX, TITLEBAR_ARG_PREFIX } = shared
+const { API_URL_ARG_PREFIX, MODE_ARG_PREFIX, ALLOW_INSECURE_ARG_PREFIX, TITLEBAR_ARG_PREFIX } = shared
 
 /**
  * 设备 token 的注入前缀，必须与 main.cjs 的 DEVICE_TOKEN_ARG_PREFIX 完全一致。
@@ -34,6 +34,18 @@ const rawMode = (
   modeFromArgv ? modeFromArgv.slice(MODE_ARG_PREFIX.length) : process.env.CHIRON_DESKTOP_MODE || ''
 ).toLowerCase()
 const mode = rawMode === 'local' || rawMode === 'cloud' ? rawMode : 'local'
+
+/**
+ * 用户是否显式允许明文（非回环 http）服务地址。
+ *
+ * 来源是 `config.json` 的 `allowInsecure`，主进程建窗时经 argv 注入。渲染进程的
+ * 凭据策略用它决定"明文连接是否附 Authorization"—— 默认 false，只有用户在连接
+ * 设置页勾选并保存后才为 true。
+ */
+const allowInsecureArg = process.argv.find(a => a.startsWith(ALLOW_INSECURE_ARG_PREFIX))
+const allowInsecure = allowInsecureArg
+  ? allowInsecureArg.slice(ALLOW_INSECURE_ARG_PREFIX.length) === '1'
+  : false
 
 /**
  * 本地设备 token：local 模式下由主进程注入（core 的握手结果），cloud 模式不注入。
@@ -76,6 +88,8 @@ contextBridge.exposeInMainWorld('chironDesktop', {
   apiUrl,
   /** 'local' | 'cloud'：当前运行模式（真相在主进程 config.json） */
   mode,
+  /** 用户是否显式允许明文非回环地址（凭据策略/连接设置页用） */
+  allowInsecure,
   /**
    * 本地设备 token（只读）：local 模式由主进程注入，cloud 模式恒为空串。
    * 页面在 local 模式下可以拿它做 `Authorization: Bearer`；也可以在空串时调
@@ -204,8 +218,8 @@ contextBridge.exposeInMainWorld('chironDesktop', {
 
   /** 测试连通性（打后端 /health）：成功 resolve，失败 reject 出可读 message */
   testApiUrl: url => ipcRenderer.invoke('desktop:test-api-url', url),
-  /** 保存地址并进入主界面 */
-  setApiUrl: url => ipcRenderer.invoke('desktop:set-api-url', url),
+  /** 保存地址并进入主界面；`allowInsecure` 由设置页的「允许不安全连接」勾选传入 */
+  setApiUrl: (url, options) => ipcRenderer.invoke('desktop:set-api-url', url, options),
   /** 从系统凭据库异步读取 token */
   getToken: () => ipcRenderer.invoke('desktop:get-token'),
   /** 加密持久化 / 清除 Bearer token */

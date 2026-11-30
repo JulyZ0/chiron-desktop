@@ -68,6 +68,7 @@ const ipcGuard = require('./ipc-guard.cjs')
 const {
   API_URL_ARG_PREFIX,
   MODE_ARG_PREFIX,
+  ALLOW_INSECURE_ARG_PREFIX,
   DEFAULT_DEV_URL,
   partitionFor,
   shouldQuitOnAllWindowsClosed,
@@ -2027,6 +2028,9 @@ function createWindow() {
   // 用户保存新地址后旧 env 不会更新。
   const additionalArguments = [`${MODE_ARG_PREFIX}${currentMode}`]
   if (apiUrl) additionalArguments.push(`${API_URL_ARG_PREFIX}${apiUrl}`)
+  // 用户显式开启了「允许不安全连接」：渲染进程的凭据策略据此决定
+  // 明文 http 下是否附 Authorization。默认（未勾选）必须是 false。
+  additionalArguments.push(`${ALLOW_INSECURE_ARG_PREFIX}${settings.allowInsecure === true ? '1' : '0'}`)
   // 本地模式的设备 token 由网关侧提供；拿到 token 才注入。
   if (currentMode === 'local' && localBackend.token) {
     additionalArguments.push(`${DEVICE_TOKEN_ARG_PREFIX}${localBackend.token}`)
@@ -2994,7 +2998,7 @@ if (!gotLock) {
       assertTrustedSender(event)
       return handleRuntimeMirrorRetry()
     })
-    ipcMain.handle('desktop:set-api-url', async (event, url) => {
+    ipcMain.handle('desktop:set-api-url', async (event, url, options) => {
       assertTrustedSender(event)
       // H79：服务地址变了 ⇒ 旧凭据**立刻作废**。
       //
@@ -3003,7 +3007,7 @@ if (!gotLock) {
       // **规范化后的 origin**（`https://a.b` 与 `https://a.b:443` 视为同一个认证域），
       // 变了就清盘并要求重新登录。
       const before = currentCloudTokenOrigin()
-      saveApiUrl(url)
+      saveApiUrl(url, { allowInsecure: options && options.allowInsecure === true })
       const after = currentCloudTokenOrigin()
       if (!tokenOrigin.sameOrigin(before, after)) {
         await clearToken()

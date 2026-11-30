@@ -519,7 +519,7 @@ export default {
   checkpoint_branch_mismatch_body: "أُنشئت نقطة الاسترجاع هذه على الفرع \"{checkpoint}\"، لكن الفرع الحالي هو \"{current}\". الاسترجاع يكتب الملفات فقط ولا يبدّل الفروع، لذلك قد تختلف مساحة العمل عن الفرع الحالي. هل تريد الاسترجاع رغم ذلك؟",
   checkpoint_branch_mismatch_force: "الاسترجاع رغم ذلك",
   checkpoint_kind_pre_restore: "نسخة احتياطية تلقائية قبل الاسترجاع",
-  checkpoint_branch_detached: "HEAD منفصل @{sha}",
+  checkpoint_branch_detached: "HEAD منفصل {'@'}{sha}",
   checkpoint_session: "من الجلسة {id}",
   checkpoint_result_index_stale: "{n} ملفات لها محتوى مرحّل قديم؛ الالتزام الآن سيلتزم نسخة ما قبل الاسترجاع",
   checkpoint_index_stage: "مزامنة منطقة التجهيز مع اللقطة",

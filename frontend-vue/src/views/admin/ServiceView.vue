@@ -61,6 +61,19 @@ const dirty = computed(() => {
 /** 保存后仍未生效：已保存值与进程实际持有值不一致。 */
 const needsRestart = computed(() => info.value?.restart_required === true)
 
+/**
+ * 对外地址是明文 http（非回环）时，提示管理员：客户端连接页必须显式勾选
+ * 「允许不安全连接」，否则桌面客户端的传输安全策略会拒绝保存。
+ *
+ * 这是**客户端**的开关，服务端没有可写的同位配置 —— 提示写在这里，是为了让
+ * 看到"客户端连不上"的人不必去别处猜。
+ */
+const publicUrlIsInsecure = computed(() => {
+  const raw = draft.value.public_base_url.trim().toLowerCase()
+  if (!raw.startsWith('http://')) return false
+  return !/^http:\/\/(localhost|127\.|\[?::1\]?)(:\d+)?(\/|$)/.test(raw)
+})
+
 function pickScope(next: 'loopback' | 'lan') {
   draft.value.bind_host = next === 'loopback' ? BIND_LOOPBACK : BIND_ALL
 }
@@ -279,6 +292,13 @@ onMounted(load)
             <p class="field-hint">
               {{ $t('admin.service.public_base_url_hint') }}
             </p>
+            <p
+              v-if="publicUrlIsInsecure"
+              class="field-hint field-hint--warn"
+              data-test="service-public-url-insecure"
+            >
+              {{ $t('admin.service.public_base_url_insecure') }}
+            </p>
           </div>
 
           <p class="field-hint">
@@ -370,6 +390,7 @@ onMounted(load)
 .field-input { max-width: 420px; }
 .field-hint { margin: 6px 0 0; color: var(--text-tertiary); font-size: var(--fs-xs); }
 .field-hint--inline { margin: 0; }
+.field-hint--warn { color: var(--warning); }
 .field-static { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .mono { font-family: var(--font-mono, monospace); color: var(--text-primary); }
 .addr-list { display: flex; flex-direction: column; gap: 4px; }

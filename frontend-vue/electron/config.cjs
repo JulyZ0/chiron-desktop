@@ -38,6 +38,13 @@ const NEW_INSTALL_MODE = 'local'
 const DEFAULT_DEVICE_SETTINGS = {
   mode: NEW_INSTALL_MODE,
   apiUrl: '',
+  /**
+   * 是否允许明文（非回环 http）服务地址，且允许向它发送凭据。
+   *
+   * 默认 false：保存时安全策略会拒绝明文非回环地址。只有用户在连接设置页
+   * **显式勾选**「允许不安全连接」才写 true —— 这是自建内网环境的逃生口，不是默认值。
+   */
+  allowInsecure: false,
   local: { dataDir: '', lastStartedAt: '' },
   ui: { locale: 'zh-CN', theme: 'system' },
   migration: { legacyCloudDetected: false, modeChosenAt: '' },
@@ -154,6 +161,7 @@ function shapeDeviceSettings(raw, options = {}) {
     // 没选过模式时先给新装默认值：主进程会先用迁移 dialog 让用户确认
     mode: declaredMode || NEW_INSTALL_MODE,
     apiUrl,
+    allowInsecure: src.allowInsecure === true,
     local: {
       dataDir: asString(local.dataDir),
       lastStartedAt: asString(local.lastStartedAt),
@@ -195,6 +203,7 @@ function sanitizePatch(patch) {
   const out = {}
   if (src.mode !== undefined) out.mode = normalizeMode(src.mode)
   if (src.apiUrl !== undefined) out.apiUrl = normalizeApiUrl(src.apiUrl)
+  if (src.allowInsecure !== undefined) out.allowInsecure = src.allowInsecure === true
   if (src.local !== undefined) {
     const local = isPlainObject(src.local) ? src.local : {}
     out.local = {}
@@ -236,6 +245,7 @@ function toDiskShape(settings) {
   return {
     mode: normalizeMode(settings.mode),
     apiUrl: asString(settings.apiUrl),
+    allowInsecure: settings.allowInsecure === true,
     local: { dataDir: asString(local.dataDir), lastStartedAt: asString(local.lastStartedAt) },
     ui: {
       locale: asString(ui.locale) || DEFAULT_DEVICE_SETTINGS.ui.locale,
@@ -252,6 +262,7 @@ function toDiskShape(settings) {
 const KNOWN_KEYS = [
   'mode',
   'apiUrl',
+  'allowInsecure',
   'local',
   'ui',
   'migration',
@@ -378,7 +389,12 @@ function saveApiUrl(raw, options = {}) {
     err.reason = verdict.reason
     throw err
   }
-  return saveDeviceSettings({ apiUrl: verdict.url }).apiUrl
+  // 勾选状态一起落盘：下次启动建窗时要把它注入渲染进程（凭据策略用），
+  // 否则用户这次能保存、重启后又变成"明文地址但不带 token"，表现为登录后立刻 401。
+  return saveDeviceSettings({
+    apiUrl: verdict.url,
+    allowInsecure: options.allowInsecure === true,
+  }).apiUrl
 }
 
 /**

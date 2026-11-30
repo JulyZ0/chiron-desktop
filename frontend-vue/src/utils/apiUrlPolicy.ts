@@ -60,11 +60,22 @@ export function classifyApiUrl(raw: string, options: { allowInsecure?: boolean }
   return { ok: true, url: url.origin, isLoopback: loopback }
 }
 
-/** 能否向该地址发送凭据（token / Cookie / 私有内容）。 */
-export function canSendCredentials(raw: string): { ok: boolean; reason?: string } {
+/**
+ * 能否向该地址发送凭据（token / Cookie / 私有内容）。
+ *
+ * `allowInsecure` 必须是**用户在连接设置页显式勾选并落盘**的值，不能由调用点
+ * 自行传 true 来"绕过"：默认拒绝明文非回环地址上的凭据，否则开关就形同虚设。
+ * 自建内网 http 场景勾选后，登录 token 才能随请求发出；代价是明文链路上可被嗅探，
+ * 设置页必须把这个代价写清楚。
+ */
+export function canSendCredentials(
+  raw: string,
+  options: { allowInsecure?: boolean } = {},
+): { ok: boolean; reason?: string } {
   const verdict = classifyApiUrl(raw, { allowInsecure: true })
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
   const url = String(verdict.url || '')
   if (url.startsWith('https:') || verdict.isLoopback) return { ok: true }
+  if (url.startsWith('http:') && options.allowInsecure === true) return { ok: true }
   return { ok: false, reason: 'plaintext-non-loopback' }
 }

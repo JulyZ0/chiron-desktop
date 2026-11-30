@@ -80,6 +80,14 @@ const API_URL_ARG_PREFIX = '--chiron-api-url='
 const MODE_ARG_PREFIX = '--chiron-mode='
 /** 主进程建窗时把本地 core 的设备 token 注入 preload（契约 §2 的 deviceToken） */
 const DEVICE_TOKEN_ARG_PREFIX = '--chiron-device-token='
+/**
+ * 主进程建窗时把「用户已显式允许不安全连接」注入 preload。
+ *
+ * 来源是 `config.json` 里的 `allowInsecure`（用户在连接设置页勾选、保存时写入）。
+ * 渲染进程在建连前的凭据策略要用它决定"明文 http 下能不能带 token"—— 不能只靠
+ * 地址自身推断：策略的默认值必须是拒绝，只有用户显式开启才放行。
+ */
+const ALLOW_INSECURE_ARG_PREFIX = '--chiron-allow-insecure='
 const DEFAULT_DEV_URL = 'http://localhost:5173'
 
 /**
@@ -333,6 +341,7 @@ module.exports = {
   API_URL_ARG_PREFIX,
   MODE_ARG_PREFIX,
   DEVICE_TOKEN_ARG_PREFIX,
+  ALLOW_INSECURE_ARG_PREFIX,
   DEFAULT_DEV_URL,
   PARTITION_PREFIX,
   RUNTIME_CANCEL_CHANNEL,

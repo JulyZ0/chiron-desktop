@@ -545,6 +545,7 @@ export default {
     public_url_title: "Public address",
     public_base_url: "Public address (domain)",
     public_base_url_hint: "Decides the Cookie Secure flag: https makes cookies https-only. Leave empty to derive it from the deployment.",
+    public_base_url_insecure: "The public URL uses plain HTTP. Desktop clients must explicitly enable “Allow insecure connection” on the “Connect to Chiron service” page, otherwise the transport policy refuses to save it (the token travels in plaintext; trusted LAN only).",
     cookies_secure: "Cookie Secure flag: {state}",
     cookie_secure_on: "enabled (https only)",
     cookie_secure_off: "disabled",

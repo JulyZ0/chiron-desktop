@@ -27,6 +27,8 @@ export type ChironMode = 'local' | 'cloud'
 export interface DeviceSettings {
   mode: ChironMode
   apiUrl: string
+  /** 用户是否显式允许明文非回环地址（连接设置页的「允许不安全连接」） */
+  allowInsecure?: boolean
   local: { dataDir: string; lastStartedAt: string }
   ui: { locale: string; theme: string }
   migration: { legacyCloudDetected: boolean; modeChosenAt: string }
@@ -44,6 +46,8 @@ export interface ChironDesktopHost {
   platform?: string
   apiUrl?: string
   mode?: ChironMode
+  /** 用户是否显式允许明文非回环地址（preload 从 config.json 注入） */
+  allowInsecure?: boolean
   getDeviceSettings?: () => Promise<DeviceSettings>
   setMode?: (mode: ChironMode, opts?: { deleteLocalData?: boolean }) => Promise<void>
   restart?: () => Promise<void>

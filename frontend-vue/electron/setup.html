@@ -71,6 +71,17 @@
       .status.error { color: var(--error); }
       .status.ok { color: var(--success); }
       .status.busy { color: var(--text-secondary); }
+      .insecure-row {
+        margin-top: 12px; padding: 9px 11px;
+        border: 1px solid var(--border); border-radius: var(--radius);
+        background: var(--bg-page);
+      }
+      .insecure-label {
+        display: flex; align-items: center; gap: 8px;
+        margin: 0; cursor: pointer; color: var(--text-primary);
+      }
+      .insecure-label input { margin: 0; }
+      .hint.warn { color: var(--error); }
       .actions { display: flex; gap: 10px; margin-top: 18px; }
       button {
         flex: 1;
@@ -106,6 +117,20 @@
 
       <div id="status" class="status"></div>
 
+      <!-- 允许不安全连接：只在地址是「明文 + 非回环」时出现。
+           没有这个开关时，保存会被主进程的传输安全策略拒绝，而错误文案却让用户
+           去开一个界面上不存在的配置（H50 的缺口）。 -->
+      <div id="insecure-row" class="insecure-row" hidden>
+        <label class="insecure-label">
+          <input id="insecure" type="checkbox" />
+          <span>允许不安全连接（http 明文）</span>
+        </label>
+        <p class="hint warn">
+          仅在内网自建、无法启用 HTTPS 时勾选。登录凭据（token）会以明文传输，
+          同一网络上的其他人可能截获。
+        </p>
+      </div>
+
       <div class="actions">
         <button id="test" type="button">测试连接</button>
         <button id="save" type="button" class="primary" disabled>保存并进入</button>
@@ -122,6 +147,8 @@
       const testBtn = document.getElementById('test')
       const saveBtn = document.getElementById('save')
       const localBtn = document.getElementById('local')
+      const insecureRow = document.getElementById('insecure-row')
+      const insecureInput = document.getElementById('insecure')
       const host = window.chironDesktop || {}
 
       let pending = false // 有一个动作正跑着（测连接 / 保存 / 切模式）
@@ -143,6 +170,24 @@
         }
       }
 
+      function isLoopbackHostname(hostname) {
+        const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '')
+        return h === 'localhost' || h === '::1' || h === '127.0.0.1' || /^127\./.test(h)
+      }
+
+      /**
+       * 该地址是否需要用户显式开启「允许不安全连接」：
+       * 只有「明文 http + 非回环」会在主进程保存时被拒绝。
+       */
+      function needsInsecure(raw) {
+        try {
+          const parsed = new URL(raw)
+          return parsed.protocol === 'http:' && !isLoopbackHostname(parsed.hostname)
+        } catch {
+          return false
+        }
+      }
+
       /**
        * 按钮状态只有一个真相来源：地址格式合法 + 没有动作在跑。
        *
@@ -159,11 +204,16 @@
         }
         urlInput.disabled = pending
         testBtn.disabled = pending
-        saveBtn.disabled = pending || !isStorableUrl(value)
+        const mustAllowInsecure = needsInsecure(value)
+        insecureRow.hidden = !mustAllowInsecure
+        if (!mustAllowInsecure) insecureInput.checked = false
+        // 明文非回环地址且未勾选时不放行保存：错误提示虽然能解释，但先禁用更直接。
+        saveBtn.disabled = pending || !isStorableUrl(value) || (mustAllowInsecure && !insecureInput.checked)
         localBtn.disabled = pending
       }
 
       urlInput.addEventListener('input', sync)
+      insecureInput.addEventListener('change', sync)
 
       // 预填当前地址：看不见旧地址就谈不上"改"它 —— 从本地模式切过来时，
       // config.json 里往往正留着一个上个时代留下的地址。
@@ -174,6 +224,8 @@
             urlInput.value = settings.apiUrl
             setStatus('当前地址：' + settings.apiUrl, 'busy')
           }
+          // 上次已勾选过就恢复勾选，否则用户改别的设置时会被迫重新确认一次。
+          if (settings && settings.allowInsecure === true) insecureInput.checked = true
         } catch {
           /* 旧外壳没有这个接口：当作没配过 */
         }
@@ -213,7 +265,7 @@
         sync()
         setStatus('正在保存…', 'busy')
         try {
-          await host.setApiUrl(value)
+          await host.setApiUrl(value, { allowInsecure: insecureInput.checked === true })
           setStatus('已保存，正在进入…', 'ok')
         } catch (err) {
           setStatus(String(err && err.message ? err.message : err), 'error')

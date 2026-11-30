@@ -542,6 +542,7 @@ export default {
     public_url_title: "对外地址",
     public_base_url: "对外地址（域名）",
     public_base_url_hint: "决定 Cookie 是否带 Secure：https 会让 Cookie 只在 https 下发送。留空则按当前部署推导。",
+    public_base_url_insecure: "对外地址是明文 http。桌面客户端连接它时，需要在客户端「连接 Chiron 服务」页显式勾选「允许不安全连接」，否则保存会被传输安全策略拒绝（token 会以明文传输，仅限可信内网）。",
     cookies_secure: "Cookie 安全标记：{state}",
     cookie_secure_on: "已启用（仅 https 携带）",
     cookie_secure_off: "未启用",

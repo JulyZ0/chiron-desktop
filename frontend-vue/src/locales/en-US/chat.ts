@@ -516,7 +516,7 @@ export default {
   checkpoint_branch_mismatch_body: "This restore point was created on branch \"{checkpoint}\", but the current branch is \"{current}\". Restoring only overwrites files and does not switch branches, so the workspace may diverge from the current branch. Restore anyway?",
   checkpoint_branch_mismatch_force: "Restore anyway",
   checkpoint_kind_pre_restore: "Automatic backup before restore",
-  checkpoint_branch_detached: "detached HEAD @{sha}",
+  checkpoint_branch_detached: "detached HEAD {'@'}{sha}",
   checkpoint_session: "From session {id}",
   checkpoint_result_index_stale: "{n} files have stale staged content; committing now would commit the pre-restore version",
   checkpoint_index_stage: "Stage restored files",

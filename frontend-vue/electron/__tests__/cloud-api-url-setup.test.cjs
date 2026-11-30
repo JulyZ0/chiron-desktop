@@ -272,8 +272,27 @@ test('配置页：仍然不可能"测了 A 却保存 B"—— 保存的就是输
     '\n      })',
   )
   assert.match(save, /const value = urlInput\.value\.trim\(\)/)
-  assert.match(save, /await host\.setApiUrl\(value\)/)
+  assert.match(save, /await host\.setApiUrl\(value(?:,|\))/)
   assert.doesNotMatch(save, /setApiUrl\(verified\)/, '测通一次就锁死旧地址，改输入框等于没改')
+})
+
+test('配置页：明文非回环地址必须有「允许不安全连接」开关', () => {
+  const html = readSetupHtml()
+  assert.match(html, /id="insecure"/, '缺少开关 ⇒ 用户被错误提示引导去找一个不存在的配置')
+  assert.match(html, /needsInsecure\(/, '只在 http + 非回环时出现/生效')
+  assert.match(
+    html,
+    /allowInsecure: insecureInput\.checked === true/,
+    '勾选状态必须随保存请求传给主进程',
+  )
+})
+
+test('主进程：set-api-url 把 allowInsecure 交给保存策略', () => {
+  const body = functionBody(mainSource, "ipcMain.handle('desktop:set-api-url'")
+  assert.match(
+    body,
+    /saveApiUrl\(url, \{ allowInsecure: options && options\.allowInsecure === true \}\)/,
+  )
 })
 
 // ------------------------------------------------------------------ 主进程接线

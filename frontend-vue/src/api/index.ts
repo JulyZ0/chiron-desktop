@@ -29,6 +29,13 @@ import {
 type DesktopHost = {
   apiUrl?: string
   isDesktop?: boolean
+  /**
+   * 用户是否显式勾选了「允许不安全连接」（主进程从 config.json 注入）。
+   *
+   * 只影响**凭据策略**：地址能否保存由主进程 `saveApiUrl` 在写入时决定；
+   * 这里决定明文非回环地址上要不要附 Authorization。
+   */
+  allowInsecure?: boolean
   /** local 模式由主进程注入的本地 core 设备 token；cloud 模式恒为空串 */
   deviceToken?: string
   getToken?: () => Promise<string>
@@ -302,7 +309,11 @@ export const api = axios.create({
 function assertTransportSafe(url: string): { sendCredentials: boolean } {
   const verdict = classifyApiUrl(url, { allowInsecure: true })
   if (!verdict.ok) return { sendCredentials: true }
-  return { sendCredentials: canSendCredentials(url).ok }
+  return {
+    sendCredentials: canSendCredentials(url, {
+      allowInsecure: desktopHost?.allowInsecure === true,
+    }).ok,
+  }
 }
 
 api.interceptors.request.use((config) => {

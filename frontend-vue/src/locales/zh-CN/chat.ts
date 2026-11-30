@@ -519,7 +519,7 @@ export default {
   checkpoint_branch_mismatch_body: "该还原点创建于分支「{checkpoint}」，当前分支是「{current}」。回滚只会覆盖文件，不会切换分支，工作区可能与当前分支不一致。仍要回滚吗？",
   checkpoint_branch_mismatch_force: "仍然回滚",
   checkpoint_kind_pre_restore: "回滚前自动备份",
-  checkpoint_branch_detached: "detached HEAD @{sha}",
+  checkpoint_branch_detached: "detached HEAD {'@'}{sha}",
   checkpoint_session: "来源会话 {id}",
   checkpoint_result_index_stale: "{n} 个文件的暂存区未同步；直接提交会提交回滚前的内容",
   checkpoint_index_stage: "同步暂存区到快照",

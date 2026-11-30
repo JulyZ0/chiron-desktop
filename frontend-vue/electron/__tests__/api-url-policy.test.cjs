@@ -9,7 +9,7 @@
  * 口径：
  *   · loopback 允许 http（桌面本地栈就是 http）；
  *   · 其余主机必须 https；
- *   · 自建内网 http 需显式 allowInsecure —— 但**凭据仍不发**；
+ *   · 自建内网 http 需显式 allowInsecure；勾选后**凭据才允许发送**（否则登录永远 401）；
  *   · 非 http(s) scheme、URL 内嵌用户名密码一律拒绝。
  *
  * 这里同时校验主进程与前端两份实现：它们必须同口径，否则会出现"保存时放行、
@@ -67,14 +67,24 @@ test('origin 规范化：去掉路径与查询（base URL 只保留 origin）', 
   assert.equal(v.url, 'https://team.example.com')
 })
 
-// ── 凭据闸门：明文非回环**永远**不发凭据 ──────────────────────────────────
-test('canSendCredentials：https 与回环允许，明文非回环拒绝', () => {
+// ── 凭据闸门：默认拒绝明文非回环；用户显式开启后才放行 ────────────────────
+test('canSendCredentials：https 与回环允许，明文非回环默认拒绝', () => {
   assert.equal(policy.canSendCredentials('https://team.example.com').ok, true)
   assert.equal(policy.canSendCredentials('http://127.0.0.1:8080').ok, true)
 
   const insecure = policy.canSendCredentials('http://10.0.0.5:8080')
   assert.equal(insecure.ok, false)
   assert.equal(insecure.reason, 'plaintext-non-loopback')
+})
+
+test('显式 allowInsecure 时允许向明文非回环地址发送凭据（自建内网）', () => {
+  assert.equal(
+    policy.canSendCredentials('http://10.0.0.5:8080', { allowInsecure: true }).ok,
+    true,
+    '勾选「允许不安全连接」后必须能带 token，否则登录后每个请求都 401',
+  )
+  // 选项必须是显式 true；其它真值不构成授权
+  assert.equal(policy.canSendCredentials('http://10.0.0.5:8080', { allowInsecure: 1 }).ok, false)
 })
 
 // ── 两份实现必须同口径 ─────────────────────────────────────────────────────
@@ -85,15 +95,20 @@ test('前端 apiUrlPolicy.ts 与主进程判据一致（同样的输入同样的
   }
 })
 
-test('config.cjs 的保存路径走策略校验', () => {
+test('config.cjs 的保存路径走策略校验，并持久化 allowInsecure', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '..', 'config.cjs'), 'utf8')
   assert.ok(src.includes("require('./api-url-policy.cjs')"), '保存地址必须复用同一策略')
   assert.ok(src.includes('classifyApiUrl'), 'saveApiUrl 必须调用 classifyApiUrl')
+  assert.ok(
+    src.includes('allowInsecure: options.allowInsecure === true'),
+    '允许不安全连接必须随地址一起落盘（重启后仍能带凭据）',
+  )
 })
 
-test('api/index.ts 的连接路径也校验，并且明文时不带凭据', () => {
+test('api/index.ts 的连接路径也校验，并且明文时默认不带凭据', () => {
   const src = fs.readFileSync(path.resolve(__dirname, '..', '..', 'src', 'api', 'index.ts'), 'utf8')
   assert.ok(src.includes('assertTransportSafe'), '建连前必须校验传输安全')
   assert.ok(src.includes('canSendCredentials'), '必须按地址决定是否带凭据')
+  assert.ok(src.includes('allowInsecure'), '凭据策略必须读取用户显式开关')
   assert.ok(src.includes('__anonymous'), '匿名请求要打标，否则 401 会被误读成登录过期')
 })

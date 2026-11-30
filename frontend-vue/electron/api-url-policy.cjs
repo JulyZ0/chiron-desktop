@@ -65,13 +65,17 @@ function classifyApiUrl(raw, options = {}) {
 /**
  * 是否可以对这个地址发送凭据（token / Cookie / 私有内容）。
  *
- * 与 `classifyApiUrl` 分开：即使有人用 `allowInsecure` 存下了一个明文地址，
- * **凭据仍然不许发**（明文下再"允许"就等于主动泄漏）。
+ * 与 `classifyApiUrl` 分开：默认拒绝明文非回环地址上的凭据。只有用户**显式**
+ * 在连接设置页勾选「允许不安全连接」并落盘后，才允许（否则自建内网 http 能保存
+ * 却永远登录不上：请求不带 token，每个接口都 401）。
+ *
+ * `options.allowInsecure` 必须严格等于 `true`；调用点不能靠传一个真值绕过。
  */
-function canSendCredentials(raw) {
+function canSendCredentials(raw, options = {}) {
   const verdict = classifyApiUrl(raw, { allowInsecure: true })
   if (!verdict.ok) return { ok: false, reason: verdict.reason }
   if (verdict.url.startsWith('https:') || verdict.isLoopback) return { ok: true }
+  if (verdict.url.startsWith('http:') && options.allowInsecure === true) return { ok: true }
   return { ok: false, reason: 'plaintext-non-loopback' }
 }
 
