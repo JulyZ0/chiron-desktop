@@ -48,7 +48,7 @@ def _client_error_type() -> type[BaseException] | None:
         from botocore.exceptions import ClientError
     except Exception:  # noqa: BLE001 - 未装 boto3 的部署也应能 import 本模块
         return None
-    return ClientError
+    return cast("type[BaseException]", ClientError)
 
 
 def _is_missing_object_error(exc: BaseException) -> bool:

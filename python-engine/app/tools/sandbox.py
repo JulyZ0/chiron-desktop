@@ -141,9 +141,13 @@ def safe_join(rel: str) -> Path:
     （`C:` 不是驱动器），所以这里**显式**按驱动器形态判定并直接拒绝 —— 否则
     `(base / rel)` 会把它拼成一个无害但语义错的内层子目录，等于"看着拦了其实没拦"。
     这条也保证 Linux CI 上 `test_safe_join_rejects_escape` 与 Windows 行为一致。
+
+    反斜杠同理：`..\\..\\..\\README.md` 在 Linux 上只是一个带反斜杠的**文件名**，
+    `(base / raw)` 会老老实实落在圈内 —— 但调用方显然把它当路径发来。先把 `\\`
+    统一成 `/` 再做包含判定，两种写法在任何平台都走同一套边界。
     """
     base = workspace_dir().resolve()
-    raw = str(rel or "")
+    raw = str(rel or "").replace("\\", "/")
     if re.match(r"^[A-Za-z]:[\\/]", raw) or raw.startswith(("\\\\", "//")):
         candidate = Path(raw)
         if not candidate.is_absolute():
@@ -1172,10 +1176,10 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
     try:
         from app.isolation import resolve_level
 
-        _decision = resolve_level()
+        _isolation_decision: Any = resolve_level()
     except Exception as exc:  # noqa: BLE001 — 探测失败按"无隔离"降级
         logger.warning("shell_exec: resolve_level failed: %s", exc)
-        _decision = None
+        _isolation_decision = None
 
     # **按档位改变执行路径**：`low_il` 及以上必须由**子进程自己**降级 —— 完整性级别
     # 改的是当前进程令牌，且 Windows 没有撤销 API，父进程一旦调用会连引擎一起降级。
@@ -1186,11 +1190,11 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
     # 一点没变。`child_launch_argv` 把档位变成 argv 的差异，让"切换档位"真正
     # 等于"改变执行路径"。
     exec_argv = [prog, *rest]
-    if _decision is not None:
+    if _isolation_decision is not None:
         try:
             from app.isolation import child_launch_argv
 
-            exec_argv = child_launch_argv(_decision, exec_argv)
+            exec_argv = child_launch_argv(_isolation_decision, exec_argv)
         except Exception as exc:  # noqa: BLE001
             # fail-closed：需要隔离却装不上隔离层时拒绝执行，不退回无隔离路径。
             # 悄悄降级正是"看起来有隔离"的老问题。

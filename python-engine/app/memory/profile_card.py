@@ -185,7 +185,10 @@ class ProfileCard:
         from app.memory.retention_guard import memory_writes_allowed
 
         if not memory_writes_allowed():
-            return None
+            # 隐私模式：不落盘，也不能返回 None —— 调用方按 ProfileUpdateResult
+            # 读取 success/item，None 会在下游 NoneType 访问处炸掉。用一次
+            # "未成功但无冲突"的结果表达"跳过写入"。
+            return ProfileUpdateResult(success=False, item=None)
         now = time.time()
 
         # 查询现有条目

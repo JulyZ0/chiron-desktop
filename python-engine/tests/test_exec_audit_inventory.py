@@ -65,7 +65,6 @@ AUDITED_BY_CALLER = {
 }
 
 EXEMPT = {
-    "agent/prompt_engine.py": "只跑**固定参数**的 git 只读命令（rev-parse/status/log），无外部输入",
     "agent/git_checkpoint.py": (
         "检查点机制**自身的底层实现**，不是 agent 执行的命令：唯一的起进程点是 "
         "`_run_git` 的 `subprocess.run`，argv 全部由代码常量拼出（git 子命令 + 工作区根 + "
@@ -87,6 +86,16 @@ EXEMPT = {
         "隔离机制**自身的执行入口**，不是独立命令来源：它只执行父进程传进来的 argv，"
         "而父进程（sandbox/terminal/job_runner/git_tools/video）已在启动前完成准入检查"
         "并写 exec_audit。此处再记一笔会与实际执行重复计数"
+    ),
+    "api/deps.py": (
+        "依赖管理（pip / uv）子进程，不是 agent 工具执行：argv 由依赖 API 按包名拼出、"
+        "列表形式调用不经 shell，只作用于引擎自己的 venv；结果作为后台任务日志返回给用户。"
+        "把它混进 exec_audit 会把「agent 跑过什么命令」与运维操作混成一条线"
+    ),
+    "tools/lsp/session.py": (
+        "LSP 语言服务器进程：可执行文件与参数来自**服务端语言配置**（不是模型/用户输入），"
+        "列表形式调用、不经 shell，且已走 `sandboxed_env()` + 隔离档位 + Job Object。"
+        "模型只能通过 LSP 协议请求跳转/诊断，无法指定 argv；起停由 LspSessionManager 记录"
     ),
 }
 

@@ -49,7 +49,7 @@ return value
 """
 
 
-def _take_key_script():
+def _take_key_script() -> str:
     """把 Lua 交给客户端执行（`eval`/`evalsha` 的调用形态差异在 `_take_once` 里适配）。"""
     return _TAKE_KEY_LUA
 

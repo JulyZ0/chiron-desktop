@@ -86,35 +86,35 @@ def test_plugin_names_tolerate_a_wrong_shape():
 
 
 async def test_listing_hides_plugins_outside_the_selection():
-    _register_mcp("fs_read")
-    _register_mcp("git_log")
+    _register_mcp("fs_read_scoped")
+    _register_mcp("git_log_scoped")
     set_tool_context(plugin_names=["fs"])
 
     out = await uc.use_capability()
 
     names = [c["name"] for c in out["capabilities"]]
-    assert "fs_read" in names
-    assert "git_log" not in names, "没被选中的插件不该出现在清单里（模型会照着调）"
+    assert "fs_read_scoped" in names
+    assert "git_log_scoped" not in names, "没被选中的插件不该出现在清单里（模型会照着调）"
     assert out["scoped_to_plugins"] == ["fs"]
 
 
 async def test_listing_shows_everything_when_nothing_is_selected():
-    _register_mcp("fs_read")
-    _register_mcp("git_log")
+    _register_mcp("fs_read_scoped")
+    _register_mcp("git_log_scoped")
 
     out = await uc.use_capability()
 
     names = [c["name"] for c in out["capabilities"]]
-    assert {"fs_read", "git_log"} <= set(names)
+    assert {"fs_read_scoped", "git_log_scoped"} <= set(names)
     assert "scoped_to_plugins" not in out
 
 
 async def test_calling_outside_the_selection_is_refused():
     """明确拒绝，而不是静默执行 —— 这属于越出本次对话的授权范围。"""
-    _register_mcp("git_log")
+    _register_mcp("git_log_scoped")
     set_tool_context(plugin_names=["fs"])
 
-    out = await uc.use_capability("git_log", {"n": 3})
+    out = await uc.use_capability("git_log_scoped", {"n": 3})
 
     assert "error" in out
     assert "not enabled for this conversation" in out["error"]
@@ -123,10 +123,10 @@ async def test_calling_outside_the_selection_is_refused():
 
 
 async def test_calling_inside_the_selection_works():
-    _register_mcp("fs_read")
+    _register_mcp("fs_read_scoped")
     set_tool_context(plugin_names=["fs"])
 
-    out = await uc.use_capability("fs_read", {"path": "a"})
+    out = await uc.use_capability("fs_read_scoped", {"path": "a"})
 
     assert out.get("ok") is True
 

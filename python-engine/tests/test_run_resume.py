@@ -261,11 +261,20 @@ def _patch_awaiting(
         calls["read"].append(session_id)
         return found
 
-    async def _claim(*, tenant_id: int, session_id: str, new_run_token: str) -> bool:  # noqa: ANN202
+    async def _claim(  # noqa: ANN202
+        *,
+        tenant_id: int,
+        session_id: str,
+        new_run_token: str,
+        expected_run_token: str = "",
+        expected_generation: int = 0,
+    ) -> bool:
         calls["claim"].append(new_run_token)
         return claim_ok
 
-    async def _release(*, tenant_id: int, session_id: str, run_token: str) -> bool:  # noqa: ANN202
+    async def _release(  # noqa: ANN202
+        *, tenant_id: int, session_id: str, run_token: str = "", generation: int = 0
+    ) -> bool:
         calls["release"].append(run_token)
         return True
 
@@ -425,7 +434,14 @@ def _patch_reconciler(
         str(r["session_id"]): (str(r["status"]), str(r.get("run_token") or "")) for r in rows
     }
 
-    async def _mark(*, tenant_id: int, session_id: str, status: str, run_token: str = "") -> bool:  # noqa: ANN202
+    async def _mark(  # noqa: ANN202
+        *,
+        tenant_id: int,
+        session_id: str,
+        status: str,
+        run_token: str = "",
+        generation: int = 0,
+    ) -> bool:
         marks.append((session_id, status))
         cur_status, cur_token = state.get(session_id, ("", ""))
         hit = cur_status in active and (not run_token or cur_token == run_token)
@@ -434,7 +450,12 @@ def _patch_reconciler(
         return hit
 
     async def _claim(  # noqa: ANN202
-        *, tenant_id: int, session_id: str, expected_run_token: str, new_run_token: str
+        *,
+        tenant_id: int,
+        session_id: str,
+        expected_run_token: str,
+        new_run_token: str,
+        expected_generation: int = 0,
     ) -> bool:
         claims.append((session_id, expected_run_token, new_run_token))
         if not claim_ok:
@@ -613,11 +634,25 @@ async def test_sweep_release_is_scoped_to_the_taken_over_run(monkeypatch):
     new_tokens: list[str] = []
     mark_calls: list[tuple[str, str, str]] = []
 
-    async def _claim(*, tenant_id: int, session_id: str, expected_run_token: str, new_run_token: str) -> bool:  # noqa: ANN202
+    async def _claim(  # noqa: ANN202
+        *,
+        tenant_id: int,
+        session_id: str,
+        expected_run_token: str,
+        new_run_token: str,
+        expected_generation: int = 0,
+    ) -> bool:
         new_tokens.append(new_run_token)
         return True
 
-    async def _mark(*, tenant_id: int, session_id: str, status: str, run_token: str = "") -> bool:  # noqa: ANN202
+    async def _mark(  # noqa: ANN202
+        *,
+        tenant_id: int,
+        session_id: str,
+        status: str,
+        run_token: str = "",
+        generation: int = 0,
+    ) -> bool:
         mark_calls.append((session_id, status, run_token))
         return True
 

@@ -1334,6 +1334,9 @@ class MemoryService:
             record = await self._load_conflict(conflict_id, tenant_id, user_id)
         if not self._conflict_matches_scope(record, conflict_id, tenant_id, user_id):
             raise ValueError(f"conflict not found: {conflict_id}")
+        # `_conflict_matches_scope` 只做布尔判定，不负责类型收窄；到这里 record
+        # 必然非 None（否则匹配函数会返回 False），显式断言给 mypy 看。
+        assert record is not None
 
         store = self._require_store()
         if resolution == "keep_old":

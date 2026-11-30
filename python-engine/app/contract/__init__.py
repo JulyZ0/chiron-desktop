@@ -211,7 +211,8 @@ def terminal_sequence(events: list[Mapping[str, Any]]) -> list[Violation]:
 
 def load_fixtures() -> dict[str, Any]:
     """读 conformance 夹具（Go 侧读的是同一份文件）。"""
-    return json.loads(_FIXTURES.read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(_FIXTURES.read_text(encoding="utf-8"))
+    return data
 
 
 # ── v2（H16b）：tool_approval / checkpoint / queue / mcp ──────────────────────

@@ -11,6 +11,7 @@ Go 网关对每个请求生成 trace_id（内部 Span），并通过 `X-Chiron-T
 from __future__ import annotations
 
 import contextvars
+from typing import Any
 
 _MAX_TRACE_LEN = 64
 
@@ -23,12 +24,12 @@ def current_trace_id() -> str:
     return _request_trace.get()
 
 
-def set_request_trace_id(value: str) -> contextvars.Token:
+def set_request_trace_id(value: str) -> contextvars.Token[str]:
     text = str(value or "").strip()[:_MAX_TRACE_LEN]
     return _request_trace.set(text)
 
 
-def reset_request_trace_id(token: contextvars.Token) -> None:
+def reset_request_trace_id(token: contextvars.Token[str]) -> None:
     try:
         _request_trace.reset(token)
     except ValueError:
@@ -39,10 +40,10 @@ def reset_request_trace_id(token: contextvars.Token) -> None:
 class TraceHeaderMiddleware:
     """纯 ASGI 中间件：读取 `X-Chiron-Trace-Id` 并设置 contextvar。"""
 
-    def __init__(self, app) -> None:
+    def __init__(self, app: Any) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:  # noqa: ANN401
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return

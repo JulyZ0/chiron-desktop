@@ -62,7 +62,7 @@ def _noop_release() -> None:
     pass
 
 
-async def _watch_wall_budget(run_id: str, seconds: int) -> None:
+async def _watch_wall_budget(run_id: str, seconds: float) -> None:
     """到点即把该 run 交给统一取消路径中止（``reason="wall_timeout"``）。
 
     独立成模块级函数是为了**能被直接单测** —— 这个定时器是"卡住的子 Agent 也必须

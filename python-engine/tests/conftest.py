@@ -110,6 +110,21 @@ def _isolate_plugin_data_dir(tmp_path, monkeypatch):
 
 
 @_pytest.fixture(autouse=True)
+def _isolate_taskboard_local_store():
+    """清空 taskboard 的进程内板子副本。
+
+    它按 `(tenant, session)` 键存活、跨 task 可见（工具跑在独立 task 里），是**进程级**
+    状态；不清的话，前一个用例写的 revision 会被后一个用例看到（`load()` 先读它），
+    表现为"同一份断言单独跑绿、全量跑红"。
+    """
+    from app.agent import taskboard
+
+    taskboard.clear_local_boards()
+    yield
+    taskboard.clear_local_boards()
+
+
+@_pytest.fixture(autouse=True)
 async def _integration_pg_pool(request):
     """``integration`` 用例直连 PostgreSQL：按应用启动流程把连接池建起来。
 

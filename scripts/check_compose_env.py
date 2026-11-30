@@ -1,16 +1,22 @@
 #!/usr/bin/env python3
 """compose 必填环境变量 ↔ `.env.example` 的守卫。
 
-**判据（先量过假阳性率才定的）**：`docker-compose*.yml` 里用 **`${VAR:?…}`** 声明的变量
-是**真正必填**的（compose 会在缺失时直接报错）；这类变量必须在 `.env.example` 里出现
-（**注释形态也算** —— 模板里可选/推荐项本来就是注释的）。
+**判据**：compose 里的变量引用按"有没有默认值"分两类 ——
 
-**为什么不用"compose 用到的所有变量"**：实测 29 个里只有 7 个是 `:?`，其余 22 个都带
-`:-默认值`（可选覆盖）；若按"全部 29 个都要有"去要求，会为 **9 个有默认值的可选变量**报假阳性
-（`S3_BUCKET` / `MEMORY_VECTOR_BACKEND` / `MILVUS_ADDRESS` … —— 而 `.env.example` 自己写明
-"业务/基础设施配置已迁移至后台「系统设置」"）⇒ 那种守卫会惩罚**正确的文档**。
+* `${VAR}` / `${VAR:?msg}`：没有默认值，缺失时要么展开为空、要么直接报错 ⇒ **必须有文档**；
+* `${VAR:-default}` / `${VAR-default}`：有回退值，属于**可选覆盖** ⇒ 不强制出现在模板里
+  （`.env.example` 已写明"业务/基础设施配置已迁移至后台「系统设置」"，强求会惩罚
+  正确的文档）。
 
-退出码：0 = 必填项都有文档；1 = 有遗漏。
+历史判据只认 `${VAR:?…}`；当前 `docker-compose.integration.yml` 的所有变量都带
+`:-默认值`（集成栈刻意硬编码/可覆盖），一条 `:?` 都没有，于是触发"判据过期"自检。
+把判据扩展到"无默认值的引用"后，守卫仍然能拦住真正会因缺变量而坏掉的配置，同时
+不会对可选覆盖项报假阳性。
+
+**自检**：一份 compose 引用都没解析到 ⇒ 判据已和 compose 的写法脱节，直接失败
+（否则守卫会静默退化成永远通过）。
+
+退出码：0 = 必填项都有文档；1 = 有遗漏或判据失效。
 """
 
 from __future__ import annotations
@@ -22,8 +28,9 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV_EXAMPLE = ROOT / ".env.example"
 
-#: compose 里"必填"的写法：`${VAR:?msg}`
-REQUIRED = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*):\?")
+#: compose 变量引用：`${NAME}`、`${NAME:?msg}`、`${NAME:-default}` …
+#: group(1) 是变量名，group(2) 是冒号/分隔符之后的修饰段（可能为空）。
+REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}")
 #: `.env.example` 的条目（**含注释行** —— 模板里可选变量是注释形态）
 ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
 
@@ -40,6 +47,11 @@ def compose_files() -> list[pathlib.Path]:
     return sorted(found)
 
 
+def has_default(modifier: str) -> bool:
+    """`${VAR:-x}` / `${VAR-x}` 有回退值；`${VAR}` / `${VAR:?…}` 没有。"""
+    return modifier.startswith(":-") or modifier.startswith("-")
+
+
 def main() -> int:
     files = compose_files()
     if not files:
@@ -47,13 +59,16 @@ def main() -> int:
         return 1
 
     required: dict[str, set[str]] = {}
+    seen_refs = 0
     for p in files:
-        for m in REQUIRED.finditer(p.read_text(encoding="utf-8", errors="replace")):
-            required.setdefault(m.group(1), set()).add(p.name)
+        for m in REF.finditer(p.read_text(encoding="utf-8", errors="replace")):
+            seen_refs += 1
+            if not has_default(m.group(2)):
+                required.setdefault(m.group(1), set()).add(p.name)
 
-    if not required:
-        # 防失效：一条 `:?` 都没有 ⇒ 说明判据已经和 compose 的写法脱节了
-        print("守卫自身失效：compose 里一条 `${VAR:?…}` 都没找到（判据已过期？）")
+    if not seen_refs:
+        # 防失效：一条变量引用都没解析到 ⇒ 判据已经和 compose 的写法脱节了
+        print("守卫自身失效：compose 里一条 `${VAR…}` 引用都没找到（判据已过期？）")
         return 1
 
     if not ENV_EXAMPLE.exists():
@@ -75,9 +90,13 @@ def main() -> int:
               "（可写成注释形态，与既有风格一致）")
         return 1
 
+    if required:
+        detail = f"（{'/'.join(sorted(required))}）"
+    else:
+        detail = "（当前 compose 全部变量都带默认值）"
     print(
-        f"compose 必填变量全部有文档：{len(required)} 个"
-        f"（{'/'.join(sorted(required))}）；.env.example 条目（含注释）{len(documented)} 个"
+        f"compose 必填变量全部有文档：{len(required)} 个{detail}；"
+        f"共解析 {seen_refs} 处引用；.env.example 条目（含注释）{len(documented)} 个"
     )
     return 0
 

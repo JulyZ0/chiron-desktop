@@ -574,13 +574,13 @@ def restore_plain_directory(
             except (gc.GitError, OSError) as exc:
                 failed.append((rel, str(exc)))
         # 第二阶段才改用户文件，逐文件报告占用/权限错误。
-        for rel, blob, existed in staged:
+        for rel, staged_blob, existed in staged:
             try:
                 dest = _plain_destination(root, rel)
                 fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=".chiron-restore-")
                 try:
                     with os.fdopen(fd, "wb") as fh:
-                        fh.write(blob.read_bytes())
+                        fh.write(staged_blob.read_bytes())
                     # mkstemp 固定 0600；覆盖现有文件时保留其权限位，新增文件
                     # 使用普通源码文件权限，避免 POSIX 下回滚把 0755 脚本变成 0600。
                     mode = stat.S_IMODE(dest.stat().st_mode) if dest.is_file() else 0o644
@@ -721,11 +721,14 @@ def attempt_checkpoint(
     # 项目偏好（额外黑名单 / 元数据层级）只在异步上报时预热进本地缓存；
     # 同步建点路径读不到就用默认值，绝不因此失败。
     cached = cached_project_settings(root, state_dir)
+    raw_blacklist = cached.get("extra_blacklist") or []
+    if not isinstance(raw_blacklist, (list, tuple)):
+        raw_blacklist = []
     extra_blacklist = [
-        str(item) for item in (cached.get("extra_blacklist") or []) if str(item).strip()
+        str(item) for item in raw_blacklist if str(item).strip()
     ]
     try:
-        metadata_tier = int(cached.get("metadata_tier") or 1)
+        metadata_tier = int(str(cached.get("metadata_tier") or 1))
     except (TypeError, ValueError):
         metadata_tier = 1
     effective_settings: Mapping[str, object] = {

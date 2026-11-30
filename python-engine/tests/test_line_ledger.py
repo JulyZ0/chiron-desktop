@@ -1155,6 +1155,11 @@ class TestRuntimeGate:
 
         stub = _StubLedger(axis="line_tokens")
         monkeypatch.setattr(task_budget_mod.TaskBudget, "exceeded", lambda *a, **k: "tokens")
+        # tokens 轴默认会被 `grant_next_segment()` 抬高一格（长任务续段机制），
+        # 那样就不算"越界"，线账仍会被判。这里关掉续段，构造真正的越界。
+        monkeypatch.setattr(
+            task_budget_mod.TaskBudget, "grant_next_segment", lambda *a, **k: False
+        )
         task = self._task(subagent_line="rs_root", max_turns=2)
         events, calls = await self._drive_run(monkeypatch, stub=stub, task=task)
         assert stub.calls == [] and calls == []
@@ -1486,7 +1491,7 @@ class TestLineageLedgerBaselineContract:
         """基线是根（无前驱），且表登记进 `_TABLES` —— downgrade 才能按 reversed 删掉它。"""
         src = _BASELINE.read_text(encoding="utf-8")
         assert 'revision: str = "0001_authoritative_baseline"' in src
-        assert "down_revision: Union[str, Sequence[str], None] = None" in src
+        assert "down_revision: str | Sequence[str] | None = None" in src
         assert '"run_lineage_ledger",' in src
 
     def test_table_stores_no_usage(self) -> None:

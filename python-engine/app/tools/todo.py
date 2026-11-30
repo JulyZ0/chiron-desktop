@@ -165,10 +165,18 @@ def current_todos() -> list[dict[str, Any]]:
     """**同步**读回进程内最新清单（供测试与同进程内协同）。
 
     跨进程/跨 agent 的真实来源是 `app.agent.taskboard.load()`（异步）。这里读的是
-    taskboard 在 contextvars 里同步维护的那份副本 —— 它每次写入都会更新，所以对
-    同进程调用方是最新的；若本进程从不写清单，则返回空。
+    taskboard 在进程内按会话键维护的那份副本（`taskboard.local_board()`）—— 它每次
+    写入都会更新，且**跨 task 可见**（工具跑在独立的取消竞速 task 里，contextvars
+    写入回不到父 task）；若本进程从不写清单，则回落到 contextvars / 空。
     """
-    from app.tools.context import get_tool_context
+    from app.agent import taskboard
+    from app.tools.context import get_session_id, get_tenant_id, get_tool_context
+
+    key = taskboard.board_key(get_tenant_id(), get_session_id())
+    board = taskboard.local_board(key)
+    if board is not None:
+        todos = board.get("todos")
+        return list(todos) if isinstance(todos, list) else []
 
     stored = get_tool_context("todos", {})
     if isinstance(stored, dict):

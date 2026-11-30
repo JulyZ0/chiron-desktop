@@ -31,7 +31,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from app.observability.tool_spans import finish_tool_span, start_tool_span
 from app.tools.arg_validation import format_errors, prepare_params
@@ -290,8 +290,11 @@ class ToolRegistry:
             if isinstance(result, dict) and result.get("error"):
                 error_text = str(result.get("error"))
             try:
-                return await apply_spill(
-                    result, tool_name=name, session_id=get_session_id()
+                return cast(
+                    dict[str, Any],
+                    await apply_spill(
+                        result, tool_name=name, session_id=get_session_id()
+                    ),
                 )
             except Exception as spill_error:  # noqa: BLE001 - 出口兜底：旁路故障不得吞掉结果
                 # spill 内部已自吞异常；这一层是最后保险 —— 真走到这里也**原样回吐**

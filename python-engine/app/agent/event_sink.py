@@ -479,7 +479,7 @@ class EventSink:
                 run_id=run_id,
                 parent_run_id=parent_run_id,
                 depth=depth,
-                profile=profile,  # type: ignore[arg-type]
+                profile=profile,
                 status=status,
                 usage=usage or {},
                 summary=summary,

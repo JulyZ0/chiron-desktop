@@ -131,7 +131,13 @@ class TestNestedSpanRecording:
     async def test_child_span_hangs_under_parent_call(self, echo_tool, monkeypatch):
         spans = _capture_spans(monkeypatch)
 
-        result = await rc_mod._safe_tool_call(echo_tool, {"value": "hi"}, _parent_snapshot(), "sub_1")
+        result = await rc_mod._safe_tool_call(
+            echo_tool,
+            {"value": "hi"},
+            _parent_snapshot(),
+            "sub_1",
+            allowed=frozenset({echo_tool}),
+        )
 
         assert result == {"echoed": "hi"}
         assert len(spans) == 1
@@ -154,7 +160,13 @@ class TestNestedSpanRecording:
     async def test_tool_error_marks_span_unsuccessful(self, echo_tool, monkeypatch):
         spans = _capture_spans(monkeypatch)
 
-        result = await rc_mod._safe_tool_call(echo_tool, {"fail": True}, _parent_snapshot(), "sub_2")
+        result = await rc_mod._safe_tool_call(
+            echo_tool,
+            {"fail": True},
+            _parent_snapshot(),
+            "sub_2",
+            allowed=frozenset({echo_tool}),
+        )
 
         # registry 把 handler 异常转成结构化 error，调用方照旧拿到结果。
         assert "boom" in str(result.get("error"))
@@ -201,7 +213,13 @@ class TestRecordingGuards:
         """主进程没有 trace 语境（如直连 API 调用）时，不造孤儿节点。"""
         spans = _capture_spans(monkeypatch)
 
-        result = await rc_mod._safe_tool_call(echo_tool, {"value": "x"}, {}, "sub_4")
+        result = await rc_mod._safe_tool_call(
+            echo_tool,
+            {"value": "x"},
+            {},
+            "sub_4",
+            allowed=frozenset({echo_tool}),
+        )
 
         assert result == {"echoed": "x"}
         assert spans == []
@@ -224,7 +242,13 @@ class TestRecordingGuards:
 
         monkeypatch.setattr("app.trace.record_span", _boom, raising=False)
 
-        result = await rc_mod._safe_tool_call(echo_tool, {"value": "ok"}, _parent_snapshot(), "sub_5")
+        result = await rc_mod._safe_tool_call(
+            echo_tool,
+            {"value": "ok"},
+            _parent_snapshot(),
+            "sub_5",
+            allowed=frozenset({echo_tool}),
+        )
 
         assert result == {"echoed": "ok"}
 

@@ -17,7 +17,7 @@ import pytest
 
 from app.agent.runtime import AgentRuntime, AgentTask
 from app.gateway.provider import ChatResponse, ToolCall
-from app.tools.context import get_tool_context, set_tool_context
+from app.tools.context import get_session_id, get_tenant_id, set_tool_context
 from app.tools.todo import MAX_TODOS, WRITE_TODOS_TOOL, current_todos, todo_write
 
 
@@ -221,8 +221,11 @@ async def test_plan_state_is_not_in_message_history():
     assert not any("unique-marker-xyz" in (t or "") for t in system_texts), (
         "计划不该被塞进 system prompt 正文"
     )
-    # taskboard 在 context 里同步维护一份副本（形态是 {todos, revision, owner}，
-    # 不再是裸列表）—— 同进程读与 Redis 瞬断都靠它。
-    cached = get_tool_context("todos", {})
-    assert cached, "但状态本身必须留在上下文里（供前端与协同使用）"
+    # taskboard 在进程内按会话键维护一份副本（形态是 {todos, revision, owner}，
+    # 不再是裸列表）—— 同进程读与 Redis 瞬断都靠它。**不能读 contextvars**：
+    # 工具跑在独立 task 里，那里的写入不会回传父 task（见 taskboard 模块 docstring）。
+    from app.agent import taskboard
+
+    cached = taskboard.local_board(taskboard.board_key(get_tenant_id(), get_session_id()))
+    assert cached, "但状态本身必须留在进程内（供前端与协同使用）"
     assert cached["todos"][0]["content"] == "unique-marker-xyz"

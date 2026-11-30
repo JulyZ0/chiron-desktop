@@ -309,7 +309,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if _BACKGROUND_TURNS:
                 return True
             if _queue_worker_instance is not None and getattr(
-                _queue_worker_instance, "in_flight_count", 0
+                _queue_worker_instance, "in_flight_count", False
             ):
                 return True
             try:
@@ -2393,7 +2393,7 @@ async def agent_submit(
                         try:
                             kind, event = merged.get_nowait()
                         except asyncio.QueueEmpty:
-                            if pump.done():
+                            if pump is None or pump.done():
                                 break
                             await asyncio.wait({pump}, timeout=0.1)
                             continue
@@ -2580,7 +2580,7 @@ async def agent_submit(
                 # 循环的动作），改由后台任务消费事件直到回合自然结束。
                 # 归属映射与注册表也由它收尾 —— 断开期间用户可能重连并审批。
                 _spawn_detached_finisher()
-            else:
+            elif pump is not None:
                 # 停掉 runtime 泵：其余路径（正常结束/异常）都不需要它继续跑
                 pump.cancel()
                 try:

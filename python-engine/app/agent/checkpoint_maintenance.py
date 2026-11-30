@@ -273,7 +273,9 @@ def preview_diff(
             # 当前字节数**直接取磁盘扫描的总量**：``_plain_manifest`` 只算 sha256、
             # 不落 CAS，用摘要去 CAS 里找体积会恒得 0（改过的文件根本不在里面）。
             current_bytes = current_total
-            target_paths, target_special, target_sizes = {}, {}, {}
+            target_paths: frozenset[str] = frozenset()
+            target_special: frozenset[str] = frozenset()
+            target_sizes: dict[str, int] = {}
         else:
             current = gc.snapshot(
                 root,

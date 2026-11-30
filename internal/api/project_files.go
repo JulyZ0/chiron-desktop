@@ -205,6 +205,27 @@ func pathInsideRoot(root, target string) bool {
 	return !filepath.IsAbs(rel) && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// hasWindowsDrivePrefix 判断 p 是否以 Windows 驱动器前缀开头（`C:` / `C:/` /
+// `C:\`），**与宿主平台无关**。
+//
+// 在 Linux 上 `C:\Windows\win.ini` 只是一个带反斜杠和冒号的普通文件名；但客户端
+// 显然把它当路径发来，放行等于静默换成了项目里的另一个文件。所以这里不依赖
+// `filepath.VolumeName`（Linux 上恒为空），直接按语法识别。
+//
+// 只认"冒号后是分隔符或字符串结束"的形态（调用前已把 `\` 统一成 `/`）：POSIX
+// 文件名里的冒号是合法字符（如 `a:b.txt`），不该被当成驱动器路径误伤。Windows
+// 上的驱动器相对写法 `C:foo` 由 `filepath.VolumeName` 在宿主侧拦住。
+func hasWindowsDrivePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0]
+	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+		return false
+	}
+	return len(p) == 2 || p[2] == '/'
+}
+
 // resolveProjectPath 把相对路径解析成项目内的绝对路径。
 //
 // 返回 (绝对路径, 错误)。相对路径为空表示项目根自身。
@@ -219,22 +240,24 @@ func resolveProjectPath(root, rel string) (string, error) {
 	if rel == "" || rel == "." {
 		return filepath.Clean(root), nil
 	}
-	// 前端传来的永远是 POSIX 写法；转成本平台写法后，Windows 上 `src\main.ts`
-	// 与 `src/main.ts` 才会指向同一个文件。
-	slashed := filepath.FromSlash(rel)
+	// 先把反斜杠也统一成 `/` 再做边界判断：前端通常发 POSIX 路径，但用户可能从
+	// Windows 资源管理器粘贴 `src\main.ts`。若只在宿主平台转换，Linux 上
+	// `..\outside.txt` 会被当成一个普通文件名（确实没逃出 root，但客户端是当路径
+	// 发来的）；统一分隔符后，两种写法在任何平台都走同一套判定。
+	slashed := strings.ReplaceAll(rel, `\`, "/")
 	// 绝对路径必须单独拦：Go 的 `filepath.Join(root, abs)` **不会**丢弃 root
 	// （那是 Python `os.path.join` 的行为），它会把两者拼起来 —— 结果虽然仍在
 	// root 内，但用户写绝对路径的意图是"读这个绝对位置"，静默改写它比拒绝更糟。
-	if filepath.IsAbs(slashed) || filepath.VolumeName(slashed) != "" {
+	if hasWindowsDrivePrefix(slashed) || filepath.IsAbs(slashed) || filepath.VolumeName(slashed) != "" {
 		return "", errPathNotRelative
 	}
 	// 根相对路径（Windows 上的 `\etc`、POSIX 上的 `/etc`）。POSIX 已由 IsAbs 拦住，
 	// Windows 上 IsAbs 对 `\etc` 返回 **false** —— 它相对的是当前驱动器根，不是
-	// 项目根。漏掉这一条，`\` 开头的写法和普通相对路径就没有区别了。
-	if strings.HasPrefix(slashed, string(filepath.Separator)) {
+	// 项目根。统一成 `/` 后直接看前缀即可覆盖两种平台。
+	if strings.HasPrefix(slashed, "/") {
 		return "", errPathNotRelative
 	}
-	joined := filepath.Clean(filepath.Join(root, slashed))
+	joined := filepath.Clean(filepath.Join(root, filepath.FromSlash(slashed)))
 	if !pathInsideRoot(root, joined) {
 		return "", errPathEscapes
 	}

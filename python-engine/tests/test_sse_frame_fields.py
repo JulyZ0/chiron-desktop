@@ -79,7 +79,7 @@ def test_payload_keys_match_the_gateway_struct():
     known = {
         "type", "content", "id", "name", "arguments", "options",
         "input_tokens", "output_tokens", "cached_tokens", "model", "message",
-        "budget", "context", "cache", "revision", "duration_ms",
+        "budget", "context", "cache", "revision", "duration_ms", "verification",
         "run_id", "parent_run_id", "depth", "profile", "status", "truncated", "usage",
     }
 

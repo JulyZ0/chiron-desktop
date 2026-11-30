@@ -1424,8 +1424,11 @@ def snapshot(
 
     untracked: dict[str, str] = {}
     skipped = 0
+    raw_blacklist = (settings or {}).get("extra_blacklist", ())
+    if not isinstance(raw_blacklist, (list, tuple)):
+        raw_blacklist = ()
     extra_blacklist = tuple(
-        str(item) for item in (settings or {}).get("extra_blacklist", ()) if item
+        str(item) for item in raw_blacklist if item
     )
     if untracked_mode == "store":
         untracked, skipped = _collect_untracked(
@@ -2115,6 +2118,9 @@ def _ads_entries(path: Path, store: UntrackedStore) -> tuple[tuple[str, str, int
     """读取 Windows 备用数据流并写进 CAS；其它平台/无权限返回空。"""
     if os.name != "nt" or not hasattr(os, "listxattr"):
         return ()
+    getxattr = getattr(os, "getxattr", None)
+    if getxattr is None:
+        return ()
     try:
         names = os.listxattr(path)
     except OSError:
@@ -2122,7 +2128,7 @@ def _ads_entries(path: Path, store: UntrackedStore) -> tuple[tuple[str, str, int
     out: list[tuple[str, str, int]] = []
     for name in names:
         try:
-            data = os.getxattr(path, name)
+            data: bytes = getxattr(path, name)
         except OSError:
             continue
         out.append((str(name), store.put(data), len(data)))
@@ -2177,10 +2183,11 @@ def _read_acl_bytes(path: Path) -> bytes | None:
     sd = _windows_security_descriptor(path)
     if sd is not None:
         return sd
-    if hasattr(os, "getxattr"):
+    getxattr = getattr(os, "getxattr", None)
+    if getxattr is not None:
         for name in ("system.posix_acl_access", "system.posix_acl_default"):
             try:
-                data = os.getxattr(path, name)
+                data: bytes = getxattr(path, name)
             except OSError:
                 continue
             if data:
@@ -2358,8 +2365,11 @@ def apply_fs_metadata(
         for name, digest, _size in item.ads:
             if store is None:
                 continue
+            setxattr = getattr(os, "setxattr", None)
+            if setxattr is None:
+                continue
             try:
-                os.setxattr(target, name, store.get(digest))
+                setxattr(target, name, store.get(digest))
             except (OSError, GitError) as exc:
                 failed.append((item.path, str(exc)))
     return dirs, failed

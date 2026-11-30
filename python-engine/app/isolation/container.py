@@ -79,8 +79,12 @@ def container_user() -> str:
     explicit = (os.getenv(_USER_ENV) or "").strip()
     if explicit:
         return explicit
-    if hasattr(os, "getuid"):
-        return f"{os.getuid()}:{os.getgid()}"
+    # typeshed 在 win32 平台不暴露 POSIX 的 getuid/getgid；用 getattr 取，
+    # 运行时若存在（容器/类 Unix 环境）再用。
+    getuid = getattr(os, "getuid", None)
+    getgid = getattr(os, "getgid", None)
+    if getuid is not None and getgid is not None:
+        return f"{getuid()}:{getgid()}"
     return ""
 
 

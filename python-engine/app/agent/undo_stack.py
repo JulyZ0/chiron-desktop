@@ -191,7 +191,8 @@ async def _discard_one(session_id: str, target: str, *, at: float | None) -> boo
                 continue
             if at is not None and abs(snapshot.at - float(at)) > 1e-6:
                 continue
-            return bool(await redis.lrem(key, 1, raw))
+            raw_text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+            return bool(await redis.lrem(key, 1, raw_text))
         return False
     except Exception as e:  # noqa: BLE001 - 摘不掉只是少一条清理，不该影响调用方
         logger.warning("undo snapshot discard failed (%s): %s", target, e)

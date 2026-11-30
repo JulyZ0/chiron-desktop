@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from typing import Any
 
 import redis.asyncio as aioredis
 
@@ -13,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 
-def _field(data: dict, name: str, default: int = 0) -> int:
+def _field(data: dict[bytes | str, Any], name: str, default: int = 0) -> int:
     """从 HGETALL 结果里取值，bytes 与 str 两种键都收。
 
     客户端是否开 `decode_responses` 决定键的类型；只认一种时另一种会**静默读成 0** ——

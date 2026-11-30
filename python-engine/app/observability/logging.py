@@ -58,7 +58,7 @@ def configure_logging(level: str = "INFO") -> None:
     level_no = getattr(logging, level.upper(), logging.INFO)
 
     # 进入渲染器之前的公共处理（stdlib 记录也走 foreign_pre_chain）。
-    shared = [
+    shared: list[structlog.types.Processor] = [
         structlog.contextvars.merge_contextvars,
         structlog.processors.add_log_level,
         _add_request_context,

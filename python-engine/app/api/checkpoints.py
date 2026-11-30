@@ -32,7 +32,7 @@ import json
 import logging
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -90,7 +90,7 @@ class RestoreRequest(BaseModel):
 def _as_int(value: object) -> int:
     """把 DB 里取回的计数转成 int；``None``/不可解析按 0（不抛，DB 驱动可能是 Decimal/str）。"""
     try:
-        return int(value)  # type: ignore[arg-type]
+        return int(cast(Any, value))
     except (TypeError, ValueError):
         return 0
 

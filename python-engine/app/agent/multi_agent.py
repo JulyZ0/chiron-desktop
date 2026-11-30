@@ -15,7 +15,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from app.gateway.provider import ChatMessage, ToolCall
 from app.gateway.router import GatewayRouter
@@ -285,7 +285,7 @@ class SubAgent:
         if not isinstance(args, dict):
             args = {"input": args}
         if self._tool_executor is not None:
-            return await self._tool_executor({"name": name, "arguments": args})
+            return cast(dict[str, Any], await self._tool_executor({"name": name, "arguments": args}))
         result = await registry.execute(name, args)
         return {"tool": name, **result}
 

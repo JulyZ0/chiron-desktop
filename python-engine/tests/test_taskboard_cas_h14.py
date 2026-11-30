@@ -10,9 +10,31 @@
 
 from __future__ import annotations
 
+import uuid
+
 import pytest
 
 from app.agent import taskboard
+
+
+@pytest.fixture(autouse=True)
+def _isolated_board():
+    """每个用例用**独立的会话键**。
+
+    板子优先落 Redis（CI 的 engine job 带真 Redis）；不隔离的话，前一个用例
+    写的 revision 会被后一个用例读到，断言就从"revision 1 → 2"漂成"3 → 4"。
+    同时也清掉进程内副本（`load()` 先读它）。
+    """
+    from app.tools.context import get_all, restore_context, set_tool_context
+
+    before = get_all()
+    taskboard.clear_local_boards()
+    set_tool_context(session_id=f"taskboard-cas-{uuid.uuid4().hex}")
+    try:
+        yield
+    finally:
+        taskboard.clear_local_boards()
+        restore_context(before)
 
 
 def _todo(tid: str, content: str, status: str = "pending", deps: list[str] | None = None):

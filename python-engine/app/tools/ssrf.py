@@ -199,7 +199,7 @@ def resolve_validated_ips(host: str, port: int | None = None) -> list[str]:
 
     out: list[str] = []
     for info in infos:
-        raw = info[4][0]
+        raw = str(info[4][0])
         ip = ipaddress.ip_address(raw)
         if _is_blocked(ip):
             raise ValueError(f"blocked address (internal/private): {host} -> {ip}")
@@ -265,7 +265,7 @@ class _PinnedNetworkBackend:
         )
 
     async def sleep(self, seconds: float) -> None:
-        return await self._delegate.sleep(seconds)
+        await self._delegate.sleep(seconds)
 
 
 def _host_explicitly_allowed(host: str) -> bool:
@@ -278,11 +278,20 @@ def _host_explicitly_allowed(host: str) -> bool:
 
 
 def _connection_pools(transport: Any) -> list[Any]:
-    """把 httpx transport 里的 httpcore pool 逐层挖出来（含代理包装）。"""
+    """把 httpx transport 里的 httpcore pool 逐层挖出来（含代理包装）。
+
+    深度**有界**：``_pool`` 是 httpx/httpcore 的内部字段，自定义 transport 或测试
+    桩可能让它无限展开（典型：``unittest.mock`` 每取一次属性就生成一个新的子 mock，
+    每一层的 ``id`` 都不同，靠"见过就停"永远停不下来 —— 实测会把抓取路径挂死）。
+    正常链路（client → transport → pool → pool）不超过几层，8 层足够；超过即视为
+    不可信实现，不再继续挖。
+    """
     pools: list[Any] = []
     seen: set[int] = set()
     node = getattr(transport, "_pool", None)
-    while node is not None and id(node) not in seen:
+    for _ in range(8):
+        if node is None or id(node) in seen:
+            break
         seen.add(id(node))
         pools.append(node)
         node = getattr(node, "_pool", None)
@@ -510,7 +519,10 @@ def command_allowed(command: str) -> bool:
         return False
     if not _command_path_ok(command):
         return False
-    base = os.path.basename(command)
+    # 反斜杠在 POSIX 上不是分隔符：先统一成 `/` 再取 basename / 归一化。否则
+    # Linux 上 `\\evil-host\share\npx` 的 basename 会是整串（白名单永远对不上），
+    # Windows 上却是 `npx` —— 同一个判定在两平台得出不同结论。
+    base = re.split(r"[\\/]", command)[-1]
 
     # 防「路径里的 basename 与归一化后的 basename 不同」这一种混淆。
     # ⚠ **不能用 `os.path.realpath`**：它会**解析符号链接**，于是
@@ -520,7 +532,7 @@ def command_allowed(command: str) -> bool:
     # 符号链接）上直接红（test_ssrf 1 条 + test_skill_manager 5 条）。
     # 穿越（`..`）与 UNC 已由 `_command_path_ok` 拒绝 ⇒ 这里只需 `normpath`（纯字符串，
     # 不碰文件系统）。
-    normalized = os.path.normpath(command)
+    normalized = os.path.normpath(command.replace("\\", "/"))
     _, normalized_base = os.path.split(normalized)
 
     if normalized_base.lower() != base.lower():

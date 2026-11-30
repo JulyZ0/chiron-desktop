@@ -458,23 +458,37 @@ async def test_claim_awaiting_is_cas_and_rejects_on_unique_conflict(
     """读挂起现场必须与交还同一个动作；交还失败（含撞唯一索引）时调用方按"没续上"走。"""
     fake = _FakePool(status="UPDATE 1")
     monkeypatch.setattr(cp, "_pool", lambda: fake)
-    assert await cp.claim_awaiting(tenant_id=1, session_id="s1", new_run_token="rt-new")
+    # 交接是 CAS：必须同时给出**读到的那条现场**的 token + generation，
+    # 否则"先读后改"窗口里被别的回合接手时会把对方的现场抢走。
+    assert await cp.claim_awaiting(
+        tenant_id=1, session_id="s1", expected_run_token="rt-old", new_run_token="rt-new"
+    )
     norm = _norm(fake.last_sql)
-    assert "SET status = 'resuming', run_token = $3" in norm
+    assert "SET status = 'resuming', run_token = $5" in norm
     assert "AND status = 'awaiting_input'" in norm
-    assert fake.last_args == ("s1", 1, "rt-new")
+    assert "AND run_token = $3" in norm
+    assert "COALESCE((checkpoint->>'generation')::int, 0) = $4" in norm
+    assert fake.last_args == ("s1", 1, "rt-old", 0, "rt-new", 1)
 
     monkeypatch.setattr(cp, "_pool", lambda: _FakePool(status="UPDATE 0"))
-    assert not await cp.claim_awaiting(tenant_id=1, session_id="s1", new_run_token="rt-new")
+    assert not await cp.claim_awaiting(
+        tenant_id=1, session_id="s1", expected_run_token="rt-old", new_run_token="rt-new"
+    )
     # 会话上已有别的活跃行 ⇒ ux_agent_runs_session_active 冲突，必须**不**抛出去
     monkeypatch.setattr(
         cp, "_pool",
         lambda: _FakePool(raise_on="UPDATE agent_runs", status="UPDATE 1"),
     )
-    assert not await cp.claim_awaiting(tenant_id=1, session_id="s1", new_run_token="rt-new")
+    assert not await cp.claim_awaiting(
+        tenant_id=1, session_id="s1", expected_run_token="rt-old", new_run_token="rt-new"
+    )
     monkeypatch.setattr(cp, "_pool", lambda: _FakePool())
-    assert not await cp.claim_awaiting(tenant_id=1, session_id="s1", new_run_token="")
-    assert not await cp.claim_awaiting(tenant_id=1, session_id="", new_run_token="rt")
+    assert not await cp.claim_awaiting(
+        tenant_id=1, session_id="s1", expected_run_token="rt-old", new_run_token=""
+    )
+    assert not await cp.claim_awaiting(
+        tenant_id=1, session_id="", expected_run_token="rt-old", new_run_token="rt"
+    )
 
 
 async def test_suspend_transition_leaves_the_active_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -489,4 +503,7 @@ async def test_suspend_transition_leaves_the_active_set(monkeypatch: pytest.Monk
     )
     norm = _norm(fake.last_sql)
     assert "'running', 'checkpointed', 'resuming'" in norm
-    assert "AND ($4 = '' OR run_token = $4)" in norm
+    # 归属判定现在是 (token, generation) 二元组：只带旧 token、generation 不匹配的
+    # 迟到收尾不能踩到新 run 的现场。
+    assert "AND ($4 = '' OR (run_token = $4 AND" in norm
+    assert "COALESCE((checkpoint->>'generation')::int, 0) = $5" in norm

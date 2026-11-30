@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections import OrderedDict
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -49,6 +50,30 @@ BOARD_TTL_SECONDS = 24 * 3600
 
 #: contextvars 回落用的键名（仅单进程、无 Redis 时生效）。
 _FALLBACK_CONTEXT_KEY = "todos"
+
+#: 进程内最新板子（按 board_key）。**不能用 contextvars 单独兜**：工具调用跑在
+#: `run_tool_with_cancellation` 的独立 task 里，写入只会改到子 task 的 context 副本，
+#: 父 task（以及 `current_todos()` 的调用方）永远读不到 —— 本模块 docstring 第 3–13
+#: 行描述的正是这个坑。这里用模块级字典跨 task 可见；上限 256 条，防会话堆积泄漏。
+_LOCAL_BOARDS: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_LOCAL_BOARDS_MAX = 256
+
+
+def _remember_local(key: str, payload: dict[str, Any]) -> None:
+    _LOCAL_BOARDS[key] = payload
+    _LOCAL_BOARDS.move_to_end(key)
+    while len(_LOCAL_BOARDS) > _LOCAL_BOARDS_MAX:
+        _LOCAL_BOARDS.popitem(last=False)
+
+
+def local_board(key: str) -> dict[str, Any] | None:
+    """同进程内按会话键读最新板子（Redis 瞬断/同 task 读取用）。"""
+    return _LOCAL_BOARDS.get(key)
+
+
+def clear_local_boards() -> None:
+    """清空进程内副本（测试隔离用；线上不需要调用）。"""
+    _LOCAL_BOARDS.clear()
 
 
 def _root_session_id(session_id: str) -> str:
@@ -334,7 +359,11 @@ async def load() -> dict[str, Any]:
     data = await _read_redis(key)
     if data is not None:
         return data
-    # 回落：进程内 contextvars（单测、无 Redis 的本地环境）
+    # 回落一：进程内按会话键的最新板子（**跨 task 可见**，见 `_LOCAL_BOARDS`）。
+    local = _LOCAL_BOARDS.get(key)
+    if local is not None:
+        return local
+    # 回落二：contextvars（兼容旧路径：同 task 内直接调用、无 Redis）。
     stored = get_tool_context(_FALLBACK_CONTEXT_KEY, {})
     if isinstance(stored, dict) and isinstance(stored.get("todos"), list):
         return stored
@@ -416,9 +445,10 @@ async def write(
             "expected_revision": current_revision,
         }
     if not wrote_redis:
+        _remember_local(board_key_value, payload)
         set_tool_context(**{_FALLBACK_CONTEXT_KEY: payload})
     else:
-        # Redis 写成功时也同步一份到 context：同进程内的读（`current_todos`）不必
-        # 每次都往返 Redis，且 Redis 瞬断时仍有本进程内的最新值。
+        # Redis 写成功时也同步一份到进程内（跨 task 可见 + Redis 瞬断时仍有最新值）。
+        _remember_local(board_key_value, payload)
         set_tool_context(**{_FALLBACK_CONTEXT_KEY: payload})
     return payload

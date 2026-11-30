@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, cast
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +54,9 @@ def make_guarded_subagent_executor(
         result, approval = await guarded_execute_tool(
             runtime,
             {"name": name, "arguments": tool_call.get("arguments", "{}")},
-            _SubAgentTask(tenant_id, user_id),
+            # `guarded_execute_tool` 只从 task 上读 tenant_id/user_id；这里用轻量
+            # 替身而不是造一个完整 AgentTask（其余字段对 guard 链没有意义）。
+            cast(Any, _SubAgentTask(tenant_id, user_id)),
             allow_approval=False,
         )
         if approval is not None:

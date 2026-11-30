@@ -238,7 +238,14 @@ async def test_redis_failure_does_not_promise_cross_replica_delivery() -> None:
 
 
 @pytest.mark.asyncio
-async def test_missing_redis_also_reports_local_only() -> None:
+async def test_missing_redis_also_reports_local_only(monkeypatch) -> None:
+    # `redis=None` 的语义是"从环境解析"，不是"没有 Redis"：CI 的 python job 带
+    # REDIS_URL + 真 Redis，直接传 None 会走成功分支、原因为空。这里显式模拟
+    # "环境里也拿不到客户端"。
+    async def _no_redis() -> None:
+        return None
+
+    monkeypatch.setattr("app.redis_client.get_redis", _no_redis)
     ok, reason = await steer.push_steer("s-no-redis", "继续", redis=None)
     assert ok is True
     assert reason.startswith(steer.LOCAL_ONLY_PREFIX)

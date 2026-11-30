@@ -181,11 +181,15 @@ func (s *Store) InsertConnection(ctx context.Context, c Connection) error {
 	if err != nil {
 		return err
 	}
+	// agent_id 在插入时**必然为空**：Profile 是插入之后由 EnsureProfile 建好再回填的。
+	// 它带外键 `im_bot_connections_agent_id_fkey`，而 PostgreSQL 里空串不是 NULL ——
+	// 直接写 $9 会触发 23503（飞书扫码 "保存连接失败: ... agent_id_fkey"、钉钉
+	// "connection already exists or is invalid" 都是这一处）。空值必须显式转 NULL。
 	_, err = s.db.Execute(ctx, `
 		INSERT INTO im_bot_connections
 		  (id, tenant_id, user_id, provider, domain, label, enabled, status,
 		   agent_id, secret_cipher, config, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,now(),now())`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULLIF($9,''),$10,$11,now(),now())`,
 		c.ID, c.TenantID, c.UserID, c.Provider, c.Domain, c.Label, c.Enabled,
 		firstNonEmpty(c.Status, "disabled"), c.AgentID, c.SecretCipher, string(cfg))
 	return err

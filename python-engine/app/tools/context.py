@@ -184,20 +184,35 @@ def tool_call_scope(tool_call_id: str, *, span_id: str = "") -> Iterator[None]:
     `loop_guard` 也观察不到它。嵌套调用要知道"我是谁发起的"，只能靠上下文，
     而 `registry.execute` 的签名是 `(name, params)`，没有位置传这个。
 
-    为什么用 `reset(token)` 而不是恢复一份快照：嵌套是**可能多层**的
-    （`run_code` 里再调 `run_code`），快照式恢复在有并发兄弟调用时会把别人的
-    写入一起回滚；token 只撤销自己那一次 `set`。
+    为什么**不能**直接用 `reset(token)`：它会把整份 context 回滚到进入作用域前的
+    快照，连**工具自己在执行期间写入的键**也一起丢掉 —— `taskboard.write` 正是在
+    工具内 `set_tool_context(todos=…)`（同进程读与 Redis 瞬断的回落），reset 之后
+    `current_todos()` 永远读到空。嵌套是**可能多层**的（`run_code` 里再调
+    `run_code`），所以这里只把两个身份键恢复成进入前的值，其余键（包括工具写入）
+    原样保留。
 
     `span_id` 是**本次调用自己的节点**，进入作用域即覆盖上一层 —— 上层那个
     id 已经从调用方手里传下来了（父指针由调用方自己拼），这里不需要保留。
     """
-    merged = dict(_current_context.get() or {})
+    _missing = object()
+    previous = _current_context.get() or {}
+    prev_call = previous.get("tool_call_id", _missing)
+    prev_span = previous.get("tool_span_id", _missing)
+
+    merged = dict(previous)
     if tool_call_id:
         merged["tool_call_id"] = tool_call_id
     if span_id:
         merged["tool_span_id"] = span_id
-    token = _current_context.set(merged)
+    _current_context.set(merged)
     try:
         yield
     finally:
-        _current_context.reset(token)
+        # 只回滚身份键：工具在作用域内写下的其它键必须留下（见 docstring）。
+        current = dict(_current_context.get() or {})
+        for key, prev in (("tool_call_id", prev_call), ("tool_span_id", prev_span)):
+            if prev is _missing:
+                current.pop(key, None)
+            else:
+                current[key] = prev
+        _current_context.set(current)

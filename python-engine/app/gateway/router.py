@@ -476,7 +476,7 @@ class GatewayRouter:
             try:
                 scope = await quota.exceeded(tenant_id, user_id)
                 if scope:
-                    return scope
+                    return str(scope)
             except Exception as exc:  # noqa: BLE001
                 logger.warning("token quota check failed; allowing call: %s", exc)
         return ""

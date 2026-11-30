@@ -85,7 +85,7 @@ def _rowcount(result: Any) -> int:
 # ── 等待上限（有界）───────────────────────────────────────────────────────
 
 
-def clamp_wait_seconds(value: float) -> float:
+def clamp_wait_seconds(value: float | str) -> float:
     """把**任意**等待时长夹到 ``(0s, MAX_SUSPEND_WAIT_SECONDS]``（非法值回落默认值）。
 
     下限只要"正数"：调用方显式给的值（演练、测试）该按它自己的来。**配置**值另走

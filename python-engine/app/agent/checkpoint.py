@@ -268,9 +268,9 @@ async def save(
     if run_token and now_generation < 1:
         return False
     if run_token:
-        checkpoint = dict(checkpoint)
-        checkpoint["generation"] = now_generation
-        payload = json.dumps(checkpoint, ensure_ascii=False)
+        payload_obj: dict[str, Any] = dict(checkpoint)
+        payload_obj["generation"] = now_generation
+        payload = json.dumps(payload_obj, ensure_ascii=False)
     try:
         pool = _pool()
         if pool is None:

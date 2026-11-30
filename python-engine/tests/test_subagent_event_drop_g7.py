@@ -85,8 +85,11 @@ def test_frontend_type_has_dropped_field() -> None:
 
 
 def test_panel_renders_dropped_note() -> None:
-    src = _engine_src("../frontend-vue/src/components/chat/SubAgentPanel.vue")
-    assert "droppedNote" in src
-    assert "chat.subagent_events_dropped" in src
+    # 展示已拆到 `SubAgentOutput.vue`（与主对话共用 ToolCallCard 的那层），
+    # 数据来源（实时 SSE + 回放历史）仍由 `SubAgentPanel.vue` 汇总后传入。
+    output = _engine_src("../frontend-vue/src/components/chat/SubAgentOutput.vue")
+    panel = _engine_src("../frontend-vue/src/components/chat/SubAgentPanel.vue")
+    assert "droppedNote" in output
+    assert "chat.subagent_events_dropped" in output
     # 两条来源都要看：实时事件 + 回放历史
-    assert "props.liveEvents" in src and "historyEvents.value" in src
+    assert "props.liveEvents" in panel and "historyEvents.value" in panel

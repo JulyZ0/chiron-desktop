@@ -571,13 +571,12 @@ jobs:
       # 不会有任何报错，只有该语言的用户会看到未本地化的原文。存量基线为空（当前一致）。
       - name: Error code keys (Go Code* vs 3 locales)
         run: python scripts/check_error_code_keys.py
-      # compose 必填环境变量必须有文档：`docker-compose.yml` 里用 `${VAR:?…}` 声明的变量
-      # （compose 缺失时直接报错）必须在 `.env.example` 出现（**注释形态也算** —— 模板里
-      # 可选/推荐项本来就是注释的）。判据是**先量过假阳性率**才定的：compose 引用了 29 个变量，
-      # 但只有 **7** 个是 `:?`，其余 22 个都带 `:-默认值`（可选覆盖）；若要求"全部 29 个都要有文档"，
-      # 会为 9 个**有默认值**的可选变量报假阳性（S3_BUCKET / MEMORY_VECTOR_BACKEND / MILVUS_ADDRESS …，
-      # 而 `.env.example` 自己写明"业务/基础设施配置已迁移至后台「系统设置」"）—— 那种守卫会惩罚
-      # **正确的文档**。已做变异验证（拿掉 `#JWT_SECRET=` ⇒ exit 1 并点名）。
+      # compose 必填环境变量必须有文档。判据：compose 里**没有默认值**的变量引用
+      # （`${VAR}` / `${VAR:?…}`）必须在 `.env.example` 出现（**注释形态也算** —— 模板里
+      # 可选/推荐项本来就是注释的）；带 `:-默认值` 的属于可选覆盖，不强制（`.env.example`
+      # 自己写明"业务/基础设施配置已迁移至后台「系统设置」"，强求会惩罚正确的文档）。
+      # 当前 `docker-compose.integration.yml` 全部变量都带默认值，所以必填集合为空 ——
+      # 这是合法的；脚本仍会自检"是否解析到任何引用"，避免判据失效后静默通过。
       - name: Compose required env vars are documented
         run: python scripts/check_compose_env.py
 

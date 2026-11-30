@@ -28,6 +28,22 @@ from app.main import create_app
 TENANT = 1
 
 
+@pytest.fixture(autouse=True)
+def _restore_global_capabilities():
+    """本文件会 `preload_default_capabilities(get_registry())` —— 写入的是**进程级**
+    单例。不还原的话，后跑的用例会看到一个已被填满的全局能力注册中心（例如
+    `test_unified_executor` 期望"没有可执行能力 ⇒ 直接成功"，却会真的去执行
+    `agent:general_chat` 并因无 gateway 而全部失败）。
+    """
+    from app.core import capabilities as caps
+
+    before = caps._global_registry
+    try:
+        yield
+    finally:
+        caps._global_registry = before
+
+
 @pytest.fixture
 def gateway_headers():
     return {"X-Internal-Token": settings.internal_token}

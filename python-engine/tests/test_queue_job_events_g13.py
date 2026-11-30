@@ -26,7 +26,7 @@ import pytest
 from app.observability.metrics import QUEUE_JOB_EVENT_FAILED
 from app.queue import idempotency, job_events
 from app.queue.streams import ENGINE_QUEUE
-from app.queue.worker import MAX_RETRIES, QueueWorker
+from app.queue.worker import MAX_RECLAIMS, QueueWorker
 from tests.source_scan import code_of
 
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -105,12 +105,14 @@ def fields(
     task_id: str = "t1",
     payload: str = "{}",
     retry_count: int = 0,
+    claim_count: int = 0,
 ) -> dict[bytes, bytes]:
     return {
         b"task_type": task_type.encode(),
         b"task_id": task_id.encode(),
         b"payload": payload.encode(),
         b"retry_count": str(retry_count).encode(),
+        b"claim_count": str(claim_count).encode(),
     }
 
 
@@ -177,7 +179,10 @@ class TestLifecycleEvents:
 
         await worker._process_message(
             "1-0",
-            fields(payload='{"job_id": "j1", "session_id": "s1"}', retry_count=MAX_RETRIES + 1),
+            fields(
+                payload='{"job_id": "j1", "session_id": "s1"}',
+                claim_count=MAX_RECLAIMS + 1,
+            ),
         )
 
         got = events(redis)
