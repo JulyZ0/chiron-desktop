@@ -47,10 +47,9 @@ _ENGINE_DIR = Path(__file__).resolve().parent.parent / "python-engine"
 if _ENGINE_DIR.is_dir() and str(_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(_ENGINE_DIR))
 
+from app.tools.sandbox import run_in_sandbox  # noqa: E402
 from fastapi import FastAPI, Header, HTTPException  # noqa: E402
 from pydantic import BaseModel, Field  # noqa: E402
-
-from app.tools.sandbox import run_in_sandbox  # noqa: E402
 
 #: 内部令牌的环境变量名（与引擎/网关的 `/v1/internal/*` 约定一致）
 TOKEN_ENV = "INTERNAL_TOKEN"

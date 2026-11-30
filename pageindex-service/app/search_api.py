@@ -27,7 +27,7 @@ from app.adapter import (
     Adapter,
     PageIndexError,
     RequestContext,
-    UnsupportedDocument,
+    UnsupportedDocumentError,
     sdk_version,
 )
 from app.config import Config
@@ -289,5 +289,5 @@ async def supports(
     adapter, _ctx = await _adapter(body)
     try:
         return {"supported": adapter.supports(filename)}
-    except UnsupportedDocument as exc:  # pragma: no cover - supports 不抛
+    except UnsupportedDocumentError as exc:  # pragma: no cover - supports 不抛
         return {"supported": False, "detail": str(exc)}

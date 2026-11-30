@@ -20,7 +20,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import sys
 import urllib.error
 import urllib.request
 
@@ -31,7 +30,7 @@ def default_runtime_state() -> str:
 
 
 def gateway_port(runtime_state: str) -> int:
-    with open(runtime_state, "r", encoding="utf-8") as f:
+    with open(runtime_state, encoding="utf-8") as f:
         state = json.load(f)
     port = int(state.get("gatewayPort") or 0)
     if port <= 0:

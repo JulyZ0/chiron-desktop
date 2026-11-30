@@ -399,7 +399,6 @@ async def _post_interrupt(body: dict[str, Any], *, caller: str = "") -> dict[str
     from httpx import ASGITransport
 
     import app.main as main
-
     from app.config import settings
 
     headers = {"x-user-id": caller} if caller else {}

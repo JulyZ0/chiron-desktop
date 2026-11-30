@@ -111,18 +111,18 @@ def test_403_quota_is_not_treated_as_key_failure() -> None:
     from app.gateway.errors import is_quota_exhausted
     from app.gateway.key_retry import is_retryable_key_error
 
-    class _Quota(Exception):
+    class _QuotaError(Exception):
         status_code = 403
 
         def __str__(self) -> str:
             return "403 insufficient_quota: You exceeded your current quota"
 
-    class _Forbidden(Exception):
+    class _ForbiddenError(Exception):
         status_code = 403
 
         def __str__(self) -> str:
             return "403 invalid api key"
 
-    assert is_quota_exhausted(_Quota()) is True
-    assert is_retryable_key_error(_Quota()) is False, "额度耗尽换 key 无意义"
-    assert is_retryable_key_error(_Forbidden()) is True, "凭证失效应换 key"
+    assert is_quota_exhausted(_QuotaError()) is True
+    assert is_retryable_key_error(_QuotaError()) is False, "额度耗尽换 key 无意义"
+    assert is_retryable_key_error(_ForbiddenError()) is True, "凭证失效应换 key"

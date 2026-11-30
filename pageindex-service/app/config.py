@@ -100,7 +100,7 @@ class Config:
         return out
 
     @classmethod
-    def from_env(cls) -> "Config":
+    def from_env(cls) -> Config:
         from app.runtime import rkey
 
         return cls(

@@ -40,7 +40,7 @@ def test_guarded_executor_denies_when_approval_needed() -> None:
 
         async def fake_guarded(runtime_arg, tool_call, task, *, allow_approval=True):  # noqa: ANN001
             assert allow_approval is False, "子 Agent 必须显式声明不可交互"
-            return None, {"type": "approval_request", "tool": tool_call["name"]}, 
+            return None, {"type": "approval_request", "tool": tool_call["name"]},
 
         import app.agent.tool_execution as te
 

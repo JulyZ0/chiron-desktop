@@ -18,7 +18,6 @@ import pytest
 from app.agent.event_sink import SubagentEvent
 from app.subagent.redact import redact_text
 
-
 SECRETS = [
     "sk-abcdefghijklmnopqrstuvwxyz012345",
     "ghp_0123456789abcdefghijklmnopqrstuvwxyz",

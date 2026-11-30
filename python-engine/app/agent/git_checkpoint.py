@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import logging
 import os
 import shutil
 import stat
@@ -54,6 +55,8 @@ from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
 from typing import Literal, ParamSpec, TypeVar, cast
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # 排除与保护
@@ -1509,7 +1512,11 @@ def cone_outside(root: Path, paths: Iterable[str], *, prefix: str = "") -> set[s
     if rules.returncode != 0:
         return set()
     in_cone = {p.replace(os.sep, "/") for p in _split_z(rules.stdout)}
-    return {p for p, repo_path in zip(items, repo_paths) if repo_path not in in_cone}
+    return {
+        p
+        for p, repo_path in zip(items, repo_paths, strict=False)
+        if repo_path not in in_cone
+    }
 
 
 def _outside_cone_paths(root: Path, *, prefix: str = "") -> list[str]:

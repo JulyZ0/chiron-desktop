@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.agent import resume, tool_outcome as to
+from app.agent import resume
+from app.agent import tool_outcome as to
 
 
 # ── 1. 词表与分类器 ───────────────────────────────────────────────────────

@@ -12,8 +12,6 @@ import inspect
 import re
 from pathlib import Path
 
-import pytest
-
 from app.agent.runtime import AgentRuntime
 
 ENGINE = Path(__file__).resolve().parents[1]

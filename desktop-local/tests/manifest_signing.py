@@ -8,10 +8,9 @@ from __future__ import annotations
 
 import base64
 
+from app.components import manifest_signature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
-
-from app.components import manifest_signature
 
 PRIVATE_KEY = ed25519.Ed25519PrivateKey.generate()
 

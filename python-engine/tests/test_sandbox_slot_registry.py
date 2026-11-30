@@ -1,13 +1,14 @@
 """R7：注册表只在沙箱工具外层占一个租户槽，嵌套调用不重复占。"""
 from __future__ import annotations
 
-import pytest
-
 import importlib
 
-registry_mod = importlib.import_module("app.tools.registry")
+import pytest
+
 from app.tools.registry import ToolRegistry
 from app.tools.sandbox_slot import SandboxLease, sandbox_slot_held
+
+registry_mod = importlib.import_module("app.tools.registry")
 
 
 def _registry(handler) -> ToolRegistry:

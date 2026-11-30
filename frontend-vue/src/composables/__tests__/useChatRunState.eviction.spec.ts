@@ -3,7 +3,7 @@ import { RUNTIME_CACHE_LIMIT, useChatRunState } from '../useChatRunState'
 
 describe('useChatRunState 的会话运行态淘汰', () => {
   it('空闲会话超过上限后按插入顺序淘汰', () => {
-    let active = ''
+    const active = ''
     const { runOf, runtimes } = useChatRunState(() => active)
     for (let i = 0; i < RUNTIME_CACHE_LIMIT + 6; i++) {
       runOf(`s${i}`)
@@ -15,7 +15,7 @@ describe('useChatRunState 的会话运行态淘汰', () => {
   })
 
   it('当前会话与运行中的会话不被淘汰', () => {
-    let active = 'busy'
+    const active = 'busy'
     const { runOf, runtimes } = useChatRunState(() => active)
     const busy = runOf('busy')
     busy.loading = true

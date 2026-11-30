@@ -8,9 +8,8 @@ fail-open。只要 PageIndex 把文件名改写成别的形状、或返回一条
 from __future__ import annotations
 
 import pytest
-
 from app.adapter import (
-    OutOfScopeCitations,
+    OutOfScopeCitationsError,
     citation_doc_id,
     citation_in_scope,
     doc_prefix,
@@ -46,14 +45,14 @@ def test_citation_doc_id_returns_empty_without_separator() -> None:
 
 def test_guard_rejects_out_of_scope_citations() -> None:
     citations = [{"doc_name": f"{DOC_B}-other.pdf", "text": "秘密"}]
-    with pytest.raises(OutOfScopeCitations):
+    with pytest.raises(OutOfScopeCitationsError):
         guard_citations(citations, [DOC_A])
 
 
 def test_guard_rejects_unparsable_citation_now() -> None:
     """旧行为会放行这条；现在必须整条拒绝。"""
     citations = [{"doc_name": "unknown.pdf", "text": "来路不明"}]
-    with pytest.raises(OutOfScopeCitations):
+    with pytest.raises(OutOfScopeCitationsError):
         guard_citations(citations, [DOC_A])
 
 

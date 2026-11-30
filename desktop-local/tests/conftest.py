@@ -29,8 +29,8 @@ def make_settings(tmp_path: Path, **overrides: object) -> Settings:
 # 安装路径现在强制验证发布者签名，所以测试要把测试密钥对的公钥注入环境变量；
 # 私钥在同目录的 `manifest_signing.py`（夹具用它签 manifest）。
 import pytest as _pytest  # noqa: E402
-
 from app.components import manifest_signature as _manifest_signature  # noqa: E402
+
 from manifest_signing import public_key_b64 as _public_key_b64  # noqa: E402
 
 

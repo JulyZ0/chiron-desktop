@@ -33,6 +33,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # gofmt / golangci-lint 都要拿 `origin/<base>` 当基线（只判定本次改动），
+          # 默认的浅克隆（fetch-depth: 1）里没有这个引用，门禁会退化成"什么都没查"。
+          fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
           go-version-file: .go-version
@@ -84,13 +88,28 @@ jobs:
           echo "changed Go files: ${#files[@]} —— 无新增 gofmt 违规"
       # 速度优先，但**不许静默跳过**：装了固定版本就一定会跑到；版本写死在这里，
       # 随 `.go-version` 一起升级（避免"今天装 1.x、明天装 2.x"的隐式漂移）。
-      - name: golangci-lint (pinned)
+      #
+      # 与上面的 gofmt 同一口径：**只判定本次改动引入的违规**，不追历史债。
+      # 仓内已有 128 处历史 lint 问题（errcheck 50 / unused 50 / staticcheck 24 /
+      # ineffassign 4）；整树门禁一上来就全红，而"可以关掉的门禁"正是 H18 说的失败形态。
+      # `--new-from-rev` 只报告基线之后改动行上的问题，新代码带进脏东西照样失败。
+      - name: golangci-lint (pinned, no new violations)
         env:
           GOLANGCI_LINT_VERSION: v2.5.0
         run: |
           go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_LINT_VERSION}"
           "$(go env GOPATH)/bin/golangci-lint" version
-          "$(go env GOPATH)/bin/golangci-lint" run --timeout 5m
+          base="origin/${GITHUB_BASE_REF:-main}"
+          if ! git rev-parse --verify "$base" >/dev/null 2>&1; then
+            if git rev-parse --verify HEAD~1 >/dev/null 2>&1; then
+              echo "::warning::找不到基线 $base，改用 HEAD~1"
+              base="HEAD~1"
+            else
+              echo "::warning::没有可用基线，改用首个提交"
+              base="$(git rev-list --max-parents=0 HEAD)"
+            fi
+          fi
+          "$(go env GOPATH)/bin/golangci-lint" run --timeout 5m --new-from-rev="$base"
       - name: govulncheck
         env:
           GOVULNCHECK_VERSION: v1.1.4

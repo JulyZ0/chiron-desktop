@@ -35,7 +35,7 @@ def rkey(name: str) -> str:
 # ── 原文读取（S3 或共享卷；key 由引擎生成）──────────────────────────────
 
 
-class BlobMissing(RuntimeError):
+class BlobMissingError(RuntimeError):
     """原文对象不存在（对象存储被清空/迁移不完整）。"""
 
 
@@ -69,17 +69,17 @@ class BlobReader:
 
     def get(self, storage_key: str) -> bytes:
         if not storage_key:
-            raise BlobMissing("storage_key 为空")
+            raise BlobMissingError("storage_key 为空")
         if self._cfg.blob_backend == "s3":
             if not self._cfg.s3_bucket:
-                raise BlobMissing("KNOWLEDGE_S3_BUCKET/S3_BUCKET 未配置")
+                raise BlobMissingError("KNOWLEDGE_S3_BUCKET/S3_BUCKET 未配置")
             obj = f"{self._cfg.s3_prefix.rstrip('/')}/{storage_key.lstrip('/')}"
             resp = self._s3().get_object(Bucket=self._cfg.s3_bucket, Key=obj)
             return resp["Body"].read()
         root = Path(self._cfg.blob_local_path).expanduser().resolve()
         path = (root / storage_key).resolve()
         if root not in path.parents:
-            raise BlobMissing(f"非法 storage_key: {storage_key!r}")
+            raise BlobMissingError(f"非法 storage_key: {storage_key!r}")
         return path.read_bytes()
 
 

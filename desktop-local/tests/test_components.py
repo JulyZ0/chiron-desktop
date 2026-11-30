@@ -30,8 +30,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
-from manifest_signing import sign_manifest
 from app.components import (
     AlreadyRunningError,
     ComponentManager,
@@ -46,6 +44,7 @@ from app.components import (
     safe_relative,
 )
 
+from manifest_signing import sign_manifest
 from tests.conftest import make_settings
 
 # --------------------------------------------------------------------- 夹具 / 工具

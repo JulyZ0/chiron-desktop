@@ -484,6 +484,15 @@ func sameRootPath(a, b string) bool {
 	if a == "" || b == "" {
 		return false
 	}
+	// 先让文件系统判定：`os.SameFile` 比较卷号 + 文件索引，能覆盖字符串规范化
+	// 表达不了的等价写法 —— Windows 8.3 短名（`RUNNER~1` vs `runneradmin`）、
+	// 大小写差异、以及符号链接/联接点。`t.TempDir()` + `git rev-parse` 正是
+	// 短名与长名混用的典型来源。路径不存在时（比对尚未创建的目录）退回字符串规则。
+	if ai, err := os.Stat(strings.TrimSpace(a)); err == nil {
+		if bi, err := os.Stat(strings.TrimSpace(b)); err == nil && os.SameFile(ai, bi) {
+			return true
+		}
+	}
 	norm := func(p string) string {
 		return filepath.Clean(normalizePathSeparators(strings.TrimSpace(p)))
 	}

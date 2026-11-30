@@ -39,7 +39,7 @@ describe('createGenerationGuard', () => {
 
 describe('createKeyedGuard', () => {
   it('键不变、代次不变 ⇒ 票有效', () => {
-    let key = 's1'
+    const key = 's1'
     const g = createKeyedGuard(() => key)
     const t = g.ticket(key)
     expect(g.isValid(t)).toBe(true)

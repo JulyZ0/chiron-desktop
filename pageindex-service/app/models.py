@@ -275,7 +275,7 @@ def unavailable_detail(models: ResolvedModels) -> str:
 # ── 逐库模型覆盖（P1-6） ──
 
 
-def apply_overrides(models: "ResolvedModels", overrides: dict[str, str] | None) -> "ResolvedModels":
+def apply_overrides(models: ResolvedModels, overrides: dict[str, str] | None) -> ResolvedModels:
     """把知识库显式配置的 ``index_model`` / ``chat_model`` 覆盖到解析结果上。
 
     只覆盖**出现且非空**的键：用户只改问答模型时，索引模型保持默认 —— 否则一次设置会

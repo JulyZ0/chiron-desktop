@@ -89,12 +89,23 @@ func TestMonitorMigrationChainSingleHead(t *testing.T) {
 		t.Fatalf("迁移链有 %d 个 head（应为 1）: %v", len(heads), heads)
 	}
 	// 单链：… → 0017_git_credentials → 0018_memory_tombstones
-	//       → 0019_im_bots → 0020_im_bot_profiles。
+	//       → 0019_im_bots → 0020_im_bot_profiles
+	//       → 0021_checkpoint_repo_identity → 0022_checkpoint_lanes
+	//       → 0023_checkpoint_git_config。
 	//
 	// 这里断言的是**链尾**（head）与关键环节的父子关系。新增迁移时只改这一处 head 断言，
 	// 不要退化成"有且仅有一个 head"就收工 —— 那样链在某处被接错时仍然会绿。
-	if heads[0] != "0020_im_bot_profiles" {
-		t.Fatalf("链头应为 0020_im_bot_profiles，实际 %q", heads[0])
+	if heads[0] != "0023_checkpoint_git_config" {
+		t.Fatalf("链头应为 0023_checkpoint_git_config，实际 %q", heads[0])
+	}
+	if migs["0023_checkpoint_git_config"].down != "0022_checkpoint_lanes" {
+		t.Fatalf("0023 必须接在 0022_checkpoint_lanes 之后，实际 %q", migs["0023_checkpoint_git_config"].down)
+	}
+	if migs["0022_checkpoint_lanes"].down != "0021_checkpoint_repo_identity" {
+		t.Fatalf("0022 必须接在 0021_checkpoint_repo_identity 之后，实际 %q", migs["0022_checkpoint_lanes"].down)
+	}
+	if migs["0021_checkpoint_repo_identity"].down != "0020_im_bot_profiles" {
+		t.Fatalf("0021 必须接在 0020_im_bot_profiles 之后，实际 %q", migs["0021_checkpoint_repo_identity"].down)
 	}
 	if migs["0020_im_bot_profiles"].down != "0019_im_bots" {
 		t.Fatalf("0020 必须接在 0019_im_bots 之后，实际 %q", migs["0020_im_bot_profiles"].down)

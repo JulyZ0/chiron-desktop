@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 import inspect
-import re
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]

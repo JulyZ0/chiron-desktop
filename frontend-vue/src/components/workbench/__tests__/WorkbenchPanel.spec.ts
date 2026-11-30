@@ -47,12 +47,25 @@ vi.mock('../../../api/projectFiles', () => ({
 /**
  * 还原点页签会真的被渲染，所以它的数据面也要拦掉 —— 否则这里会去打真实网络。
  * 返回空列表即可：本文件要验证的是**回滚事件如何驱动文件树**，不是时间线本身。
+ * 时间线在 setup 里还会并行读 vcs / health / settings，三个都必须在 mock 里给
+ * 出导出：漏一个就是 `No "..." export is defined on the ... mock` —— 该错误以
+ * unhandled rejection 形式冒出来，整个 vitest 进程会以 1 退出（用例本身还是绿的）。
  */
 vi.mock('../../../api/checkpoints', () => ({
   listProjectCheckpoints: () => Promise.resolve({ checkpoints: [], stats: null }),
   restoreCheckpoint: () => Promise.reject(new Error('unused')),
   previewCheckpointDiff: () => Promise.reject(new Error('unused')),
   runCheckpointGc: () => Promise.reject(new Error('unused')),
+  getCheckpointHealth: () =>
+    Promise.resolve({ tracked_blacklisted: [], count: 0, can_checkpoint: true }),
+  getCheckpointSettings: () =>
+    Promise.resolve({ index_mode: 'ask', trust_filters: true, extra_blacklist: [], metadata_tier: 0 }),
+}))
+
+vi.mock('../../../api/projectVcs', () => ({
+  getProjectVcs: () =>
+    Promise.resolve({ repo: true, repo_root: '/repo', own_root: true, git_missing: false }),
+  initProjectVcs: () => Promise.reject(new Error('unused')),
 }))
 
 /**

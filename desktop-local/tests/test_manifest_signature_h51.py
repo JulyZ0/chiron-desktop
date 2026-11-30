@@ -11,11 +11,10 @@ import base64
 import json
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
-
 from app.components import manifest_signature
 from app.components.manager import ManifestInvalidError, parse_manifest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ed25519
 
 
 def _keypair():  # type: ignore[no-untyped-def]

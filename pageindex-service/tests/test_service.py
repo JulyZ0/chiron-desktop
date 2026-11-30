@@ -5,13 +5,12 @@ SDK 本身由 ``test_sdk_contract.py`` 单独钉住（需要装了 pageindex 的
 
 from __future__ import annotations
 
-import pytest
 from unittest.mock import AsyncMock, MagicMock
 
-from fastapi.testclient import TestClient
-
+import pytest
 from app import search_api
-from app.adapter import AnswerResult, OutOfScopeCitations, PageIndexError, SubmitResult, doc_prefix
+from app.adapter import AnswerResult, OutOfScopeCitationsError, PageIndexError, SubmitResult, doc_prefix
+from fastapi.testclient import TestClient
 
 TOKEN = "t0ken"
 HEADERS = {"X-Internal-Token": TOKEN}
@@ -40,7 +39,7 @@ class FakeAdapter:
         if not ctx.doc_ids:
             raise PageIndexError("该知识库还没有已索引的文档")
         if question == "越界":
-            raise OutOfScopeCitations("检索结果包含知识库范围外的文档，已拒绝返回")
+            raise OutOfScopeCitationsError("检索结果包含知识库范围外的文档，已拒绝返回")
         return AnswerResult(
             answer="答案",
             citations=[

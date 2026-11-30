@@ -381,7 +381,8 @@ async def test_awaiting_input_releases_and_reclaims_the_session(db: Any) -> None
 
         # 但**交还**会被唯一索引拒绝：会话上已有活跃行，不能让两个 run 共用一份挂起现场
         assert not await cp.claim_awaiting(
-            tenant_id=1, session_id=session_id, new_run_token="rt-new"
+            tenant_id=1, session_id=session_id,
+            expected_run_token="rt-old", new_run_token="rt-new",
         )
         assert (await cp.load_awaiting(tenant_id=1, session_id=session_id)) is not None
 
@@ -390,7 +391,8 @@ async def test_awaiting_input_releases_and_reclaims_the_session(db: Any) -> None
             "UPDATE agent_runs SET status = 'completed' WHERE run_token = 'rt-other'"
         )
         assert await cp.claim_awaiting(
-            tenant_id=1, session_id=session_id, new_run_token="rt-new"
+            tenant_id=1, session_id=session_id,
+            expected_run_token="rt-old", new_run_token="rt-new",
         )
         assert await cp.load_awaiting(tenant_id=1, session_id=session_id) is None
         resumed = await cp.load(tenant_id=1, session_id=session_id)

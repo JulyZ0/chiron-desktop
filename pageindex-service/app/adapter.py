@@ -120,11 +120,11 @@ class PageIndexError(RuntimeError):
     """适配器抛出的统一错误（服务侧映射成 HTTP 状态码）。"""
 
 
-class OutOfScopeCitations(PageIndexError):
+class OutOfScopeCitationsError(PageIndexError):
     """检索结果含范围外引用 —— **整条拒绝返回**。"""
 
 
-class UnsupportedDocument(PageIndexError):
+class UnsupportedDocumentError(PageIndexError):
     """当前模式不支持该文档类型。"""
 
 
@@ -176,7 +176,7 @@ def guard_citations(citations: list[dict[str, Any]], doc_ids: Iterable[str]) -> 
     ]
     if strays:
         logger.warning("knowledge: out-of-scope citations: %s", strays[:3])
-        raise OutOfScopeCitations("检索结果包含知识库范围外的文档，已拒绝返回")
+        raise OutOfScopeCitationsError("检索结果包含知识库范围外的文档，已拒绝返回")
 
 
 def _folder_name(value: str, fallback: str) -> str:
@@ -366,7 +366,7 @@ class Adapter:
         self, ctx: RequestContext, *, doc_id: str, filename: str, data: bytes
     ) -> SubmitResult:
         if not self.supports(filename or f"{doc_id}.pdf"):
-            raise UnsupportedDocument(
+            raise UnsupportedDocumentError(
                 f"{self._mode} 模式不支持该类型: {Path(filename).suffix or '未知'}"
             )
         client = self._client(ctx)
