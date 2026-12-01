@@ -1782,7 +1782,7 @@ export interface ShadowChange {
 }
 
 export interface ShadowStatus {
-  state: 'missing' | 'ready' | 'dirty' | 'error'
+  state: 'missing' | 'ready' | 'dirty' | 'error' | 'creating'
   project_id: string
   real_root: string
   shadow_root: string
@@ -1799,6 +1799,15 @@ export interface ShadowStatus {
   // 非空时 apply 会被引擎拒绝，需要 force 才算用户显式接受。
   repo_drift?: Record<string, string>
   turn_owner?: string
+  // 容量与配额（B2）：bar 上显示占用，超 80% 变色。
+  size_bytes?: number
+  quota_bytes?: number
+  over_quota?: boolean
+  // 影子里还没进真实仓库的提交数（B3）：>0 时提供"应用并迁移提交"入口。
+  unmigrated_commits?: number
+  // 创建进度（创建发生在首字之前，靠它把静默期变成可见进度）。
+  progress?: { phase?: string; done?: number; total?: number }
+  cancelable?: boolean
   busy?: boolean
   workspace_mode?: WorkspaceMode
   network_policy?: NetworkPolicy
@@ -1819,6 +1828,24 @@ export interface ShadowApplyResult {
   forced_drift?: Record<string, string>
   drift?: Record<string, string>
   hint?: string
+  // B3：apply 只搬文件内容；影子里 Agent 做过的提交在这里导出成 patch。
+  shadow_commits?: number
+  patch_dir?: string
+  patch_files?: string[]
+}
+
+/** 影子内提交的迁移（可选动作；会移动真实仓库 HEAD）。 */
+export type ShadowMigrateResult = {
+  ok: boolean
+  error?: string
+  commits?: number
+  branch?: string
+  head?: string
+  conflicts?: string[]
+  paths?: string[]
+  patch_dir?: string
+  hint?: string
+  detail?: string
 }
 
 function unwrapData<T>(payload: unknown): T {
@@ -1890,7 +1917,7 @@ export async function applyShadow(
   return unwrapData<ShadowApplyResult>(resp.data)
 }
 
-export async function discardShadow(projectId: string): Promise<{ ok: boolean; error?: string }> {
+export async function discardShadow(projectId: string): Promise<{ ok: boolean; error?: string; cancelling?: boolean }> {
   const resp = await api.post(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/discard`,
     {},
@@ -1901,6 +1928,34 @@ export async function discardShadow(projectId: string): Promise<{ ok: boolean; e
 export async function rebuildShadow(projectId: string): Promise<{ ok: boolean; shadow_root: string }> {
   const resp = await api.post(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/rebuild`,
+    {},
+  )
+  return unwrapData(resp.data)
+}
+
+/**
+ * 把影子里未迁移的提交搬到真实仓库当前分支（B3 的可选动作）。
+ *
+ * 这是 `apply` 的**替代路径**：内容与历史一次到位。已经 apply 过之后调用会被拒绝
+ * （`error: 'already_applied'`），因为 cherry-pick 同一批内容会直接中止。
+ */
+export async function migrateShadowCommits(
+  projectId: string,
+  body: { force?: boolean } = {},
+): Promise<ShadowMigrateResult> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/migrate`,
+    body,
+  )
+  return unwrapData<ShadowMigrateResult>(resp.data)
+}
+
+/** 放弃失败的迁移：中止 cherry-pick 并删临时分支（不改真实历史）。 */
+export async function abortShadowMigration(
+  projectId: string,
+): Promise<{ ok: boolean; error?: string; branch?: string }> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/migrate/abort`,
     {},
   )
   return unwrapData(resp.data)

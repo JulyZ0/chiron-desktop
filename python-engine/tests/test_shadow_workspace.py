@@ -282,3 +282,124 @@ async def test_base_commit_keeps_blocked_deletions(repo: Path) -> None:
     # 删除仍待用户决定：status 必须继续报告它，而不是被 base commit 悄悄吞掉
     status = await manager.status(repo, "p10")
     assert [item["path"] for item in status["change_list"]] == ["sub/b.txt"]
+
+
+async def test_apply_exports_shadow_commits_as_patches(repo: Path) -> None:
+    """Agent 在影子里提交过：apply 必须导出 patch 并报告提交数（否则历史静默丢失）。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p11", credential_policy=CredentialPolicy.STANDARD
+    )
+    _git(shadow, "checkout", "-q", "-B", "agent-work")
+    (shadow / "feat.txt").write_text("f1\n", encoding="utf-8")
+    _git(shadow, "add", "feat.txt")
+    _git(shadow, "commit", "-qm", "agent: add feat")
+
+    result = await manager.apply_shadow(
+        repo, "p11", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"], result
+    assert result["shadow_commits"] == 1
+    assert result["patch_files"], result
+    patch = Path(result["patch_dir"]) / result["patch_files"][0]
+    assert "agent: add feat" in patch.read_text(encoding="utf-8")
+
+
+async def test_migrate_commits_onto_real_branch(repo: Path) -> None:
+    """迁移是 apply 的**替代路径**：一次拿到内容 + 历史（不 apply 直接迁）。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p12", credential_policy=CredentialPolicy.STANDARD
+    )
+    _git(shadow, "checkout", "-q", "-B", "agent-work")
+    (shadow / "feat.txt").write_text("f1\n", encoding="utf-8")
+    _git(shadow, "add", "feat.txt")
+    _git(shadow, "commit", "-qm", "agent: add feat")
+
+    before = _head(repo)
+    migrated = await manager.migrate_commits(repo, "p12")
+    assert migrated["ok"], migrated
+    assert migrated["commits"] == 1
+    assert _head(repo) != before
+    assert "agent: add feat" in _log(repo)
+    assert (repo / "feat.txt").read_text(encoding="utf-8") == "f1\n"
+
+
+async def test_migrate_after_apply_points_at_patches(repo: Path) -> None:
+    """已经 apply 过 ⇒ 内容在项目里、历史在 patch 里；迁移必须明确拒绝而不是撞一半。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p16", credential_policy=CredentialPolicy.STANDARD
+    )
+    _git(shadow, "checkout", "-q", "-B", "agent-work")
+    (shadow / "feat.txt").write_text("f1\n", encoding="utf-8")
+    _git(shadow, "add", "feat.txt")
+    _git(shadow, "commit", "-qm", "agent: add feat")
+    applied = await manager.apply_shadow(
+        repo, "p16", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert applied["ok"], applied
+
+    result = await manager.migrate_commits(repo, "p16")
+    assert result["ok"] is False
+    assert result["error"] == "already_applied"
+    assert result["patch_dir"]
+
+
+async def test_migrate_refuses_commits_touching_secrets(repo: Path) -> None:
+    """把含 `.env` 的提交迁进真实仓库 = 把密钥写进历史，必须拒绝。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p13", credential_policy=CredentialPolicy.STANDARD
+    )
+    _git(shadow, "checkout", "-q", "-B", "agent-work")
+    (shadow / ".env").write_text("SECRET=committed\n", encoding="utf-8")
+    _git(shadow, "add", "-f", ".env")
+    _git(shadow, "commit", "-qm", "oops: commit env")
+
+    result = await manager.migrate_commits(repo, "p13")
+    assert result["ok"] is False
+    assert result["error"] == "secret_paths_in_commits"
+    assert ".env" in result["paths"]
+
+
+async def test_migrate_refuses_when_real_worktree_dirty(repo: Path) -> None:
+    """待迁移提交碰到的文件在真实项目里已有同名未跟踪文件 ⇒ 迁移必须拒绝。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p14", credential_policy=CredentialPolicy.STANDARD
+    )
+    _git(shadow, "checkout", "-q", "-B", "agent-work")
+    (shadow / "feat.txt").write_text("f1\n", encoding="utf-8")
+    _git(shadow, "add", "feat.txt")
+    _git(shadow, "commit", "-qm", "agent: add feat")
+    (repo / "feat.txt").write_text("user already made this file\n", encoding="utf-8")
+
+    result = await manager.migrate_commits(repo, "p14")
+    assert result["ok"] is False
+    assert result["error"] == "dirty_worktree"
+    assert "feat.txt" in result["paths"]
+
+
+async def test_quota_blocks_creation(monkeypatch: pytest.MonkeyPatch, repo: Path) -> None:
+    monkeypatch.setattr(manager, "quota_bytes", lambda: 1)
+    blocked = manager.check_create_space(repo, "p15")
+    assert blocked and "quota exceeded" in blocked
+    with pytest.raises(Exception) as excinfo:
+        await manager.ensure_shadow(repo, "p15", credential_policy=CredentialPolicy.STANDARD)
+    assert "quota exceeded" in str(excinfo.value)
+
+
+def test_estimate_is_close_to_shadow_size(repo: Path) -> None:
+    estimate = manager.estimate_bytes(repo)
+    assert estimate > 0
+    assert estimate < 10 * 1024 * 1024  # 测试仓库很小；预估不应把 .git 算进来
+
+
+def _head(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "HEAD"],
+        check=True, capture_output=True, text=True,
+    ).stdout.strip()
+
+
+def _log(repo: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "log", "--format=%s", "-5"],
+        check=True, capture_output=True, text=True,
+    ).stdout

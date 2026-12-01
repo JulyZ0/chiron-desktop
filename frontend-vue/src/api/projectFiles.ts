@@ -32,6 +32,11 @@ export interface ProjectListing {
   entries: ProjectFileEntry[]
   /** 条目数触到后端上限、列表被截断。界面必须说出来，否则会被误读成"只有这些" */
   truncated: boolean
+  /**
+   * 这一份内容来自**影子**（B4）。界面必须标注：影子里的改动还没进真实项目，
+   * 不标注会让用户以为项目已经被改了。
+   */
+  shadow?: boolean
 }
 
 /** 一个文件的文本读取结果。 */
@@ -52,6 +57,8 @@ export interface ProjectFileContent {
    * 只看本地截断就会得出"文件已经完整"的错误结论。
    */
   truncated?: boolean
+  /** 这份内容来自影子（B4）：预览头必须标注，否则会被当成真实项目内容。 */
+  shadow?: boolean
 }
 
 function normalizeEntry(raw: unknown): ProjectFileEntry | null {
@@ -79,11 +86,14 @@ function encodePath(path: string): string {
 export async function listProjectFiles(
   projectId: string,
   path = '',
-  options: { hidden?: boolean } = {},
+  options: { hidden?: boolean; shadow?: boolean } = {},
 ): Promise<ProjectListing> {
   const params = new URLSearchParams()
   if (path) params.set('path', path)
   if (options.hidden) params.set('hidden', '1')
+  // shadow=1：读影子内容（工作台"看影子内容"开关）。默认关 —— 默认读真实项目，
+  // 否则用户会把"Agent 改了影子的东西"误认为真实项目已被修改。
+  if (options.shadow) params.set('shadow', '1')
   const qs = params.toString()
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/files${qs ? `?${qs}` : ''}`,
@@ -95,6 +105,7 @@ export async function listProjectFiles(
     path: typeof payload.path === 'string' ? payload.path : path,
     entries: list.map(normalizeEntry).filter((e): e is ProjectFileEntry => e !== null),
     truncated: !!payload.truncated,
+    shadow: !!payload.shadow,
   }
 }
 
@@ -136,11 +147,14 @@ export async function readProjectFile(
   offset = 0,
   /** 本屏最多多少行；0 交给后端默认（等于 PREVIEW_LINE_LIMIT）。 */
   limit = 0,
+  /** 读影子内容（与文件树的"看影子内容"开关同一口径）。 */
+  options: { shadow?: boolean } = {},
 ): Promise<ProjectFileContent> {
   const params = new URLSearchParams()
   params.set('path', path)
   if (offset > 0) params.set('offset', String(offset))
   if (limit > 0) params.set('limit', String(limit))
+  if (options.shadow) params.set('shadow', '1')
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/file?${params.toString()}`,
   )
@@ -153,6 +167,7 @@ export async function readProjectFile(
     total_lines: typeof payload.total_lines === 'number' ? payload.total_lines : undefined,
     offset: typeof payload.offset === 'number' ? payload.offset : undefined,
     truncated: !!payload.truncated,
+    shadow: !!payload.shadow,
   }
 }
 

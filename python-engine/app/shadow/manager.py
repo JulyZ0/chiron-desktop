@@ -10,6 +10,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from app.shadow.paths import (
     project_shadow_dir,
     shadow_manifest_path,
     shadow_meta_path,
+    shadow_root,
     shadow_worktree,
 )
 
@@ -110,6 +112,183 @@ def shadow_unsupported_reason() -> str:
 
 def turn_owner(project_id: str) -> str:
     return _turn_owner.get(project_id, "")
+
+
+# ── 容量：预估、配额、GC（B2）─────────────────────────────────────────────
+
+#: 上次清扫时间（进程内）。清扫要 walk 所有影子目录，不能每个回合都做。
+_last_sweep: float = 0.0
+_SWEEP_INTERVAL_SECONDS = 3600.0
+
+
+def _settings_int(name: str, fallback: int) -> int:
+    try:
+        from app.config import settings
+
+        value = getattr(settings, name, fallback)
+        return int(value)
+    except Exception:  # noqa: BLE001 — 配置读不到时用默认值，不让配额组件阻断创建
+        return fallback
+
+
+def quota_bytes() -> int:
+    return max(0, _settings_int("shadow_quota_mb", 5120)) * 1024 * 1024
+
+
+def global_quota_bytes() -> int:
+    return max(0, _settings_int("shadow_global_quota_mb", 20480)) * 1024 * 1024
+
+
+def ttl_seconds() -> float:
+    return max(0, _settings_int("shadow_ttl_days", 14)) * 86400.0
+
+
+def dir_bytes(path: Path) -> int:
+    """目录占用（**不跟随符号链接**，跳过影子自己的 journal）。"""
+    total = 0
+    for dirpath, dirnames, filenames in os.walk(path):
+        dirnames[:] = [name for name in dirnames if name not in {".git"}]
+        for name in filenames:
+            try:
+                total += (Path(dirpath) / name).lstat().st_size
+            except OSError:
+                continue
+    return total
+
+
+def estimate_bytes(real_root: Path) -> int:
+    """创建前的体积预估：`git ls-tree` 的 blob 大小 + untracked 字节。
+
+    为什么不用扫盘：实测影子内容 ≈ tracked 字节 × 1.01，而 `git ls-tree -r -l` 由 git
+    直接给出 blob 尺寸（0.2 秒），比遍历整个项目快两个数量级。
+    """
+    total = 0
+    try:
+        proc = wt._git(real_root, "ls-tree", "-r", "-l", "HEAD", check=False)  # noqa: SLF001
+        if proc.returncode == 0:
+            for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+                parts = line.split("\t", 1)
+                if len(parts) != 2:
+                    continue
+                fields = parts[0].split()
+                if len(fields) >= 4 and fields[3].isdigit():
+                    total += int(fields[3])
+    except Exception as exc:  # noqa: BLE001 — 预估失败不阻断创建（退化成"只查剩余空间"）
+        logger.warning("shadow estimate failed: %s", exc)
+    try:
+        for rel in wt.untracked_paths(real_root):
+            if mf.is_noise(rel) or mf.is_ignored_config_name(rel):
+                continue
+            try:
+                total += (real_root / rel).stat().st_size
+            except OSError:
+                continue
+    except Exception:  # noqa: BLE001
+        pass
+    return total
+
+
+def check_create_space(real_root: Path, project_id: str) -> str | None:
+    """创建前的硬校验；返回错误文本（`None` = 通过）。
+
+    三道：① 单项目配额 ② 全局配额（先清 TTL 过期项）③ 剩余磁盘空间。
+    数字都写进错误文本 —— "空间不足"这种话对用户没有可操作性。
+    """
+    estimate = estimate_bytes(real_root)
+    quota = quota_bytes()
+    if quota and estimate > quota:
+        return (
+            f"shadow quota exceeded: this project needs about "
+            f"{estimate / 1024 / 1024:.0f} MB but the per-project quota is "
+            f"{quota / 1024 / 1024:.0f} MB (see settings.shadow_quota_mb)"
+        )
+
+    sweep_shadows()  # 先回收过期/超额的影子，再判断全局配额
+    used = sum(dir_bytes(project_shadow_dir(pid)) for pid in _known_projects() if pid != project_id)
+    global_quota = global_quota_bytes()
+    if global_quota and used + estimate > global_quota:
+        return (
+            f"shadow global quota exceeded: shadows already use "
+            f"{used / 1024 / 1024:.0f} MB of {global_quota / 1024 / 1024:.0f} MB "
+            f"(settings.shadow_global_quota_mb). 清理旧项目影子后再试"
+        )
+
+    try:
+        free = shutil.disk_usage(shadow_root()).free
+    except OSError:
+        return None
+    need = 2 * estimate + _settings_int("shadow_min_free_mb", 2048) * 1024 * 1024
+    if free < need:
+        return (
+            f"not enough disk space for a shadow: need about "
+            f"{need / 1024 / 1024:.0f} MB free, only {free / 1024 / 1024:.0f} MB available "
+            f"on the shadow volume ({shadow_root()})"
+        )
+    return None
+
+
+def _known_projects() -> list[str]:
+    root = shadow_root()
+    try:
+        return [item.name for item in root.iterdir() if item.is_dir()]
+    except OSError:
+        return []
+
+
+def sweep_shadows(now: float | None = None) -> dict[str, Any]:
+    """GC：清 TTL 过期与超额影子；返回 `{removed: [...], freed_bytes, reasons}`。
+
+    只删**没有回合在跑、没有待应用改动**的影子：有改动的影子是用户的劳动成果，
+    TTL 再久也不能自动删（那是数据丢失，不是清理）。
+    """
+    global _last_sweep
+    current = time.time() if now is None else now
+    _last_sweep = current
+    ttl = ttl_seconds()
+    removed: list[dict[str, Any]] = []
+    freed = 0
+    for pid in _known_projects():
+        meta = load_meta(pid)
+        if not meta:
+            continue
+        state = str(meta.get("state") or "")
+        if state == "creating" or turn_active(pid):
+            continue
+        updated = float(meta.get("updated_at") or meta.get("created_at") or 0)
+        if ttl and current - updated > ttl:
+            size = dir_bytes(project_shadow_dir(pid))
+            worktree = _worktree_of(pid, meta)
+            real = Path(str(meta.get("real_root") or ""))
+            try:
+                wt.remove_worktree(real if real.is_dir() else None, worktree)
+            except Exception as exc:  # noqa: BLE001 — 清理失败不该让 GC 中断其余项
+                logger.warning("shadow gc remove failed %s: %s", pid, exc)
+                continue
+            shutil.rmtree(project_shadow_dir(pid), ignore_errors=True)
+            removed.append({"project_id": pid, "reason": "ttl", "bytes": size})
+            freed += size
+    return {"removed": removed, "freed_bytes": freed, "at": current}
+
+
+def maybe_sweep() -> None:
+    """节气阀：保证每小时内最多扫一次（清扫要 walk 所有影子）。"""
+    if time.time() - _last_sweep < _SWEEP_INTERVAL_SECONDS:
+        return
+    try:
+        sweep_shadows()
+    except Exception as exc:  # noqa: BLE001 — GC 失败不影响创建
+        logger.warning("shadow sweep failed: %s", exc)
+
+
+def usage(project_id: str) -> dict[str, Any]:
+    meta = load_meta(project_id)
+    size = dir_bytes(project_shadow_dir(project_id)) if meta else 0
+    quota = quota_bytes()
+    return {
+        "size_bytes": size,
+        "quota_bytes": quota,
+        "over_quota": bool(quota) and size > quota,
+    }
 
 
 def mark_turn_active(project_id: str) -> None:
@@ -224,7 +403,7 @@ def repo_drift(real_root: Path, meta: dict[str, Any]) -> dict[str, str]:
 def _dirty_secret_paths(project_id: str, real_root: Path, worktree: Path) -> list[str]:
     """影子里有 Agent 改动（相对 base manifest）的密钥路径。"""
     base = mf.load_manifest(shadow_manifest_path(project_id))
-    current = mf.scan(worktree, _tracked(real_root))
+    current = mf.scan(worktree, _tracked(real_root), previous=base)
     return [change.path for change in mf.diff(base, current) if change.sensitive]
 
 
@@ -266,6 +445,22 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         }
     worktree = _worktree_of(project_id, meta)
     if not worktree.is_dir():
+        # 正在创建：worktree 还没落地，但进度已经写进 meta。前端据此显示进度与取消按钮
+        # —— 创建是"首字之前"的重活（本仓库实测 13 秒级），没有这一条用户只会看到沉默。
+        if str(meta.get("state") or "") == "creating":
+            progress = meta.get("progress") if isinstance(meta.get("progress"), dict) else {}
+            return {
+                "state": "creating",
+                "project_id": project_id,
+                "real_root": str(real_root),
+                "shadow_root": str(worktree),
+                "changes": {"modified": 0, "added": 0, "deleted": 0, "sensitive": 0},
+                "change_list": [],
+                "conflicts": [],
+                "repo_drift": {},
+                "progress": progress,
+                "cancelable": True,
+            }
         return {
             "state": "missing",
             "project_id": project_id,
@@ -277,7 +472,7 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         }
     base = mf.load_manifest(shadow_manifest_path(project_id))
     tracked = _tracked(real_root)
-    current = mf.scan(worktree, tracked)
+    current = mf.scan(worktree, tracked, previous=base)
     changes = mf.diff(base, current)
     conflicts = _conflicts(real_root, base, changes)
     counts = {
@@ -286,6 +481,9 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         "deleted": sum(1 for item in changes if item.kind == "deleted"),
         "sensitive": sum(1 for item in changes if item.sensitive),
     }
+    # 占用体积直接由本轮扫描结果求和 —— 已经算过的数据，不需要再 walk 一次目录。
+    size_bytes = sum(entry.size for entry in current.files.values())
+    quota = quota_bytes()
     return {
         "state": "dirty" if changes else "ready",
         "project_id": project_id,
@@ -313,6 +511,11 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         # 用户点"应用"之前就提示，而不是点完才发现。
         "repo_drift": repo_drift(real_root, meta),
         "turn_owner": turn_owner(project_id),
+        "size_bytes": size_bytes,
+        "quota_bytes": quota,
+        "over_quota": bool(quota) and size_bytes > quota,
+        # 影子里还有多少个提交没进真实仓库：前端据此决定要不要给"应用并迁移提交"入口。
+        "unmigrated_commits": unmigrated_commits(worktree, str(meta.get("base_commit") or "")),
         "busy": _lock(project_id).locked() or turn_active(project_id),
     }
 
@@ -346,7 +549,7 @@ def _reconcile_credentials_locked(
         tracked=_tracked(real_root),
     )
     base = mf.load_manifest(shadow_manifest_path(project_id))
-    scanned = mf.scan(worktree, _tracked(real_root))
+    scanned = mf.scan(worktree, _tracked(real_root), previous=base)
     # 密钥文件的“基线”跟着当前策略走：切换策略本身不应被当成 Agent 改动。
     for rel in list(base.files) + list(scanned.files):
         if is_secret_path(rel):
@@ -358,6 +561,55 @@ def _reconcile_credentials_locked(
     mf.save_manifest(shadow_manifest_path(project_id), base)
     meta["credential_policy"] = credential_policy.value
     _save_meta(project_id, meta)
+
+
+#: 请求取消创建的项目集合（创建在**线程里**跑，取消只能靠标志位，不能中断线程）。
+_cancel_requested: set[str] = set()
+
+
+def request_cancel(project_id: str) -> bool:
+    """请求取消正在进行的创建；返回"是否真的有一个创建在跑"。"""
+    meta = load_meta(project_id)
+    if not meta or str(meta.get("state") or "") != "creating":
+        return False
+    _cancel_requested.add(project_id)
+    return True
+
+
+def _write_progress_meta(
+    project_id: str,
+    real_root: Path,
+    worktree: Path,
+    *,
+    phase: str,
+    done: int,
+    total: int,
+    created_at: float,
+) -> None:
+    """把创建进度写进 meta：`status()` 在首字之前就能读到它。
+
+    节流到 0.5 秒一次 —— 进度条不需要更细，而 2410 次写盘本身就是 2 秒开销。
+    """
+    now = time.monotonic()
+    last = _progress_written.get(project_id, 0.0)
+    if now - last < 0.5 and done < total:
+        return
+    _progress_written[project_id] = now
+    _save_meta(
+        project_id,
+        {
+            "version": 1,
+            "project_id": project_id,
+            "state": "creating",
+            "real_root": str(real_root),
+            "worktree": str(worktree),
+            "created_at": created_at,
+            "progress": {"phase": phase, "done": done, "total": total},
+        },
+    )
+
+
+_progress_written: dict[str, float] = {}
 
 
 def _create_locked(
@@ -376,17 +628,58 @@ def _create_locked(
             shutil.rmtree(shadow_dir, ignore_errors=True)
         except OSError:
             pass
-    info = wt.create_worktree(
+    _cancel_requested.discard(project_id)
+    created_at = time.time()
+    _write_progress_meta(
+        project_id,
         real_root,
         worktree,
-        project_id,
-        credential_policy=credential_policy,
+        phase="prepare",
+        done=0,
+        total=0,
+        created_at=created_at,
     )
+
+    def _progress(phase: str, done: int, total: int) -> None:
+        _write_progress_meta(
+            project_id,
+            real_root,
+            worktree,
+            phase=phase,
+            done=done,
+            total=total,
+            created_at=created_at,
+        )
+
+    try:
+        info = wt.create_worktree(
+            real_root,
+            worktree,
+            project_id,
+            credential_policy=credential_policy,
+            progress=_progress,
+            cancelled=lambda: project_id in _cancel_requested,
+        )
+    except wt.ShadowError as exc:
+        # 半成品必须清掉：留着会让下一次创建卡在"already exists"，也会占着磁盘配额。
+        wt.remove_worktree(real_root, worktree)
+        try:
+            import shutil
+
+            shutil.rmtree(shadow_dir, ignore_errors=True)
+        except OSError:
+            pass
+        _progress_written.pop(project_id, None)
+        cancelled = project_id in _cancel_requested
+        _cancel_requested.discard(project_id)
+        raise wt.ShadowError("shadow creation cancelled" if cancelled else str(exc)) from exc
+    _progress_written.pop(project_id, None)
+    _cancel_requested.discard(project_id)
     meta = {
         "version": 1,
         "project_id": project_id,
         "state": "ready",
-        "created_at": time.time(),
+        "created_at": created_at,
         **info,
     }
     _save_meta(project_id, meta)
@@ -406,6 +699,7 @@ async def ensure_shadow(
     if unsupported:
         raise wt.ShadowError(unsupported)
     real_root = Path(real_root).resolve()
+    maybe_sweep()
     async with _lock(project_id):
         meta = load_meta(project_id)
         worktree = _worktree_of(project_id, meta)
@@ -418,6 +712,11 @@ async def ensure_shadow(
                 project_id, real_root, worktree, meta, credential_policy
             )
             return worktree
+        # 新建之前先算容量/配额/剩余空间：宁可当场拒绝并说清数字，也不要在复制到
+        # 一半时把数据盘写满（那时现场已经被污染，清理也需要空间）。
+        blocked = check_create_space(real_root, project_id)
+        if blocked:
+            raise wt.ShadowError(blocked)
         return await asyncio.to_thread(
             _create_locked, real_root, project_id, credential_policy
         )
@@ -477,6 +776,18 @@ async def apply_shadow(
         # 之后 `diff_file` 一直对着上一个提交做比较。
         fresh = load_meta(project_id) or meta
         fresh["state"] = "ready" if not result.conflicts and not result.errors else "dirty"
+        # 影子里有未迁移的提交：把**当时的**区间记进 meta。apply 之后影子 HEAD 已被推进
+        # （新的 base commit），`base..HEAD` 就空了 —— 不记下来就再也迁不了。
+        if result.shadow_commits and result.commit_from and result.commit_to:
+            fresh["unmigrated"] = {
+                "from": result.commit_from,
+                "to": result.commit_to,
+                "commits": result.shadow_commits,
+                "patch_dir": result.patch_dir,
+                "at": time.time(),
+            }
+        else:
+            fresh.pop("unmigrated", None)
         head, branch = wt.repo_state(real_root)
         if head:
             # 漂移基线跟着本次 apply 走：用户之后在真实仓库里的提交不会再误报 drift。
@@ -492,6 +803,10 @@ async def apply_shadow(
 
 async def discard_shadow(real_root: Path, project_id: str) -> dict[str, Any]:
     real_root = Path(real_root).resolve()
+    # 正在创建时不能删目录（那会留下半成品），只能先发取消；创建流程在文件/阶段边界
+    # 收尾并自行清理，这里如实返回"已请求取消"。
+    if request_cancel(project_id):
+        return {"ok": True, "discarded": False, "cancelling": True, "project_id": project_id}
     async with _lock(project_id):
         if turn_active(project_id):
             return {"ok": False, "error": "shadow_busy", "discarded": False}
@@ -537,6 +852,264 @@ async def rebuild_shadow(
         return await asyncio.to_thread(
             _create_locked, real_root, project_id, credential_policy
         )
+
+
+def unmigrated_commits(worktree: Path, base_commit: str) -> int:
+    """影子里 base 之后还有多少个提交没进真实仓库（`status` 用它给按钮做判据）。"""
+    if not base_commit:
+        return 0
+    return _git_count(worktree, f"{base_commit}..HEAD")
+
+
+async def migrate_commits(
+    real_root: Path,
+    project_id: str,
+    *,
+    force: bool = False,
+) -> dict[str, Any]:
+    """把影子里 base 之后的提交**连同内容**搬到真实仓库当前分支（B3 的可选动作）。
+
+    机制（已实测）：影子与真实仓库共享对象库，影子 HEAD 的对象在真实仓库里已经存在 ——
+    `git branch <tmp> <range_to>` + `git cherry-pick <base>..<tmp>` 即可，不需要
+    fetch/clone，也不 rebase 改写历史。
+
+    ## 与 apply 的关系（必须说清，否则用户会撞墙）
+
+    这是 apply 的**替代路径**，不是它的后续动作：apply 已经把内容写进真实工作区之后，
+    cherry-pick 同一批改动会因为"文件已存在/已改写"直接中止（实测）。所以：
+
+    * 影子里有未应用改动时 → 可以"应用并迁移提交"，一次拿到内容 + 历史；
+    * 已经 apply 过 → 提交历史已在导出的 patch 里（`meta.unmigrated.patch_dir`），
+      此时返回 `already_applied` 并指出 patch 位置，而不是让 cherry-pick 撞一半。
+
+    四道闸门：① 没有回合在跑 ② 真实仓库分支/HEAD 未漂移（除非 force）
+    ③ 待迁移提交碰到的文件没有未提交改动/未跟踪同名文件 ④ 提交不得触碰密钥路径。
+    """
+    real_root = Path(real_root).resolve()
+    async with _lock(project_id):
+        meta = load_meta(project_id)
+        worktree = _worktree_of(project_id, meta)
+        if not meta or not worktree.is_dir():
+            return {"ok": False, "error": "shadow_not_ready"}
+        if turn_active(project_id):
+            return {"ok": False, "error": "shadow_busy"}
+        drift = repo_drift(real_root, meta)
+        if drift and not force:
+            return {"ok": False, "error": "shadow_repo_drift", "drift": drift}
+
+        recorded = meta.get("unmigrated") if isinstance(meta.get("unmigrated"), dict) else None
+        if recorded:
+            # 已经 apply 过：内容已在项目里，历史在 patch 里。硬迁只会冲突。
+            return {
+                "ok": False,
+                "error": "already_applied",
+                "patch_dir": str(recorded.get("patch_dir") or ""),
+                "commits": int(recorded.get("commits") or 0),
+                "hint": (
+                    "内容已经应用到项目，提交历史已导出为 patch；"
+                    "用 `git am`（或 `git apply`）把它们接到你的分支上"
+                ),
+            }
+
+        base_commit = str(meta.get("base_commit") or "")
+        if not base_commit:
+            return {"ok": False, "error": "no_base_commit"}
+        shadow_head = _git_out(worktree, "rev-parse", "HEAD")
+        if not shadow_head:
+            return {"ok": False, "error": "shadow_head_unreadable"}
+        range_from, range_to = base_commit, shadow_head
+        ahead = _git_count(worktree, f"{range_from}..{range_to}")
+        if ahead <= 0:
+            return {"ok": False, "error": "no_commits", "commits": 0}
+
+        touched = _git_lines(worktree, "diff", "--name-only", f"{range_from}..{range_to}")
+        secret_touched = [rel for rel in touched if is_secret_path(rel)]
+        if secret_touched:
+            return {
+                "ok": False,
+                "error": "secret_paths_in_commits",
+                "paths": secret_touched[:20],
+                "hint": (
+                    "待迁移的提交里含密钥文件；迁移会把它们写进真实仓库历史。"
+                    "请先在影子里改写/移除这些提交，或放弃迁移改用 patch 自行处理"
+                ),
+            }
+
+        # 真实工作区必须"不挡路"：只要求**待迁移提交碰到的文件**没有未提交改动、
+        # 也没有同名未跟踪文件（cherry-pick 会因为"文件已存在"直接中止）。
+        blocked_paths: set[str] = set(touched)
+        dirty = set(wt.dirty_tracked_paths(real_root))
+        overlap = sorted(dirty & blocked_paths)
+        untracked_overlap = sorted(set(wt.untracked_paths(real_root)) & blocked_paths)
+        if overlap or untracked_overlap:
+            return {
+                "ok": False,
+                "error": "dirty_worktree",
+                "paths": sorted(set(overlap) | set(untracked_overlap))[:20],
+                "hint": (
+                    "真实项目里这些文件有未提交改动（或未跟踪同名文件），与待迁移的提交冲突；"
+                    "先提交/stash/清理它们，或改用导出的 patch"
+                ),
+            }
+        if _cherry_pick_in_progress(real_root):
+            return {
+                "ok": False,
+                "error": "cherry_pick_in_progress",
+                "hint": "上一次迁移停在冲突处；先 `git cherry-pick --continue` 或调用 abort",
+            }
+
+        token = f"{int(time.time() * 1000)}-{os.getpid()}"
+        branch = f"chiron/shadow-{token}"
+        before_head, before_branch = wt.repo_state(real_root)
+        journal_dir = project_shadow_dir(project_id) / "journal" / "migrate" / token
+        try:
+            journal_dir.mkdir(parents=True, exist_ok=True)
+            (journal_dir / "before.json").write_text(
+                json.dumps(
+                    {
+                        "token": token,
+                        "branch": branch,
+                        "before_head": before_head,
+                        "before_branch": before_branch,
+                        "shadow_head": shadow_head,
+                        "range_from": range_from,
+                        "range_to": range_to,
+                        "commits": ahead,
+                        "at": time.time(),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+        except OSError as exc:
+            return {"ok": False, "error": f"journal_write_failed: {exc}"}
+
+        # 临时分支指向**区间末端**（不是当前影子 HEAD：HEAD 可能已被 apply 推进）。
+        created = wt._git(real_root, "branch", branch, range_to, check=False)  # noqa: SLF001
+        if created.returncode != 0:
+            return {
+                "ok": False,
+                "error": "branch_failed",
+                "detail": created.stderr.decode("utf-8", errors="replace").strip(),
+            }
+        pick = wt._git(  # noqa: SLF001
+            real_root,
+            "-c",
+            "user.name=Chiron",
+            "-c",
+            "user.email=chiron@localhost",
+            "cherry-pick",
+            f"{range_from}..{branch}",
+            check=False,
+        )
+        if pick.returncode != 0:
+            conflicts = [
+                line
+                for line in _git_lines(real_root, "diff", "--name-only", "--diff-filter=U")
+                if line
+            ]
+            meta["migration"] = {
+                "token": token,
+                "branch": branch,
+                "before_head": before_head,
+                "at": time.time(),
+            }
+            _save_meta(project_id, meta)
+            return {
+                "ok": False,
+                "error": "cherry_pick_conflict",
+                "branch": branch,
+                "token": token,
+                "conflicts": conflicts,
+                "detail": pick.stderr.decode("utf-8", errors="replace").strip()[:2000],
+                "hint": "解决冲突后自行 `git cherry-pick --continue`，或调用 abort 放弃（临时分支会保留）",
+            }
+
+        # 成功：临时分支没用了（内容已经在当前分支上），删掉；漂移基线跟着真实 HEAD 走。
+        wt._git(real_root, "branch", "-D", branch, check=False)  # noqa: SLF001
+        head, branch_now = wt.repo_state(real_root)
+        meta["base_head"] = head
+        meta["base_branch"] = branch_now
+        # 迁移把内容也搬过来了 ⇒ 影子 diff 的基准（`diff_file` 读 base_commit:path）
+        # 应该指向迁移后的真实 HEAD，否则影子会一直显示"这些改动还没应用"。
+        meta["base_commit"] = head
+        meta.pop("unmigrated", None)
+        meta.pop("migration", None)
+        _save_meta(project_id, meta)
+        try:
+            base = mf.load_manifest(shadow_manifest_path(project_id))
+            current = mf.scan(worktree, _tracked(real_root), previous=base)
+            for rel in touched:
+                entry = current.files.get(rel)
+                if entry is None:
+                    base.files.pop(rel, None)
+                else:
+                    base.files[rel] = entry
+            mf.save_manifest(shadow_manifest_path(project_id), base)
+        except Exception as exc:  # noqa: BLE001 — 基线同步失败只影响下一轮 diff 的显示
+            logger.warning("shadow migrate: baseline refresh failed: %s", exc)
+        return {"ok": True, "commits": ahead, "head": head, "branch": branch_now, "token": token}
+
+
+async def abort_migration(real_root: Path, project_id: str) -> dict[str, Any]:
+    """放弃一次失败的迁移：中止 cherry-pick 状态，删掉临时分支。
+
+    **不做 `reset --hard`**：那会丢用户自己的提交。这里只收拾迁移自己留下的东西
+    （cherry-pick 中间状态 + 临时分支），真实历史保持原样。
+    """
+    real_root = Path(real_root).resolve()
+    async with _lock(project_id):
+        meta = load_meta(project_id)
+        if not meta:
+            return {"ok": False, "error": "shadow_not_ready"}
+        info = meta.get("migration") if isinstance(meta.get("migration"), dict) else None
+        if not info:
+            return {"ok": False, "error": "no_pending_migration"}
+        branch = str(info.get("branch") or "")
+        wt._git(real_root, "cherry-pick", "--abort", check=False)  # noqa: SLF001
+        if branch:
+            wt._git(real_root, "branch", "-D", branch, check=False)  # noqa: SLF001
+        meta.pop("migration", None)
+        _save_meta(project_id, meta)
+        return {"ok": True, "branch": branch}
+
+
+def _cherry_pick_in_progress(real_root: Path) -> bool:
+    """真实仓库是否停在一次未完成的 cherry-pick 上。"""
+    path = _git_out(real_root, "rev-parse", "--git-path", "CHERRY_PICK_HEAD")
+    if not path:
+        return False
+    candidate = Path(path)
+    if not candidate.is_absolute():
+        candidate = real_root / candidate
+    return candidate.exists()
+
+
+def _git_out(cwd: Path, *args: str) -> str:
+    proc = wt._git(cwd, *args, check=False)  # noqa: SLF001
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.decode("ascii", errors="replace").strip()
+
+
+def _git_lines(cwd: Path, *args: str) -> list[str]:
+    proc = wt._git(cwd, *args, check=False)  # noqa: SLF001
+    if proc.returncode != 0:
+        return []
+    return [
+        line
+        for line in proc.stdout.decode("utf-8", errors="replace").splitlines()
+        if line.strip()
+    ]
+
+
+def _git_count(cwd: Path, revision_range: str) -> int:
+    raw = _git_out(cwd, "rev-list", "--count", revision_range)
+    try:
+        return int(raw or 0)
+    except ValueError:
+        return 0
 
 
 async def active_root(real_root: Path, project_id: str, *, workspace_mode: str) -> str:

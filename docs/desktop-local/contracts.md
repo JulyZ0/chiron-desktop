@@ -202,8 +202,21 @@ v1 影子只支持 **Git 仓库根且有至少一个提交**。创建时用
 * 影子共享真实仓库的 `.git`：护栏是**策略级**，能绕过命令白名单的进程仍可直接读对象库；
   彻底做法是 shadow-local clone（未做）。
 * `credential=isolated` 只覆盖项目文件与工具面，**不覆盖** Windows 凭据管理器/DPAPI。
-* 影子只保证"文件不进真实项目"；Agent 在影子里做的 `git commit` 历史不会迁移。
+* 影子只保证"文件不进真实项目"；Agent 在影子里做的 `git commit` 历史不会自动迁移 ——
+  `apply` 会把它导出成 patch（`journal/patch/<token>/`），"应用并迁移提交"才会把历史
+  搬到当前分支（会移动真实 HEAD，且只能在未 apply 时使用）。
 * 影子只在**本地单引擎进程**下成立：`ENGINE_REPLICA=true` 时引擎直接拒绝创建。
+* 容量：单项目上限 5 GB（`SHADOW_QUOTA_MB`）、全局 20 GB（`SHADOW_GLOBAL_QUOTA_MB`）、
+  14 天未使用回收（`SHADOW_TTL_DAYS`）、创建前要求剩余空间 ≥ `2 × 预估 + 2 GB`。
+  回收**不删有待应用改动的影子** —— 那是用户的劳动成果。
+
+### 已废弃：`SANDBOX_ISOLATION_LEVEL`
+
+历史四挡（`none`/`job`/`low_il`/`container`）的用户入口已移除，界面只剩
+`none`/`shadow` 两挡工作区模式。引擎内部仍会读该变量，而且**取值会改变执行路径**：
+Windows 上写 `container` 会让所有命令 fail-closed（表面"隔离更强"，实际什么都不跑）；
+拼错的值会在不同调用点得到不同处置。**新部署不要写它**，旧 `.env` 里的这一行请删掉。
+彻底收敛（固定基线 + 删档位机制 + 清理 `verify_isolation_level` 死代码）仍是待办。
 
 网络与凭证是两个**独立属性**，作用域是「项目默认 + 会话覆盖」：
 

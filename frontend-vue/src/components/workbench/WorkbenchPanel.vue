@@ -56,6 +56,7 @@ import {
   type PullRequestView,
 } from '../../api/projectChanges'
 import { listAvailableGitCredentials, type GitCredential } from '../../api/gitCredentials'
+import { getShadowStatus } from '../../api'
 // 还原点时间线独立成组件：回滚是写磁盘的操作，自带确认与结果展开，
 // 塞进这个已经千余行的面板只会让两边都难改。
 import CheckpointTimeline from './CheckpointTimeline.vue'
@@ -269,6 +270,18 @@ let treeGeneration = 0
  */
 const truncatedDirs = ref<Set<string>>(new Set())
 const showHidden = ref(false)
+/**
+ * 文件树是否读**影子**内容（B4）。
+ *
+ * 默认关：影子里的改动还没进真实项目，默认读影子会让用户以为项目已经被改了。
+ * 开关一定要与真实项目视图**明显区分**（`shadowView` 驱动徽标），否则两套内容
+ * 混在一起比"看不到影子"更糟。
+ */
+const showShadow = ref(false)
+/** 当前这份树/预览是否真的来自影子（后端回吐，不是开关状态的拷贝）。 */
+const shadowView = ref(false)
+/** 影子是否可用：只有就绪的影子里才有"另一套内容"可看。 */
+const shadowAvailable = ref(false)
 
 /** 可见行 = 从根开始，按展开状态深度优先展开的结果 */
 interface Row {
@@ -1053,12 +1066,17 @@ async function loadDir(path: string) {
   const projectId = props.projectId
   loadingDirs.value = new Set(loadingDirs.value).add(path)
   try {
-    const listing = await listProjectFiles(projectId, path, { hidden: showHidden.value })
+    const listing = await listProjectFiles(projectId, path, {
+      hidden: showHidden.value,
+      shadow: showShadow.value,
+    })
     // 期间 reload 过（切项目 / 切隐藏开关 / 手动刷新）：这份结果属于上一棵树，
     // 写进去就是"新项目的树里混着旧项目的文件"，而且树看着不是空的，
     // 用户根本不会想到去点刷新。丢弃比落盘安全。
     if (generation !== treeGeneration) return
     rootPath.value = listing.root || rootPath.value
+    // 以**后端回吐**为准：开关是意图，shadow 字段是事实（影子没就绪时会回落真实项目）。
+    shadowView.value = !!listing.shadow
     childrenOf.value = { ...childrenOf.value, [path]: listing.entries }
     // 截断状态**每次刷新都重算**：之前被截断的目录这次可能没截断（文件被删了），
     // 只置位不清位的话，提示会一直挂在那里，而它描述的事实已经不成立。
@@ -1140,8 +1158,25 @@ function onCheckpointRestored() {
 }
 
 watch(
-  () => [props.projectId, showHidden.value] as const,
+  () => [props.projectId, showHidden.value, showShadow.value] as const,
   () => reload(),
+  { immediate: true },
+)
+
+// 影子是否可用决定要不要显示"影子内容"开关：没有就绪的影子时切换毫无意义，
+// 而一个点了没反应的开关比没有开关更让人困惑。
+watch(
+  () => props.projectId,
+  async (id) => {
+    shadowAvailable.value = false
+    if (!id) return
+    try {
+      const status = await getShadowStatus(id)
+      shadowAvailable.value = status.state === 'ready' || status.state === 'dirty'
+    } catch {
+      shadowAvailable.value = false
+    }
+  },
   { immediate: true },
 )
 
@@ -1228,7 +1263,7 @@ async function loadMorePreview() {
   try {
     const ticket = previewGuard.ticket(`${props.projectId}\u0000${entry.path}`)
     const nextOffset = previewOffset.value + previewShownLines.value
-    const file = await readProjectFile(props.projectId, entry.path, nextOffset)
+    const file = await readProjectFile(props.projectId, entry.path, nextOffset, 0, { shadow: showShadow.value })
     // 换了文件/项目：这段内容不属于当前预览，直接丢弃（否则会拼到别的文件末尾）
     if (!previewGuard.isValid(ticket)) return
     if (file.binary) return
@@ -1281,7 +1316,7 @@ async function selectFile(entry: ProjectFileEntry) {
       previewBinary.value = true
       return
     }
-    const file = await readProjectFile(props.projectId, entry.path)
+    const file = await readProjectFile(props.projectId, entry.path, 0, 0, { shadow: showShadow.value })
     previewBinary.value = file.binary
     previewLang.value = langOf(entry.path)
     // 大文件在**渲染前**截断：塞进 DOM 之后再想办法隐藏没有意义，
@@ -1480,6 +1515,11 @@ async function openWithSystem(entry: ProjectFileEntry) {
         class="wb-title"
         :title="rootPath || projectName"
       >{{ projectName || tr('chat.workbench_title') }}</span>
+      <span
+        v-if="shadowView"
+        class="wb-shadow-badge"
+        :title="tr('chat.workbench_show_shadow')"
+      >{{ tr('chat.workbench_shadow_badge') }}</span>
       <ProjectIsolationMenu
         v-if="projectId"
         :project-id="projectId"
@@ -1494,6 +1534,17 @@ async function openWithSystem(entry: ProjectFileEntry) {
           type="checkbox"
         >
         <span>.*</span>
+      </label>
+      <label
+        v-if="shadowAvailable"
+        class="wb-toggle"
+        :title="tr('chat.workbench_show_shadow')"
+      >
+        <input
+          v-model="showShadow"
+          type="checkbox"
+        >
+        <span>{{ tr('chat.workbench_shadow_badge') }}</span>
       </label>
       <button
         type="button"
@@ -2455,6 +2506,12 @@ async function openWithSystem(entry: ProjectFileEntry) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .wb-toggle { display: inline-flex; align-items: center; gap: 3px; font-size: var(--fs-xs); color: var(--text-tertiary); cursor: pointer; }
+/* 影子视图徽标：必须一眼看出"这不是真实项目内容" */
+.wb-shadow-badge {
+  flex: none; padding: 0 5px; border-radius: var(--radius-sm, 4px);
+  font-size: var(--fs-xs); color: var(--color-warning, #b45309);
+  border: 1px solid currentColor;
+}
 .wb-btn {
   flex: none; border: none; background: transparent; color: var(--text-tertiary);
   cursor: pointer; font-size: var(--fs-sm); padding: 0 5px; border-radius: var(--radius-sm);

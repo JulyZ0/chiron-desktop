@@ -41,6 +41,15 @@ class ApplyResult:
     #: 回滚失败时备份目录的绝对路径。**必须回给用户**：日志里写一句没人看得到，
     #: 而"回滚也失败了"正是最需要人工介入的状态，路径是唯一的恢复入口。
     rollback_backup_dir: str = ""
+    #: 影子里尚未迁移的提交数与导出的 patch（B3）：apply 只迁移**文件内容**，
+    #: Agent 在影子里做的提交历史不会跟着来 —— 不导出就等于静默丢掉。
+    shadow_commits: int = 0
+    patch_dir: str = ""
+    patch_files: list[str] = field(default_factory=list)
+    #: 被导出的提交区间 `(from, to)`。apply 结束时会推进影子 HEAD（新的 base commit），
+    #: 之后 `base..HEAD` 就空了 —— 迁移要用这个**当时记下的**区间，否则永远迁不了。
+    commit_from: str = ""
+    commit_to: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -51,6 +60,11 @@ class ApplyResult:
             "errors": self.errors,
             "rolled_back": self.rolled_back,
             "rollback_backup_dir": self.rollback_backup_dir,
+            "shadow_commits": self.shadow_commits,
+            "patch_dir": self.patch_dir,
+            "patch_files": self.patch_files,
+            "commit_from": self.commit_from,
+            "commit_to": self.commit_to,
         }
 
 
@@ -155,7 +169,7 @@ def apply_changes(
 ) -> ApplyResult:
     real_root = Path(real_root).resolve()
     worktree = Path(worktree).resolve()
-    current = mf.scan(worktree, _tracked_paths(real_root))
+    current = mf.scan(worktree, _tracked_paths(real_root), previous=base)
     changes = mf.diff(base, current)
     wanted = {_norm(rel) for rel in only_paths} if only_paths else None
     if wanted is not None:
@@ -281,6 +295,9 @@ def apply_changes(
             base.files[rel] = entry
     mf.save_manifest(worktree.parent / "manifest.json", base)
 
+    # B3：先导出影子侧的提交历史，**再**推进 base commit（推进后 base..HEAD 就空了）。
+    _export_shadow_commits(worktree, journal, token, result)
+
     # 让影子回到“干净起点”：Agent 下一轮看到的 git status 只包含新的改动。
     # 只提交**已应用**的路径：把所有 tracked 变化一次提交会把 `allow_delete=false`
     # 拦下的删除也吃进 HEAD，下一轮 diff 的基准就与 manifest 不一致了。
@@ -299,6 +316,67 @@ def _tracked_paths(real_root: Path) -> list[str]:
     from app.shadow.worktree import tracked_paths
 
     return tracked_paths(real_root)
+
+
+def _export_shadow_commits(
+    worktree: Path, journal: Path, token: str, result: ApplyResult
+) -> None:
+    """把影子里"base 之后"的提交导出成 patch 文件（B3）。
+
+    为什么必须做：`apply` 只搬**文件内容**。Agent 在影子里 `git commit` 过的历史不会
+    跟着来，而对象已经在用户仓库的 `.git` 里（影子共享对象库）—— 不导出的话，
+    用户既拿不到提交信息，也不知道有多少提交被静默丢弃了。
+
+    为什么是 patch 而不是直接迁移：迁移会移动真实仓库的 HEAD。默认路径不能替用户
+    做这个决定，所以这里只导出，迁移由 `manager.migrate_commits` 显式触发。
+    """
+    from app.shadow.worktree import _git  # noqa: SLF001 — 同包内部复用受控 git 调用
+
+    repo = worktree.parent / "meta.json"
+    base_commit = ""
+    try:
+        import json
+
+        raw = json.loads(repo.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            base_commit = str(raw.get("base_commit") or "")
+    except (OSError, ValueError):
+        return
+    if not base_commit:
+        return
+    count = _git(worktree, "rev-list", "--count", f"{base_commit}..HEAD", check=False)
+    if count.returncode != 0:
+        return
+    try:
+        ahead = int(count.stdout.decode("ascii", errors="replace").strip() or 0)
+    except ValueError:
+        return
+    if ahead <= 0:
+        return
+    patch_dir = journal / "patch" / token
+    try:
+        proc = _git(
+            worktree, "format-patch", "-q", f"{base_commit}..HEAD", "-o", str(patch_dir), check=False
+        )
+    except Exception as exc:  # noqa: BLE001 — 导出失败不该让已成功的 apply 变成失败
+        logger.warning("shadow apply: export commits failed: %s", exc)
+        return
+    if proc.returncode != 0:
+        logger.warning(
+            "shadow apply: format-patch failed: %s",
+            proc.stderr.decode("utf-8", errors="replace").strip(),
+        )
+        return
+    result.shadow_commits = ahead
+    result.patch_dir = str(patch_dir)
+    result.commit_from = base_commit
+    result.commit_to = _git(worktree, "rev-parse", "HEAD", check=False).stdout.decode(
+        "ascii", errors="replace"
+    ).strip()
+    try:
+        result.patch_files = sorted(item.name for item in patch_dir.iterdir() if item.is_file())
+    except OSError:
+        result.patch_files = []
 
 
 def _update_meta_base(meta_path: Path, base_commit: str) -> None:

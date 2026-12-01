@@ -1,4 +1,4 @@
-/**
+﻿/**
  * chat domain strings (en-US). Keys must match zh-CN/chat.ts.
  */
 export default {
@@ -446,6 +446,8 @@ export default {
   refine_failed: "Refine failed; your original text is kept",
   workbench_title: "Project files",
   workbench_show_hidden: "Show files starting with .",
+  workbench_show_shadow: "Show shadow content (not applied to the real project yet)",
+  workbench_shadow_badge: "shadow",
   workbench_readonly_hint: "Read-only preview · changes are made by the assistant while it works",
   workbench_no_project: "This session is not in a project, so there are no project files to browse",
   workbench_empty_dir: "This directory is empty",

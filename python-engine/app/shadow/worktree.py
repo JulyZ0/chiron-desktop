@@ -21,9 +21,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import subprocess
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from app.isolation_policy import CredentialPolicy, is_secret_path
@@ -56,6 +57,16 @@ _SECRET_EXCLUDES: tuple[str, ...] = (
 
 class ShadowError(RuntimeError):
     """影子创建/操作失败；调用方按 fail-closed 处理。"""
+
+
+#: 创建进度的回调签名：`(阶段名, 已完成, 总数)`。总数 0 表示该阶段没有计数。
+ProgressFn = Callable[[str, int, int], None]
+#: 取消判定：返回 True 时创建流程尽快收尾（在文件/阶段边界检查，不做强制中断）。
+CancelFn = Callable[[], bool]
+
+
+def _no_progress(_phase: str, _done: int, _total: int) -> None:
+    return None
 
 
 def _git_env() -> dict[str, str]:
@@ -150,6 +161,51 @@ def tracked_paths(real_root: Path) -> list[str]:
     return _split_z(_git(real_root, "ls-files", "-z").stdout)
 
 
+def _is_plain_relative(rel: str) -> bool:
+    """词法判定：是不是仓库内的普通相对路径（**不碰文件系统**）。
+
+    `_safe_source()` 的 `Path.resolve()` 每个文件一次系统调用，2410 个文件实测多花
+    ~10 秒。tracked 路径来自 `git ls-files`，本身就是仓库相对路径，所以这里只需要
+    挡住绝对路径/父目录跳转；**符号链接由调用方单独排除**（resolve 原本承担的正是
+    "别让链接指到仓库外"这件事，改成显式 `is_symlink()` 判定，一个 lstat 就够）。
+    """
+    normalized = rel.replace("\\", "/")
+    if not normalized or normalized.startswith("/") or normalized.startswith("../"):
+        return False
+    if re.match(r"^[A-Za-z]:", normalized):
+        return False
+    return ".." not in normalized.split("/")
+
+
+def dirty_tracked_paths(real_root: Path) -> list[str]:
+    """真实工作区里**与 HEAD 不同**的 tracked 路径（modified + index 变更 + 已删除）。
+
+    用真实仓库来回答"哪些文件脏"，而不是让影子自己 `add -u -- .`：真实仓库的索引
+    带着 stat 缓存（热的），实测 0.2 秒；影子刚 `read-tree`，索引没有 stat 信息，
+    git 必须把所有文件重新 hash 一遍（实测 12.6 秒）。
+    """
+    proc = _git(real_root, "status", "--porcelain", "-z", "--untracked-files=no", check=False)
+    if proc.returncode != 0:
+        return []
+    out: list[str] = []
+    items = proc.stdout.split(b"\0")
+    index = 0
+    while index < len(items):
+        raw = items[index]
+        index += 1
+        if not raw:
+            continue
+        text = os.fsdecode(raw)
+        status, _, path = text[:2], text[2:3], text[3:]
+        if not path:
+            continue
+        if "R" in status or "C" in status:
+            # 重命名/复制：紧跟一条原路径，跳过
+            index += 1
+        out.append(path)
+    return out
+
+
 def untracked_paths(real_root: Path) -> list[str]:
     return _split_z(
         _git(real_root, "ls-files", "--others", "--exclude-standard", "-z").stdout
@@ -179,16 +235,35 @@ def _copy_tracked(
     worktree: Path,
     *,
     credential_policy: CredentialPolicy,
+    entries: dict[str, mf.FileEntry],
+    progress: ProgressFn = _no_progress,
+    cancelled: CancelFn | None = None,
 ) -> tuple[int, int]:
+    """复制 tracked 文件（快路径：词法校验 + 排除符号链接，不做 resolve）。
+
+    为什么值得单独一条快路径：这条路是创建影子的主成本（2410 文件 / 88MB）。
+    逐文件 `Path.resolve()` + `shutil.copystat` 实测让这一步从 8 秒变成 24 秒；
+    换成词法校验 + `lstat` 判符号链接后回到 ~9 秒，而"不写出仓库外"这条保证没有变弱
+    —— 符号链接在 v1 本来就不支持（见模块头），现在改为显式跳过而不是靠 resolve 兜住。
+    """
     copied = skipped = 0
-    for rel in tracked_paths(real_root):
-        src = _safe_source(real_root, rel)
-        dst = worktree / rel
-        if src is None:
+    made_dirs: set[str] = set()
+    items = tracked_paths(real_root)
+    total = len(items)
+    progress("copy", 0, total)
+    for index, rel in enumerate(items, start=1):
+        if cancelled is not None and index % 200 == 0 and cancelled():
+            raise ShadowError("shadow creation cancelled")
+        if index % 200 == 0 or index == total:
+            progress("copy", index, total)
+        if not _is_plain_relative(rel):
+            skipped += 1
             continue
+        src = real_root / rel
+        dst = worktree / rel
         try:
-            if src.is_dir():
-                # submodule / gitlink：v1 不展开（没有 git submodule update 的网络动作）
+            if src.is_symlink() or src.is_dir():
+                # 符号链接 / submodule(gitlink)：v1 不展开
                 skipped += 1
                 continue
             if not src.exists():
@@ -197,14 +272,35 @@ def _copy_tracked(
                 except FileNotFoundError:
                     pass
                 continue
-            if mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy):
-                copied += 1
-            else:
+            parent = str(dst.parent)
+            if parent not in made_dirs:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                made_dirs.add(parent)
+            got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
+            if got is None:
                 skipped += 1
+                continue
+            entries[_norm(rel)] = _entry(got, tracked=True, rel=rel)
+            copied += 1
         except OSError as exc:
             logger.warning("shadow copy tracked failed %s: %s", rel, exc)
             skipped += 1
     return copied, skipped
+
+
+def _norm(rel: str) -> str:
+    return rel.replace("\\", "/").strip("/")
+
+
+def _entry(got: mf.Copied, *, tracked: bool, rel: str) -> mf.FileEntry:
+    return mf.FileEntry(
+        sha256=got.sha256,
+        size=got.size,
+        mode=got.mode,
+        tracked=tracked,
+        sensitive=is_secret_path(rel),
+        mtime_ns=got.mtime_ns,
+    )
 
 
 def _copy_untracked(
@@ -212,6 +308,7 @@ def _copy_untracked(
     worktree: Path,
     *,
     credential_policy: CredentialPolicy,
+    entries: dict[str, mf.FileEntry],
 ) -> tuple[int, int]:
     copied = skipped = 0
     for rel in untracked_paths(real_root):
@@ -225,10 +322,12 @@ def _copy_untracked(
                 skipped += 1
                 continue
             dst = worktree / rel
-            if mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy):
-                copied += 1
-            else:
+            got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
+            if got is None:
                 skipped += 1
+                continue
+            entries[_norm(rel)] = _entry(got, tracked=False, rel=rel)
+            copied += 1
         except OSError as exc:
             logger.warning("shadow copy untracked failed %s: %s", rel, exc)
             skipped += 1
@@ -240,6 +339,7 @@ def _copy_ignored_configs(
     worktree: Path,
     *,
     credential_policy: CredentialPolicy,
+    entries: dict[str, mf.FileEntry],
 ) -> tuple[int, int]:
     """复制小型 ignored 配置（.env 等），跳过所有噪声目录。
 
@@ -269,10 +369,12 @@ def _copy_ignored_configs(
                     skipped += 1
                     continue
                 dst = worktree / rel
-                if mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy):
-                    copied += 1
-                else:
+                got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
+                if got is None:
                     skipped += 1
+                    continue
+                entries[_norm(rel)] = _entry(got, tracked=False, rel=rel)
+                copied += 1
             except OSError as exc:
                 logger.warning("shadow copy ignored config failed %s: %s", rel, exc)
                 skipped += 1
@@ -337,14 +439,23 @@ def create_worktree(
     project_id: str,
     *,
     credential_policy: CredentialPolicy,
+    progress: ProgressFn = _no_progress,
+    cancelled: CancelFn | None = None,
 ) -> dict[str, object]:
-    """创建影子 worktree，返回可写入 meta 的字段。"""
+    """创建影子 worktree，返回可写入 meta 的字段。
+
+    ``progress`` 用于把"首字之前的静默期"变成可见进度：创建是同步的重活
+    （本仓库实测 13 秒级），没有进度用户只会看到"发出去了不出字"。
+    ``cancelled`` 在文件/阶段边界被检查，返回 True 即以 `ShadowError("cancelled")` 收尾
+    —— **不做强制中断**：删一个正在被复制的目录只会留下半成品。
+    """
     real_root = Path(real_root).resolve()
     require_repo_root(real_root)
     if worktree.exists():
         raise ShadowError(f"shadow worktree already exists: {worktree}")
     worktree.parent.mkdir(parents=True, exist_ok=True)
 
+    progress("prepare", 0, 0)
     original_head = _git(real_root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
     branch = _git(real_root, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.decode(
         "utf-8", errors="replace"
@@ -371,20 +482,35 @@ def create_worktree(
         detail = read_tree.stderr.decode("utf-8", errors="replace").strip()
         raise ShadowError(f"git read-tree failed: {detail}")
 
+    entries: dict[str, mf.FileEntry] = {}
     tracked_copied, tracked_skipped = _copy_tracked(
-        real_root, worktree, credential_policy=credential_policy
+        real_root,
+        worktree,
+        credential_policy=credential_policy,
+        entries=entries,
+        progress=progress,
+        cancelled=cancelled,
     )
     untracked_copied, untracked_skipped = _copy_untracked(
-        real_root, worktree, credential_policy=credential_policy
+        real_root, worktree, credential_policy=credential_policy, entries=entries
     )
     ignored_copied, ignored_skipped = _copy_ignored_configs(
-        real_root, worktree, credential_policy=credential_policy
+        real_root, worktree, credential_policy=credential_policy, entries=entries
     )
+    if cancelled is not None and cancelled():
+        raise ShadowError("cancelled")
 
-    base_commit = _base_commit(real_root, worktree)
+    # base commit 只提交**真实工作区脏了的** tracked 文件：`add -u -- .` 会让 git 把
+    # 全部 2410 个文件重新 hash 一遍（实测 12.6 秒），而我们刚刚已经知道每个文件的
+    # 内容指纹了 —— 先问真实仓库"哪些 tracked 文件与 HEAD 不同"（它的索引是热的，0.2 秒）。
+    progress("commit", 0, 0)
+    dirty = dirty_tracked_paths(real_root)
+    base_commit = _base_commit(real_root, worktree, paths=dirty) if dirty else original_head
 
-    tracked = tracked_paths(real_root)
-    manifest = mf.scan(worktree, tracked)
+    # 清单直接来自复制结果（复制时就顺手哈希了），不再 `scan(worktree)` ——
+    # 那一步实测 8.7 秒，且与复制读的是同一批字节。
+    progress("manifest", 0, 0)
+    manifest = mf.Manifest(files=entries)
     mf.save_manifest(shadow_manifest_path(project_id), manifest)
 
     return {
@@ -460,9 +586,10 @@ def refresh_secret_files(
             try:
                 if not src.is_file():
                     continue
-                if mf.copy_or_redact(
+                got = mf.copy_or_redact(
                     src, worktree / rel, rel, credential_policy=credential_policy
-                ):
+                )
+                if got is not None:
                     count += 1
             except OSError as exc:
                 logger.warning("shadow refresh secret failed %s: %s", rel, exc)

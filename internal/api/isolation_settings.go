@@ -237,6 +237,9 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/apply", authMW(rlMW(http.HandlerFunc(h.ShadowApply))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/discard", authMW(rlMW(http.HandlerFunc(h.ShadowDiscard))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/rebuild", authMW(rlMW(http.HandlerFunc(h.ShadowRebuild))))
+	// B3：影子内提交的导出（apply 已导出 patch）与可选迁移。
+	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate", authMW(rlMW(http.HandlerFunc(h.ShadowMigrate))))
+	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate/abort", authMW(rlMW(http.HandlerFunc(h.ShadowMigrateAbort))))
 }
 
 func (h *IsolationHandler) GetGlobal(w http.ResponseWriter, r *http.Request) {
@@ -669,6 +672,47 @@ func (h *IsolationHandler) ShadowRebuild(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	auditShadow(r, "isolation.shadow.rebuild", loc.ID, fmt.Sprintf("ok=%v", out["ok"]))
+	OK(w, out)
+}
+
+// ShadowMigrate 把影子里未迁移的提交搬到真实仓库当前分支（可选动作）。
+//
+// 默认路径是"apply 已导出 patch、用户自行 git am"，这里是用户显式要求迁移的入口 ——
+// 它会移动 HEAD，因此单独审计、单独权限（与 apply 同档）。
+func (h *IsolationHandler) ShadowMigrate(w http.ResponseWriter, r *http.Request) {
+	loc, ok := h.shadowProject(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Force bool `json:"force"`
+	}
+	_ = DecodeJSON(w, r, &body)
+	payload := map[string]interface{}{
+		"root":       loc.RootPath,
+		"project_id": loc.ID,
+		"force":      body.Force,
+	}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/migrate", payload, &out) {
+		return
+	}
+	auditShadow(r, "isolation.shadow.migrate", loc.ID,
+		fmt.Sprintf("ok=%v commits=%v error=%v", out["ok"], out["commits"], out["error"]))
+	OK(w, out)
+}
+
+func (h *IsolationHandler) ShadowMigrateAbort(w http.ResponseWriter, r *http.Request) {
+	loc, ok := h.shadowProject(w, r)
+	if !ok {
+		return
+	}
+	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/migrate/abort", payload, &out) {
+		return
+	}
+	auditShadow(r, "isolation.shadow.migrate_abort", loc.ID, fmt.Sprintf("ok=%v", out["ok"]))
 	OK(w, out)
 }
 

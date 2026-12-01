@@ -9,9 +9,11 @@ import { message, Modal } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import {
   applyShadow,
+  abortShadowMigration,
   discardShadow,
   getShadowDiff,
   getShadowStatus,
+  migrateShadowCommits,
   rebuildShadow,
   type ShadowChange,
   type ShadowStatus,
@@ -33,6 +35,7 @@ const diffLoading = ref(false)
 const visible = computed(() => {
   const value = status.value
   if (!value) return false
+  if (value.state === 'creating') return true
   return value.workspace_mode === 'shadow' || value.state !== 'missing'
 })
 const count = computed(() => {
@@ -44,9 +47,35 @@ const stateLabel = computed(() => {
   const value = status.value
   if (!value) return ''
   if (value.state === 'missing') return t('settings.shadow_missing')
+  if (value.state === 'creating') {
+    const progress = value.progress || {}
+    const total = Number(progress.total || 0)
+    const done = Number(progress.done || 0)
+    return total > 0
+      ? t('settings.shadow_creating', { percent: Math.round((done / total) * 100) })
+      : t('settings.shadow_creating_plain')
+  }
   if (value.state === 'dirty') return t('settings.shadow_dirty', { n: count.value })
   return t('settings.shadow_ready')
 })
+// 容量：影子是项目副本，Agent 还可能在里面装依赖 —— 占用要可见，超 80% 变色。
+const sizeLabel = computed(() => {
+  const value = status.value
+  if (!value?.size_bytes) return ''
+  const mb = value.size_bytes / 1024 / 1024
+  const size = mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
+  const quota = Number(value.quota_bytes || 0)
+  return quota
+    ? t('settings.shadow_size_of_quota', { size, quota: Math.round(quota / 1024 / 1024) })
+    : t('settings.shadow_size', { size })
+})
+const nearQuota = computed(() => {
+  const value = status.value
+  const quota = Number(value?.quota_bytes || 0)
+  if (!quota || !value?.size_bytes) return false
+  return value.size_bytes / quota >= 0.8
+})
+const hasMigratable = computed(() => Number(status.value?.unmigrated_commits || 0) > 0)
 // 真实仓库切了分支/提交过：逐文件 hash 看不出来，但 apply 会落到错误的上下文。
 // 提前在 bar 上提示，而不是等用户点完"应用"才收到一条错误。
 const drift = computed(() => status.value?.repo_drift ?? {})
@@ -113,6 +142,16 @@ async function apply(force = false) {
       }
     } else {
       message.success(t('settings.shadow_applied', { n: result.applied?.length ?? 0 }))
+      // apply 只搬文件内容：影子里 Agent 做过的提交在 patch 里，必须明确告诉用户。
+      if (result.shadow_commits) {
+        message.info(
+          t('settings.shadow_commits_exported', {
+            n: result.shadow_commits,
+            dir: result.patch_dir || '',
+          }),
+          8,
+        )
+      }
       if (result.skipped_delete?.length || result.skipped_sensitive?.length) {
         message.warning(
           t('settings.shadow_skipped', {
@@ -125,6 +164,51 @@ async function apply(force = false) {
     await load()
   } catch (err) {
     message.error(serverErrorMessage(err, t('settings.shadow_apply_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 应用 + 迁移提交（一次拿到内容与历史；是 apply 的替代路径）。 */
+async function migrate() {
+  if (busy.value || !props.projectId) return
+  if (!(await confirm(t('settings.shadow_migrate'), t('settings.shadow_confirm_migrate')))) return
+  busy.value = true
+  try {
+    const result = await migrateShadowCommits(props.projectId)
+    if (result.ok) {
+      message.success(t('settings.shadow_migrated', { n: result.commits ?? 0 }))
+    } else if (result.error === 'cherry_pick_conflict') {
+      message.error(t('settings.shadow_migrate_conflict', { n: result.conflicts?.length ?? 0 }))
+      if (await confirm(t('settings.shadow_migrate_abort_title'), t('settings.shadow_migrate_abort_body'))) {
+        await abortShadowMigration(props.projectId)
+        message.success(t('settings.shadow_migrate_aborted'))
+      }
+    } else {
+      const detail = result.hint
+        || (result.error === 'already_applied'
+          ? t('settings.shadow_migrate_already_applied')
+          : result.error) || t('settings.shadow_migrate_failed')
+      message.error(detail)
+    }
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_migrate_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
+/** 创建中允许取消：引擎在文件/阶段边界收尾，不做强制中断。 */
+async function cancelCreate() {
+  if (busy.value || !props.projectId) return
+  busy.value = true
+  try {
+    await discardShadow(props.projectId)
+    message.info(t('settings.shadow_cancelling'))
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_cancel_failed')))
   } finally {
     busy.value = false
   }
@@ -207,7 +291,19 @@ watch(() => props.projectId, () => {
       <span v-if="hasDrift" class="shadow-drift" :title="JSON.stringify(drift)">
         {{ t('settings.shadow_drift_badge') }}
       </span>
+      <span v-if="sizeLabel" class="shadow-size" :class="{ 'over-quota': nearQuota || status?.over_quota }">
+        {{ sizeLabel }}
+      </span>
       <span class="spacer" />
+      <button
+        v-if="status?.state === 'creating'"
+        type="button"
+        class="danger"
+        :disabled="busy"
+        @click="cancelCreate"
+      >
+        {{ t('settings.shadow_cancel') }}
+      </button>
       <button
         v-if="status?.state === 'dirty'"
         type="button"
@@ -233,6 +329,16 @@ watch(() => props.projectId, () => {
         @click="apply(false)"
       >
         {{ t('settings.shadow_apply') }}
+      </button>
+      <button
+        v-if="status?.state === 'dirty' && hasMigratable"
+        type="button"
+        class="secondary"
+        :disabled="busy"
+        :title="t('settings.shadow_migrate_hint')"
+        @click="migrate"
+      >
+        {{ t('settings.shadow_migrate') }}
       </button>
       <button
         v-if="status?.state === 'dirty'"
@@ -301,6 +407,13 @@ watch(() => props.projectId, () => {
 }
 .shadow-drift {
   color: var(--color-warning, #b45309);
+}
+.shadow-size {
+  color: var(--color-text-secondary, #6b7280);
+  font-variant-numeric: tabular-nums;
+}
+.shadow-size.over-quota {
+  color: var(--color-danger, #dc2626);
 }
 .spacer {
   flex: 1;

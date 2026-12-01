@@ -596,6 +596,17 @@ class Settings(BaseSettings):
     # 启动器据此缩容且不再重拉。primary 不开（默认 False / 0）。
     engine_replica: bool = False
     engine_idle_shutdown_seconds: int = 0
+    # ── 影子工作区配额（B2）──
+    # 单项目上限：影子是项目的一份副本，Agent 还可能在里面装依赖 —— 没有上限时
+    # 一个 `npm install` 就能把数据盘写满，而用户看不到任何提示。
+    # 默认 5GB：重型 JS 单体仓装完依赖通常在数百 MB～数 GB，1GB 会很快告警。
+    shadow_quota_mb: int = 5120
+    # 全项目合计上限：超限时先按 TTL 清最旧的，再拒绝新建。
+    shadow_global_quota_mb: int = 20480
+    # 多久没用过（没有回合 / 没有 apply）就算过期。按 `meta.updated_at` 计。
+    shadow_ttl_days: int = 14
+    # 创建前的最低剩余空间：`2 × 预估 + 这个值` 不满足就拒绝创建。
+    shadow_min_free_mb: int = 2048
     # 引擎对外可达地址（批 E1 动态发现）：如 http://engine-0:8000;
     # ── 人工介入（无人值守的收场保证）──
     # 等一次人工答复（审批 / ask_user）的上限，秒。到点即**挂起**：把这一步留在

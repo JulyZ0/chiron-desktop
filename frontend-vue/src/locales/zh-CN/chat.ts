@@ -1,4 +1,4 @@
-/**
+﻿/**
  * chat 域文案（源语言 zh-CN）。
  *
  * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：语序在不同语言里不同
@@ -449,6 +449,8 @@ export default {
   refine_failed: "精炼失败，已保留你的原文",
   workbench_title: "项目文件",
   workbench_show_hidden: "显示以 . 开头的文件",
+  workbench_show_shadow: "切换影子内容（还没应用到真实项目）",
+  workbench_shadow_badge: "影子",
   workbench_readonly_hint: "只读预览 · 修改由助手在执行时完成",
   workbench_no_project: "当前会话未归入任何项目，没有可浏览的项目文件",
   workbench_empty_dir: "这个目录是空的",

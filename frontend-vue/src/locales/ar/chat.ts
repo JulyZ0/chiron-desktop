@@ -1,4 +1,4 @@
-/**
+﻿/**
  * chat 域文案（ar，RTL）。键必须与 zh-CN/chat.ts 一一对应。
  *
  * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：阿拉伯语的语序与中文不同
@@ -449,6 +449,8 @@ export default {
   refine_failed: "فشل التحسين؛ تم الاحتفاظ بنصّك الأصلي",
   workbench_title: "ملفات المشروع",
   workbench_show_hidden: "إظهار الملفات التي تبدأ بنقطة",
+  workbench_show_shadow: "عرض محتوى الظل (لم يُطبَّق على المشروع الحقيقي بعد)",
+  workbench_shadow_badge: "ظل",
   workbench_readonly_hint: "معاينة للقراءة فقط · يجري المساعد التعديلات أثناء تنفيذها",
   workbench_no_project: "هذه المحادثة ليست ضمن أي مشروع، لذا لا توجد ملفات مشروع للتصفح",
   workbench_empty_dir: "هذا المجلد فارغ",

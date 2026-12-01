@@ -747,6 +747,31 @@ func looksBinary(head []byte) bool {
 //
 // ok 为 false 时响应已经写出，调用方直接 return。把这段重复三次的流程收在一处，
 // 是为了让"谁能读这个项目"只有一个答案 —— 分散后早晚有一个分支漏掉归属校验。
+// resolveReadRoot 决定这一次读文件用哪个根。
+//
+// 默认真实项目根。带 `shadow=1` 且影子就绪时用影子 —— 工作台"看影子内容"开关用它。
+//
+// 为什么必须显式开关而不是默认读影子：影子里的改动**还没进真实项目**，把文件树默认
+// 切到影子会让用户以为项目已经被改了。同一个项目两套内容，必须由用户自己明确选择看哪一套。
+//
+// 注意与 `@文件引用` 的一致性：`file_refs.go` 已经在影子就绪时自动读影子（那是"把这段
+// 代码交给模型"，自然应读模型看到的内容）。这里返回 `shadowView` 供界面标注来源，
+// 避免出现"文件树看着是旧内容、@ 引用却是新内容"而无从解释。
+func (h *SessionMapHandler) resolveReadRoot(r *http.Request, loc projectLocator) (root string, shadowView bool) {
+	if loc.ID == "" || loc.RootPath == "" {
+		return loc.RootPath, false
+	}
+	raw := r.URL.Query().Get("shadow")
+	if raw != "1" && !strings.EqualFold(raw, "true") {
+		return loc.RootPath, false
+	}
+	active, err := activeShadowRoot(r.Context(), shadowPythonClient, loc.ID, loc.RootPath)
+	if err != nil || strings.TrimSpace(active) == "" {
+		return loc.RootPath, false
+	}
+	return active, true
+}
+
 func (h *SessionMapHandler) requireProject(w http.ResponseWriter, r *http.Request) (loc projectLocator, ok bool) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -860,7 +885,8 @@ func respondFileError(w http.ResponseWriter, err error, rel string) {
 
 // ListProjectFiles 列出项目内**一层**目录。
 //
-// query: path（相对路径，缺省为根）、hidden（"1"/"true" 时包含点开头的条目）
+// query: path（相对路径，缺省为根）、hidden（"1"/"true" 时包含点开头的条目）、
+// shadow（"1"/"true" 时读影子内容，见 resolveReadRoot）
 func (h *SessionMapHandler) ListProjectFiles(w http.ResponseWriter, r *http.Request) {
 	loc, ok := h.requireProject(w, r)
 	if !ok {
@@ -873,7 +899,7 @@ func (h *SessionMapHandler) ListProjectFiles(w http.ResponseWriter, r *http.Requ
 		clientListProjectFiles(w, r, loc, rel, showHidden)
 		return
 	}
-	root := loc.RootPath
+	root, shadowView := h.resolveReadRoot(r, loc)
 
 	listing, err := listProjectDir(root, rel, showHidden)
 	if err != nil {
@@ -886,6 +912,8 @@ func (h *SessionMapHandler) ListProjectFiles(w http.ResponseWriter, r *http.Requ
 		"path":      listing.Path,
 		"entries":   listing.Entries,
 		"truncated": listing.Truncated,
+		// shadow=true 时界面必须标注"这是影子内容"，否则用户会以为项目已改。
+		"shadow": shadowView,
 	})
 }
 
@@ -908,7 +936,7 @@ func (h *SessionMapHandler) SearchProjectFiles(w http.ResponseWriter, r *http.Re
 		clientSearchProjectFiles(w, r, loc, q, limit)
 		return
 	}
-	root := loc.RootPath
+	root, shadowView := h.resolveReadRoot(r, loc)
 	hits, truncated, err := searchProjectFiles(r.Context(), root, q, limit)
 	if err != nil {
 		respondFileError(w, err, "")
@@ -918,6 +946,7 @@ func (h *SessionMapHandler) SearchProjectFiles(w http.ResponseWriter, r *http.Re
 		"root":      root,
 		"files":     hits,
 		"truncated": truncated,
+		"shadow":    shadowView,
 	})
 }
 
@@ -954,13 +983,24 @@ func (h *SessionMapHandler) ReadProjectFile(w http.ResponseWriter, r *http.Reque
 		clientReadProjectFile(w, r, loc, rel, offset, limit)
 		return
 	}
-	root := loc.RootPath
+	root, shadowView := h.resolveReadRoot(r, loc)
 	file, err := readProjectTextWindow(root, rel, offset, limit)
 	if err != nil {
 		respondFileError(w, err, rel)
 		return
 	}
-	OK(w, file)
+	// shadowView：界面据它在预览头标注"来自影子"，避免与真实项目内容混淆。
+	payload := map[string]interface{}{
+		"path":        file.Path,
+		"binary":      file.Binary,
+		"size":        file.Size,
+		"content":     file.Content,
+		"total_lines": file.TotalLines,
+		"offset":      file.Offset,
+		"truncated":   file.Truncated,
+		"shadow":      shadowView,
+	}
+	OK(w, payload)
 }
 
 // RawProjectFile 按原始字节返回项目内的文件（图片、PDF、其它二进制）。
@@ -982,7 +1022,7 @@ func (h *SessionMapHandler) RawProjectFile(w http.ResponseWriter, r *http.Reques
 		clientRawProjectFile(w, r, loc, rel)
 		return
 	}
-	root := loc.RootPath
+	root, shadowView := h.resolveReadRoot(r, loc)
 	f, info, err := openProjectFile(root, rel, maxProjectRawBytes, errFileTooLargeRaw)
 	if err != nil {
 		respondFileError(w, err, rel)
@@ -998,6 +1038,10 @@ func (h *SessionMapHandler) RawProjectFile(w http.ResponseWriter, r *http.Reques
 	}
 	w.Header().Set("Content-Type", ctype)
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
+	// 影子视图标记走响应头：这是字节流，没有 JSON 载荷可以带字段。
+	if shadowView {
+		w.Header().Set("X-Chiron-Shadow-View", "1")
+	}
 	// 不缓存：文件随时可能被 agent 改，缓存住会让预览停在旧内容上。
 	w.Header().Set("Cache-Control", "no-store")
 	// nosniff：浏览器不得把声明为 application/octet-stream 的文件当 HTML 渲染。
