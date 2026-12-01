@@ -124,6 +124,24 @@ def has_head(real_root: Path) -> bool:
     return proc.returncode == 0
 
 
+def repo_state(real_root: Path) -> tuple[str, str]:
+    """真实仓库此刻的 ``(head_sha, branch)``；``branch`` 空串表示 detached HEAD。
+
+    apply 前用它对照 ``meta.base_head/base_branch``：文件内容可能碰巧没变，而用户在
+    真实项目里已经切了分支/提交过 —— 那时"逐文件 hash 漂移检测"完全看不出来，
+    改动会被应用到错误的上下文里。读不到时返回 ``("", "")``，由调用方按"无法校验"处理。
+    """
+    head = _git(real_root, "rev-parse", "HEAD", check=False)
+    branch = _git(real_root, "rev-parse", "--abbrev-ref", "HEAD", check=False)
+    head_sha = head.stdout.decode("ascii", errors="replace").strip() if head.returncode == 0 else ""
+    branch_name = (
+        branch.stdout.decode("utf-8", errors="replace").strip() if branch.returncode == 0 else ""
+    )
+    if branch_name == "HEAD":
+        branch_name = ""
+    return head_sha, branch_name
+
+
 def _split_z(raw: bytes) -> list[str]:
     return [os.fsdecode(item) for item in raw.split(b"\0") if item]
 
@@ -261,19 +279,25 @@ def _copy_ignored_configs(
     return copied, skipped
 
 
-def _base_commit(real_root: Path, worktree: Path) -> str:
+def _base_commit(
+    real_root: Path, worktree: Path, *, paths: Iterable[str] | None = None
+) -> str:
     """把 tracked 的当前状态提交成影子 base commit。
 
     只 ``add -u`` 已跟踪文件：untracked / ignored 配置由 manifest 管理，不写进
     用户的 git 对象库；同时也排除了 secret pathspec，避免明文进 ``.git``。
+
+    ``paths`` 非空时**只提交这些路径**（apply 之后用）：此前一次性提交全部 tracked
+    变化，会把被 ``allow_delete=false`` 拦下的删除也吃进 HEAD —— 于是下一次 diff 的
+    基准（manifest）与影子 HEAD 不一致，影子永远显示"有删除待应用"。
     """
+    limited = [rel for rel in (paths or ()) if rel]
+    pathspec = ["--", *(limited or ["."]), *_SECRET_EXCLUDES]
     add = _git(
         worktree,
         "add",
         "-u",
-        "--",
-        ".",
-        *_SECRET_EXCLUDES,
+        *pathspec,
         check=False,
         extra_config=(("core.autocrlf", "false"), ("core.eol", "lf")),
     )
@@ -286,6 +310,7 @@ def _base_commit(real_root: Path, worktree: Path) -> str:
         worktree,
         "commit",
         "--allow-empty",
+        "--no-verify",
         "-q",
         "-m",
         "chiron shadow base",

@@ -2326,9 +2326,11 @@ async def agent_submit(
                     project = (task.workbench_context or {}).get("project_locator") or {}
                     pid = project.get("id") if isinstance(project, dict) else ""
                     if pid:
-                        from app.shadow.manager import mark_turn_inactive
+                        # release_turn 而不是 mark_turn_inactive：项目影子的占用是
+                        # "会话 → 项目"的一把锁，释放必须只清自己的那把（与 claim 成对）。
+                        from app.shadow.manager import release_turn
 
-                        mark_turn_inactive(str(pid))
+                        release_turn(str(pid), getattr(task, "session_id", "") or "")
                 await merged.put(("eof", None))
 
         def _frame(payload: dict[str, Any]) -> str:

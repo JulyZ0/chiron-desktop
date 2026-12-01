@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import shutil
+import stat
 import subprocess
 from pathlib import Path
 
@@ -128,3 +130,155 @@ async def test_apply_refuses_while_turn_active(repo: Path) -> None:
         repo, "p4", credential_policy=CredentialPolicy.STANDARD
     )
     assert result["ok"], result
+
+
+async def test_apply_preserves_file_mode(repo: Path) -> None:
+    """apply 不能把可执行/只读文件改成 0600（此前 mkstemp 的权限被 os.replace 带了下来）。"""
+    if os.name == "nt":
+        pytest.skip("Windows 不表达 POSIX 权限位；只读位由 test_apply_preserves_readonly 覆盖")
+    script = repo / "run.sh"
+    script.write_text("#!/bin/sh\necho old\n", encoding="utf-8")
+    script.chmod(0o755)
+    config = repo / "config.ini"
+    config.write_text("a=1\n", encoding="utf-8")
+    config.chmod(0o444)
+    _git(repo, "add", "run.sh", "config.ini")
+    _git(repo, "commit", "-qm", "modes")
+
+    shadow = await manager.ensure_shadow(
+        repo, "p5", credential_policy=CredentialPolicy.STANDARD
+    )
+    for name, text in (("run.sh", "#!/bin/sh\necho new\n"), ("config.ini", "a=2\n")):
+        target = shadow / name
+        target.chmod(0o644)  # 影子内先放开，模拟 Agent 正常写入
+        target.write_text(text, encoding="utf-8")
+
+    result = await manager.apply_shadow(
+        repo, "p5", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"], result
+    assert script.read_text(encoding="utf-8") == "#!/bin/sh\necho new\n"
+    assert stat.S_IMODE(script.stat().st_mode) == 0o755
+    assert stat.S_IMODE(config.stat().st_mode) == 0o444
+
+
+async def test_apply_preserves_readonly_on_windows(repo: Path) -> None:
+    if os.name != "nt":
+        pytest.skip("只读位是 Windows 的语义")
+    doc = repo / "notes.md"
+    doc.write_text("old\n", encoding="utf-8")
+    _git(repo, "add", "notes.md")
+    _git(repo, "commit", "-qm", "notes")
+    doc.chmod(0o444)
+
+    shadow = await manager.ensure_shadow(
+        repo, "p6", credential_policy=CredentialPolicy.STANDARD
+    )
+    target = shadow / "notes.md"
+    target.chmod(0o666)
+    target.write_text("new\n", encoding="utf-8")
+    result = await manager.apply_shadow(
+        repo, "p6", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"], result
+    assert doc.read_text(encoding="utf-8") == "new\n"
+    assert os.access(doc, os.W_OK) is False
+
+
+async def test_apply_aborts_when_repo_switches_branch(repo: Path) -> None:
+    """真实仓库切了分支 ⇒ apply 必须中止（文件内容没变的漂移看不出来）。"""
+    _git(repo, "branch", "release")
+    shadow = await manager.ensure_shadow(
+        repo, "p7", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "a.txt").write_text("agent\n", encoding="utf-8")
+    _git(repo, "checkout", "-q", "release")
+
+    status = await manager.status(repo, "p7")
+    assert "branch" in status["repo_drift"]
+
+    result = await manager.apply_shadow(
+        repo, "p7", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"] is False
+    assert result["error"] == "shadow_repo_drift"
+    assert "branch" in result["drift"]
+    # 真实文件没被改
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "a2-dirty\n"
+
+    forced = await manager.apply_shadow(
+        repo, "p7", credential_policy=CredentialPolicy.STANDARD, force=True
+    )
+    assert forced["ok"], forced
+    assert "forced_drift" in forced
+    # apply 之后漂移基线跟着更新：再查 status 不该继续报漂移
+    assert (await manager.status(repo, "p7"))["repo_drift"] == {}
+
+
+async def test_apply_aborts_when_repo_head_moves(repo: Path) -> None:
+    shadow = await manager.ensure_shadow(
+        repo, "p8", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "a.txt").write_text("agent\n", encoding="utf-8")
+    # 用户在真实项目里提交了别的东西：分支没变，HEAD 变了
+    (repo / "other.txt").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "other.txt")
+    _git(repo, "commit", "-qm", "user commit")
+
+    result = await manager.apply_shadow(
+        repo, "p8", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"] is False
+    assert result["error"] == "shadow_repo_drift"
+    assert "head" in result["drift"]
+
+
+async def test_credential_switch_refuses_dirty_secret_edits(repo: Path) -> None:
+    """还原占位会覆盖 Agent 对 `.env` 的改动 ⇒ 必须先 apply/discard。"""
+    await manager.ensure_shadow(repo, "p9", credential_policy=CredentialPolicy.STANDARD)
+    shadow = shadow_worktree("p9")
+    (shadow / ".env").write_text("SECRET=agent-edited\n", encoding="utf-8")
+
+    with pytest.raises(Exception) as excinfo:
+        await manager.ensure_shadow(
+            repo, "p9", credential_policy=CredentialPolicy.ISOLATED
+        )
+    assert "secret files" in str(excinfo.value)
+    # 没被静默改掉
+    assert "agent-edited" in (shadow / ".env").read_text(encoding="utf-8")
+
+
+def test_claim_turn_serializes_sessions() -> None:
+    """同一项目同一时刻只允许一个会话写影子。"""
+    manager._active_turns.clear()
+    manager._turn_owner.clear()
+    assert manager.claim_turn("pA", "s1") is None
+    assert manager.claim_turn("pA", "s1") is None  # 同会话幂等
+    busy = manager.claim_turn("pA", "s2")
+    assert busy is not None and "shadow_busy" in busy
+    # 别人的释放不生效
+    manager.release_turn("pA", "s2")
+    assert manager.turn_owner("pA") == "s1"
+    manager.release_turn("pA", "s1")
+    assert manager.turn_owner("pA") == ""
+    assert manager.claim_turn("pA", "s2") is None
+    manager.release_turn("pA", "s2")
+
+
+async def test_base_commit_keeps_blocked_deletions(repo: Path) -> None:
+    """`allow_delete=false` 跳过的删除不能被吃进 base commit（下一轮仍应看到它）。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p10", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "a.txt").write_text("agent\n", encoding="utf-8")
+    (shadow / "sub" / "b.txt").unlink()
+
+    result = await manager.apply_shadow(
+        repo, "p10", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert result["ok"], result
+    assert result["skipped_delete"] == ["sub/b.txt"]
+    assert (repo / "a.txt").read_text(encoding="utf-8") == "agent\n"
+    # 删除仍待用户决定：status 必须继续报告它，而不是被 base commit 悄悄吞掉
+    status = await manager.status(repo, "p10")
+    assert [item["path"] for item in status["change_list"]] == ["sub/b.txt"]

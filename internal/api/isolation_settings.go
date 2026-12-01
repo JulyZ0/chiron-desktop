@@ -611,6 +611,9 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		AllowDelete bool     `json:"allow_delete"`
 		Paths       []string `json:"paths"`
+		// Force：用户显式接受"真实仓库的分支/HEAD 已与影子基线不一致"。
+		// 引擎默认在漂移时中止 apply（逐文件 hash 看不出来的漂移），这里是唯一的放行口。
+		Force bool `json:"force"`
 	}
 	_ = DecodeJSON(w, r, &body)
 	claims := auth.GetClaims(r.Context())
@@ -621,10 +624,14 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 		"credential_policy": iso.CredentialPolicy,
 		"allow_delete":      body.AllowDelete,
 		"paths":             body.Paths,
+		"force":             body.Force,
 	}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/apply", payload, &out) {
 		return
+	}
+	if body.Force {
+		auditShadow(r, "isolation.shadow.apply", loc.ID, "force=true")
 	}
 	auditShadow(r, "isolation.shadow.apply", loc.ID,
 		fmt.Sprintf("ok=%v applied=%d conflicts=%d", out["ok"], lenStringSlice(out["applied"]), lenStringSlice(out["conflicts"])))

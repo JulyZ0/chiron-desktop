@@ -31,6 +31,85 @@ _locks: dict[str, asyncio.Lock] = {}
 #: 正在使用影子的回合计数。apply/discard/rebuild 必须等所有回合退出，
 #: 否则会删掉 Agent 正在写的目录。进程内即可：桌面端单引擎进程。
 _active_turns: dict[str, int] = {}
+#: 项目 → 占用它的会话 id。**回合级互斥**，不是文件级。
+#:
+#: 为什么需要：`write_claim` 只裁决"单个文件写"，管不住"两个会话同时在同一目录里
+#: 跑 shell / 装依赖 / 跑测试"。此前 busy 只挡 apply/discard/rebuild，于是两个顶层
+#: 回合可以同时往同一个影子里写 —— 一个在 apply、另一个还在写，或者两边各跑一次
+#: `npm install` 把缓存搅坏。这里把"一个项目同一时刻只有一个会话在写"变成硬约束。
+_turn_owner: dict[str, str] = {}
+
+
+def claim_turn(project_id: str, session_id: str) -> str | None:
+    """占用项目影子；成功返回 ``None``，被别的会话占着返回错误文本（fail-closed）。
+
+    同一会话重复占用是幂等的（同一会话连发两轮不该互相阻塞）。
+    """
+    if not project_id:
+        return None
+    owner = _turn_owner.get(project_id)
+    if owner and session_id and owner != session_id:
+        return (
+            "shadow_busy: this project's shadow workspace is in use by another session "
+            f"({owner}). 影子同一时刻只允许一个会话写入 —— 请等那一轮结束，"
+            "或在该会话里 apply/discard 之后再试"
+        )
+    _turn_owner[project_id] = session_id or owner or ""
+    mark_turn_active(project_id)
+    return None
+
+
+def release_turn(project_id: str, session_id: str) -> None:
+    """释放占用：只清理属于自己的那把锁。
+
+    * 没占过（例如 claim 被别的会话挡下、或本回合不是影子模式）⇒ **不动计数**，
+      否则会把别人的回合计数减掉，`busy` 就提前消失了；
+    * 占着的是别的会话 ⇒ 同样不动 —— 释放不是"抢锁"。
+    """
+    if not project_id:
+        return
+    owner = _turn_owner.get(project_id)
+    if owner is None:
+        return
+    if session_id and owner and owner != session_id:
+        return
+    _turn_owner.pop(project_id, None)
+    mark_turn_inactive(project_id)
+
+
+def shadow_unsupported_reason() -> str:
+    """影子只在**本地单引擎进程**里有语义；不满足时返回原因（fail-closed）。
+
+    为什么引擎侧也要判一遍：`workspace_mode` 是**全局设置**，Go 那边只对设备项目
+    （`smProviderClient`）禁用了影子。团队/远程模式的服务端项目仍会走影子，而
+    `SANDBOX_ROOT` 在多副本下"可能共享、也可能不共享"——影子目录不在共享卷上时，
+    同一项目的不同回合落到不同副本就互相看不见，表现是"改动时有时无"。
+
+    判据刻意保守（宁可拒绝）：
+
+    * `ENGINE_REPLICA=true`（引擎池的额外副本）⇒ 直接拒绝；
+    * 影子目录必须落在 `SANDBOX_ROOT` 之内（构造上成立，这里作为不变量校验）。
+
+    Go 侧"团队模式整体禁用"仍是最终开关，这里挡住的是"配置漏了也不至于错得没边"。
+    """
+    try:
+        from app.config import settings
+
+        replica = bool(getattr(settings, "engine_replica", False))
+    except Exception:  # noqa: BLE001 — 配置读不到时不额外拦
+        replica = False
+    if replica:
+        return (
+            "shadow mode is not available on a pooled engine replica "
+            "(ENGINE_REPLICA=true): replicas may not share SANDBOX_ROOT, so the same "
+            "project's shadow can be invisible to another replica. "
+            "请把工作区模式切回 none"
+        )
+    return ""
+
+
+def turn_owner(project_id: str) -> str:
+    return _turn_owner.get(project_id, "")
 
 
 def mark_turn_active(project_id: str) -> None:
@@ -118,6 +197,37 @@ async def _reset_runtime_handles() -> None:
         logger.warning("shadow reset: LSP unload failed: %s", exc)
 
 
+def repo_drift(real_root: Path, meta: dict[str, Any]) -> dict[str, str]:
+    """真实仓库相对影子基线（``meta.base_head/base_branch``）漂移了没有。
+
+    为什么不能只靠逐文件 hash：文件内容可能**碰巧没变**（用户只提交、只切分支、
+    只 amend），drift 检测就完全看不出来，而 apply 会落到错误的上下文里 ——
+    例如用户切到 release 分支后，影子里的改动被写进 release 的 worktree。
+
+    返回 ``{字段: 说明}``；空 dict = 未漂移。读不到真实仓库状态时按"无法校验"
+    处理（同样返回一项），因为"校验不了"和"校验通过"不是一回事。
+    """
+    head, branch = wt.repo_state(real_root)
+    base_head = str(meta.get("base_head") or "")
+    base_branch = str(meta.get("base_branch") or "")
+    drift: dict[str, str] = {}
+    if not head:
+        drift["head"] = "cannot read the real repository HEAD (repo moved or not readable)"
+        return drift
+    if base_branch and branch and base_branch != branch:
+        drift["branch"] = f"{base_branch} -> {branch}"
+    if base_head and base_head != head:
+        drift["head"] = f"{base_head[:12]} -> {head[:12]}"
+    return drift
+
+
+def _dirty_secret_paths(project_id: str, real_root: Path, worktree: Path) -> list[str]:
+    """影子里有 Agent 改动（相对 base manifest）的密钥路径。"""
+    base = mf.load_manifest(shadow_manifest_path(project_id))
+    current = mf.scan(worktree, _tracked(real_root))
+    return [change.path for change in mf.diff(base, current) if change.sensitive]
+
+
 def _conflicts(real_root: Path, base: mf.Manifest, changes: list[mf.Change]) -> list[str]:
     conflicts: list[str] = []
     for change in changes:
@@ -199,6 +309,10 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
             for item in changes
         ],
         "conflicts": conflicts,
+        # 真实仓库漂移：apply 会因此中止（除非 force）。放在 status 里让前端能在
+        # 用户点"应用"之前就提示，而不是点完才发现。
+        "repo_drift": repo_drift(real_root, meta),
+        "turn_owner": turn_owner(project_id),
         "busy": _lock(project_id).locked() or turn_active(project_id),
     }
 
@@ -213,6 +327,18 @@ def _reconcile_credentials_locked(
     current = str(meta.get("credential_policy") or "standard")
     if current == credential_policy.value:
         return
+    # 切换策略会**重写影子里的密钥文件**（standard→占位，isolated→真实值）。
+    # 如果 Agent 已经改过这些文件，重写就是一次静默覆盖：用户看不到、也找不回。
+    # 因此 dirty 时拒绝切换，让调用方先 apply/discard（显式二选一）。
+    dirty_secrets = _dirty_secret_paths(project_id, real_root, worktree)
+    if dirty_secrets:
+        listed = ", ".join(dirty_secrets[:5])
+        more = "" if len(dirty_secrets) <= 5 else f" 等 {len(dirty_secrets)} 个"
+        raise wt.ShadowError(
+            "shadow has pending edits to secret files ("
+            f"{listed}{more}); switching credential policy would overwrite them — "
+            "apply or discard the shadow first"
+        )
     wt.refresh_secret_files(
         real_root,
         worktree,
@@ -276,6 +402,9 @@ async def ensure_shadow(
     """确保影子存在并返回 worktree；失败抛 ShadowError（调用方 fail-closed）。"""
     if not project_id:
         raise wt.ShadowError("shadow mode requires a project id")
+    unsupported = shadow_unsupported_reason()
+    if unsupported:
+        raise wt.ShadowError(unsupported)
     real_root = Path(real_root).resolve()
     async with _lock(project_id):
         meta = load_meta(project_id)
@@ -301,6 +430,7 @@ async def apply_shadow(
     credential_policy: CredentialPolicy = CredentialPolicy.STANDARD,
     allow_delete: bool = False,
     only_paths: list[str] | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     real_root = Path(real_root).resolve()
     async with _lock(project_id):
@@ -312,6 +442,19 @@ async def apply_shadow(
             return {"ok": False, "error": "shadow_busy"}
         if _norm_root(str(meta.get("real_root") or "")) != _norm_root(real_root):
             return {"ok": False, "error": "shadow_root_mismatch"}
+        # 真实仓库在这期间切了分支/提交过？逐文件 hash 检查看不出来（内容可能没变），
+        # 但"应用到哪个上下文"已经变了 ⇒ 默认中止，`force` 才是用户明确的"我知道"。
+        drift = repo_drift(real_root, meta)
+        if drift and not force:
+            return {
+                "ok": False,
+                "error": "shadow_repo_drift",
+                "drift": drift,
+                "hint": (
+                    "真实仓库的分支/HEAD 与影子基线不一致。请在真实项目里确认当前分支，"
+                    "然后 discard 重建影子；或带 force=true 显式接受这个上下文"
+                ),
+            }
         # 安全不变量：影子创建时若是 isolated，apply 必须继续按 isolated 跳过密钥路径。
         # 否则调用方传 standard 就会把 `[redacted]` 占位写回真实 `.env`。
         meta_policy = str(meta.get("credential_policy") or "standard")
@@ -329,10 +472,21 @@ async def apply_shadow(
             allow_delete=allow_delete,
             only_paths=only_paths,
         )
-        meta["state"] = "ready" if not result.conflicts and not result.errors else "dirty"
-        _save_meta(project_id, meta)
+        # **必须重新读盘**：`apply_changes` 自己会更新 meta 里的 base_commit，
+        # 若拿手上这份旧 dict 回写（下方 `_save_meta`），新 base_commit 会被旧值覆盖，
+        # 之后 `diff_file` 一直对着上一个提交做比较。
+        fresh = load_meta(project_id) or meta
+        fresh["state"] = "ready" if not result.conflicts and not result.errors else "dirty"
+        head, branch = wt.repo_state(real_root)
+        if head:
+            # 漂移基线跟着本次 apply 走：用户之后在真实仓库里的提交不会再误报 drift。
+            fresh["base_head"] = head
+            fresh["base_branch"] = branch
+        _save_meta(project_id, fresh)
         payload = result.as_dict()
         payload["ok"] = not result.errors and not result.conflicts
+        if drift:
+            payload["forced_drift"] = drift
         return payload
 
 
@@ -364,6 +518,9 @@ async def rebuild_shadow(
 ) -> Path:
     real_root = Path(real_root).resolve()
     async with _lock(project_id):
+        unsupported = shadow_unsupported_reason()
+        if unsupported:
+            raise wt.ShadowError(unsupported)
         if turn_active(project_id):
             raise wt.ShadowError("shadow is busy: a turn is still running")
         await _reset_runtime_handles()

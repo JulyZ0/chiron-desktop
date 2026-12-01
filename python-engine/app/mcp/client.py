@@ -103,7 +103,18 @@ def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> Non
             f"MCP server '{server.name}' is blocked because the session network policy "
             f"is {policy.network.value} (source={policy.source_network})."
         )
-    if role == "broker" or server.read_only:
+    # 凭证隔离：非只读 server 握着用户配置的凭据（API key / 外部账号），
+    # 而 `credential=isolated` 的承诺就是"Agent 不接触用户凭据"。
+    # broker 是凭据的持有者，放行（它本来就不把凭据交给 Agent）。
+    if role == "broker":
+        return
+    if policy.isolated_credentials and not server.read_only:
+        raise PermissionError(
+            f"MCP server '{server.name}' is not declared read-only — blocked because the "
+            f"session credential policy is {policy.credentials.value} "
+            f"(source={policy.source_credentials})."
+        )
+    if server.read_only:
         return
     raise PermissionError(
         f"MCP server '{server.name}' is not declared read-only — refusing to connect from "

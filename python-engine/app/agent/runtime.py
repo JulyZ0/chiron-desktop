@@ -2530,9 +2530,26 @@ class AgentRuntime:
             try:
                 from pathlib import Path
 
-                from app.shadow.manager import ensure_shadow
+                from app.shadow.manager import claim_turn, ensure_shadow
                 from app.shadow.worktree import ShadowError
 
+                # 项目级回合互斥：一个项目同一时刻只允许**一个会话**在影子里写。
+                # 影子是共享目录，两个会话同时跑 shell / 装依赖 / 跑测试会互相覆盖，
+                # 而 apply 时另一个会话可能还在写 —— 只靠“单文件写仲裁”挡不住这些。
+                #
+                # 子 Agent 不参与占用：它用的是父会话的影子（subagent_runner 显式继承
+                # `workspace_mode`/`project_locator`），会话 id 却不同 —— 在这里再占一次
+                # 会被判成“另一个会话在用”，把影子里的子 Agent 全部挡掉。
+                if not getattr(task, "subagent_depth", 0):
+                    busy = claim_turn(project_id, task.session_id or "")
+                    if busy:
+                        yield AgentEvent(
+                            type="error",
+                            content="",
+                            error=busy,
+                            trace_id="",
+                        )
+                        return
                 shadow_root_path = str(
                     await ensure_shadow(
                         Path(real_project_root),
@@ -2540,12 +2557,6 @@ class AgentRuntime:
                         credential_policy=credential_policy,
                     )
                 )
-                # 只有顶层回合计数；子 Agent 共享父级的“影子正在使用”状态，
-                # 否则子 runtime 没有对应的 finally 去减计数，影子会永久 busy。
-                if not getattr(task, "subagent_depth", 0):
-                    from app.shadow.manager import mark_turn_active
-
-                    mark_turn_active(project_id)
             except Exception as exc:  # noqa: BLE001 — 影子创建失败必须 fail-closed
                 reason = str(exc) if isinstance(exc, ShadowError) else f"{type(exc).__name__}: {exc}"
                 logger.warning("shadow ensure failed project=%s: %s", project_id, reason)

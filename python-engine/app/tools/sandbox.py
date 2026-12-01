@@ -325,6 +325,218 @@ _ALLOWED_EXECUTABLES: set[str] = {
     "tee",
 }
 
+#: **受控开发命令**：在绑定项目 / 影子工作区里允许"装依赖 + 跑测试 + 构建"的最小集合。
+#:
+#: 为什么必须单独一张表而不是塞进 `_ALLOWED_EXECUTABLES`：那张表在**没有项目**的
+#: 沙箱会话里也生效，把它当通用放行就等于给了一条无归属的"下载 + 执行任意包"通道。
+#: 这里多一道 `_dev_commands_enabled()`：只有存在真实工作根（绑定项目或影子）才放行。
+#:
+#: 影子模式的闭环缺的就是这一层：`node_modules` / `.venv` 不复制进影子，Agent 想装
+#: 依赖或跑测试却被命令白名单直接拒绝 —— "按需安装"只存在于设计里。
+_DEV_EXECUTABLES: frozenset[str] = frozenset(
+    {
+        # JS/TS
+        "npm",
+        "npx",
+        "pnpm",
+        "yarn",
+        "bun",
+        "node",
+        "tsc",
+        # Python
+        "pip",
+        "pip3",
+        "pytest",
+        "uv",
+        "poetry",
+        "tox",
+        "nox",
+        # Rust / Go / 通用构建
+        "cargo",
+        "rustc",
+        "go",
+        "make",
+        "cmake",
+        "mvn",
+        "gradle",
+    }
+)
+
+#: 这些子命令**必须联网**（装包/查索引/发布）。`network=offline` 下拒绝，
+#: `default` 下放行 —— 这是"策略级"而不是"防火墙"，文案口径见 isolation_policy。
+_DEV_NETWORK_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "npm": frozenset(
+        {
+            "install",
+            "i",
+            "add",
+            "ci",
+            "update",
+            "upgrade",
+            "up",
+            "dedupe",
+            "publish",
+            "dlx",
+            "exec",
+            "create",
+            "init",
+            "link",
+            "view",
+            "search",
+            "outdated",
+            "audit",
+        }
+    ),
+    "pnpm": frozenset(
+        {
+            "install",
+            "i",
+            "add",
+            "update",
+            "up",
+            "upgrade",
+            "dlx",
+            "create",
+            "publish",
+            "import",
+            "outdated",
+            "audit",
+            "fetch",
+        }
+    ),
+    "yarn": frozenset(
+        {"install", "add", "upgrade", "up", "dlx", "create", "publish", "import", "outdated", "audit"}
+    ),
+    "bun": frozenset({"install", "i", "add", "update", "create", "publish", "x"}),
+    # npx 的唯一用途就是"下载并执行一个包"，没有离线形态
+    "npx": frozenset(),
+    "pip": frozenset({"install", "download", "wheel"}),
+    "pip3": frozenset({"install", "download", "wheel"}),
+    "uv": frozenset({"add", "sync", "lock", "pip", "tool", "run"}),
+    "poetry": frozenset({"add", "install", "update", "lock", "publish"}),
+    "cargo": frozenset({"fetch", "install", "add", "update", "publish", "vendor", "search", "login"}),
+    "go": frozenset({"get", "install"}),
+    "mvn": frozenset({"dependency:resolve", "install", "deploy"}),
+    "gradle": frozenset({"dependencies"}),
+}
+
+#: 允许在离线状态下仍执行的"本地缓存"开关：带它就说明命令自己承诺不联网。
+_OFFLINE_FRIENDLY_FLAGS: frozenset[str] = frozenset(
+    {"--no-index", "--offline", "--frozen-lockfile", "--prefer-offline", "--fetch", "--no-remote"}
+)
+
+#: `python -m <module>` 里**允许**的开发模块：构建/测试的实际入口。
+#:
+#: 其余模块仍按原口径拒绝 —— `-m` 的模块源码不在工作区，静态检查看不到，
+#: 放行任意模块等于给了一条"用标准库/已装包执行任意代码"的通道。
+_PYTHON_DEV_MODULES: frozenset[str] = frozenset(
+    {
+        "pytest",
+        "unittest",
+        "tox",
+        "nox",
+        "pip",
+        "pip3",
+        "uv",
+        "poetry",
+        "build",
+        "venv",
+        "compileall",
+    }
+)
+
+#: `python -m <module>` 里会联网的模块 → 对应的可执行名（复用同一张子命令表）。
+_DEV_MODULE_NETWORK_NAMES: dict[str, str] = {
+    "pip": "pip",
+    "pip3": "pip3",
+    "uv": "uv",
+    "poetry": "poetry",
+}
+
+
+def _dev_commands_enabled() -> bool:
+    """受控开发命令是否可用：必须存在一个真实工作根（项目或影子）。
+
+    纯沙箱 workspace 会话（画布 / 无项目）里不开放：那里的"项目声明"无从谈起，
+    放行包管理器等于给出一对无归属的下载+执行能力。
+    """
+    from app.tools.context import get_tool_context
+
+    if str(get_tool_context("shadow_root") or "").strip():
+        return True
+    return project_root() is not None
+
+
+def _exe_allowed(exe_name: str, *, builtins: bool = False) -> bool:
+    """可执行名是否允许。
+
+    ``builtins`` 只对**文本**准入路径为真：``cd`` / ``export`` 这类没有独立可执行文件，
+    直执（``create_subprocess_exec``）交给它们只会得到 WinError 2 / ENOENT，
+    所以直执路径仍只认真正的可执行文件。
+    """
+    if exe_name in _ALLOWED_EXECUTABLES:
+        return True
+    if builtins and exe_name in _SHELL_BUILTINS:
+        return True
+    return exe_name in _DEV_EXECUTABLES and _dev_commands_enabled()
+
+
+def offline_dev_reason(exe_name: str, args: list[str]) -> str | None:
+    """``network=offline`` 下拦掉"必须联网"的开发子命令；``None`` = 放行。"""
+    if exe_name not in _DEV_EXECUTABLES:
+        return None
+    try:
+        from app.isolation_policy import policy_from_context
+
+        policy = policy_from_context()
+    except Exception:  # noqa: BLE001 — 策略层异常不阻断本地构建/测试
+        return None
+    if not policy.offline:
+        return None
+    if exe_name in {"npx"}:
+        return (
+            "isolation_network_denied: `npx` downloads and executes packages from the "
+            f"registry, which needs network; session network policy is {policy.network.value} "
+            f"(source={policy.source_network})"
+        )
+    blocked = _DEV_NETWORK_SUBCOMMANDS.get(exe_name)
+    if not blocked:
+        return None
+    if any(arg in _OFFLINE_FRIENDLY_FLAGS for arg in args):
+        return None
+    subcommand = next((arg for arg in args if arg and not arg.startswith("-")), "")
+    if subcommand.lower() not in blocked:
+        return None
+    return (
+        f"isolation_network_denied: `{exe_name} {subcommand}` needs the package registry, "
+        f"which session network policy {policy.network.value} forbids "
+        f"(source={policy.source_network}); 用本地缓存（如 --no-index / --offline）"
+        "或把该会话的网络策略改成 default"
+    )
+
+
+def offline_module_reason(module: str, argv: tuple[str, ...]) -> str | None:
+    """`python -m <module>` 形态的联网闸门；``None`` = 放行。
+
+    为什么需要：``python -m pytest`` / ``python -m pip install`` 是最常见的两种写法，
+    而它们**不经过** :func:`offline_dev_reason` 的可执行名判定（可执行文件是 python）。
+    不补这一层，`offline` 下 `python -m pip install x` 会整条漏过去。
+    """
+    top = (module or "").split(".")[0]
+    exe = _DEV_MODULE_NETWORK_NAMES.get(top)
+    if not exe:
+        return None
+    return offline_dev_reason(exe, _module_tail(list(argv), module))
+
+
+def _module_tail(args: list[str], module: str) -> list[str]:
+    """取出 `-m <module>` 之后的参数（兼容 `-mpytest` 紧贴写法）。"""
+    for index, arg in enumerate(args):
+        if arg == module or arg.endswith(f"-m{module}") or arg == f"-m{module}":
+            return args[index + 1 :]
+    return []
+
+
 #: shell **内建**命令：没有独立可执行文件，因此不在 `_ALLOWED_EXECUTABLES` 里，
 #: 但持久 shell 的既有用法依赖它们（`cd` 切目录、`exit` 设置退出码、`export` 环境变量…）。
 #: S5-1 的教训：直接套用 shell_exec 的白名单会把这些能力一起砍掉（实测打挂 3 个既有测试）。
@@ -351,6 +563,7 @@ _SHELL_BUILTINS: frozenset[str] = frozenset(
 )
 
 #: 命令**文本**准入用的白名单（`check_command_text` 专用）= 可执行白名单 ∪ shell 内建。
+#: 保留它只为兼容既有引用；实际判定已收敛到 :func:`_exe_allowed`（多一层"受控开发命令"）。
 _TEXT_ALLOWED: frozenset[str] = frozenset(_ALLOWED_EXECUTABLES) | _SHELL_BUILTINS
 
 
@@ -630,8 +843,11 @@ def _parse_command(command: str) -> tuple[list[str], str | None]:
         return [], "direct exec does not support assignments or redirections"
     parts = list(parsed.argv)
     exe_name = _normalize_exe(parts[0])
-    if "/" in parts[0] or "\\" in parts[0] or exe_name not in _ALLOWED_EXECUTABLES:
+    if "/" in parts[0] or "\\" in parts[0] or not _exe_allowed(exe_name):
         return [], f"executable not allowed: {exe_name}"
+    offline_reason = offline_dev_reason(exe_name, parts[1:])
+    if offline_reason:
+        return [], offline_reason
     return parts, None
 
 
@@ -778,8 +994,23 @@ def _command_text_reason(program: ShellProgram) -> str | None:
         if not cmd.argv:
             continue
         exe_name = _normalize_exe(cmd.argv[0])
-        if "/" in cmd.argv[0] or "\\" in cmd.argv[0] or exe_name not in _TEXT_ALLOWED:
+        if "/" in cmd.argv[0] or "\\" in cmd.argv[0]:
             return f"executable not allowed: {exe_name}"
+        if exe_name == "git":
+            # 影子模式：`git` 在白名单里，但影子的 .git 是**真实仓库**的 ——
+            # `git worktree add` / `git gc` / `git branch -D` 会改用户仓库，
+            # `credential=isolated` 下 `git show HEAD:.env` 还能读到已提交的密钥。
+            # 持久 shell 与后台命令都经过这里，所以护栏放在文本判定这一层。
+            from app.shadow.git_guard import shadow_git_denial
+
+            shadow_reason = shadow_git_denial(list(cmd.argv[1:]))
+            if shadow_reason:
+                return shadow_reason
+        if not _exe_allowed(exe_name, builtins=True):
+            return f"executable not allowed: {exe_name}"
+        offline_reason = offline_dev_reason(exe_name, list(cmd.argv[1:]))
+        if offline_reason:
+            return offline_reason
         if exe_name in {"source", ".", "alias", "unalias"}:
             return f"shell builtin cannot be inspected safely: {exe_name}"
         if exe_name in {"export", "set"} and _assignment_reason(tuple(cmd.argv[1:])):
@@ -815,7 +1046,10 @@ def _python_invocation_reason(argv: tuple[str, ...], assignments: tuple[str, ...
         return "interactive python entrypoints cannot be inspected"
     kind, operand = _python_code_operand(args)
     if kind == "module":
-        return "python module source cannot be inspected in the sandbox"
+        module = (operand or "").split(".")[0]
+        if module not in _PYTHON_DEV_MODULES:
+            return "python module source cannot be inspected in the sandbox"
+        return None
     if kind in {"stdin", "none"}:
         return "python code source cannot be inspected in the sandbox"
     if kind == "inline" and not operand:
@@ -830,6 +1064,12 @@ def _python_source_reason(argv: tuple[str, ...], assignments: tuple[str, ...]) -
     if reason:
         return reason
     kind, operand = _python_code_operand(list(argv[1:]))
+    if kind == "module" and operand:
+        # `python -m pip install …` 的可执行文件是 python，绕过 offline_dev_reason 的
+        # 可执行名判定 —— 在文本准入这一层补上同一张子命令表。
+        module_reason = offline_module_reason(operand, argv)
+        if module_reason:
+            return module_reason
     code = operand if kind == "inline" else None
     if kind == "script":
         if not operand:
@@ -1125,6 +1365,10 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
         if invocation_reason:
             return {"error": f"command blocked: {invocation_reason}"}
         kind, operand = _python_code_operand(rest)
+        if kind == "module" and operand:
+            module_reason = offline_module_reason(operand, (prog, *rest))
+            if module_reason:
+                return {"error": f"command blocked: {module_reason}"}
         code: str | None = operand if kind == "inline" else None
         if kind == "script":
             if not operand:

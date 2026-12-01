@@ -302,6 +302,13 @@ export default {
   shadow_binary: "Binary file; text diff is unavailable.",
   shadow_empty_diff: "No differences to show.",
   shadow_diff_failed: "Failed to read shadow diff",
+  shadow_drift: "The real repository's branch or HEAD moved since the shadow base; apply aborted.",
+  shadow_drift_force_title: "Apply onto the current branch anyway?",
+  shadow_drift_force_body:
+    "This shadow was created on another branch/commit. Continuing writes the changes onto the CURRENT branch, which may be the wrong context. Check the real project's branch first.",
+  shadow_drift_badge: "Real repository switched branch or committed",
+  shadow_rollback_backup: "Rollback did not fully succeed; backups kept at {path} — recover manually.",
+  shadow_turn_owner: "Shadow is in use by session {session}",
   isolation_project_title: "Project isolation defaults",
   isolation_project_hint: "Project defaults apply to every session in this project; a single session can override them from the chat toolbar.",
   isolation_project_saved: "Project isolation defaults saved",

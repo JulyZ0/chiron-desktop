@@ -234,11 +234,18 @@ async def harden_shell_git(
 
     1. 仓库根不得向上穿透到工作根之外（与 git 工具同一条断言）；
     2. 模型不得用 `-c` / `--config` / `--git-dir` / `--exec-path` 等把安全配置重新打开；
-    3. 仓库配置探测失败 ⇒ **拒绝执行**（探测不出配置就不敢声称已覆盖 filter）。
+    3. **影子模式**下的子命令护栏（`app/shadow/git_guard.py`）：影子的 `.git` 是真实
+       仓库的，破坏性 subcommand 与（isolated 下）历史/配置读取都在这里拦掉；
+    4. 仓库配置探测失败 ⇒ **拒绝执行**（探测不出配置就不敢声称已覆盖 filter）。
     """
     guard = await _ensure_sandbox_repo()
     if guard:
         return None, guard
+    from app.shadow.git_guard import shadow_git_denial
+
+    shadow_denial = shadow_git_denial(list(argv))
+    if shadow_denial:
+        return None, {"error": shadow_denial}
     forbidden = _forbidden_git_option(argv)
     if forbidden:
         return None, {
@@ -362,6 +369,14 @@ async def _run_git_guarded(*args: str, timeout: int = 30) -> dict[str, Any]:
     guard = await _ensure_sandbox_repo()
     if guard:
         return guard
+    from app.shadow.git_guard import shadow_git_denial
+
+    # 影子模式：这一批工具的参数虽然是固定的，但 `git_log`/`git_diff` 在
+    # `credential=isolated` 下仍可能读到历史里的密钥（`git log -p` 不在这批里，
+    # 但 `git_diff --cached` 会把已提交内容打出来），所以统一过同一条护栏。
+    shadow_denial = shadow_git_denial(list(args))
+    if shadow_denial:
+        return {"error": shadow_denial}
     overrides, probe_error = await _probe_git_config()
     if probe_error:
         return probe_error
@@ -422,8 +437,17 @@ async def git_log(limit: int = 10) -> dict[str, Any]:
 
 async def git_commit(message: str) -> dict[str, Any]:
     """Stage all changes and commit with the given message."""
-    # Stage all
-    stage = await _run_git_guarded("add", "-A")
+    from app.shadow.git_guard import shadow_active
+
+    # 影子模式下**排掉密钥路径**：影子的对象库就是真实仓库的 `.git`，
+    # 一次 `add -A` 会把 `.env` 的真实内容永久写进用户仓库历史（apply 的脱敏管不到这里）。
+    # 与 `shadow.worktree._SECRET_EXCLUDES` 同一口径。
+    if shadow_active():
+        from app.shadow.worktree import _SECRET_EXCLUDES
+
+        stage = await _run_git_guarded("add", "-A", "--", ".", *_SECRET_EXCLUDES)
+    else:
+        stage = await _run_git_guarded("add", "-A")
     if "error" in stage:
         return stage
     if stage["exit_code"] != 0:

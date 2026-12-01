@@ -7,6 +7,7 @@ import pytest
 from app.isolation_policy import (
     CredentialPolicy,
     NetworkPolicy,
+    credential_tool_denial,
     credential_write_denial,
     is_secret_path,
     network_tool_denial,
@@ -55,6 +56,43 @@ def test_isolated_blocks_secret_writes_only(tmp_path) -> None:
     assert credential_write_denial("id_rsa") is not None
     assert credential_write_denial("src/main.py") is None
     assert credential_write_denial("docs/keys.md") is None
+
+
+def test_isolated_credential_gate_blocks_browser_and_write_mcp(tmp_path) -> None:
+    """`credential=isolated` 必须同时盖住浏览器与写型 MCP（否则承诺名不副实）。"""
+    from app.tools.context import set_tool_context
+
+    shadow = tmp_path / "shadow"
+    shadow.mkdir()
+    set_tool_context(shadow_root=str(shadow))
+
+    # standard 下都放行（不能把默认行为改坏）
+    set_policy_context({"network": "default", "credentials": "standard"})
+    assert credential_tool_denial("browser_navigate") is None
+    assert credential_tool_denial("kb_search", source="mcp") is None
+    assert credential_tool_denial("use_capability") is None
+
+    set_policy_context({"network": "default", "credentials": "isolated"})
+    assert credential_tool_denial("browser_navigate") is not None
+    assert credential_tool_denial("browser_screenshot") is not None
+    assert credential_tool_denial("use_capability") is not None
+    # 未声明只读的 MCP 工具：fail-closed
+    assert credential_tool_denial("some_mcp_tool", source="mcp") is not None
+    # 明确声明只读的检索类 server：仍可用
+    assert credential_tool_denial("kb_search", source="mcp", read_only=True) is None
+    # 内置文件/web 工具不受影响（凭证策略不是"禁网"）
+    assert credential_tool_denial("read_file") is None
+    assert credential_tool_denial("web_fetch") is None
+
+
+def test_credential_gate_requires_shadow(tmp_path) -> None:
+    """没有影子时 `isolated` 不算生效 ⇒ 工具闸门也不该拦（与 policy_from_context 一致）。"""
+    from app.tools.context import set_tool_context
+
+    set_tool_context(shadow_root="")
+    set_policy_context({"network": "default", "credentials": "isolated"})
+    assert policy_from_context().credentials is CredentialPolicy.STANDARD
+    assert credential_tool_denial("browser_navigate") is None
 
 
 def test_secret_path_detection_is_path_segment_aware() -> None:

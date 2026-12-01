@@ -73,6 +73,9 @@ class ToolDef:
     #: ZCode 对齐：不可逆/破坏性动作。即使误标了 concurrency_safe，调度器也**永不并发**
     #: （删除、覆盖、对外提交这类动作的顺序必须可预测；一处误标不该靠 review 兜底）。
     destructive: bool = False
+    #: 只读声明：``credential=isolated`` 下的工具闸门只放行**明确声明只读**的外部工具
+    #: （MCP 服务器 / 插件）。默认 False ⇒ 没声明就当作持有凭据、可能写外部状态。
+    read_only: bool = False
 
 
 class ToolRegistry:
@@ -89,6 +92,7 @@ class ToolRegistry:
         source: str = SOURCE_BUILTIN,
         concurrency_safe: bool = False,
         destructive: bool = False,
+        read_only: bool = False,
     ) -> None:
         """注册工具。owner 非空时该工具仅对 owner（user_id）可见/可调用；
         同名重复注册幂等覆盖；已存在且带 owner 时合并归属用户集合
@@ -99,6 +103,9 @@ class ToolRegistry:
         ``concurrency_safe``（G15）是**工具自己**对"能不能与同批其它调用并发"的表态，
         默认 False。重注册时按**本次**声明覆盖：声明与 handler 属于同一份定义，
         分开保留会出现"handler 换了、并发声明还是旧的"这种更难排查的错位。
+
+        ``read_only`` 是给 ``credential=isolated`` 的工具闸门用的：只有明确声明只读的
+        外部工具（MCP 只读服务器 / 内置检索插件）在凭证隔离下继续可用，其余一律挡。
         """
         existing = self._tools.get(name)
         if existing is not None:
@@ -112,6 +119,7 @@ class ToolRegistry:
             existing.source = source
             existing.concurrency_safe = concurrency_safe
             existing.destructive = destructive
+            existing.read_only = read_only
             return
         owners = set()
         if owner:
@@ -125,6 +133,7 @@ class ToolRegistry:
             source=source,
             concurrency_safe=concurrency_safe,
             destructive=destructive,
+            read_only=read_only,
         )
 
     def is_parallel_safe(self, name: str) -> bool:
@@ -264,6 +273,26 @@ class ToolRegistry:
             return {
                 "error": denial,
                 "error_code": "isolation_network_denied",
+                "tool": name,
+                "source": tool.source,
+            }
+
+        # 会话/项目隔离：**凭证**闸门。与网络闸门同一位置、同一个理由 —— 必须在 handler
+        # 之前，"离线/隔离"不能只是文案。这一层此前缺失，于是 `credential=isolated` 下
+        # 浏览器（用户自己的 cookie）与写型 MCP 照常可用，与"项目密钥脱敏"的承诺冲突。
+        try:
+            from app.isolation_policy import credential_tool_denial
+
+            cred_denial = credential_tool_denial(
+                name, source=tool.source, read_only=tool.read_only
+            )
+        except Exception as exc:  # noqa: BLE001 — 策略层自身异常不阻断普通工具
+            logger.warning("credential policy gate failed for %s: %s", name, exc)
+            cred_denial = None
+        if cred_denial:
+            return {
+                "error": cred_denial,
+                "error_code": "isolation_credential_denied",
                 "tool": name,
                 "source": tool.source,
             }

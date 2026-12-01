@@ -302,6 +302,13 @@ export default {
   shadow_binary: "二进制文件，无法显示文本 diff。",
   shadow_empty_diff: "没有可显示的差异。",
   shadow_diff_failed: "读取影子 diff 失败",
+  shadow_drift: "真实仓库的分支或 HEAD 已与影子基线不一致，应用已中止。",
+  shadow_drift_force_title: "强制应用到当前分支？",
+  shadow_drift_force_body:
+    "影子是在另一个分支/提交上创建的。继续会把改动写进**当前**分支，可能落进错误的上下文。确认前请先在真实项目里核对当前分支。",
+  shadow_drift_badge: "真实仓库已切换分支或提交",
+  shadow_rollback_backup: "回滚未完全成功；备份保留在 {path}，请据此人工恢复。",
+  shadow_turn_owner: "影子正被会话 {session} 使用",
   isolation_project_title: "项目隔离默认值",
   isolation_project_hint: "项目默认作用于该项目所有会话；单个会话可在对话工具栏覆盖。",
   isolation_project_saved: "项目隔离默认值已保存",

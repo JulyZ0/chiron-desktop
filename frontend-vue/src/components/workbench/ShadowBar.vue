@@ -47,6 +47,10 @@ const stateLabel = computed(() => {
   if (value.state === 'dirty') return t('settings.shadow_dirty', { n: count.value })
   return t('settings.shadow_ready')
 })
+// 真实仓库切了分支/提交过：逐文件 hash 看不出来，但 apply 会落到错误的上下文。
+// 提前在 bar 上提示，而不是等用户点完"应用"才收到一条错误。
+const drift = computed(() => status.value?.repo_drift ?? {})
+const hasDrift = computed(() => Object.keys(drift.value).length > 0)
 
 async function load() {
   if (!props.projectId) {
@@ -76,19 +80,37 @@ function confirm(title: string, content: string): Promise<boolean> {
   })
 }
 
-async function apply() {
+async function apply(force = false) {
   if (busy.value || !props.projectId) return
-  if (!(await confirm(t('settings.shadow_apply'), t('settings.shadow_confirm_apply')))) return
+  if (!force && !(await confirm(t('settings.shadow_apply'), t('settings.shadow_confirm_apply')))) return
   busy.value = true
   try {
-    const result = await applyShadow(props.projectId, { allow_delete: allowDelete.value })
+    const result = await applyShadow(props.projectId, {
+      allow_delete: allowDelete.value,
+      force,
+    })
     if (!result.ok) {
-      const detail = result.error === 'shadow_busy'
-        ? t('settings.shadow_busy')
-        : result.conflicts?.length
-          ? t('settings.shadow_conflicts', { n: result.conflicts.length })
-          : result.errors?.[0] || t('settings.shadow_apply_failed')
-      message.error(detail)
+      if (result.error === 'shadow_repo_drift') {
+        // 漂移中止是**默认且正确**的行为；放行必须由用户显式确认。
+        message.error(t('settings.shadow_drift'))
+        if (await confirm(t('settings.shadow_drift_force_title'), t('settings.shadow_drift_force_body'))) {
+          busy.value = false
+          await apply(true)
+          return
+        }
+      } else {
+        const detail = result.error === 'shadow_busy'
+          ? t('settings.shadow_busy')
+          : result.conflicts?.length
+            ? t('settings.shadow_conflicts', { n: result.conflicts.length })
+            : result.errors?.[0] || t('settings.shadow_apply_failed')
+        message.error(detail)
+        if (result.rollback_backup_dir) {
+          message.warning(
+            t('settings.shadow_rollback_backup', { path: result.rollback_backup_dir }),
+          )
+        }
+      }
     } else {
       message.success(t('settings.shadow_applied', { n: result.applied?.length ?? 0 }))
       if (result.skipped_delete?.length || result.skipped_sensitive?.length) {
@@ -182,6 +204,9 @@ watch(() => props.projectId, () => {
       <span v-if="status?.conflicts?.length" class="shadow-conflicts">
         {{ t('settings.shadow_conflicts', { n: status.conflicts.length }) }}
       </span>
+      <span v-if="hasDrift" class="shadow-drift" :title="JSON.stringify(drift)">
+        {{ t('settings.shadow_drift_badge') }}
+      </span>
       <span class="spacer" />
       <button
         v-if="status?.state === 'dirty'"
@@ -205,7 +230,7 @@ watch(() => props.projectId, () => {
         type="button"
         class="primary"
         :disabled="busy"
-        @click="apply"
+        @click="apply(false)"
       >
         {{ t('settings.shadow_apply') }}
       </button>
@@ -273,6 +298,9 @@ watch(() => props.projectId, () => {
 }
 .shadow-conflicts {
   color: var(--color-danger, #dc2626);
+}
+.shadow-drift {
+  color: var(--color-warning, #b45309);
 }
 .spacer {
   flex: 1;

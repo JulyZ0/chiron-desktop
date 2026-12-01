@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import os
 import shutil
+import stat
 import tempfile
 import time
 from collections.abc import Iterable
@@ -37,6 +38,9 @@ class ApplyResult:
     conflicts: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     rolled_back: bool = False
+    #: 回滚失败时备份目录的绝对路径。**必须回给用户**：日志里写一句没人看得到，
+    #: 而"回滚也失败了"正是最需要人工介入的状态，路径是唯一的恢复入口。
+    rollback_backup_dir: str = ""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -46,6 +50,7 @@ class ApplyResult:
             "conflicts": self.conflicts,
             "errors": self.errors,
             "rolled_back": self.rolled_back,
+            "rollback_backup_dir": self.rollback_backup_dir,
         }
 
 
@@ -74,7 +79,30 @@ def _hash(path: Path) -> str | None:
         return None
 
 
-def _atomic_write(target: Path, data: bytes) -> None:
+def _apply_mode(target: Path, mode: int | None) -> None:
+    """按 manifest 里记的权限恢复目标文件。
+
+    为什么必须做：``mkstemp`` 建出来的临时文件是 ``0600``，``os.replace`` 之后目标
+    就变成了 ``0600`` —— 用 ``apply`` 一次，可执行脚本的可执行位、只读配置的只读位
+    全都会消失（Windows 上表现为 ``.bat``/``.ps1`` 不再可执行、"只读"文件可写）。
+    这是"应用改动"顺手改坏了用户仓库的元数据，属于必须修的静默副作用。
+
+    Windows 的 ``os.chmod`` 只认只读位（``S_IWRITE``），其余位被忽略 —— 因此这里
+    按"写位在不在"映射成只读/可写，POSIX 上则原样恢复 ``0o777`` 部分。
+    """
+    if mode is None:
+        return
+    try:
+        if os.name == "nt":
+            writable = bool(mode & stat.S_IWRITE)
+            os.chmod(target, stat.S_IWRITE | stat.S_IREAD if writable else stat.S_IREAD)
+        else:
+            os.chmod(target, stat.S_IMODE(mode) & 0o777)
+    except OSError as exc:  # pragma: no cover — 无权限改属性时不该让 apply 失败
+        logger.warning("shadow apply: restore mode failed for %s: %s", target, exc)
+
+
+def _atomic_write(target: Path, data: bytes, mode: int | None = None) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     try:
@@ -83,11 +111,14 @@ def _atomic_write(target: Path, data: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         if target.exists():
+            # Windows 上 ``os.replace`` 覆盖只读文件会失败（MoveFileEx 被拒），
+            # 所以先摘掉只读位；最终权限在替换之后按 mode 统一恢复。
             try:
-                os.chmod(target, 0o600)
+                os.chmod(target, stat.S_IWRITE | stat.S_IREAD)
             except OSError:
                 pass
         os.replace(tmp_name, target)
+        _apply_mode(target, mode)
     except BaseException:
         try:
             os.unlink(tmp_name)
@@ -99,7 +130,12 @@ def _atomic_write(target: Path, data: bytes) -> None:
 def _restore(backup: Path, target: Path, *, existed: bool) -> None:
     if existed and backup.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        _atomic_write(target, backup.read_bytes())
+        try:
+            mode = stat.S_IMODE(backup.stat().st_mode)
+        except OSError:
+            mode = None
+        # 回滚也要还原权限：备份是 copy2 出来的，权限就在备份文件上。
+        _atomic_write(target, backup.read_bytes(), mode)
     elif not existed:
         try:
             target.unlink()
@@ -159,8 +195,23 @@ def apply_changes(
     backup_dir = journal / "backup" / token
 
     staged: dict[str, Path] = {}
+    modes: dict[str, int] = {}
     backups: dict[str, tuple[Path, bool]] = {}
     applied: list[tuple[str, str, bool]] = []  # (rel, kind, existed)
+
+    def _mode_of(rel: str) -> int | None:
+        """写入时要恢复的权限。
+
+        * **已有文件（modified）**：用 base manifest 里记的**原始权限** —— 权限变化不在
+          影子的 diff 面里（manifest 只比 hash），所以"影子里的当前 mode"可能已经被
+          Agent 顺手 chmod 过；apply 的语义是"内容更新，元数据不动"。
+        * **新增文件（added）**：用影子里的 mode —— 新建的可执行脚本应当保留 +x。
+        """
+        old = base.files.get(rel)
+        if old is not None:
+            return old.mode
+        entry = current.files.get(rel)
+        return entry.mode if entry is not None else None
 
     try:
         stage_dir.mkdir(parents=True, exist_ok=True)
@@ -174,6 +225,9 @@ def apply_changes(
             staged_path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, staged_path)
             staged[change.path] = staged_path
+            resolved = _mode_of(change.path)
+            if resolved is not None:
+                modes[change.path] = resolved
 
         backup_dir.mkdir(parents=True, exist_ok=True)
         for change in actionable:
@@ -192,7 +246,7 @@ def apply_changes(
                 target.unlink(missing_ok=True)
                 applied.append((change.path, "deleted", True))
             else:
-                _atomic_write(target, staged[change.path].read_bytes())
+                _atomic_write(target, staged[change.path].read_bytes(), modes.get(change.path))
                 applied.append((change.path, change.kind, change.kind == "modified"))
             result.applied.append(change.path)
     except Exception as exc:  # noqa: BLE001 — 任何失败都要回滚
@@ -215,6 +269,7 @@ def apply_changes(
         if not result.errors:
             shutil.rmtree(backup_dir, ignore_errors=True)
         elif backup_dir.exists():
+            result.rollback_backup_dir = str(backup_dir)
             logger.error("shadow apply rollback left backups at %s", backup_dir)
 
     # 更新 base：已应用的路径以影子当前内容为准；未应用的（跳过/冲突）保留旧 base。
@@ -227,8 +282,12 @@ def apply_changes(
     mf.save_manifest(worktree.parent / "manifest.json", base)
 
     # 让影子回到“干净起点”：Agent 下一轮看到的 git status 只包含新的改动。
+    # 只提交**已应用**的路径：把所有 tracked 变化一次提交会把 `allow_delete=false`
+    # 拦下的删除也吃进 HEAD，下一轮 diff 的基准就与 manifest 不一致了。
     try:
-        new_base = _base_commit(real_root, worktree)
+        new_base = _base_commit(
+            real_root, worktree, paths=[path for path, _kind, _existed in applied]
+        )
         _update_meta_base(worktree.parent / "meta.json", new_base)
     except Exception as exc:  # noqa: BLE001 — apply 已成功；base commit 失败只影响下次 diff 的基线
         logger.warning("shadow apply: base commit refresh failed: %s", exc)

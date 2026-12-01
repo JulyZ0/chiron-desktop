@@ -32,6 +32,7 @@ from app.agent.prompt_sections import (
     PERSONA,
     PLANNING_SUFFIX,
     REPORT,
+    SHADOW_WORKSPACE,
     STABLE_PREFIX,
     TENANT_SUFFIX,
     TOOL_CHANGE_NOTICE,
@@ -109,6 +110,12 @@ def build_system_sections(
         inline[DATA_PLANE_POLICY] = data_plane_policy
 
     standalone: dict[str, str] = {}
+    # 影子工作区事实（`agent/shadow_context`）。**独立成 system 消息**、排在最前：
+    # "你在哪工作"是解读后面所有上下文的框架。不在影子模式时渲染空串 ⇒ 零行为变化。
+    # 不加这一段时模型的典型表现是"我已经改好了"——而用户在真实项目里什么也看不到。
+    from app.agent.shadow_context import render_shadow_workspace
+
+    standalone[SHADOW_WORKSPACE] = render_shadow_workspace()
     # 宿主续跑段的目标上下文（`workbench_context["goal_enforce"]`）。**独立成 system 消息**、
     # 位置在稳定前缀之后：续跑摘要每段都不同，拼进 `system_prompt` 会让逐字稳定前缀的缓存
     # 整段失效。它排在记忆**之前**，因为"这一段是宿主接上的"是解读后面所有上下文的框架。

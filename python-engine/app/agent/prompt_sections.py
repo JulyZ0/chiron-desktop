@@ -64,6 +64,9 @@ KNOWLEDGE = "knowledge"
 HOOK_CONTEXT = "hook_context"
 #: 子 Agent 的主动汇报（`subagent/reporting`）。
 REPORT = "report"
+#: 影子工作区提示（`agent/shadow_context`）。**独立成 system 消息**：它是"你在哪工作"
+#: 的环境事实，逐轮随会话变；不在影子模式时为空串 ⇒ 逐字不变。
+SHADOW_WORKSPACE = "shadow_workspace"
 #: 工具表变更声明（`tool_change_notice`）。
 TOOL_CHANGE_NOTICE = "tool_change_notice"
 
@@ -84,6 +87,9 @@ INLINE_ORDER: tuple[str, ...] = (
 #: **各自独立成一条** system 消息的段，顺序即消息顺序。
 #: 这些内容逐轮会变，拼进稳定前缀会让整段缓存失效 —— 所以它们的"边界"就是消息边界。
 STANDALONE_ORDER: tuple[str, ...] = (
+    # 工作区事实排在最前：「你在哪工作」是解读后面所有上下文的框架，
+    # 与 GOAL_CONTEXT 的"这一段是宿主接上的"同一性质。不在影子模式时为空串。
+    SHADOW_WORKSPACE,
     GOAL_CONTEXT,
     MEMORY,
     # 知识库资料紧跟在记忆之后：两者都是"本轮给模型的参考资料"，相邻摆放便于模型
@@ -171,6 +177,7 @@ __all__ = [
     "PLANNING_SUFFIX",
     "PromptSections",
     "REPORT",
+    "SHADOW_WORKSPACE",
     "STABLE_PREFIX",
     "STANDALONE_ORDER",
     "TENANT_SUFFIX",

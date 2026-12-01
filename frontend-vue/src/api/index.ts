@@ -1795,6 +1795,10 @@ export interface ShadowStatus {
   changes: { modified: number; added: number; deleted: number; sensitive: number }
   change_list: ShadowChange[]
   conflicts: string[]
+  // 真实仓库的分支/HEAD 与影子基线不一致（逐文件 hash 看不出来的漂移）。
+  // 非空时 apply 会被引擎拒绝，需要 force 才算用户显式接受。
+  repo_drift?: Record<string, string>
+  turn_owner?: string
   busy?: boolean
   workspace_mode?: WorkspaceMode
   network_policy?: NetworkPolicy
@@ -1809,6 +1813,12 @@ export interface ShadowApplyResult {
   conflicts: string[]
   errors: string[]
   rolled_back: boolean
+  // 回滚失败时备份保留的目录：这是人工恢复的唯一入口，必须能展示给用户。
+  rollback_backup_dir?: string
+  // force=true 生效时，引擎回吐被接受的漂移项。
+  forced_drift?: Record<string, string>
+  drift?: Record<string, string>
+  hint?: string
 }
 
 function unwrapData<T>(payload: unknown): T {
@@ -1871,7 +1881,7 @@ export async function getShadowDiff(
 
 export async function applyShadow(
   projectId: string,
-  body: { allow_delete?: boolean; paths?: string[] } = {},
+  body: { allow_delete?: boolean; paths?: string[]; force?: boolean } = {},
 ): Promise<ShadowApplyResult> {
   const resp = await api.post(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/apply`,

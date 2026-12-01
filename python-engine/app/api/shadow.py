@@ -73,6 +73,8 @@ async def shadow_apply(request: Request) -> dict[str, Any]:
         credential_policy=_credential(body.get("credential_policy")),
         allow_delete=bool(body.get("allow_delete")),
         only_paths=only_paths,
+        # 真实仓库分支/HEAD 漂移时默认中止；force 是用户显式接受该上下文的唯一入口。
+        force=bool(body.get("force")),
     )
 
 

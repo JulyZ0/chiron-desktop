@@ -60,6 +60,15 @@ NETWORK_TOOL_NAMES: frozenset[str] = frozenset(
     }
 )
 
+#: 浏览器工具的公共前缀。``credential=isolated`` 下整体禁用，理由见
+#: :func:`credential_tool_denial` —— 它们跑在**用户自己的 Chrome** 里（带 cookie/session），
+#: 那是用户凭据的一部分，不是项目文件。
+BROWSER_TOOL_PREFIX = "browser_"
+
+#: 代理外部能力的单一入口（``use_capability``）：背后挂什么工具由 MCP/插件决定，
+#: 库里无法保证只读 ⇒ 凭证隔离下不放行。
+CREDENTIAL_PROXY_TOOL_NAMES: frozenset[str] = frozenset({"use_capability"})
+
 #: 可能触发下载/外呼的管理类工具（Agent 能调用时同样受 offline 约束）。
 NETWORK_ADMIN_TOOL_NAMES: frozenset[str] = frozenset(
     {
@@ -199,6 +208,53 @@ def network_tool_denial(tool_name: str, *, source: str = "builtin") -> str | Non
             f"isolation_network_denied: tool '{name}' is not allowed when "
             f"network policy is {policy.network.value} "
             f"(source={policy.source_network})"
+        )
+    return None
+
+
+def credential_tool_denial(
+    tool_name: str, *, source: str = "builtin", read_only: bool = False
+) -> str | None:
+    """``credential=isolated`` 下的**工具级**闸门；``None`` = 放行。
+
+    口径只有一条：**这个工具能不能把用户凭据带进 Agent 的可达范围**。
+    由此三类工具被挡：
+
+    1. ``browser_*``：跑在用户自己的 Chrome 里，带着用户全部 cookie/session。
+       影子只遮住项目里的 ``.env``，遮不住浏览器登录态 —— 那正是"凭证隔离"最容易
+       名不副实的地方（文案承诺脱敏，工具却把用户账号拱手给出）。
+    2. ``use_capability``：代理 MCP/插件能力。库里看不到实际被代理的工具，
+       无法声称它只读 ⇒ fail-closed。
+    3. ``source=mcp`` 且**没有**声明 ``read_only`` 的服务器工具：写型 MCP 通常握着
+       用户配置的 API key / 外部账号（``assert_server_connectable`` 也按同一口径
+       拒绝引擎直连）。只读检索类服务器（内置知识库插件）继续放行。
+
+    与 :func:`credential_write_denial` 分工：那个管"写项目密钥文件"，这个管"用凭据"。
+    两者互不替代 —— 只挡写不挡浏览器，就是当前这个漏洞的形状。
+    """
+    policy = policy_from_context()
+    if not policy.isolated_credentials:
+        return None
+    name = (tool_name or "").strip()
+    suffix = (
+        f"credential policy {policy.credentials.value} "
+        f"(source={policy.source_credentials}); switch this session to 'standard' "
+        "if you need it"
+    )
+    if name.startswith(BROWSER_TOOL_PREFIX):
+        return (
+            "isolation_credential_denied: browser tools run inside your own Chrome "
+            f"profile (cookies / logged-in sessions) and are disabled under {suffix}"
+        )
+    if name in CREDENTIAL_PROXY_TOOL_NAMES:
+        return (
+            "isolation_credential_denied: external capabilities cannot be verified as "
+            f"read-only and are disabled under {suffix}"
+        )
+    if source == "mcp" and not read_only:
+        return (
+            "isolation_credential_denied: MCP tool from a server not declared read-only is "
+            f"disabled under {suffix}"
         )
     return None
 

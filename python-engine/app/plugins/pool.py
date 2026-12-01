@@ -165,6 +165,9 @@ class MCPClientPool:
                     parameters=tool.input_schema,
                     handler=_make_tool_handler(client, tool.name),
                     source=SOURCE_MCP,
+                    # 内置插件是**只读检索**（见 app/plugins/builtin.py 的声明）：
+                    # credential=isolated 下仍然可用，否则凭证隔离会把知识库检索一起关掉。
+                    read_only=bool(plugin.read_only),
                 )
             logger.info(
                 "内置插件 %s 已装载：%d 个工具（只读检索）", plugin.name, len(client.tools)
@@ -419,6 +422,10 @@ class MCPClientPool:
                     handler=_make_tool_handler(shared.client, tool.name),
                     owner=uid,
                     source=SOURCE_MCP,
+                    # 走到这里的 server 已被 read_only 校验过（写型走 broker 分支）。
+                    # 读 `server` 而不是 `server_def`：后者只在新建连接的分支里赋值，
+                    # 复用共享连接时不在作用域内。
+                    read_only=bool(getattr(server, "read_only", False)),
                 )
                 self._user_tools[uid].add(tool.name)
         self._user_sigs[uid] = sig
