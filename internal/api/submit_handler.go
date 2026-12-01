@@ -804,6 +804,13 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		}
 		wb["workspace_mode"] = iso.WorkspaceMode
 		wb["isolation"] = isolationContext(iso)
+		// 管理员配置的影子根（D3）：引擎用它解析影子目录。空 = 用引擎侧默认
+		// （`CHIRON_SHADOW_ROOT` 或沙箱根），所以不配也能跑。
+		if iso.WorkspaceMode == WorkspaceModeShadow && iso.ShadowRoot != "" {
+			wb["shadow_root"] = iso.ShadowRoot
+		} else {
+			delete(wb, "shadow_root")
+		}
 		workbenchCtx = wb
 	}
 	// 工作台上下文原样透传：引擎侧决定如何消费（RAG 注入、技能装配、Agent 覆盖）

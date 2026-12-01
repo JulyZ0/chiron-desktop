@@ -420,6 +420,27 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
     affected = set(result.written) | set(result.added) | set(result.deleted)
     index_stale = sorted(staged_before & affected)
 
+    # 影子基线失效（P2/C3）：`gc.restore()` 只写工作区、**不动 HEAD**，而影子的漂移
+    # 检测看的是 HEAD/branch —— 于是回滚之后影子检测不到任何变化，用户点「应用」只会
+    # 看到一堆"文件冲突"。这里显式标记，让 status 能直说原因、apply 能给出重建/丢弃。
+    shadow_stale: dict[str, Any] | None = None
+    if result.ok and affected:
+        try:
+            from app.shadow import manager as shadow_manager
+
+            workspace = str(row.get("workspace_id") or "")
+            if workspace and shadow_manager.mark_stale(
+                workspace, "checkpoint_restore", sorted(affected)
+            ):
+                shadow_stale = {
+                    "project_id": workspace,
+                    "reason": "checkpoint_restore",
+                    "affected": len(affected),
+                }
+        except Exception as exc:  # noqa: BLE001 — 标记失败不该让回滚看起来失败
+            logger.warning("shadow stale mark failed workspace=%s: %s",
+                           row.get("workspace_id"), exc)
+
     return {
         "ok": result.ok,
         "written": list(result.written),
@@ -444,6 +465,8 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
         # 回滚前自动创建的还原点（整点回滚时）。客户端项目回写失败时，网关
         # 用它把服务端镜像恢复到回滚前，避免"失败的回滚"在下次同步时才生效。
         "pre_restore": pre_restore,
+        # 该项目若开着影子，回滚已让它的基线失效（非空时前端要提示"重建/丢弃影子"）。
+        "shadow_stale": shadow_stale,
     }
 
 

@@ -76,6 +76,16 @@ const nearQuota = computed(() => {
   return value.size_bytes / quota >= 0.8
 })
 const hasMigratable = computed(() => Number(status.value?.unmigrated_commits || 0) > 0)
+// 卷的事实（D3）：创建慢/配额兑现不了，根因大多在这里；只在展开时提示，不占头部。
+const volumeWarnings = computed(() => {
+  const info = status.value?.volume
+  if (!info) return [] as string[]
+  const out: string[] = []
+  if (info.config_error) out.push(t('settings.shadow_volume_config_error', { reason: info.config_error }))
+  if (info.quota_exceeds_free) out.push(t('settings.shadow_volume_quota'))
+  else if (info.tight_free) out.push(t('settings.shadow_volume_tight'))
+  return out
+})
 // 真实仓库切了分支/提交过：逐文件 hash 看不出来，但 apply 会落到错误的上下文。
 // 提前在 bar 上提示，而不是等用户点完"应用"才收到一条错误。
 const drift = computed(() => status.value?.repo_drift ?? {})
@@ -109,7 +119,7 @@ function confirm(title: string, content: string): Promise<boolean> {
   })
 }
 
-async function apply(force = false) {
+async function apply(force = false, skipCheckpoint = false) {
   if (busy.value || !props.projectId) return
   if (!force && !(await confirm(t('settings.shadow_apply'), t('settings.shadow_confirm_apply')))) return
   busy.value = true
@@ -117,9 +127,26 @@ async function apply(force = false) {
     const result = await applyShadow(props.projectId, {
       allow_delete: allowDelete.value,
       force,
+      skip_checkpoint: skipCheckpoint,
     })
     if (!result.ok) {
-      if (result.error === 'shadow_repo_drift') {
+      if (result.error === 'shadow_stale') {
+        // 基线失效（真实项目被回滚过）。必须直说原因并给两个动作，而不是报"文件冲突"。
+        message.error(t('settings.shadow_stale'))
+        if (await confirm(t('settings.shadow_stale_rebuild_title'), t('settings.shadow_stale_rebuild_body'))) {
+          busy.value = false
+          await rebuild()
+          return
+        }
+      } else if (result.error === 'checkpoint_unavailable') {
+        // 没有还原点就没有回滚路径：默认中止，只有用户明确同意才继续写。
+        message.error(t('settings.shadow_no_checkpoint'))
+        if (await confirm(t('settings.shadow_no_checkpoint_title'), t('settings.shadow_no_checkpoint_body'))) {
+          busy.value = false
+          await apply(force, true)
+          return
+        }
+      } else if (result.error === 'shadow_repo_drift') {
         // 漂移中止是**默认且正确**的行为；放行必须由用户显式确认。
         message.error(t('settings.shadow_drift'))
         if (await confirm(t('settings.shadow_drift_force_title'), t('settings.shadow_drift_force_body'))) {
@@ -142,6 +169,10 @@ async function apply(force = false) {
       }
     } else {
       message.success(t('settings.shadow_applied', { n: result.applied?.length ?? 0 }))
+      // 写入前建了还原点：明确告诉用户"可以回滚到应用前"（以前 apply 没有任何回滚路径）。
+      if (result.pre_apply) {
+        message.info(t('settings.shadow_pre_apply', { seq: result.pre_apply.seq }), 8)
+      }
       // apply 只搬文件内容：影子里 Agent 做过的提交在 patch 里，必须明确告诉用户。
       if (result.shadow_commits) {
         message.info(
@@ -352,6 +383,9 @@ watch(() => props.projectId, () => {
     </div>
 
     <div v-if="expanded && status" class="shadow-body">
+      <p v-for="warn in volumeWarnings" :key="warn" class="hint warn">
+        {{ warn }}
+      </p>
       <label v-if="status.changes.deleted" class="allow-delete">
         <input v-model="allowDelete" type="checkbox">
         {{ t('settings.shadow_allow_delete', { n: status.changes.deleted }) }}
@@ -451,6 +485,9 @@ watch(() => props.projectId, () => {
 .hint {
   margin: 4px 0;
   color: var(--text-secondary, #6b7280);
+}
+.hint.warn {
+  color: var(--color-warning, #b45309);
 }
 .changes {
   list-style: none;

@@ -13,10 +13,15 @@ import { computed, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import {
+  checkShadowRoot,
   getWorkspaceIsolation,
+  listShadows,
   setWorkspaceIsolation,
+  sweepShadows,
   type CredentialPolicy,
   type NetworkPolicy,
+  type ShadowUsageList,
+  type ShadowVolumeInfo,
   type WorkspaceMode,
 } from '../../api'
 import { useAuthStore } from '../../stores/auth'
@@ -31,13 +36,120 @@ const loadError = ref('')
 const workspaceMode = ref<WorkspaceMode>('none')
 const networkPolicy = ref<NetworkPolicy>('default')
 const credentialPolicy = ref<CredentialPolicy>('standard')
+// D3：影子根目录。空 = 引擎侧默认（沙箱根/环境变量），所以留空是合法配置。
+const shadowRoot = ref('')
+const checking = ref(false)
+const volume = ref<ShadowVolumeInfo | null>(null)
+const configError = ref('')
+// 影子管理（事前可见）：配额/TTL 是"事后清理"，用户还需要知道"现在占了什么"。
+const usage = ref<ShadowUsageList | null>(null)
+const usageLoading = ref(false)
+const sweeping = ref(false)
 
 const credentialDisabled = computed(() => workspaceMode.value !== 'shadow')
 
-function apply(data: { workspace_mode: WorkspaceMode; network_policy: NetworkPolicy; credential_policy: CredentialPolicy }) {
+// 列定义放在脚本里：`a-table` 的列要跨语言，写死在模板里就得复制三份文案。
+const usageColumns = computed(() => [
+  { key: 'project', title: t('settings.shadow_usage_col_project'), dataIndex: 'project_id' },
+  { key: 'size', title: t('settings.shadow_usage_col_size'), width: 110 },
+  { key: 'changes', title: t('settings.shadow_usage_col_changes'), width: 110 },
+  { key: 'age', title: t('settings.shadow_usage_col_age'), width: 110 },
+  { key: 'state', title: t('settings.shadow_usage_col_state'), width: 120 },
+])
+
+function formatBytes(bytes?: number): string {
+  const value = Number(bytes || 0)
+  if (!value) return '—'
+  const gb = value / 1024 / 1024 / 1024
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.round(value / 1024 / 1024)} MB`
+}
+
+const volumeSummary = computed(() => {
+  const info = volume.value
+  if (!info) return ''
+  const parts: string[] = []
+  if (info.fs) parts.push(info.fs.toUpperCase())
+  if (info.free_bytes) parts.push(t('settings.shadow_volume_free', { size: formatBytes(info.free_bytes) }))
+  parts.push(
+    info.same_volume_as_source
+      ? t('settings.shadow_volume_same')
+      : t('settings.shadow_volume_cross'),
+  )
+  if (info.cow && info.cow !== 'none') parts.push(`CoW: ${info.cow}`)
+  return parts.join(' · ')
+})
+
+async function loadUsage() {
+  usageLoading.value = true
+  try {
+    usage.value = await withLocalAuth(() => listShadows())
+  } catch {
+    // 影子管理是"附加可见性"：读不到不该让整个设置页报错。
+    usage.value = null
+  } finally {
+    usageLoading.value = false
+  }
+}
+
+async function sweep() {
+  if (sweeping.value) return
+  sweeping.value = true
+  try {
+    const result = await withLocalAuth(() => sweepShadows())
+    message.success(
+      t('settings.shadow_sweep_done', {
+        count: result.removed.length,
+        size: formatBytes(result.freed_bytes),
+      }),
+    )
+    await loadUsage()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_sweep_failed')))
+  } finally {
+    sweeping.value = false
+  }
+}
+
+function formatAgo(seconds: number): string {
+  const value = Number(seconds || 0)
+  if (!value) return '—'
+  const diff = Math.max(0, Date.now() / 1000 - value)
+  if (diff < 3600) return `${Math.round(diff / 60)} min`
+  if (diff < 86400) return `${Math.round(diff / 3600)} h`
+  return `${Math.round(diff / 86400)} d`
+}
+
+function apply(data: {
+  workspace_mode: WorkspaceMode
+  network_policy: NetworkPolicy
+  credential_policy: CredentialPolicy
+  shadow_root?: string
+}) {
   workspaceMode.value = data.workspace_mode
   networkPolicy.value = data.network_policy
   credentialPolicy.value = data.credential_policy
+  shadowRoot.value = data.shadow_root || ''
+}
+
+/** 问引擎这块盘行不行（卷类型/剩余空间/可写性只有它看得见）。 */
+async function checkRoot() {
+  if (checking.value) return
+  checking.value = true
+  configError.value = ''
+  try {
+    const result = await withLocalAuth(() => checkShadowRoot(shadowRoot.value))
+    if (!result.ok) {
+      volume.value = null
+      configError.value = result.error || t('settings.shadow_root_invalid')
+      return
+    }
+    volume.value = result.volume || null
+    if (result.shadow_root) shadowRoot.value = result.shadow_root
+  } catch (err) {
+    configError.value = serverErrorMessage(err, t('settings.shadow_root_check_failed'))
+  } finally {
+    checking.value = false
+  }
 }
 
 async function withLocalAuth<T>(fn: () => Promise<T>): Promise<T> {
@@ -57,6 +169,7 @@ async function load() {
   loadError.value = ''
   try {
     apply(await withLocalAuth(() => getWorkspaceIsolation()))
+    await loadUsage()
   } catch (err) {
     loadError.value = serverErrorMessage(err, t('settings.workspace_load_failed'))
   } finally {
@@ -76,6 +189,7 @@ async function save() {
         workspace_mode: workspaceMode.value,
         network_policy: networkPolicy.value,
         credential_policy: credentialPolicy.value,
+        shadow_root: shadowRoot.value.trim(),
       }),
     )
     apply(next)
@@ -149,6 +263,82 @@ onMounted(load)
         </p>
       </section>
 
+      <section class="block">
+        <h3>{{ t('settings.shadow_root_title') }}</h3>
+        <p class="hint">{{ t('settings.shadow_root_hint') }}</p>
+        <div class="root-row">
+          <a-input
+            v-model:value="shadowRoot"
+            :placeholder="t('settings.shadow_root_placeholder')"
+            allow-clear
+            @blur="checkRoot"
+          />
+          <a-button :loading="checking" @click="checkRoot">
+            {{ t('settings.shadow_root_check') }}
+          </a-button>
+        </div>
+        <p v-if="configError" class="hint warn">{{ configError }}</p>
+        <p v-else-if="volumeSummary" class="hint">{{ volumeSummary }}</p>
+        <p v-if="volume?.tight_free" class="hint warn">
+          {{ t('settings.shadow_volume_tight') }}
+        </p>
+        <p v-if="volume?.quota_exceeds_free" class="hint warn">
+          {{ t('settings.shadow_volume_quota') }}
+        </p>
+      </section>
+
+      <section class="block">
+        <h3>{{ t('settings.shadow_usage_title') }}</h3>
+        <p class="hint">{{ t('settings.shadow_usage_hint') }}</p>
+        <a-spin :spinning="usageLoading">
+          <p v-if="usage" class="hint">
+            {{ t('settings.shadow_usage_total', {
+              used: formatBytes(usage.total_bytes),
+              quota: formatBytes(usage.quota_bytes),
+              count: usage.items.length,
+              ttl: Math.round(usage.ttl_seconds / 86400),
+            }) }}
+          </p>
+          <a-table
+            v-if="usage && usage.items.length"
+            size="small"
+            :pagination="false"
+            :row-key="(row: ShadowUsageList['items'][number]) => row.project_id"
+            :columns="usageColumns"
+            :data-source="usage.items"
+          >
+            <template #bodyCell="{ column, record }">
+              <template v-if="column.key === 'project'">
+                <div class="proj">{{ record.project_id }}</div>
+                <div class="path">{{ record.real_root }}</div>
+              </template>
+              <template v-else-if="column.key === 'size'">
+                {{ formatBytes(record.size_bytes) }}
+              </template>
+              <template v-else-if="column.key === 'changes'">
+                {{ record.changes < 0 ? '—' : record.changes }}
+              </template>
+              <template v-else-if="column.key === 'age'">
+                {{ formatAgo(record.updated_at) }}
+              </template>
+              <template v-else-if="column.key === 'state'">
+                {{ record.busy ? t('settings.shadow_usage_busy') : record.state }}
+              </template>
+            </template>
+          </a-table>
+          <p v-else-if="usage" class="hint">{{ t('settings.shadow_usage_empty') }}</p>
+        </a-spin>
+        <div class="actions">
+          <a-button :loading="usageLoading" @click="loadUsage">
+            {{ t('settings.shadow_usage_refresh') }}
+          </a-button>
+          <a-button :loading="sweeping" @click="sweep">
+            {{ t('settings.shadow_usage_sweep') }}
+          </a-button>
+        </div>
+        <p class="hint">{{ t('settings.shadow_usage_sweep_hint') }}</p>
+      </section>
+
       <div class="actions">
         <a-button type="primary" :loading="saving" @click="save">
           {{ t('settings.workspace_save') }}
@@ -194,6 +384,11 @@ h3 {
 }
 .actions {
   margin: 18px 0;
+}
+.root-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
 }
 .scope {
   border-top: 1px solid var(--border-color, #e5e7eb);

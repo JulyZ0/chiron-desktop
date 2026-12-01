@@ -1748,6 +1748,61 @@ export interface WorkspaceIsolationSettings {
   workspace_mode: WorkspaceMode
   network_policy: NetworkPolicy
   credential_policy: CredentialPolicy
+  /** 管理员配置的影子根目录（D3）；空 = 引擎侧默认。 */
+  shadow_root?: string
+}
+
+/** 影子根所在卷的事实（引擎探测；用于告诉管理员"这块盘行不行"）。 */
+export interface ShadowVolumeInfo {
+  root?: string
+  fs?: string
+  free_bytes?: number
+  total_bytes?: number
+  same_volume_as_source?: boolean
+  /** none | block-clone | reflink | clonefile */
+  cow?: string
+  tight_free?: boolean
+  notes?: string[]
+  config_error?: string
+  quota_exceeds_free?: boolean
+}
+
+/** 影子根校验结果（保存前调用；不落地任何状态）。 */
+export interface ShadowRootCheck {
+  ok: boolean
+  error?: string
+  shadow_root?: string
+  volume?: ShadowVolumeInfo
+}
+
+/** 影子管理页的一行（`GET /v1/system/workspace-isolation/shadows`）。 */
+export interface ShadowUsageItem {
+  project_id: string
+  real_root: string
+  worktree: string
+  state: string
+  created_at: number
+  updated_at: number
+  size_bytes: number
+  /** 待应用改动数；-1 表示读取失败（不谎报 0）。 */
+  changes: number
+  busy: boolean
+  volume?: ShadowVolumeInfo
+}
+
+export interface ShadowUsageList {
+  root: string
+  volume: ShadowVolumeInfo
+  quota_bytes: number
+  global_quota_bytes: number
+  ttl_seconds: number
+  total_bytes: number
+  items: ShadowUsageItem[]
+}
+
+export interface ShadowSweepResult {
+  removed: { project_id: string; reason: string; bytes: number }[]
+  freed_bytes: number
 }
 
 export interface IsolationEffective {
@@ -1808,6 +1863,8 @@ export interface ShadowStatus {
   // 创建进度（创建发生在首字之前，靠它把静默期变成可见进度）。
   progress?: { phase?: string; done?: number; total?: number }
   cancelable?: boolean
+  // 影子根所在卷的事实（D3）：创建慢/配额兑现不了的根因大多在这里，而不是复制算法。
+  volume?: ShadowVolumeInfo
   busy?: boolean
   workspace_mode?: WorkspaceMode
   network_policy?: NetworkPolicy
@@ -1862,6 +1919,35 @@ export async function setWorkspaceIsolation(
 ): Promise<WorkspaceIsolationSettings> {
   const resp = await api.put('/v1/system/workspace-isolation', body)
   return unwrapData<WorkspaceIsolationSettings>(resp.data)
+}
+
+/**
+ * 校验影子根（保存前调用）。
+ *
+ * 卷类型、剩余空间、可写性只有引擎看得见，所以"能不能用"必须问引擎 ——
+ * 前端自己拼路径判断只会给出与实际不一致的结论。
+ */
+export async function checkShadowRoot(
+  shadowRoot: string,
+  root?: string,
+): Promise<ShadowRootCheck> {
+  const resp = await api.post('/v1/system/workspace-isolation/shadow-config', {
+    shadow_root: shadowRoot,
+    root: root || '',
+  })
+  return unwrapData<ShadowRootCheck>(resp.data)
+}
+
+/** 列出所有影子（设置页「影子管理」）。 */
+export async function listShadows(): Promise<ShadowUsageList> {
+  const resp = await api.get('/v1/system/workspace-isolation/shadows')
+  return unwrapData<ShadowUsageList>(resp.data)
+}
+
+/** 手动清理影子（TTL 过期且无待应用改动的才删）。 */
+export async function sweepShadows(): Promise<ShadowSweepResult> {
+  const resp = await api.post('/v1/system/workspace-isolation/shadows/sweep')
+  return unwrapData<ShadowSweepResult>(resp.data)
 }
 
 export async function getProjectIsolation(projectId: string): Promise<ProjectIsolation> {

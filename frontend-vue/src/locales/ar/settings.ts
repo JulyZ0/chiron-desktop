@@ -1,4 +1,4 @@
-// 从 legacy 迁移的语义化 key（L1-4）
+﻿// 从 legacy 迁移的语义化 key（L1-4）
 //
 // ⚠️ P1-④ 批 B 新增的 harness_* 目前是**英文占位**（待专业阿拉伯语翻译）。
 // 不能省略不写：`scripts/check-i18n-keys.mjs` 要求各语言键集与 zh-CN 一一对应，
@@ -308,7 +308,32 @@ export default {
   shadow_drift_force_title: "تطبيق على الفرع الحالي على أي حال؟",
   shadow_drift_force_body:
     "أُنشئ هذا الظل على فرع/التزام آخر. المتابعة تكتب التغييرات على الفرع الحالي، وقد يكون سياقًا خاطئًا. تحقّق من فرع المشروع الحقيقي أولًا.",
-  shadow_drift_badge: "غيّر المستودع الحقيقي الفرع أو أنشأ التزامًا",
+  shadow_root_title: "مجلد تخزين الظل",
+  shadow_root_hint: "اتركه فارغًا لاستخدام الموضع الافتراضي (داخل جذر الصندوق الرملي). نقله إلى قرص بيانات واسع يسرّع الإنشاء بشكل ملموس: نفس المشروع بحجم 88 م.ب يستغرق ~3.4 ثانية على قرص سليم مقابل ~8.9 ثانية على قرص نظام شبه ممتلئ. لا تُنقل ظلال المجلد القديم تلقائيًا — نظّفها يدويًا.",
+  shadow_root_placeholder: "مثال: D:\\chiron-shadows (فارغ = الافتراضي)",
+  shadow_root_check: "فحص",
+  shadow_root_invalid: "لا يمكن استخدام هذا المجلد كجذر للظل",
+  shadow_root_check_failed: "فشل فحص مجلد الظل",
+  shadow_usage_title: "مساحة تخزين الظل",
+  shadow_usage_hint: "يعرض كل الظلال تحت الجذر الحالي. الحصص ومدة الصلاحية تنظيف لاحق؛ هنا ترى الواقع الآن: أي مشروع، وكم يشغل، ومنذ متى خامل، وهل هناك تغييرات معلّقة.",
+  shadow_usage_total: "{count} ظلًا، المستخدم {used} (حصة المشروع {quota}، الصلاحية {ttl} يومًا)",
+  shadow_usage_empty: "لا توجد ظلال الآن.",
+  shadow_usage_busy: "دورة جارية",
+  shadow_usage_col_project: "المشروع",
+  shadow_usage_col_size: "الحجم",
+  shadow_usage_col_changes: "معلّق",
+  shadow_usage_col_age: "خامل",
+  shadow_usage_col_state: "الحالة",
+  shadow_usage_refresh: "تحديث",
+  shadow_usage_sweep: "تنظيف الظلال المنتهية",
+  shadow_usage_sweep_hint: "يزيل فقط الظلال المنتهية صلاحيتها، بلا تغييرات معلّقة، وبلا دورة جارية. الظلال ذات التغييرات لا تُحذف تلقائيًا — فهي عمل وليست نفايات.",
+  shadow_sweep_done: "أُزيل {count} ظلًا، وتحرر {size}",
+  shadow_sweep_failed: "فشل تنظيف الظلال",  shadow_volume_config_error: "تم رفض إعداد جذر الظل: {reason}",
+  shadow_volume_free: "المتاح {size}",
+  shadow_volume_same: "نفس قرص المشروع",
+  shadow_volume_cross: "قرص مختلف (يلزم النسخ)",
+  shadow_volume_tight: "المساحة المتاحة على هذا القرص قليلة: الإنشاء أبطأ وقد لا تكفي الحصة. يُفضّل قرص بيانات مستقل.",
+  shadow_volume_quota: "الحصة أكبر من المساحة المتاحة: قلّل الحصة أو غيّر القرص، وإلا ستُرفض الظلال الجديدة.",  shadow_drift_badge: "غيّر المستودع الحقيقي الفرع أو أنشأ التزامًا",
   shadow_rollback_backup: "لم ينجح التراجع بالكامل؛ النسخ الاحتياطية محفوظة في {path}.",
   shadow_turn_owner: "الظل قيد الاستخدام من الجلسة {session}",
   shadow_creating: "جارٍ تجهيز مساحة الظل… {percent}%",

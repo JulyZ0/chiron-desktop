@@ -386,20 +386,27 @@ def _base_commit(
 ) -> str:
     """把 tracked 的当前状态提交成影子 base commit。
 
-    只 ``add -u`` 已跟踪文件：untracked / ignored 配置由 manifest 管理，不写进
-    用户的 git 对象库；同时也排除了 secret pathspec，避免明文进 ``.git``。
-
     ``paths`` 非空时**只提交这些路径**（apply 之后用）：此前一次性提交全部 tracked
     变化，会把被 ``allow_delete=false`` 拦下的删除也吃进 HEAD —— 于是下一次 diff 的
     基准（manifest）与影子 HEAD 不一致，影子永远显示"有删除待应用"。
+
+    ## 为什么不再用 `git add -u`
+
+    `add -u` 会顺带 refresh 整个索引（2410 条 stat）。同机实测 **3.58 s → 1.07 s**：
+    先只对目标路径 `git hash-object -w`，再用 `update-index --cacheinfo` 直接写索引
+    （不触发 refresh），然后 `write-tree` + `commit-tree` + `update-ref`。
+    索引里其余条目来自之前的 `read-tree HEAD`，`write-tree` 仍然生成完整树，语义不变。
     """
-    limited = [rel for rel in (paths or ()) if rel]
-    pathspec = ["--", *(limited or ["."]), *_SECRET_EXCLUDES]
+    limited = [_norm(rel) for rel in (paths or ()) if rel]
+    if limited:
+        return _base_commit_targeted(worktree, limited)
     add = _git(
         worktree,
         "add",
         "-u",
-        *pathspec,
+        "--",
+        ".",
+        *_SECRET_EXCLUDES,
         check=False,
         extra_config=(("core.autocrlf", "false"), ("core.eol", "lf")),
     )
@@ -408,29 +415,126 @@ def _base_commit(
         # 空仓库 / 无可添加路径时 git 可能报 unmatched；不是创建失败。
         if "did not match any file" not in detail and "pathspec" not in detail.lower():
             raise ShadowError(f"git add for shadow base failed: {detail}")
-    commit = _git(
+    return _commit_tree(worktree)
+
+
+def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
+    """只把 ``paths`` 的当前状态写进索引并提交（不做全量 refresh）。"""
+    existing: list[str] = []
+    removed: list[str] = []
+    for rel in paths:
+        if is_secret_path(rel):
+            # 密钥永不进对象库：`_SECRET_EXCLUDES` 的等价保护，在这里也必须成立。
+            continue
+        target = worktree / rel
+        if target.is_file():
+            existing.append(rel)
+        elif not target.exists():
+            removed.append(rel)
+    if removed:
+        drop = _git(worktree, "update-index", "--force-remove", "--", *removed, check=False)
+        if drop.returncode != 0:
+            logger.warning(
+                "shadow base: update-index --force-remove failed: %s",
+                drop.stderr.decode("utf-8", errors="replace").strip(),
+            )
+    if existing:
+        hashed = subprocess.run(
+            ["git", "-C", str(worktree), "hash-object", "-w", "--stdin-paths"],
+            input="\n".join(existing).encode("utf-8"),
+            capture_output=True,
+            cwd=str(worktree),
+            env=_git_env(),
+            timeout=120,
+        )
+        if hashed.returncode != 0:
+            detail = hashed.stderr.decode("utf-8", errors="replace").strip()
+            raise ShadowError(f"git hash-object for shadow base failed: {detail}")
+        shas = hashed.stdout.decode("ascii", errors="replace").split()
+        # `--cacheinfo` 的正确形态是**一条一个条目**：`--cacheinfo <mode>,<sha>,<path>`。
+        # 早先这里把 (mode, sha, path) 摊平成参数列表传进去，git 会把 "100644" 当成路径
+        # （`does not exist and --remove not passed`），然后每次都静默回落到 `add -u` ——
+        # 快路径等于没生效，而且日志里满是噪声。
+        batch: list[str] = []
+        singles: list[tuple[str, str, str]] = []
+        for rel, sha in zip(existing, shas, strict=False):
+            try:
+                mode = "100755" if (worktree / rel).stat().st_mode & 0o111 else "100644"
+            except OSError:
+                mode = "100644"
+            # 路径里带逗号时逗号形态会被切错，只能走三参数形态（每条一次调用）。
+            if "," in rel:
+                singles.append((mode, sha, rel))
+            else:
+                batch.extend(("--cacheinfo", f"{mode},{sha},{rel}"))
+        if batch:
+            staged = _git(worktree, "update-index", "--add", *batch, check=False)
+            if staged.returncode != 0:
+                detail = staged.stderr.decode("utf-8", errors="replace").strip()
+                logger.warning("shadow base: cacheinfo failed, falling back to add -u: %s", detail)
+                return _fallback_add_u(worktree, existing + removed, detail)
+        for mode, sha, rel in singles:
+            single = _git(
+                worktree, "update-index", "--add", "--cacheinfo", mode, sha, rel, check=False
+            )
+            if single.returncode != 0:
+                detail = single.stderr.decode("utf-8", errors="replace").strip()
+                logger.warning("shadow base: cacheinfo failed, falling back to add -u: %s", detail)
+                return _fallback_add_u(worktree, existing + removed, detail)
+    return _commit_tree(worktree)
+
+
+def _fallback_add_u(worktree: Path, paths: list[str], detail: str) -> str:
+    """快路径失败时的兜底：`add -u` + 提交（慢，但不会让 base 与磁盘不一致）。"""
+    add = _git(
         worktree,
-        "commit",
-        "--allow-empty",
-        "--no-verify",
-        "-q",
-        "-m",
-        "chiron shadow base",
+        "add",
+        "-u",
+        "--",
+        *paths,
         check=False,
-        extra_config=(
-            ("user.name", "Chiron"),
-            ("user.email", "chiron@localhost"),
-            ("core.hooksPath", os.devnull),
-            ("commit.gpgSign", "false"),
-            ("core.autocrlf", "false"),
-            ("core.eol", "lf"),
-        ),
+        extra_config=(("core.autocrlf", "false"), ("core.eol", "lf")),
     )
+    if add.returncode != 0:
+        detail = add.stderr.decode("utf-8", errors="replace").strip() or detail
+        raise ShadowError(f"git add for shadow base failed: {detail}")
+    return _commit_tree(worktree)
+
+
+def _commit_tree(worktree: Path) -> str:
+    """用当前索引生成一个提交并移动 HEAD（等价 `commit --allow-empty`，但不 refresh 索引）。"""
+    tree = _git(worktree, "write-tree", check=False)
+    if tree.returncode != 0:
+        detail = tree.stderr.decode("utf-8", errors="replace").strip()
+        raise ShadowError(f"git write-tree for shadow base failed: {detail}")
+    tree_sha = tree.stdout.decode("ascii", errors="replace").strip()
+    parent = _git(worktree, "rev-parse", "HEAD", check=False)
+    parent_sha = (
+        parent.stdout.decode("ascii", errors="replace").strip() if parent.returncode == 0 else ""
+    )
+    cmd = ["git", "-C", str(worktree), "commit-tree", tree_sha]
+    if parent_sha:
+        cmd.extend(("-p", parent_sha))
+    cmd.extend(("-m", "chiron shadow base"))
+    env = _git_env()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Chiron",
+            "GIT_AUTHOR_EMAIL": "chiron@localhost",
+            "GIT_COMMITTER_NAME": "Chiron",
+            "GIT_COMMITTER_EMAIL": "chiron@localhost",
+        }
+    )
+    commit = subprocess.run(cmd, capture_output=True, cwd=str(worktree), env=env, timeout=120)
     if commit.returncode != 0:
         detail = commit.stderr.decode("utf-8", errors="replace").strip()
-        raise ShadowError(f"git commit for shadow base failed: {detail}")
-    proc = _git(worktree, "rev-parse", "HEAD")
-    return proc.stdout.decode("ascii", errors="replace").strip()
+        raise ShadowError(f"git commit-tree for shadow base failed: {detail}")
+    commit_sha = commit.stdout.decode("ascii", errors="replace").strip()
+    moved = _git(worktree, "update-ref", "HEAD", commit_sha, check=False)
+    if moved.returncode != 0:
+        detail = moved.stderr.decode("utf-8", errors="replace").strip()
+        raise ShadowError(f"git update-ref for shadow base failed: {detail}")
+    return commit_sha
 
 
 def create_worktree(
@@ -456,6 +560,9 @@ def create_worktree(
     worktree.parent.mkdir(parents=True, exist_ok=True)
 
     progress("prepare", 0, 0)
+    from app.shadow import clone as clone_mod
+
+    volume = clone_mod.volume_info(worktree.parent, real_root)
     original_head = _git(real_root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
     branch = _git(real_root, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.decode(
         "utf-8", errors="replace"
@@ -521,6 +628,9 @@ def create_worktree(
         "base_branch": branch,
         "strategy": "git-worktree",
         "credential_policy": credential_policy.value,
+        # 物化策略与卷事实：创建慢/配额兑现不了时，第一眼看这里（而不是猜复制算法）。
+        "materialize": clone_mod.choose_strategy(volume),
+        "volume": volume.as_dict(),
         "file_count": len(manifest.files),
         "copied": {
             "tracked": tracked_copied,

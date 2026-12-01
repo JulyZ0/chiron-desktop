@@ -17,6 +17,7 @@ from typing import Any
 
 from app.isolation_policy import CredentialPolicy, is_secret_path
 from app.shadow import manifest as mf
+from app.shadow import paths
 from app.shadow import worktree as wt
 from app.shadow.apply import apply_changes
 from app.shadow.paths import (
@@ -57,6 +58,13 @@ def claim_turn(project_id: str, session_id: str) -> str | None:
             "或在该会话里 apply/discard 之后再试"
         )
     _turn_owner[project_id] = session_id or owner or ""
+    # 记住"最近用过这个影子的会话"：apply 的 `pre_apply` 还原点要落到这个会话的时间线上，
+    # 否则用户点「应用」之后会在时间线里找不到那个还原点（它属于谁？）。
+    if session_id:
+        meta = load_meta(project_id)
+        if meta and meta.get("last_session") != session_id:
+            meta["last_session"] = session_id
+            _save_meta(project_id, meta)
     mark_turn_active(project_id)
     return None
 
@@ -112,6 +120,36 @@ def shadow_unsupported_reason() -> str:
 
 def turn_owner(project_id: str) -> str:
     return _turn_owner.get(project_id, "")
+
+
+def mark_stale(project_id: str, reason: str, paths: list[str] | None = None) -> bool:
+    """把影子标记为"基线已失效"（P2/C3）。
+
+    触发点：检查点回滚（`restore` 只写工作区、不动 HEAD，`repo_drift` 抓不到）、
+    检查点索引重建、以及用户手工改真实项目后我们检测到基线不可达。
+
+    为什么必须显式标记而不是靠冲突数量：`apply` 在失配时只会报告"N 个文件冲突"，
+    用户看到的是症状，不是原因（"你刚回滚了检查点"）。标记后 `status` 能直说原因，
+    `apply` 也能直接给出"重建/丢弃"两个动作。
+    """
+    meta = load_meta(project_id)
+    if not meta:
+        return False
+    meta["stale"] = {
+        "reason": reason,
+        "at": time.time(),
+        "paths": [str(item) for item in (paths or [])][:50],
+    }
+    _save_meta(project_id, meta)
+    logger.info("shadow marked stale project=%s reason=%s", project_id, reason)
+    return True
+
+
+def clear_stale(project_id: str) -> None:
+    """基线重建/丢弃后清掉 stale 标记（幂等）。"""
+    meta = load_meta(project_id)
+    if meta and meta.pop("stale", None) is not None:
+        _save_meta(project_id, meta)
 
 
 # ── 容量：预估、配额、GC（B2）─────────────────────────────────────────────
@@ -288,6 +326,53 @@ def usage(project_id: str) -> dict[str, Any]:
         "size_bytes": size,
         "quota_bytes": quota,
         "over_quota": bool(quota) and size > quota,
+    }
+
+
+def list_shadows() -> dict[str, Any]:
+    """列出当前影子根下的所有影子（设置页「影子管理」的数据源）。
+
+    为什么需要它：TTL/配额是"事后清理"，用户还需要"事前看得见"——哪个项目占了多少、
+    多久没动过、有没有待应用改动。没有这层，配额只会变成一条突然出现的错误。
+    """
+    items: list[dict[str, Any]] = []
+    root = shadow_root()
+    for pid in _known_projects():
+        meta = load_meta(pid)
+        if not meta:
+            continue
+        worktree = _worktree_of(pid, meta)
+        updated = float(meta.get("updated_at") or meta.get("created_at") or 0)
+        change_count = 0
+        try:
+            base = mf.load_manifest(shadow_manifest_path(pid))
+            current = mf.scan(worktree, _tracked(Path(str(meta.get("real_root") or ""))), previous=base)
+            change_count = len(mf.diff(base, current))
+        except Exception:  # noqa: BLE001 — 单个影子读失败不影响列表
+            change_count = -1
+        items.append(
+            {
+                "project_id": pid,
+                "real_root": str(meta.get("real_root") or ""),
+                "worktree": str(worktree),
+                "state": str(meta.get("state") or ""),
+                "created_at": float(meta.get("created_at") or 0),
+                "updated_at": updated,
+                "size_bytes": dir_bytes(project_shadow_dir(pid)),
+                "changes": change_count,
+                "busy": turn_active(pid),
+                "volume": meta.get("volume") or {},
+            }
+        )
+    items.sort(key=lambda item: item["updated_at"])
+    return {
+        "root": str(root),
+        "volume": _volume_payload(Path(items[0]["real_root"]) if items else root),
+        "quota_bytes": quota_bytes(),
+        "global_quota_bytes": global_quota_bytes(),
+        "ttl_seconds": ttl_seconds(),
+        "total_bytes": sum(int(item["size_bytes"]) for item in items),
+        "items": items,
     }
 
 
@@ -511,13 +596,33 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         # 用户点"应用"之前就提示，而不是点完才发现。
         "repo_drift": repo_drift(real_root, meta),
         "turn_owner": turn_owner(project_id),
+        # 基线失效（P2/C3）：真实项目被检查点回滚过、或基线对象不可达。非空时 apply 会
+        # 直接回 `shadow_stale`，而不是让用户面对一堆"文件冲突"。
+        "stale": meta.get("stale") or None,
         "size_bytes": size_bytes,
         "quota_bytes": quota,
         "over_quota": bool(quota) and size_bytes > quota,
         # 影子里还有多少个提交没进真实仓库：前端据此决定要不要给"应用并迁移提交"入口。
         "unmigrated_commits": unmigrated_commits(worktree, str(meta.get("base_commit") or "")),
+        # 影子根所在卷的事实（D3）：卷类型/剩余空间/CoW 能力/管理员配置是否被拒。
+        # 创建慢、配额兑现不了，根因大多在这里，而不是复制算法。
+        "volume": _volume_payload(real_root),
         "busy": _lock(project_id).locked() or turn_active(project_id),
     }
+
+
+def _volume_payload(real_root: Path) -> dict[str, Any]:
+    from app.shadow import clone as clone_mod
+
+    payload = clone_mod.volume_info(shadow_root(), real_root).as_dict()
+    invalid = paths.invalid_scope_reason()
+    if invalid:
+        payload["config_error"] = invalid
+    quota = quota_bytes()
+    free_raw = payload.get("free_bytes")
+    free_bytes = int(free_raw) if isinstance(free_raw, int) else 0
+    payload["quota_exceeds_free"] = bool(quota and free_bytes and free_bytes < quota)
+    return payload
 
 
 def _reconcile_credentials_locked(
@@ -680,6 +785,8 @@ def _create_locked(
         "project_id": project_id,
         "state": "ready",
         "created_at": created_at,
+        # 创建时把卷的事实落盘：以后换盘/换配置时，能回答"这个影子当初建在哪、为什么慢"。
+        "volume": info.get("volume") or {},
         **info,
     }
     _save_meta(project_id, meta)
@@ -730,6 +837,7 @@ async def apply_shadow(
     allow_delete: bool = False,
     only_paths: list[str] | None = None,
     force: bool = False,
+    skip_checkpoint: bool = False,
 ) -> dict[str, Any]:
     real_root = Path(real_root).resolve()
     async with _lock(project_id):
@@ -741,6 +849,20 @@ async def apply_shadow(
             return {"ok": False, "error": "shadow_busy"}
         if _norm_root(str(meta.get("real_root") or "")) != _norm_root(real_root):
             return {"ok": False, "error": "shadow_root_mismatch"}
+        # 基线已失效（检查点回滚过 / 基线对象不可达）：直接说原因并给出两个可执行动作，
+        # 而不是让用户面对"N 个文件冲突"——那是症状，不是原因。
+        stale = meta.get("stale") if isinstance(meta.get("stale"), dict) else None
+        if stale:
+            return {
+                "ok": False,
+                "error": "shadow_stale",
+                "stale": stale,
+                "hint": (
+                    "真实项目在这一轮之后被改写过（例如回滚了检查点），影子的基线已失效。"
+                    "请选择「重建影子」（保留不了本次改动）或「丢弃影子」，"
+                    "再重新生成本轮改动"
+                ),
+            }
         # 真实仓库在这期间切了分支/提交过？逐文件 hash 检查看不出来（内容可能没变），
         # 但"应用到哪个上下文"已经变了 ⇒ 默认中止，`force` 才是用户明确的"我知道"。
         drift = repo_drift(real_root, meta)
@@ -759,6 +881,32 @@ async def apply_shadow(
         meta_policy = str(meta.get("credential_policy") or "standard")
         if meta_policy == CredentialPolicy.ISOLATED.value:
             credential_policy = CredentialPolicy.ISOLATED
+
+        # P2/C2：apply 是**写真实项目**的动作，之前没有任何还原点（备份在成功后即删）。
+        # 先建 `pre_apply` 检查点：它进同一条时间线，用户可直接回滚。
+        # 建点失败默认**中止**（与 restore 的 fail-open 不同：restore 有 DB 事务兜底，
+        # apply 没有；"以为有还原点其实没有"比"这次没应用"严重得多）。
+        pre_apply: dict[str, Any] | None = None
+        if not skip_checkpoint:
+            from app.shadow import checkpoints as shadow_cp
+
+            pre_apply = await asyncio.to_thread(
+                shadow_cp.capture,
+                real_root,
+                kind=shadow_cp.KIND_PRE_APPLY,
+                session_id=str(meta.get("last_session") or project_id),
+            )
+            if pre_apply is None or not pre_apply.get("succeeded"):
+                return {
+                    "ok": False,
+                    "error": "checkpoint_unavailable",
+                    "hint": (
+                        "无法在写入真实项目前建立还原点，已中止本次应用。"
+                        "修好检查点（设置页可看状态）后重试；确实不需要还原点时用 skip_checkpoint=true"
+                    ),
+                    "pre_apply": pre_apply,
+                }
+
         await _reset_runtime_handles()
         base = mf.load_manifest(shadow_manifest_path(project_id))
         result = await asyncio.to_thread(
@@ -796,8 +944,15 @@ async def apply_shadow(
         _save_meta(project_id, fresh)
         payload = result.as_dict()
         payload["ok"] = not result.errors and not result.conflicts
+        # 还原点回给前端：bar 上要能直接说"可以在时间线回滚到应用前"。
+        if pre_apply is not None:
+            payload["pre_apply"] = pre_apply
         if drift:
             payload["forced_drift"] = drift
+        # 应用成功 ⇒ 基线已与真实项目对齐，任何旧的 stale 标记都过期了。
+        if payload["ok"] and fresh.get("stale"):
+            fresh.pop("stale", None)
+            _save_meta(project_id, fresh)
         return payload
 
 
@@ -822,6 +977,8 @@ async def discard_shadow(real_root: Path, project_id: str) -> dict[str, Any]:
             shutil.rmtree(shadow_dir, ignore_errors=True)
         except OSError:
             pass
+        # 目录都删了，stale 标记随之消失（meta 也在里面）；这里只是让意图显式。
+        clear_stale(project_id)
         return {"ok": True, "discarded": True, "project_id": project_id}
 
 

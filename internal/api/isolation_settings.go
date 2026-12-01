@@ -15,6 +15,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/athenavi/chiron/internal/auth"
@@ -42,9 +44,13 @@ var shadowPythonClient *engine.PythonClient
 func SetShadowPythonClient(client *engine.PythonClient) { shadowPythonClient = client }
 
 type isolationConfig struct {
-	WorkspaceMode     string `json:"workspace_mode"`
-	NetworkPolicy     string `json:"network_policy"`
-	CredentialPolicy  string `json:"credential_policy"`
+	WorkspaceMode    string `json:"workspace_mode"`
+	NetworkPolicy    string `json:"network_policy"`
+	CredentialPolicy string `json:"credential_policy"`
+	// ShadowRoot 是管理员配置的影子根目录（D3）。空 = 引擎侧默认
+	// （`CHIRON_SHADOW_ROOT` 或沙箱根）。它是**部署级**配置：换根后旧根下的影子会
+	// 变成孤儿，所以引擎在 status 里回吐 volume 事实，UI 负责提示。
+	ShadowRoot        string `json:"shadow_root"`
 	SourceNetwork     string `json:"source_network"`
 	SourceCredentials string `json:"source_credentials"`
 	SourceWorkspace   string `json:"source_workspace"`
@@ -110,6 +116,8 @@ func loadGlobalIsolation(ctx context.Context) isolationConfig {
 		switch key {
 		case "workspace_mode":
 			cfg.WorkspaceMode = parseWorkspaceMode(raw, cfg.WorkspaceMode)
+		case "shadow_root":
+			cfg.ShadowRoot = strings.TrimSpace(raw)
 		case "network_policy":
 			cfg.NetworkPolicy = parseNetworkPolicy(raw, cfg.NetworkPolicy)
 		case "credential_policy":
@@ -240,6 +248,12 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	// B3：影子内提交的导出（apply 已导出 patch）与可选迁移。
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate", authMW(rlMW(http.HandlerFunc(h.ShadowMigrate))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate/abort", authMW(rlMW(http.HandlerFunc(h.ShadowMigrateAbort))))
+	// D3：管理员配置影子根。校验与"卷能力探测"都由引擎回答（只有它看得见真实文件系统）。
+	mux.Handle("POST /v1/system/workspace-isolation/shadow-config", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.ShadowConfigCheck)))))
+	// 影子管理（设置页）：列出所有影子 / 手动 GC。配额与 TTL 是"事后清理"，
+	// 用户还需要"事前看得见"——哪个项目占了多少、多久没动、有没有待应用改动。
+	mux.Handle("GET /v1/system/workspace-isolation/shadows", authMW(rlMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(h.ShadowList)))))
+	mux.Handle("POST /v1/system/workspace-isolation/shadows/sweep", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.ShadowSweep)))))
 }
 
 func (h *IsolationHandler) GetGlobal(w http.ResponseWriter, r *http.Request) {
@@ -248,6 +262,7 @@ func (h *IsolationHandler) GetGlobal(w http.ResponseWriter, r *http.Request) {
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
+		"shadow_root":       cfg.ShadowRoot,
 	})
 }
 
@@ -260,6 +275,7 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		WorkspaceMode    *string `json:"workspace_mode"`
 		NetworkPolicy    *string `json:"network_policy"`
 		CredentialPolicy *string `json:"credential_policy"`
+		ShadowRoot       *string `json:"shadow_root"`
 		Reason           string  `json:"reason"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
@@ -295,6 +311,26 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.CredentialPolicy = value
 	}
+	if body.ShadowRoot != nil {
+		value := strings.TrimSpace(*body.ShadowRoot)
+		// 只做"显然是配置错误"的拦截：绝对路径、非空即必须绝对、不能是驱动器根。
+		// 深度校验（可写、剩余空间、卷能力）交给引擎的 `/shadow/config` —— 那里才看得见
+		// 真实文件系统与卷信息，网关侧重复实现只会漂移。
+		if value != "" {
+			if !filepath.IsAbs(value) {
+				BadRequest(w, "shadow_root must be an absolute path")
+				return
+			}
+			if filepath.Clean(value) == filepath.VolumeName(value)+string(os.PathSeparator) {
+				BadRequest(w, "shadow_root must not be a drive root")
+				return
+			}
+		}
+		cfg.ShadowRoot = filepath.Clean(value)
+		if value == "" {
+			cfg.ShadowRoot = ""
+		}
+	}
 	claims := auth.GetClaims(r.Context())
 	userID := ""
 	if claims != nil {
@@ -304,6 +340,7 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
+		"shadow_root":       cfg.ShadowRoot,
 	}, userID); err != nil {
 		InternalError(w, "save isolation settings failed")
 		return
@@ -313,11 +350,13 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		tenant = smTenantID(claims)
 	}
 	db.AuditLog(r.Context(), userID, tenant, "isolation.settings", "/v1/system/workspace-isolation",
-		fmt.Sprintf("workspace=%s network=%s credentials=%s", cfg.WorkspaceMode, cfg.NetworkPolicy, cfg.CredentialPolicy), "", nil)
+		fmt.Sprintf("workspace=%s network=%s credentials=%s shadow_root=%s",
+			cfg.WorkspaceMode, cfg.NetworkPolicy, cfg.CredentialPolicy, cfg.ShadowRoot), "", nil)
 	OK(w, map[string]interface{}{
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
+		"shadow_root":       cfg.ShadowRoot,
 	})
 }
 
@@ -536,6 +575,14 @@ func (h *IsolationHandler) shadowProject(w http.ResponseWriter, r *http.Request)
 	return loc, true
 }
 
+// shadowRootForRequest 取管理员配置的影子根（部署级，不随项目/会话变化）。
+//
+// 为什么不放进 `effectiveIsolation`：影子根是**部署位置**，不是"这个项目要不要隔离"。
+// 混进 effective 会让"项目覆盖会话覆盖全局"那套解析规则套到一个路径上，语义容易跑偏。
+func shadowRootForRequest(ctx context.Context) string {
+	return loadGlobalIsolation(ctx).ShadowRoot
+}
+
 func (h *IsolationHandler) shadowCall(w http.ResponseWriter, r *http.Request, path string, body map[string]interface{}, out *map[string]interface{}) bool {
 	if h.python == nil {
 		JSONWithCode(w, http.StatusServiceUnavailable, "engine_unavailable", nil, "python engine unavailable")
@@ -555,7 +602,7 @@ func (h *IsolationHandler) ShadowStatus(w http.ResponseWriter, r *http.Request) 
 	}
 	claims := auth.GetClaims(r.Context())
 	iso := effectiveIsolation(r.Context(), claims, loc.ID, "")
-	body := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID}
+	body := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID, "shadow_root": iso.ShadowRoot}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/status", body, &out) {
 		return
@@ -617,6 +664,9 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 		// Force：用户显式接受"真实仓库的分支/HEAD 已与影子基线不一致"。
 		// 引擎默认在漂移时中止 apply（逐文件 hash 看不出来的漂移），这里是唯一的放行口。
 		Force bool `json:"force"`
+		// SkipCheckpoint：还原点建不出来时仍要写入。默认 false —— apply 是写真实项目的
+		// 动作，没有还原点就没有回滚路径，所以引擎会 fail-closed。
+		SkipCheckpoint bool `json:"skip_checkpoint"`
 	}
 	_ = DecodeJSON(w, r, &body)
 	claims := auth.GetClaims(r.Context())
@@ -625,9 +675,11 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 		"root":              loc.RootPath,
 		"project_id":        loc.ID,
 		"credential_policy": iso.CredentialPolicy,
+		"shadow_root":       shadowRootForRequest(r.Context()),
 		"allow_delete":      body.AllowDelete,
 		"paths":             body.Paths,
 		"force":             body.Force,
+		"skip_checkpoint":   body.SkipCheckpoint,
 	}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/apply", payload, &out) {
@@ -635,6 +687,10 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Force {
 		auditShadow(r, "isolation.shadow.apply", loc.ID, "force=true")
+	}
+	if body.SkipCheckpoint {
+		// 无还原点的写入必须留痕：出事后要能回答"谁在什么时候关掉了保护"。
+		auditShadow(r, "isolation.shadow.apply", loc.ID, "skip_checkpoint=true")
 	}
 	auditShadow(r, "isolation.shadow.apply", loc.ID,
 		fmt.Sprintf("ok=%v applied=%d conflicts=%d", out["ok"], lenStringSlice(out["applied"]), lenStringSlice(out["conflicts"])))
@@ -646,7 +702,7 @@ func (h *IsolationHandler) ShadowDiscard(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID}
+	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID, "shadow_root": shadowRootForRequest(r.Context())}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/discard", payload, &out) {
 		return
@@ -666,6 +722,7 @@ func (h *IsolationHandler) ShadowRebuild(w http.ResponseWriter, r *http.Request)
 		"root":              loc.RootPath,
 		"project_id":        loc.ID,
 		"credential_policy": iso.CredentialPolicy,
+		"shadow_root":       shadowRootForRequest(r.Context()),
 	}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/rebuild", payload, &out) {
@@ -689,9 +746,10 @@ func (h *IsolationHandler) ShadowMigrate(w http.ResponseWriter, r *http.Request)
 	}
 	_ = DecodeJSON(w, r, &body)
 	payload := map[string]interface{}{
-		"root":       loc.RootPath,
-		"project_id": loc.ID,
-		"force":      body.Force,
+		"root":        loc.RootPath,
+		"project_id":  loc.ID,
+		"shadow_root": shadowRootForRequest(r.Context()),
+		"force":       body.Force,
 	}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/migrate", payload, &out) {
@@ -707,12 +765,64 @@ func (h *IsolationHandler) ShadowMigrateAbort(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID}
+	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID, "shadow_root": shadowRootForRequest(r.Context())}
 	var out map[string]interface{}
 	if !h.shadowCall(w, r, "/v1/internal/shadow/migrate/abort", payload, &out) {
 		return
 	}
 	auditShadow(r, "isolation.shadow.migrate_abort", loc.ID, fmt.Sprintf("ok=%v", out["ok"]))
+	OK(w, out)
+}
+
+// ShadowConfigCheck 在保存前校验管理员配置的影子根，并回吐卷能力事实。
+//
+// 为什么不让网关自己判断：卷类型（ReFS/CoW 能力）、剩余空间、是否可写，只有引擎侧
+// 看得见真实文件系统；网关重复实现一套只会与引擎漂移。这里只做转发与错误整形。
+func (h *IsolationHandler) ShadowConfigCheck(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		ShadowRoot string `json:"shadow_root"`
+		Root       string `json:"root"`
+	}
+	if err := DecodeJSON(w, r, &body); err != nil {
+		BadRequest(w, "invalid body")
+		return
+	}
+	payload := map[string]interface{}{
+		"shadow_root": strings.TrimSpace(body.ShadowRoot),
+		"root":        strings.TrimSpace(body.Root),
+	}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/config", payload, &out) {
+		return
+	}
+	OK(w, out)
+}
+
+// ShadowList 列出当前影子根下的所有影子（设置页「影子管理」）。
+func (h *IsolationHandler) ShadowList(w http.ResponseWriter, r *http.Request) {
+	payload := map[string]interface{}{"shadow_root": shadowRootForRequest(r.Context())}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/list", payload, &out) {
+		return
+	}
+	OK(w, out)
+}
+
+// ShadowSweep 手动触发影子 GC（TTL 过期且无待应用改动的才删）。
+func (h *IsolationHandler) ShadowSweep(w http.ResponseWriter, r *http.Request) {
+	payload := map[string]interface{}{"shadow_root": shadowRootForRequest(r.Context())}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/sweep", payload, &out) {
+		return
+	}
+	claims := auth.GetClaims(r.Context())
+	userID := ""
+	if claims != nil {
+		userID = claims.UserID
+	}
+	db.AuditLog(r.Context(), userID, smTenantID(claims), "isolation.shadow.sweep",
+		"/v1/system/workspace-isolation/shadows/sweep",
+		fmt.Sprintf("removed=%d freed=%v", lenStringSlice(out["removed"]), out["freed_bytes"]), "", nil)
 	OK(w, out)
 }
 
@@ -729,6 +839,7 @@ func activeShadowRoot(ctx context.Context, python *engine.PythonClient, projectI
 		"root":           root,
 		"project_id":     projectID,
 		"workspace_mode": WorkspaceModeShadow,
+		"shadow_root":    shadowRootForRequest(ctx),
 	}
 	var out map[string]interface{}
 	if err := python.PostJSON(ctx, "/v1/internal/shadow/active-root", body, &out); err != nil {
