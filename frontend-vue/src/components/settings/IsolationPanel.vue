@@ -2,12 +2,13 @@
 /**
  * 工作区隔离设置。
  *
- * 三个独立属性，而不是旧的四挡“执行隔离”：
+ * 四个独立属性，而不是旧的四挡"执行隔离"：
  *   · 工作区：无 / 影子（设备级；影子按项目自动创建）；
  *   · 网络：默认 / 禁外网；
+ *   · git 网络命令：允许 / 禁止（**独立于网络**，默认允许）；
  *   · 凭证：标准 / 隔离（项目密钥脱敏，需要影子）。
  *
- * 说明必须写清“挡得住什么、挡不住什么”：影子保护项目文件，不是整机沙箱。
+ * 说明必须写清"挡得住什么、挡不住什么"：影子保护项目文件，不是整机沙箱。
  */
 import { computed, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
@@ -19,6 +20,7 @@ import {
   setWorkspaceIsolation,
   sweepShadows,
   type CredentialPolicy,
+  type GitNetworkPolicy,
   type NetworkPolicy,
   type ShadowUsageList,
   type ShadowVolumeInfo,
@@ -35,6 +37,9 @@ const saving = ref(false)
 const loadError = ref('')
 const workspaceMode = ref<WorkspaceMode>('none')
 const networkPolicy = ref<NetworkPolicy>('default')
+// git 的网络子命令是独立一挡：默认允许。它与 networkPolicy 互不牵连 ——
+// 两者混在一起会让"禁外网"顺带把 clone/fetch 也关掉（历史缺陷）。
+const gitNetwork = ref<GitNetworkPolicy>('allow')
 const credentialPolicy = ref<CredentialPolicy>('standard')
 // D3：影子根目录。空 = 引擎侧默认（沙箱根/环境变量），所以留空是合法配置。
 const shadowRoot = ref('')
@@ -123,10 +128,13 @@ function apply(data: {
   workspace_mode: WorkspaceMode
   network_policy: NetworkPolicy
   credential_policy: CredentialPolicy
+  git_network?: GitNetworkPolicy
   shadow_root?: string
 }) {
   workspaceMode.value = data.workspace_mode
   networkPolicy.value = data.network_policy
+  // 老网关没有这个字段：缺省按 allow 显示（与引擎默认值同口径，不谎报成 deny）。
+  gitNetwork.value = data.git_network ?? 'allow'
   credentialPolicy.value = data.credential_policy
   shadowRoot.value = data.shadow_root || ''
 }
@@ -188,6 +196,7 @@ async function save() {
       setWorkspaceIsolation({
         workspace_mode: workspaceMode.value,
         network_policy: networkPolicy.value,
+        git_network: gitNetwork.value,
         credential_policy: credentialPolicy.value,
         shadow_root: shadowRoot.value.trim(),
       }),
@@ -249,6 +258,21 @@ onMounted(load)
           <a-radio value="offline">
             <strong>{{ t('settings.network_policy_offline') }}</strong>
             <span class="desc">{{ t('settings.network_policy_offline_desc') }}</span>
+          </a-radio>
+        </a-radio-group>
+      </section>
+
+      <section class="block">
+        <h3>{{ t('settings.git_network_title') }}</h3>
+        <p class="hint">{{ t('settings.git_network_hint') }}</p>
+        <a-radio-group v-model:value="gitNetwork" class="options">
+          <a-radio value="allow">
+            <strong>{{ t('settings.git_network_allow') }}</strong>
+            <span class="desc">{{ t('settings.git_network_allow_desc') }}</span>
+          </a-radio>
+          <a-radio value="deny">
+            <strong>{{ t('settings.git_network_deny') }}</strong>
+            <span class="desc">{{ t('settings.git_network_deny_desc') }}</span>
           </a-radio>
         </a-radio-group>
       </section>

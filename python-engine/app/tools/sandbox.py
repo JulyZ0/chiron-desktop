@@ -1462,13 +1462,17 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
             timeout=timeout,
         )
 
-    # 对 git 命令额外限制：禁止 clone/fetch/pull/push 等网络操作，仅允许本地操作
-    git_restricted = {"clone", "fetch", "pull", "push", "remote", "submodule", "archive", "ls-remote"}
+    # git 的网络子命令（clone/fetch/pull/push/…）按**独立**的 `git_network` 策略判定：
+    # 它不受 network=offline 影响（那个开关管的是工具外呼），默认允许。
     is_git = _normalize_exe(prog) == "git"
     if is_git and rest:
         subcmd = rest[0] if rest and not rest[0].startswith("-") else ""
-        if subcmd in git_restricted:
-            return {"error": f"git command blocked: '{subcmd}' is not allowed in sandbox"}
+        if subcmd:
+            from app.isolation_policy import git_network_denial
+
+            denial = git_network_denial(subcmd)
+            if denial:
+                return {"error": f"command blocked: {denial}"}
         # H25：`git` 在白名单里，但它读的是**仓库自带配置** —— `core.fsmonitor` /
         # `core.pager` / `filter.*` / hooks 都能让一条只读的 `git status` 执行程序。
         # 因此 git 走与 `git_status` 等工具**同一条**硬化路径：固定安全 flags +

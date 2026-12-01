@@ -1,4 +1,4 @@
-﻿/**
+/**
  * chat 域文案（源语言 zh-CN）。
  *
  * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：语序在不同语言里不同
@@ -323,6 +323,8 @@ export default {
   workbench_commit_placeholder: "提交说明",
   workbench_commit_staged: "已暂存 {n} 个文件",
   workbench_commit_action: "提交",
+  workbench_commit_action_n: "提交 {n} 个文件",
+  workbench_commit_subject_long: "首行 {n} 字符（建议 ≤ 72）：`git log --oneline` 会截断长标题",
   workbench_commit_done: "已提交 {sha}",
   workbench_commit_message_required: "请先填写提交说明",
   workbench_discard_title: "丢弃未暂存的改动",
@@ -483,6 +485,14 @@ export default {
   workbench_diff_truncated: "差异过大，只显示了一部分",
   // ── 还原点（检查点时间线 + 回滚）──
   workbench_tab_checkpoints: "还原点",
+  workbench_tab_timeline: "时间线",
+  workbench_timeline_all: "全部",
+  workbench_timeline_empty: "还没有提交或还原点。第一次回合结束时会自动记一个还原点。",
+  workbench_timeline_no_git: "这个目录不在 git 工作树里，所以时间线里只有还原点。",
+  workbench_timeline_window: "窗口：提交 {commits} 条 · 还原点 {checkpoints} 个",
+  workbench_timeline_kind_commit: "提交",
+  workbench_timeline_kind_checkpoint: "还原点",
+  workbench_timeline_open_checkpoints: "点任意一行查看详情；还原点行会切到「还原点」分段，在那里可以预览与回滚。",
   workbench_tab_history: "提交",
   workbench_search_content_placeholder: "在项目文件中搜索内容（回车）",
   workbench_turn_changes: "本回合改动 {n} 个文件",

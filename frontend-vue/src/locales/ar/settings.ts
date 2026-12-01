@@ -1,4 +1,4 @@
-﻿// 从 legacy 迁移的语义化 key（L1-4）
+// 从 legacy 迁移的语义化 key（L1-4）
 //
 // ⚠️ P1-④ 批 B 新增的 harness_* 目前是**英文占位**（待专业阿拉伯语翻译）。
 // 不能省略不写：`scripts/check-i18n-keys.mjs` 要求各语言键集与 zh-CN 一一对应，
@@ -149,6 +149,7 @@ export default {
   run_status_checking: "جارٍ الفحص",
   run_status_connected: "الخدمة متاحة",
   run_status_failed: "فشل الاتصال",
+  run_status_unknown: "حالة غير معروفة",
   run_status_last_checked: "آخر فحص {time}",
   run_status_components: "مكوّنات الخادم",
   run_status_component_gateway: "البوابة",
@@ -247,6 +248,7 @@ export default {
 
   // ── عزل التنفيذ (مستويات العزل المحلي) ──
   git_credentials_title: "بيانات اعتماد Git",
+  git_credentials_delete: "حذف بيانات الاعتماد",
   git_credentials_hint: "بيانات الاعتماد للدفع وإنشاء طلبات السحب. يُرسل السر مرة واحدة عند الحفظ، ثم تُعرض البيانات الوصفية فقط. يُخزَّن مشفَّرًا ولا يُعاد إرساله كنص صريح.",
   git_credentials_add: "إضافة بيانات اعتماد",
   git_credentials_empty: "لا توجد بيانات اعتماد بعد. أضف رمز HTTPS أو مفتاح SSH قبل الدفع.",
@@ -382,11 +384,17 @@ export default {
   workspace_mode_shadow: "وضع الظل",
   workspace_mode_shadow_desc: "تُنشأ مساحة ظل تلقائيًا لكل مشروع Git، ويمكن مراجعة تغييراتها وتطبيقها أو تجاهلها من مساحة عمل المشروع.",
   network_policy_title: "الوصول إلى الشبكة",
-  network_policy_hint: "الافتراضي يحتفظ بحماية SSRF وقائمة الأوامر المسموحة وحظر أوامر git الشبكية. وضع عدم الاتصال يعطّل البحث والجلب والوصول إلى MCP وقواعد المعرفة السحابية. تظل استدعاءات النموذج نفسها متاحة.",
+  network_policy_hint: "الافتراضي يحتفظ بحماية SSRF وقائمة الأوامر المسموحة. وضع عدم الاتصال يعطّل البحث والجلب والوصول إلى MCP وقواعد المعرفة السحابية. تظل استدعاءات النموذج نفسها متاحة. أوامر git الشبكية يتحكم بها المفتاح المستقل أدناه ولا تتغير مع هذا الإعداد.",
   network_policy_default: "افتراضي",
-  network_policy_default_desc: "أدوات الويب تصل إلى المضيفات العامة فقط؛ المتصفح متاح؛ MCP للقراءة فقط؛ قائمة أوامر shell؛ أوامر git الشبكية محظورة.",
+  network_policy_default_desc: "أدوات الويب تصل إلى المضيفات العامة فقط؛ المتصفح متاح؛ MCP للقراءة فقط؛ قائمة أوامر shell.",
   network_policy_offline: "بدون اتصال",
-  network_policy_offline_desc: "لا تحصل أدوات الوكيل على وصول خارجي. الملفات المحلية وgit المحلي والذاكرة واستدعاءات النموذج لا تتأثر.",
+  network_policy_offline_desc: "لا تحصل أدوات الوكيل على وصول خارجي. الملفات المحلية وgit المحلي والذاكرة واستدعاءات النموذج لا تتأثر. أوامر git الشبكية تبقى تحت المفتاح المستقل.",
+  git_network_title: "أوامر git الشبكية",
+  git_network_hint: "يتحكم في أوامر git التي تحتاج الشبكة: clone / fetch / pull / push / ls-remote. مستقل تمامًا عن إعداد الوصول إلى الشبكة أعلاه: وضع عدم الاتصال لا يحظر git، وإيقاف هذا لا يؤثر على الأدوات الأخرى. الأوامر المحلية (status / add / commit / log …) تعمل دائمًا.",
+  git_network_allow: "السماح",
+  git_network_allow_desc: "السماح بـ clone / fetch / pull / push (الافتراضي). تُسمح فقط بروتوكولات https وssh وgit وhttp وfile؛ البروتوكولات القادرة على تنفيذ أوامر (ext) تبقى معطّلة.",
+  git_network_deny: "الحظر",
+  git_network_deny_desc: "رفض كل أوامر git الشبكية. يبقى المستودع قابلًا للالتزام والفحص محليًا.",
   credential_policy_title: "ظهور المؤهلات",
   credential_policy_hint: "المعيار يحتفظ بتنظيف البيئة وإعادة توجيه HOME/AppData وتعطيل مؤهلات git وعزل مؤهلات MCP. العزل يستبدل أيضًا ملفات أسرار المشروع في الظل بعناصر نائبة.",
   credential_policy_standard: "معياري",

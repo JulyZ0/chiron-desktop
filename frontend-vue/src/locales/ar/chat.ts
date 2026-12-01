@@ -1,4 +1,4 @@
-﻿/**
+/**
  * chat 域文案（ar，RTL）。键必须与 zh-CN/chat.ts 一一对应。
  *
  * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：阿拉伯语的语序与中文不同
@@ -323,6 +323,8 @@ export default {
   workbench_commit_placeholder: "رسالة الالتزام",
   workbench_commit_staged: "تم تجهيز {n} ملف",
   workbench_commit_action: "التزام",
+  workbench_commit_action_n: "التزام {n} ملف",
+  workbench_commit_subject_long: "السطر الأول {n} حرفًا (يُفضّل ≤ 72): `git log --oneline` يقتطع العناوين الطويلة",
   workbench_commit_done: "تم الالتزام {sha}",
   workbench_commit_message_required: "اكتب رسالة الالتزام أولاً",
   workbench_discard_title: "تجاهل التغييرات غير المجهّزة",
@@ -483,6 +485,14 @@ export default {
   workbench_diff_truncated: "الفرق كبير جدًا، ويُعرض جزء منه فقط",
   // ── نقاط الاستعادة (الجدول الزمني + الاسترجاع) ──
   workbench_tab_checkpoints: "نقاط الاستعادة",
+  workbench_tab_timeline: "الخط الزمني",
+  workbench_timeline_all: "الكل",
+  workbench_timeline_empty: "لا توجد التزامات أو نقاط استعادة بعد. تُسجَّل نقطة استعادة عند نهاية كل دور.",
+  workbench_timeline_no_git: "هذا المجلد ليس داخل شجرة عمل git، لذا يعرض الخط الزمني نقاط الاستعادة فقط.",
+  workbench_timeline_window: "النافذة: {commits} التزامًا · {checkpoints} نقطة استعادة",
+  workbench_timeline_kind_commit: "التزام",
+  workbench_timeline_kind_checkpoint: "نقطة استعادة",
+  workbench_timeline_open_checkpoints: "اضغط أي صف للتفاصيل؛ صف نقطة الاستعادة ينقلك إلى قسم نقاط الاستعادة حيث يمكنك المعاينة والاسترجاع.",
   workbench_tab_history: "الالتزامات",
   workbench_search_content_placeholder: "ابحث في محتوى الملفات (اضغط Enter)",
   workbench_turn_changes: "تغيّر {n} ملف في هذه الجولة",

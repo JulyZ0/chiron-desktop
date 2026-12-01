@@ -215,6 +215,58 @@ export interface ProjectLog {
   commits: ProjectCommit[]
 }
 
+/**
+ * 单一时间线：提交与还原点按时间交错。
+ *
+ * 合并在网关做（两侧时间基准不同：`%aI` 带时区偏移、checkpoint 是 timestamptz，
+ * 前端直接比字符串会把跨时区顺序排错）。这里只描述结果形状。
+ */
+export interface TimelineCheckpointRef {
+  id: string
+  seq: number
+  kind: string
+  state: string
+  label?: string
+  branch_name?: string
+  head_sha?: string
+  session_id?: string
+  file_count?: number
+  error_code?: string
+  error_msg?: string
+  applied_at?: string
+  created_at: string
+}
+
+export interface ProjectTimelineEntry {
+  kind: 'commit' | 'checkpoint'
+  /** UTC RFC3339；已由网关归一。 */
+  at: string
+  commit?: ProjectCommit
+  checkpoint?: TimelineCheckpointRef
+}
+
+export interface ProjectTimeline {
+  entries: ProjectTimelineEntry[]
+  repo: boolean
+  git_missing?: boolean
+  commit_count: number
+  checkpoint_count: number
+}
+
+/** 读单一时间线（只读窗口：最近 100 提交 + 100 还原点）。 */
+export async function getProjectTimeline(projectId: string): Promise<ProjectTimeline> {
+  const { data } = await api.get(`/v1/session-map/projects/${encodeURIComponent(projectId)}/timeline`)
+  const payload = (data?.data ?? {}) as Partial<ProjectTimeline>
+  const entries = Array.isArray(payload.entries) ? payload.entries : []
+  return {
+    entries: entries.filter(e => e && (e.kind === 'commit' || e.kind === 'checkpoint')),
+    repo: !!payload.repo,
+    git_missing: !!payload.git_missing,
+    commit_count: Number(payload.commit_count ?? 0),
+    checkpoint_count: Number(payload.checkpoint_count ?? 0),
+  }
+}
+
 function normalizeDiff(payload: Record<string, unknown>, path: string): ProjectDiff {
   return {
     repo: !!payload.repo,

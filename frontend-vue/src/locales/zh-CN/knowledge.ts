@@ -95,6 +95,8 @@ export default {
   provider_selfhosted_short: "自托管",
   provider_cloud: "PageIndex Cloud",
   provider_selfhosted_desc: "使用部署方配置的模型与共享索引目录；仅支持文本型 PDF",
+  default_provider_hint: "当前使用内置的默认检索服务；换成自建服务可以获得更强的检索能力。",
+  service_endpoint: "服务地址",
   provider_cloud_desc: "使用你自己的 PageIndex API key，支持 PDF / PPTX / Word 与扫描件 OCR，按页计费",
   provider_cloud_note: "文档存放在你 PageIndex 账号下以用户 ID 命名的文件夹中；检索范围限定在该知识库已索引的文档（账号里的其它内容不会被检索）",
   provider_follows_settings: "跟随「知识库设置」中选择的提供方",

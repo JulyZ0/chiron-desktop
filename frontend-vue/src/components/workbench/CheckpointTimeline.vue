@@ -1005,6 +1005,9 @@ async function downloadIndexPatch() {
           class="cp-row"
           :class="{ 'cp-row-changed': c.branch_changed }"
         >
+      <!-- 两列：左侧是「这是什么点」，右侧是「能对它做什么」。
+           以前两者混在一列里，一行能堆到六七项，回滚按钮被挤到视线之外。 -->
+      <div class="cp-row-main">
       <div class="cp-head">
         <span class="cp-seq">#{{ c.seq }}</span>
         <span class="cp-kind">{{ kindLabel(c.kind) }}</span>
@@ -1062,6 +1065,7 @@ async function downloadIndexPatch() {
         v-if="c.error_msg"
         class="cp-reason"
       >{{ tr('chat.checkpoint_error_reason', { reason: c.error_msg }) }}</div>
+      </div><!-- /cp-row-main -->
       <div class="cp-actions">
         <!-- 先看差异，再决定回滚。预览是只读的，所以不弹二次确认；
              `state !== 'ok'` 的点同样禁用 —— 半截快照的"差异"没有意义。 -->
@@ -1335,12 +1339,45 @@ async function downloadIndexPatch() {
 .cp-lane-count { color: var(--text-tertiary); }
 .cp-lane-switch { color: var(--text-secondary); }
 .cp-row-changed { border-inline-start: 2px solid var(--warning); }
+/* 时间线行：两列（内容 / 操作）+ 左侧时间轴。
+   竖线与节点用伪元素画在 padding 里，不新增元素 —— 行数可能上百，少一层 DOM
+   就少一次布局；节点色跟随状态（ok 用主色，异常用危险色）。 */
 .cp-row {
-  padding: 6px 12px;
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding-block: 8px;
+  padding-inline: 22px 12px;
   border-bottom: var(--hairline-width) solid var(--border-subtle);
   font-size: var(--fs-sm);
+  transition: background var(--dur-fast) ease;
 }
-.cp-head { display: flex; align-items: center; gap: 6px; }
+.cp-row::before {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 12px;
+  inline-size: var(--hairline-width);
+  background: var(--border-subtle);
+}
+.cp-row::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 14px;
+  inset-inline-start: 8px;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--bg-card);
+}
+.cp-row:hover { background: var(--bg-subtle); }
+.cp-row:last-child { border-bottom: none; }
+/* 异常/失败的点：节点变色，让"这一条不能回滚"在第一眼就有视觉依据。 */
+.cp-row:has(.cp-badge-warn)::after { background: var(--danger); }
+.cp-row-main { flex: 1; min-inline-size: 0; display: flex; flex-direction: column; gap: 2px; }
+.cp-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-inline-size: 0; }
 .cp-toolbar { display: flex; justify-content: flex-end; margin-bottom: 6px; }
 .cp-blocked {
   margin-bottom: var(--space-3); padding: var(--space-3);
@@ -1384,18 +1421,53 @@ async function downloadIndexPatch() {
   color: var(--warn, var(--danger));
   overflow-wrap: anywhere;
 }
-.cp-actions { margin-top: 4px; }
-.cp-btn {
-  border: none; background: transparent; cursor: pointer;
-  padding: 2px 0; font-size: var(--fs-sm); color: var(--text-secondary);
+/* 操作列：固定在行尾、与内容顶端对齐；窄屏时折到内容下方。
+   主操作（回滚）是实心强调，次操作（预览）只有边框 —— 两个都是文字按钮时
+   用户要点两次才分得清哪个会写盘。 */
+.cp-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-block-start: 1px;
 }
-.cp-btn:hover:not(:disabled) { color: var(--text-primary); }
+.cp-btn {
+  border: var(--hairline-width) solid var(--border-subtle);
+  border-radius: var(--sig-radius-button);
+  background: var(--bg-card);
+  cursor: pointer;
+  padding: 3px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  transition: color var(--dur-fast) ease, border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease;
+}
+.cp-btn:hover:not(:disabled) { color: var(--text-primary); border-color: var(--border-default); }
 .cp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.cp-btn-primary { color: var(--accent); }
-.cp-btn-danger { color: var(--danger); margin-top: 4px; }
+.cp-btn-primary {
+  color: var(--text-inverse);
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: var(--fw-medium);
+}
+.cp-btn-primary:hover:not(:disabled) {
+  color: var(--text-inverse);
+  filter: brightness(1.06);
+}
+.cp-btn-danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  margin-top: 4px;
+}
+.cp-btn-danger:hover:not(:disabled) { color: var(--danger); filter: brightness(1.05); }
 .cp-btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
+}
+@media (max-width: 640px) {
+  .cp-row { flex-direction: column; gap: 6px; }
+  .cp-actions { padding-inline-start: 2px; }
 }
 .cp-result {
   margin: 8px 12px; padding: 8px;

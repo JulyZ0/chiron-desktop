@@ -99,6 +99,10 @@ func registerConversationRoutes(
 	// 检查点时间线（只读）：回答"过去哪些时刻可以回滚回去"。
 	// 与 /changes 分开是因为数据源不同 —— 那条读用户仓库，这条读 Chiron 自己记的表。
 	mux.Handle("GET /v1/session-map/projects/{id}/checkpoints", authMW(rlMW(http.HandlerFunc(smHandler.ListProjectCheckpoints))))
+	// 单一时间线（只读）：把提交与还原点按时间交错成一条。合并在网关做，
+	// 因为两侧的时间基准不同（git 的 %aI 带偏移，checkpoint 是 timestamptz），
+	// 让前端拼两个列表会把跨时区的顺序排错。
+	mux.Handle("GET /v1/session-map/projects/{id}/timeline", authMW(rlMW(http.HandlerFunc(smHandler.ProjectTimelineHandler))))
 	mux.Handle("GET /v1/session-map/projects/{id}/checkpoint-health", authMW(rlMW(http.HandlerFunc(smHandler.CheckpointHealthHandler))))
 	// 检查点项目偏好（index_mode / trust_filters）。GET 只读；PUT 写用户级设置，
 	// 与项目归属同一判据（requireProject）。

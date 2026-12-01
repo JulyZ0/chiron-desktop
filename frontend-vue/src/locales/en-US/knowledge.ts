@@ -95,6 +95,8 @@ export default {
   provider_selfhosted_short: "Self-hosted",
   provider_cloud: "PageIndex Cloud",
   provider_selfhosted_desc: "Uses the models and shared index directory configured by the operator; text-based PDFs only",
+  default_provider_hint: "Using the built-in default retrieval service. A self-hosted service gives you stronger retrieval.",
+  service_endpoint: "Service endpoint",
   provider_cloud_desc: "Uses your own PageIndex API key; supports PDF / PPTX / Word and OCR, billed per page",
   provider_cloud_note: "Documents go into a folder named after your user ID in your PageIndex account; retrieval is limited to this knowledge base's indexed documents",
   provider_follows_settings: "Follows the provider selected in Knowledge settings",

@@ -36,6 +36,7 @@ export default {
   new_model_route: "新建模型路由",
   no_matching_skills: "暂无匹配的技能",
   no_skills: "暂无技能",
+  install_skills_from_the_market_or_upload_a_local_skill_package: "从市场安装技能，或上传本地技能包。",
   source_agent_id_click_to_open: "来源 Agent #{id}，点击打开",
   model_switched_model_affects_subsequent_messages_only: "模型已切换：{model}（仅影响后续消息）",
   click_new_plugin_at_the_top_right_to_configure_cli_tool_integration: "点击右上角「新建插件」，配置命令行工具集成",

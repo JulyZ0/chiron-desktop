@@ -60,6 +60,8 @@ import { getShadowStatus } from '../../api'
 // 还原点时间线独立成组件：回滚是写磁盘的操作，自带确认与结果展开，
 // 塞进这个已经千余行的面板只会让两边都难改。
 import CheckpointTimeline from './CheckpointTimeline.vue'
+// 合并视图独立成组件：它只读、也不碰回滚逻辑，塞进这个面板会让两边都难改。
+import ProjectTimeline from './ProjectTimeline.vue'
 import ShadowBar from './ShadowBar.vue'
 import ProjectIsolationMenu from './ProjectIsolationMenu.vue'
 import { pathKey, projectRelative } from './paths'
@@ -319,7 +321,21 @@ const selected = ref<ProjectFileEntry | null>(null)
 //
 // 这里**没有**暂存 / 丢弃 / 提交：它们都会写用户的仓库，其中"丢弃"真的会回退
 // 工作区。只读视图不提供需要撤销设计的按钮。
-const activeTab = ref<'files' | 'changes' | 'checkpoints' | 'history'>('files')
+const activeTab = ref<'files' | 'changes' | 'timeline'>('files')
+/**
+ * 时间线页签内的分段：
+ *   - merged：提交 + 还原点按时间交错的只读总览（默认，回答"过去发生了什么"）；
+ *   - checkpoints：还原点的完整能力（预览 / 回滚 / 暂存区处理）；
+ *   - history：提交列表（分支、领先落后、单提交 diff）。
+ *
+ * 默认落在 merged 而不是原来的"还原点"：合并视图才是这个页签的名字所承诺的东西；
+ * 两个旧分段保留是因为它们各自带**独有的写操作与分页**，合并视图不复制它们。
+ */
+type TimelineView = 'merged' | 'checkpoints' | 'history'
+const timelineView = ref<TimelineView>('merged')
+/** 合并视图的句柄：回滚成功后要它重拉（applied_at 变了）。 */
+const projectTimelineRef = ref<InstanceType<typeof ProjectTimeline> | null>(null)
+type TabKey = 'files' | 'changes' | 'timeline'
 const changesLoading = ref(false)
 const changesError = ref('')
 const changesData = ref<ProjectChanges | null>(null)
@@ -495,6 +511,18 @@ const stageableCount = computed(() => changeRows.value.filter(r => !r.agentOnly)
 // ── N5 P2：commit ────────────────────────────────────────────────────────
 const commitMessage = ref('')
 const commitBusy = ref(false)
+
+/**
+ * 提交信息的首行长度（git 惯例 subject ≤ 72）。
+ *
+ * 只提示不拦截：超长 subject 不会让提交失效，但 `git log --oneline` 会截断，
+ * 而用户在提交之后基本不会回头改 —— 所以提示必须出现在**按下提交之前**。
+ */
+const commitSubjectLength = computed(() => {
+  const firstLine = commitMessage.value.split('\n', 1)[0] ?? ''
+  return firstLine.length
+})
+const commitSubjectTooLong = computed(() => commitSubjectLength.value > 72)
 // ── N8：交付（push / PR）──
 //
 // 凭据只传 id；密钥永远不会出现在渲染层。远端与分支都由后端从仓库读取。
@@ -1131,12 +1159,37 @@ function reload() {
   if (activeTab.value === 'changes') void loadChanges()
 }
 
-/** 切页签：改动页签首次进入时才请求（用户不开这一页就不该有这次 git 调用） */
-function selectTab(tab: 'files' | 'changes' | 'checkpoints' | 'history') {
+/**
+ * 切页签：改动页签首次进入时才请求（用户不开这一页就不该有这次 git 调用）
+ *
+ * 还原点与提交历史合并为**一个**「时间线」页签，内部用 `timelineView` 分段。
+ * 为什么合并：两者回答的是同一个问题 ——「这个仓库/工作区在过去某个时刻是什么样」，
+ * 拆成两个并列页签会让用户以为"回滚到还原点"和"checkout 某个提交"是两套无关机制，
+ * 而它们共享同一份 git 对象库。入口合并后，两者的差异才能在同一屏里被解释。
+ */
+function selectTab(tab: TabKey, view?: TimelineView) {
+  if (tab === 'timeline') {
+    if (view) timelineView.value = view
+    if (timelineView.value === 'history') {
+      if (!historyData.value && !historyLoading.value) void loadHistory()
+      void loadBranches()
+    }
+  }
   activeTab.value = tab
   if (tab === 'changes' && !changesData.value && !changesLoading.value) void loadChanges()
-  if (tab === 'history' && !historyData.value && !historyLoading.value) void loadHistory()
-  if (tab === 'history') void loadBranches()
+}
+
+/** 切时间线的分段（不改变当前页签，除非还没在时间线上）。 */
+function selectTimelineView(view: TimelineView) {
+  timelineView.value = view
+  if (activeTab.value !== 'timeline') {
+    selectTab('timeline', view)
+    return
+  }
+  if (view === 'history') {
+    if (!historyData.value && !historyLoading.value) void loadHistory()
+    void loadBranches()
+  }
 }
 
 /**
@@ -1155,6 +1208,9 @@ function onCheckpointRestored() {
   changesData.value = null
   changesError.value = ''
   reload()
+  // 合并视图里也记着"这个点回滚过"（applied_at 变了）：不刷新的话，用户切回去
+  // 会看到一个"从没被用过"的旧快照，而这正是最容易重复点回滚的场景。
+  void projectTimelineRef.value?.reload()
 }
 
 watch(
@@ -1619,21 +1675,45 @@ async function openWithSystem(entry: ProjectFileEntry) {
             class="wb-tab-count"
           >{{ changeCount }}</span>
         </button>
+        <!-- 还原点与提交历史合成一个「时间线」页签：它们回答同一个问题
+             （过去某个时刻是什么样），并列成两个页签会让人以为这是两套无关机制。 -->
         <button
           type="button"
           role="tab"
           class="wb-tab"
-          :class="{ active: activeTab === 'checkpoints' }"
-          :aria-selected="activeTab === 'checkpoints'"
-          @click="selectTab('checkpoints')"
+          :class="{ active: activeTab === 'timeline' }"
+          :aria-selected="activeTab === 'timeline'"
+          @click="selectTab('timeline')"
+        >{{ tr('chat.workbench_tab_timeline') }}</button>
+      </div>
+
+      <!-- 时间线内部分段：合并总览（默认） / 还原点 / 提交 -->
+      <div
+        v-if="activeTab === 'timeline'"
+        class="wb-timeline-switch"
+        role="group"
+        :aria-label="tr('chat.workbench_tab_timeline')"
+      >
+        <button
+          type="button"
+          class="wb-seg"
+          :class="{ active: timelineView === 'merged' }"
+          :aria-pressed="timelineView === 'merged'"
+          @click="selectTimelineView('merged')"
+        >{{ tr('chat.workbench_timeline_all') }}</button>
+        <button
+          type="button"
+          class="wb-seg"
+          :class="{ active: timelineView === 'checkpoints' }"
+          :aria-pressed="timelineView === 'checkpoints'"
+          @click="selectTimelineView('checkpoints')"
         >{{ tr('chat.workbench_tab_checkpoints') }}</button>
         <button
           type="button"
-          role="tab"
-          class="wb-tab"
-          :class="{ active: activeTab === 'history' }"
-          :aria-selected="activeTab === 'history'"
-          @click="selectTab('history')"
+          class="wb-seg"
+          :class="{ active: timelineView === 'history' }"
+          :aria-pressed="timelineView === 'history'"
+          @click="selectTimelineView('history')"
         >{{ tr('chat.workbench_tab_history') }}</button>
       </div>
 
@@ -1841,6 +1921,13 @@ async function openWithSystem(entry: ProjectFileEntry) {
             />
             <div class="wb-commit-actions">
               <span class="wb-commit-hint">{{ tr('chat.workbench_commit_staged', { n: stagedCount }) }}</span>
+              <!-- 首行超长的提醒放在提交前：git 的 subject 惯例是 72 字符，
+                   超了之后 `git log --oneline` 会被截断，事后没人会回来改。
+                   只提示不阻止 —— 它不改变内容正确性。 -->
+              <span
+                v-if="commitSubjectTooLong"
+                class="wb-commit-warn"
+              >{{ tr('chat.workbench_commit_subject_long', { n: commitSubjectLength }) }}</span>
               <span
                 v-if="verificationBadge && verificationBadge.tone === 'warn'"
                 class="wb-commit-warn"
@@ -1850,7 +1937,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
                 class="wb-btn wb-btn-primary"
                 :disabled="!commitMessage.trim() || commitBusy"
                 @click="commitStagedChanges"
-              >{{ tr('chat.workbench_commit_action') }}</button>
+              >{{ tr('chat.workbench_commit_action_n', { n: stagedCount }) }}</button>
             </div>
           </div>
           <!-- F4：本回合改动（会话级实时数据，不依赖 git 是否记录） -->
@@ -1863,7 +1950,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
               <button
                 type="button"
                 class="wb-btn"
-                @click="selectTab('checkpoints')"
+                @click="selectTimelineView('checkpoints')"
               >{{ tr('chat.workbench_turn_changes_checkpoints') }}</button>
             </div>
             <div
@@ -2083,9 +2170,23 @@ async function openWithSystem(entry: ProjectFileEntry) {
         </div>
       </div>
 
+      <!-- 合并总览：提交 + 还原点按时间交错。只读；还原点行会引导到下面的分段
+           去做真正的回滚（危险动作不复制到这条只读视图里）。 -->
+      <div
+        v-if="activeTab === 'timeline' && timelineView === 'merged'"
+        class="wb-tree"
+      >
+        <ProjectTimeline
+          ref="projectTimelineRef"
+          :project-id="projectId"
+          @open-commit="openCommit"
+          @open-checkpoints="selectTimelineView('checkpoints')"
+        />
+      </div>
+
       <!-- F5：提交历史（只读）。分支/领先落后 + 最近提交 + 单条提交 diff。 -->
       <div
-        v-if="activeTab === 'history'"
+        v-if="activeTab === 'timeline' && timelineView === 'history'"
         class="wb-tree"
       >
         <!-- N5 P3：分支栏。只切本地分支；切换要求工作区干净（后端 git_dirty）。 -->
@@ -2306,7 +2407,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
 
       <!-- 提交 diff：与工作区 diff 同一套行分类，只是数据源换成 `git show`。 -->
       <div
-        v-if="selectedCommit && activeTab === 'history'"
+        v-if="selectedCommit && activeTab === 'timeline' && timelineView === 'history'"
         class="wb-preview wb-diff-panel"
       >
         <div class="wb-preview-head">
@@ -2356,7 +2457,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
       <!-- 还原点页签：时间线与回滚。回滚会改写工作区，所以成功后要让"改动"
            列表失效 —— 否则用户切过去看到的是回滚前的旧清单。 -->
       <div
-        v-if="activeTab === 'checkpoints'"
+        v-if="activeTab === 'timeline' && timelineView === 'checkpoints'"
         class="wb-tree"
       >
         <CheckpointTimeline
@@ -2630,6 +2731,35 @@ async function openWithSystem(entry: ProjectFileEntry) {
 .wb-tab-count {
   font-size: var(--fs-xs); padding: 0 4px; border-radius: var(--radius-sm);
   background: var(--bg-secondary); color: var(--text-tertiary);
+}
+/* 时间线分段器：与页签同一行的语义层级不同（页签换内容，分段换同一内容的角度），
+   所以做成实心 pill 而不是下划线，视觉上明显比页签弱一级。 */
+.wb-timeline-switch {
+  flex: none;
+  display: flex;
+  gap: 2px;
+  padding: 6px 10px 0;
+}
+.wb-seg {
+  border: var(--hairline-width) solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-tertiary);
+  border-radius: var(--sig-radius-button);
+  padding: 2px 10px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  transition: color var(--dur-fast) ease, background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+.wb-seg:hover { color: var(--text-primary); }
+.wb-seg.active {
+  color: var(--text-inverse);
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.wb-seg:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 1px;
 }
 
 /* ── 改动列表 ── */

@@ -1,4 +1,4 @@
-﻿// 从 legacy 迁移的语义化 key（L1-4）
+// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   harness_title: "行为塑形",
   harness_warning_title: "此配置会改变模型的回答行为",
@@ -145,6 +145,7 @@ export default {
   run_status_checking: "检测中",
   run_status_connected: "服务可用",
   run_status_failed: "连接失败",
+  run_status_unknown: "未知状态",
   run_status_last_checked: "最近检测 {time}",
   run_status_components: "服务端组件",
   run_status_component_gateway: "网关",
@@ -245,6 +246,7 @@ export default {
   // 措辞原则：说清楚"挡得住什么、挡不住什么"。用户看到的是真实强度，
   // 不是一个听起来很安全的档位名字。
   git_credentials_title: "Git 凭据",
+  git_credentials_delete: "删除凭据",
   git_credentials_hint: "用于推送与创建 PR 的凭据。密钥只在保存时提交一次，之后只显示元数据；服务端加密存储，不会回传明文。",
   git_credentials_add: "添加凭据",
   git_credentials_empty: "还没有凭据。添加一个 HTTPS Token 或 SSH Key 后即可推送。",
@@ -380,11 +382,17 @@ export default {
   workspace_mode_shadow: "影子模式",
   workspace_mode_shadow_desc: "为每个 Git 项目自动创建影子工作区；改动可在项目工作台查看、应用或丢弃。",
   network_policy_title: "网络访问",
-  network_policy_hint: "默认保留现有 SSRF、命令白名单与 git 禁网；禁外网会关闭网页搜索/抓取、浏览器、MCP 与云端知识库。引擎自己的模型调用始终可用。",
+  network_policy_hint: "默认保留现有 SSRF 与命令白名单；禁外网会关闭网页搜索/抓取、浏览器、MCP 与云端知识库。引擎自己的模型调用始终可用。git 的联网子命令由下面的独立开关决定，不随这一项变化。",
   network_policy_default: "默认",
-  network_policy_default_desc: "网页工具只访问公网地址；浏览器可用；MCP 只读；shell 白名单；git 网络命令被禁。",
+  network_policy_default_desc: "网页工具只访问公网地址；浏览器可用；MCP 只读；shell 白名单。",
   network_policy_offline: "禁外网",
-  network_policy_offline_desc: "Agent 的工具不获得外部网络能力；本地文件、git 本地操作、记忆与模型推理不受影响。",
+  network_policy_offline_desc: "Agent 的工具不获得外部网络能力；本地文件、git 本地操作、记忆与模型推理不受影响。git 的联网子命令仍由独立开关控制。",
+  git_network_title: "git 网络命令",
+  git_network_hint: "单独控制 clone / fetch / pull / push / ls-remote 等会联网的 git 子命令。它与上面的网络访问互不牵连：禁外网不会顺手禁掉 git，关掉这里也不影响其它工具联网。本地子命令（status / add / commit / log …）在任何设置下都可用。",
+  git_network_allow: "允许",
+  git_network_allow_desc: "允许 clone / fetch / pull / push（默认）。只放行 https、ssh、git、http、file 协议，ext 等能执行命令的传输方式始终关闭。",
+  git_network_deny: "禁止",
+  git_network_deny_desc: "拒绝所有会联网的 git 子命令；仓库仍然可以本地提交与查看历史。",
   credential_policy_title: "凭证可见性",
   credential_policy_hint: "标准保留现有 env 剥离、HOME/AppData 重定向、git 凭证禁用与 MCP 凭据投影；隔离会额外把影子里的项目密钥替换成占位符。",
   credential_policy_standard: "标准",

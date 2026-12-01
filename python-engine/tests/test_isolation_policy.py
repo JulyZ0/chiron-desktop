@@ -6,9 +6,11 @@ import pytest
 
 from app.isolation_policy import (
     CredentialPolicy,
+    GitNetworkPolicy,
     NetworkPolicy,
     credential_tool_denial,
     credential_write_denial,
+    git_network_denial,
     is_secret_path,
     network_tool_denial,
     policy_from_context,
@@ -123,3 +125,69 @@ def test_active_workspace_root_prefers_shadow(tmp_path) -> None:
     assert workspace_dir() == shadow
     set_tool_context(shadow_root="")
     assert workspace_dir() == project
+
+
+def test_git_network_defaults_to_allow() -> None:
+    """默认必须允许：历史硬编码的"永远禁网"是缺陷，不是设计。"""
+    set_policy_context(None)
+    assert policy_from_context().git_network is GitNetworkPolicy.ALLOW
+    assert git_network_denial("fetch") is None
+    assert git_network_denial("push") is None
+
+
+def test_git_network_is_independent_of_network_policy() -> None:
+    """两个开关互不牵连：offline 不禁 git，deny 不禁工具外呼。"""
+    set_policy_context({"network": "offline", "credentials": "standard"})
+    assert git_network_denial("fetch") is None
+    assert git_network_denial("ls-remote") is None
+
+    set_policy_context(
+        {"network": "default", "credentials": "standard", "git_network": "deny"}
+    )
+    assert network_tool_denial("web_fetch") is None
+    assert git_network_denial("clone") is not None
+    assert git_network_denial("push") is not None
+    assert git_network_denial("submodule") is not None
+    # 本地子命令在任何策略下都放行
+    assert git_network_denial("status") is None
+    assert git_network_denial("commit") is None
+    assert git_network_denial("log") is None
+
+
+def test_git_safe_config_opens_only_whitelisted_protocols() -> None:
+    """allow 时也只放开真实传输协议，`ext::` 永远不在其中。"""
+    from app.tools.git_tools import (
+        GIT_NETWORK_PROTOCOLS,
+        git_allow_protocol_env,
+        git_safe_config,
+    )
+
+    allow = dict(git_safe_config(GitNetworkPolicy.ALLOW))
+    assert allow["protocol.allow"] == "never"
+    for name in GIT_NETWORK_PROTOCOLS:
+        assert allow[f"protocol.{name}.allow"] == "always", name
+    assert "protocol.ext.allow" not in allow
+    protocols = git_allow_protocol_env(GitNetworkPolicy.ALLOW).split(":")
+    assert "ext" not in protocols
+    assert "https" in protocols
+
+    deny = dict(git_safe_config(GitNetworkPolicy.DENY))
+    assert deny["protocol.allow"] == "never"
+    assert [k for k in deny if k.startswith("protocol.")] == ["protocol.allow"]
+    assert git_allow_protocol_env(GitNetworkPolicy.DENY) == ""
+
+
+def test_git_network_denial_cites_source() -> None:
+    """拒绝信息要能告诉用户"去哪儿改"，否则只会撞同一面墙。"""
+    set_policy_context(
+        {
+            "network": "default",
+            "credentials": "standard",
+            "git_network": "deny",
+            "source_git_network": "project",
+        }
+    )
+    reason = git_network_denial("fetch")
+    assert reason is not None
+    assert "source=project" in reason
+    assert "git fetch" in reason

@@ -101,6 +101,16 @@ vi.mock('../../../api/gitCredentials', () => ({
 }))
 
 vi.mock('../../../api/projectChanges', () => ({
+  // 时间线合并视图（默认分段）的数据面：给两条交错记录，证明它真的渲染了两种来源。
+  getProjectTimeline: () => Promise.resolve({
+    entries: [
+      { kind: 'commit', at: '2026-11-20T10:00:00Z', commit: { sha: 'a'.repeat(40), short: 'aaaaaaa', subject: 'feat: one', author: 'me', date: '2026-11-20T10:00:00Z' } },
+      { kind: 'checkpoint', at: '2026-11-19T09:00:00Z', checkpoint: { id: 'cp-1', seq: 1, kind: 'post_turn', state: 'ok', created_at: '2026-11-19T09:00:00Z', file_count: 3 } },
+    ],
+    repo: true,
+    commit_count: 1,
+    checkpoint_count: 1,
+  }),
   listProjectChanges: () => Promise.resolve(changesNet.changes),
   stageProjectPaths: (projectId: string, body: unknown) => {
     changesNet.indexCalls.push({ action: 'stage', projectId, body })
@@ -497,6 +507,35 @@ describe('改动页签的单文件 diff', () => {
     expect((wrapper.find('.wb-commit textarea').element as HTMLTextAreaElement).value).toBe('')
   })
 
+  it('★ 提交区把「要提交几个文件」写在按钮上，首行超 72 字符先提示（N5 P2 v2）', async () => {
+    changesNet.nextChanges = {
+      ...(changesNet.changes as Record<string, unknown>),
+      changes: [
+        { path: 'src/a.ts', status: 'M', staged: true, unstaged: false, insertions: 1, deletions: 1 },
+        { path: 'src/b.ts', status: 'M', staged: true, unstaged: false, insertions: 2, deletions: 0 },
+      ],
+    }
+    const wrapper = await openChangesTab()
+    await wrapper.findAll('.wb-change')[0].find('input[type="checkbox"]').trigger('change')
+    await flush()
+
+    // 数量必须在按钮上：写盘动作的规模不该只藏在旁边的一行小字里。
+    const button = wrapper.find('.wb-commit .wb-btn-primary')
+    expect(button.text()).toContain('2')
+
+    // subject 超长只提示、不禁用（它不影响提交是否成立）。
+    const textarea = wrapper.find('.wb-commit textarea')
+    await textarea.setValue('feat: ' + 'x'.repeat(80))
+    await flush()
+    expect(wrapper.find('.wb-commit').text()).toContain('72')
+    expect(wrapper.find('.wb-commit .wb-btn-primary').attributes('disabled')).toBeUndefined()
+
+    // 缩回惯例长度后提示消失。
+    await textarea.setValue('feat: short')
+    await flush()
+    expect(wrapper.find('.wb-commit').text()).not.toContain('72')
+  })
+
   it('未跟踪文件不渲染假 diff，给出打开文件的入口', async () => {
     const wrapper = await openChangesTab()
     await wrapper.findAll('.wb-change')[1].trigger('click')
@@ -543,11 +582,13 @@ describe('改动页签的单文件 diff', () => {
     expect(wrapper.find('.wb-diff-panel').text()).toContain('+from-B')
   })
 
-  it('还原点页签不再同时渲染改动列表（v-else 串错页签）', async () => {
+  it('时间线的还原点分段不再同时渲染改动列表（v-else 串错页签）', async () => {
     const wrapper = await openChangesTab()
     expect(wrapper.findAll('.wb-change').length).toBeGreaterThan(0)
     const tabs = wrapper.findAll('.wb-tab')
     await tabs[2].trigger('click')
+    await flush()
+    await wrapper.findAll('.wb-seg')[1].trigger('click')
     await flush()
     expect(wrapper.findAll('.wb-change')).toHaveLength(0)
   })
@@ -572,10 +613,12 @@ describe('回滚后文件树失效', () => {
     await flush()
     expect(wrapper.text()).toContain('OLD.ts')
 
-    // 切到还原点页签，让 CheckpointTimeline 真正挂载
+    // 切到时间线 → 还原点分段，让 CheckpointTimeline 真正挂载
     const tabs = wrapper.findAll('.wb-tab')
-    // 页签顺序：文件 / 改动 / 还原点 / 提交 —— 还原点是第 3 个（index 2）。
+    // 页签顺序：文件 / 改动 / 时间线；时间线默认落在「全部」，还原点是第 2 个分段。
     await tabs[2].trigger('click')
+    await flush()
+    await wrapper.findAll('.wb-seg')[1].trigger('click')
     await flush()
 
     const timeline = wrapper.findComponent(CheckpointTimeline)
@@ -603,14 +646,50 @@ describe('回滚后文件树失效', () => {
 })
 
 
+describe('时间线（合并视图）', () => {
+  it('★ 默认分段是「全部」，提交与还原点出现在同一条线上', async () => {
+    const wrapper = mountPanel({ projectId: 'p1' })
+    await flushPromises()
+    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await flushPromises()
+
+    const segs = wrapper.findAll('.wb-seg')
+    expect(segs).toHaveLength(3)
+    expect(segs[0].attributes('aria-pressed')).toBe('true')
+
+    const rows = wrapper.findAll('.tl-row')
+    expect(rows).toHaveLength(2)
+    // 顺序按时间倒序：11-20 的提交在前，11-19 的还原点在后
+    expect(rows[0].classes()).toContain('tl-row-commit')
+    expect(rows[0].text()).toContain('feat: one')
+    expect(rows[1].classes()).toContain('tl-row-checkpoint')
+  })
+
+  it('★ 点还原点行切到还原点分段：危险动作不在只读视图里复制一份', async () => {
+    const wrapper = mountPanel({ projectId: 'p1' })
+    await flushPromises()
+    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('.tl-row')[1].trigger('click')
+    await flushPromises()
+
+    expect(wrapper.findAll('.wb-seg')[1].attributes('aria-pressed')).toBe('true')
+    // 合并视图不该出现回滚入口：回滚只属于还原点分段。
+    expect(wrapper.findAll('.tl-row')).toHaveLength(0)
+  })
+})
+
 describe('工作台的提交历史（F5）', () => {
   it('显示分支/领先落后与提交，点开看提交 diff', async () => {
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    // 四个页签：文件 / 改动 / 还原点 / 提交
+    // 三个页签：文件 / 改动 / 时间线；还原点与提交是时间线内的两个分段
     const tabs = wrapper.findAll('.wb-tab')
-    expect(tabs).toHaveLength(4)
-    await tabs[3].trigger('click')
+    expect(tabs).toHaveLength(3)
+    await tabs[2].trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.wb-seg')[2].trigger('click')
     await flushPromises()
 
     expect(wrapper.find('.wb-branch').text()).toBe('main')
@@ -629,7 +708,9 @@ describe('工作台的提交历史（F5）', () => {
     changesNet.indexCalls.length = 0
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    await wrapper.findAll('.wb-tab')[3].trigger('click')
+    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.wb-seg')[2].trigger('click')
     await flushPromises()
 
     const select = wrapper.find('.wb-branch-bar select')

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * chat domain strings (en-US). Keys must match zh-CN/chat.ts.
  */
 export default {
@@ -318,6 +318,8 @@ export default {
   workbench_commit_placeholder: "Commit message",
   workbench_commit_staged: "{n} file(s) staged",
   workbench_commit_action: "Commit",
+  workbench_commit_action_n: "Commit {n} file(s)",
+  workbench_commit_subject_long: "Subject line is {n} chars (keep it ≤ 72): `git log --oneline` truncates long titles",
   workbench_commit_done: "Committed {sha}",
   workbench_commit_message_required: "Write a commit message first",
   workbench_discard_title: "Discard unstaged changes",
@@ -480,6 +482,14 @@ export default {
   workbench_diff_truncated: "The diff is too large; only part of it is shown",
   // ── Restore points (checkpoint timeline + rollback) ──
   workbench_tab_checkpoints: "Restore points",
+  workbench_tab_timeline: "Timeline",
+  workbench_timeline_all: "All",
+  workbench_timeline_empty: "No commits or checkpoints yet. A restoration point is recorded at the end of each turn.",
+  workbench_timeline_no_git: "This directory is not inside a git work tree, so the timeline only shows restoration points.",
+  workbench_timeline_window: "Window: {commits} commits · {checkpoints} restoration points",
+  workbench_timeline_kind_commit: "Commit",
+  workbench_timeline_kind_checkpoint: "Checkpoint",
+  workbench_timeline_open_checkpoints: "Click any row for details; a checkpoint row switches to the Checkpoints segment, where you can preview and restore.",
   workbench_tab_history: "Commits",
   workbench_search_content_placeholder: "Search file contents (press Enter)",
   workbench_turn_changes: "{n} file(s) changed this turn",

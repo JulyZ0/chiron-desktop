@@ -1,4 +1,4 @@
-﻿// 从 legacy 迁移的语义化 key（L1-4）
+// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   harness_title: "Behavior shaping",
   harness_warning_title: "This configuration changes how the model responds",
@@ -145,6 +145,7 @@ export default {
   run_status_checking: "Checking",
   run_status_connected: "Service reachable",
   run_status_failed: "Connection failed",
+  run_status_unknown: "Unknown status",
   run_status_last_checked: "Last checked {time}",
   run_status_components: "Server components",
   run_status_component_gateway: "Gateway",
@@ -245,6 +246,7 @@ export default {
   // Wording rule: state what a tier blocks *and* what it does not. The user should
   // see the real strength, not a reassuring name.
   git_credentials_title: "Git credentials",
+  git_credentials_delete: "Delete credential",
   git_credentials_hint: "Credentials for pushing and creating pull requests. The secret is submitted once on save; afterwards only metadata is shown. It is encrypted at rest and never returned in plaintext.",
   git_credentials_add: "Add credential",
   git_credentials_empty: "No credentials yet. Add an HTTPS token or SSH key before pushing.",
@@ -380,11 +382,17 @@ export default {
   workspace_mode_shadow: "Shadow mode",
   workspace_mode_shadow_desc: "A shadow workspace is created automatically for each Git project; review, apply or discard its changes from the project workbench.",
   network_policy_title: "Network access",
-  network_policy_hint: "Default keeps the current SSRF guard, command allowlist and blocked git network commands. Offline disables web search/fetch, browser tools, MCP and cloud knowledge bases. The engine's own model calls always remain available.",
+  network_policy_hint: "Default keeps the current SSRF guard and command allowlist. Offline disables web search/fetch, browser tools, MCP and cloud knowledge bases. The engine's own model calls always remain available. Networked git subcommands follow the separate switch below and do not change with this setting.",
   network_policy_default: "Default",
-  network_policy_default_desc: "Web tools reach public hosts only; browser tools available; MCP read-only; shell allowlist; git network commands blocked.",
+  network_policy_default_desc: "Web tools reach public hosts only; browser tools available; MCP read-only; shell allowlist.",
   network_policy_offline: "Offline",
-  network_policy_offline_desc: "Agent tools get no external network access. Local files, local git, memory and model inference are unaffected.",
+  network_policy_offline_desc: "Agent tools get no external network access. Local files, local git, memory and model inference are unaffected. Networked git subcommands stay under the separate switch.",
+  git_network_title: "Git network commands",
+  git_network_hint: "Controls the git subcommands that need the network: clone / fetch / pull / push / ls-remote. It is independent of the network access setting above: offline does not block git, and turning this off does not affect other tools. Local subcommands (status / add / commit / log …) always work.",
+  git_network_allow: "Allow",
+  git_network_allow_desc: "Allow clone / fetch / pull / push (default). Only https, ssh, git, http and file transports are permitted; transports that can execute commands (ext) stay disabled.",
+  git_network_deny: "Block",
+  git_network_deny_desc: "Reject every networked git subcommand. The repository can still be committed to and inspected locally.",
   credential_policy_title: "Credential visibility",
   credential_policy_hint: "Standard keeps the current env stripping, HOME/AppData redirect, disabled git credentials and MCP credential projection. Isolated additionally replaces project secret files in the shadow with placeholders.",
   credential_policy_standard: "Standard",

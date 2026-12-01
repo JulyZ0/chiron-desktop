@@ -74,6 +74,14 @@ def render_shadow_workspace() -> str:
                 "网络策略 offline：外部网络工具与联网的包管理器命令会被拒绝；"
                 "本地缓存/离线构建仍可用。"
             )
+        # git 的网络子命令是**独立**开关：它是 deny 时说清"你确实不能 fetch"，
+        # 否则模型会把 git 的网络失败误判成网络策略 offline（两者原因不同、解法不同）。
+        if not policy.git_online:
+            lines.append(
+                "git 网络命令已关闭：`git clone/fetch/pull/push` 会被拒绝，"
+                "本地 git（status/add/commit/log）正常可用；需要联网时让用户开启"
+                "`git 网络命令`。"
+            )
     return "\n".join(lines)
 
 

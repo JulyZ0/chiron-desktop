@@ -51,7 +51,7 @@ jobs:
           version: 10
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version-file: frontend-vue/.nvmrc
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
       # 与 ci.yml 同一套 registry 选择逻辑（对候选源测速取最快者）
@@ -135,7 +135,7 @@ jobs:
           version: 10
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version-file: frontend-vue/.nvmrc
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
       - name: Pick fastest npm registry

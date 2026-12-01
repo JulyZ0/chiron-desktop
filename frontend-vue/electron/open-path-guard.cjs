@@ -106,10 +106,13 @@ async function authorizeOpenPath(request = {}) {
   const stat = typeof request.stat === 'function' ? request.stat : fs.promises.stat
 
   if (!rawTarget) return fail('empty-path', '路径为空')
-  if (!path.isAbsolute(rawTarget)) return fail('not-absolute', '只能打开绝对路径')
+  // UNC 先判：`path.isAbsolute` 是**平台相关**的，而 `\\\\host\\share\\x` 在 POSIX 上
+  // 不是绝对路径 —— 先判绝对路径会让 Linux/macOS 上返回 `not-absolute`（归因错），
+  // 而这里要拒绝的理由自始至终是"网络路径会泄露凭据 / 挂起主进程"。
   if (isUncPath(rawTarget)) {
     return fail('unc-path', '不接受 UNC / 网络路径（可能泄露凭据或挂起）')
   }
+  if (!path.isAbsolute(rawTarget)) return fail('not-absolute', '只能打开绝对路径')
   if (platform === 'win32' && /^[a-zA-Z]:$/.test(rawTarget)) {
     return fail('not-absolute', '只能打开绝对路径')
   }

@@ -36,6 +36,7 @@ export default {
   new_model_route: "New model route",
   no_matching_skills: "No matching skills",
   no_skills: "No skills",
+  install_skills_from_the_market_or_upload_a_local_skill_package: "Install a skill from the marketplace, or upload a local skill package.",
   source_agent_id_click_to_open: "Source agent #{id}, click to open",
   model_switched_model_affects_subsequent_messages_only: "Model switched: {model} (affects subsequent messages only)",
   click_new_plugin_at_the_top_right_to_configure_cli_tool_integration: "Click \"New Plugin\" at the top right to configure CLI tool integration",

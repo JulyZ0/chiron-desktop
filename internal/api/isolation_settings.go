@@ -33,7 +33,11 @@ const (
 	NetworkPolicyOffline     = "offline"
 	CredentialPolicyStandard = "standard"
 	CredentialPolicyIsolated = "isolated"
-	IsolationInherit         = "inherit"
+	// Git 的网络子命令（clone / fetch / pull / push …）独立成一挡。
+	// 与 network 策略**互不影响**：offline 不顺手禁 git，deny 也不影响工具外呼。
+	GitNetworkAllow  = "allow"
+	GitNetworkDeny   = "deny"
+	IsolationInherit = "inherit"
 
 	isolationSettingsCategory = "workspace_isolation"
 )
@@ -47,12 +51,17 @@ type isolationConfig struct {
 	WorkspaceMode    string `json:"workspace_mode"`
 	NetworkPolicy    string `json:"network_policy"`
 	CredentialPolicy string `json:"credential_policy"`
+	// GitNetwork 管的是 git 自己的网络子命令（clone/fetch/pull/push/…）。
+	// 它曾经是硬编码的"永远禁网"，被写进 network=default 的文案里；现在独立成项，
+	// 默认 allow —— 见 python-engine/app/isolation_policy.py 的 GitNetworkPolicy 注释。
+	GitNetwork string `json:"git_network"`
 	// ShadowRoot 是管理员配置的影子根目录（D3）。空 = 引擎侧默认
 	// （`CHIRON_SHADOW_ROOT` 或沙箱根）。它是**部署级**配置：换根后旧根下的影子会
 	// 变成孤儿，所以引擎在 status 里回吐 volume 事实，UI 负责提示。
 	ShadowRoot        string `json:"shadow_root"`
 	SourceNetwork     string `json:"source_network"`
 	SourceCredentials string `json:"source_credentials"`
+	SourceGitNetwork  string `json:"source_git_network"`
 	SourceWorkspace   string `json:"source_workspace"`
 }
 
@@ -61,8 +70,10 @@ func defaultIsolation() isolationConfig {
 		WorkspaceMode:     WorkspaceModeNone,
 		NetworkPolicy:     NetworkPolicyDefault,
 		CredentialPolicy:  CredentialPolicyStandard,
+		GitNetwork:        GitNetworkAllow,
 		SourceNetwork:     "global",
 		SourceCredentials: "global",
+		SourceGitNetwork:  "global",
 		SourceWorkspace:   "global",
 	}
 }
@@ -75,6 +86,9 @@ func validNetworkPolicy(v string) bool {
 }
 func validCredentialPolicy(v string) bool {
 	return v == CredentialPolicyStandard || v == CredentialPolicyIsolated
+}
+func validGitNetwork(v string) bool {
+	return v == GitNetworkAllow || v == GitNetworkDeny
 }
 
 func parseWorkspaceMode(v string, fallback string) string {
@@ -94,6 +108,13 @@ func parseNetworkPolicy(v string, fallback string) string {
 func parseCredentialPolicy(v string, fallback string) string {
 	v = strings.TrimSpace(strings.ToLower(v))
 	if validCredentialPolicy(v) {
+		return v
+	}
+	return fallback
+}
+func parseGitNetwork(v string, fallback string) string {
+	v = strings.TrimSpace(strings.ToLower(v))
+	if validGitNetwork(v) {
 		return v
 	}
 	return fallback
@@ -120,6 +141,8 @@ func loadGlobalIsolation(ctx context.Context) isolationConfig {
 			cfg.ShadowRoot = strings.TrimSpace(raw)
 		case "network_policy":
 			cfg.NetworkPolicy = parseNetworkPolicy(raw, cfg.NetworkPolicy)
+		case "git_network_policy":
+			cfg.GitNetwork = parseGitNetwork(raw, cfg.GitNetwork)
 		case "credential_policy":
 			cfg.CredentialPolicy = parseCredentialPolicy(raw, cfg.CredentialPolicy)
 		}
@@ -130,16 +153,18 @@ func loadGlobalIsolation(ctx context.Context) isolationConfig {
 type projectIsolationRow struct {
 	network    string
 	credential string
+	gitNetwork string
 }
 
 func loadProjectIsolation(ctx context.Context, tenantID int16, userID, projectID string) projectIsolationRow {
-	out := projectIsolationRow{network: IsolationInherit, credential: IsolationInherit}
+	out := projectIsolationRow{network: IsolationInherit, credential: IsolationInherit, gitNetwork: IsolationInherit}
 	if db.GlobalDBManager == nil || projectID == "" {
 		return out
 	}
 	row, err := db.GlobalDBManager.FetchOne(ctx,
 		`SELECT COALESCE(network_policy,'inherit') AS network_policy,
-		        COALESCE(credential_policy,'inherit') AS credential_policy
+		        COALESCE(credential_policy,'inherit') AS credential_policy,
+		        COALESCE(git_network_policy,'inherit') AS git_network_policy
 		   FROM session_map_workspaces
 		  WHERE id = $1 AND tenant_id = $2 AND COALESCE(user_id,'') = $3`,
 		projectID, tenantID, userID)
@@ -148,12 +173,14 @@ func loadProjectIsolation(ctx context.Context, tenantID int16, userID, projectID
 	}
 	out.network = strings.TrimSpace(strings.ToLower(stringOf(row["network_policy"])))
 	out.credential = strings.TrimSpace(strings.ToLower(stringOf(row["credential_policy"])))
+	out.gitNetwork = strings.TrimSpace(strings.ToLower(stringOf(row["git_network_policy"])))
 	return out
 }
 
 type sessionIsolationRow struct {
 	network    string
 	credential string
+	gitNetwork string
 }
 
 func loadSessionIsolation(ctx context.Context, tenantID int16, userID, sessionID string) sessionIsolationRow {
@@ -163,7 +190,8 @@ func loadSessionIsolation(ctx context.Context, tenantID int16, userID, sessionID
 	}
 	row, err := db.GlobalDBManager.FetchOne(ctx,
 		`SELECT COALESCE(network_policy,'') AS network_policy,
-		        COALESCE(credential_policy,'') AS credential_policy
+		        COALESCE(credential_policy,'') AS credential_policy,
+		        COALESCE(git_network_policy,'') AS git_network_policy
 		   FROM sessions
 		  WHERE id = $1 AND tenant_id = $2 AND COALESCE(user_id,'') = $3`,
 		sessionID, tenantID, userID)
@@ -172,6 +200,7 @@ func loadSessionIsolation(ctx context.Context, tenantID int16, userID, sessionID
 	}
 	out.network = strings.TrimSpace(strings.ToLower(stringOf(row["network_policy"])))
 	out.credential = strings.TrimSpace(strings.ToLower(stringOf(row["credential_policy"])))
+	out.gitNetwork = strings.TrimSpace(strings.ToLower(stringOf(row["git_network_policy"])))
 	return out
 }
 
@@ -194,6 +223,12 @@ func effectiveIsolation(ctx context.Context, claims *auth.Claims, projectID, ses
 			cfg.SourceCredentials = "project"
 		}
 	}
+	if project.gitNetwork != "" && project.gitNetwork != IsolationInherit {
+		if validGitNetwork(project.gitNetwork) {
+			cfg.GitNetwork = project.gitNetwork
+			cfg.SourceGitNetwork = "project"
+		}
+	}
 	session := loadSessionIsolation(ctx, smTenantID(claims), claims.UserID, sessionID)
 	if validNetworkPolicy(session.network) {
 		cfg.NetworkPolicy = session.network
@@ -202,6 +237,10 @@ func effectiveIsolation(ctx context.Context, claims *auth.Claims, projectID, ses
 	if validCredentialPolicy(session.credential) {
 		cfg.CredentialPolicy = session.credential
 		cfg.SourceCredentials = "session"
+	}
+	if validGitNetwork(session.gitNetwork) {
+		cfg.GitNetwork = session.gitNetwork
+		cfg.SourceGitNetwork = "session"
 	}
 	// 项目密钥脱敏依赖影子：没有影子时不能给“isolated”这个假承诺。
 	if cfg.CredentialPolicy == CredentialPolicyIsolated && cfg.WorkspaceMode != WorkspaceModeShadow {
@@ -215,8 +254,10 @@ func isolationContext(cfg isolationConfig) map[string]interface{} {
 	return map[string]interface{}{
 		"network":            cfg.NetworkPolicy,
 		"credentials":        cfg.CredentialPolicy,
+		"git_network":        cfg.GitNetwork,
 		"source_network":     cfg.SourceNetwork,
 		"source_credentials": cfg.SourceCredentials,
+		"source_git_network": cfg.SourceGitNetwork,
 	}
 }
 
@@ -234,6 +275,10 @@ func NewIsolationHandler(python *engine.PythonClient, store *settings.Store) *Is
 func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
 	mux.Handle("GET /v1/system/workspace-isolation", authMW(rlMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(h.GetGlobal)))))
 	mux.Handle("PUT /v1/system/workspace-isolation", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.PutGlobal)))))
+	// 只读脉搏：**不需要 admin**。隔离策略对每个用户都生效，一个普通账号
+	// "被影子工作区/禁外网/git 禁网约束着却看不到"没有道理 —— 之前的唯一读取入口
+	// 是带 PermAdminRead 的 /workspace-isolation，于是首页对普通用户只能显示"读不到"。
+	mux.Handle("GET /v1/system/pulse", authMW(rlMW(http.HandlerFunc(h.Pulse))))
 
 	mux.Handle("GET /v1/session-map/projects/{id}/isolation", authMW(rlMW(http.HandlerFunc(h.GetProject))))
 	mux.Handle("PUT /v1/session-map/projects/{id}/isolation", authMW(rlMW(http.HandlerFunc(h.PutProject))))
@@ -258,12 +303,28 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	mux.Handle("POST /v1/system/workspace-isolation/shadows/sweep", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.ShadowSweep)))))
 }
 
+// Pulse 是**普通用户可读**的隔离脉搏：只回设备级默认值时的那几项，
+// 不回 shadow_root 之类的管理配置，也不回任何项目/会话的隐私数据。
+//
+// 为什么单独开一个端点而不是放宽 /workspace-isolation 的权限：那个端点还负责
+// 写入（PUT）与影子根管理，把它们一起放开等于让任何账号都能读部署路径。
+func (h *IsolationHandler) Pulse(w http.ResponseWriter, r *http.Request) {
+	cfg := loadGlobalIsolation(r.Context())
+	OK(w, map[string]interface{}{
+		"workspace_mode":    cfg.WorkspaceMode,
+		"network_policy":    cfg.NetworkPolicy,
+		"credential_policy": cfg.CredentialPolicy,
+		"git_network":       cfg.GitNetwork,
+	})
+}
+
 func (h *IsolationHandler) GetGlobal(w http.ResponseWriter, r *http.Request) {
 	cfg := loadGlobalIsolation(r.Context())
 	OK(w, map[string]interface{}{
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
+		"git_network":       cfg.GitNetwork,
 		"shadow_root":       cfg.ShadowRoot,
 	})
 }
@@ -277,6 +338,7 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		WorkspaceMode    *string `json:"workspace_mode"`
 		NetworkPolicy    *string `json:"network_policy"`
 		CredentialPolicy *string `json:"credential_policy"`
+		GitNetwork       *string `json:"git_network"`
 		ShadowRoot       *string `json:"shadow_root"`
 		Reason           string  `json:"reason"`
 	}
@@ -316,6 +378,14 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		}
 		cfg.CredentialPolicy = value
 	}
+	if body.GitNetwork != nil {
+		value := strings.TrimSpace(strings.ToLower(*body.GitNetwork))
+		if !validGitNetwork(value) {
+			BadRequest(w, "invalid git_network")
+			return
+		}
+		cfg.GitNetwork = value
+	}
 	if body.ShadowRoot != nil {
 		value := strings.TrimSpace(*body.ShadowRoot)
 		// 只做"显然是配置错误"的拦截：绝对路径、非空即必须绝对、不能是驱动器根。
@@ -342,10 +412,11 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		userID = claims.UserID
 	}
 	if err := h.store.SaveConfig(r.Context(), isolationSettingsCategory, map[string]interface{}{
-		"workspace_mode":    cfg.WorkspaceMode,
-		"network_policy":    cfg.NetworkPolicy,
-		"credential_policy": cfg.CredentialPolicy,
-		"shadow_root":       cfg.ShadowRoot,
+		"workspace_mode":     cfg.WorkspaceMode,
+		"network_policy":     cfg.NetworkPolicy,
+		"credential_policy":  cfg.CredentialPolicy,
+		"git_network_policy": cfg.GitNetwork,
+		"shadow_root":        cfg.ShadowRoot,
 	}, userID); err != nil {
 		InternalError(w, "save isolation settings failed")
 		return
@@ -355,12 +426,13 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		tenant = smTenantID(claims)
 	}
 	db.AuditLog(r.Context(), userID, tenant, "isolation.settings", "/v1/system/workspace-isolation",
-		fmt.Sprintf("workspace=%s network=%s credentials=%s shadow_root=%s",
-			cfg.WorkspaceMode, cfg.NetworkPolicy, cfg.CredentialPolicy, cfg.ShadowRoot), "", nil)
+		fmt.Sprintf("workspace=%s network=%s credentials=%s git_network=%s shadow_root=%s",
+			cfg.WorkspaceMode, cfg.NetworkPolicy, cfg.CredentialPolicy, cfg.GitNetwork, cfg.ShadowRoot), "", nil)
 	OK(w, map[string]interface{}{
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
+		"git_network":       cfg.GitNetwork,
 		"shadow_root":       cfg.ShadowRoot,
 		// 非空 ⇒ 换根后旧目录里还留着影子副本（不会迁移、也不会自动删），UI 负责提示。
 		"previous_shadow_root": orphanRoot(previousShadowRoot, cfg.ShadowRoot),
@@ -399,6 +471,7 @@ func (h *IsolationHandler) GetProject(w http.ResponseWriter, r *http.Request) {
 		"project_id":        loc.ID,
 		"network_policy":    project.network,
 		"credential_policy": project.credential,
+		"git_network":       project.gitNetwork,
 		"effective":         effective,
 	})
 }
@@ -417,6 +490,7 @@ func (h *IsolationHandler) PutProject(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		NetworkPolicy    *string `json:"network_policy"`
 		CredentialPolicy *string `json:"credential_policy"`
+		GitNetwork       *string `json:"git_network"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, "invalid body")
@@ -424,6 +498,7 @@ func (h *IsolationHandler) PutProject(w http.ResponseWriter, r *http.Request) {
 	}
 	network := IsolationInherit
 	credential := IsolationInherit
+	gitNetwork := IsolationInherit
 	if body.NetworkPolicy != nil {
 		network = strings.TrimSpace(strings.ToLower(*body.NetworkPolicy))
 		if network != IsolationInherit && !validNetworkPolicy(network) {
@@ -438,21 +513,28 @@ func (h *IsolationHandler) PutProject(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if body.GitNetwork != nil {
+		gitNetwork = strings.TrimSpace(strings.ToLower(*body.GitNetwork))
+		if gitNetwork != IsolationInherit && !validGitNetwork(gitNetwork) {
+			BadRequest(w, "invalid git_network")
+			return
+		}
+	}
 	if db.GlobalDBManager == nil {
 		JSONWithCode(w, http.StatusServiceUnavailable, "db_unavailable", nil, "database unavailable")
 		return
 	}
 	_, err := db.GlobalDBManager.Exec(r.Context(),
 		`UPDATE session_map_workspaces
-		    SET network_policy = $1, credential_policy = $2, updated_at = NOW()
-		  WHERE id = $3 AND tenant_id = $4 AND COALESCE(user_id,'') = $5`,
-		network, credential, wsID, smTenantID(claims), claims.UserID)
+		    SET network_policy = $1, credential_policy = $2, git_network_policy = $3, updated_at = NOW()
+		  WHERE id = $4 AND tenant_id = $5 AND COALESCE(user_id,'') = $6`,
+		network, credential, gitNetwork, wsID, smTenantID(claims), claims.UserID)
 	if err != nil {
 		InternalError(w, "save project isolation failed")
 		return
 	}
 	db.AuditLog(r.Context(), claims.UserID, smTenantID(claims), "isolation.project", wsID,
-		fmt.Sprintf("network=%s credentials=%s", network, credential), "", nil)
+		fmt.Sprintf("network=%s credentials=%s git_network=%s", network, credential, gitNetwork), "", nil)
 	h.GetProject(w, r)
 }
 
@@ -493,6 +575,7 @@ func (h *IsolationHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 		"session_id":        sid,
 		"network_policy":    isolationNullIfEmpty(session.network),
 		"credential_policy": isolationNullIfEmpty(session.credential),
+		"git_network":       isolationNullIfEmpty(session.gitNetwork),
 		"effective":         effective,
 	})
 }
@@ -550,20 +633,27 @@ func (h *IsolationHandler) PutSession(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, err.Error())
 		return
 	}
+	gitSet, gitNetwork, err := readOptionalPolicy(body, "git_network", validGitNetwork)
+	if err != nil {
+		BadRequest(w, err.Error())
+		return
+	}
 	_, err = db.GlobalDBManager.Exec(r.Context(),
 		`UPDATE sessions
 		    SET network_policy = CASE WHEN $1 THEN $2::varchar ELSE network_policy END,
 		        credential_policy = CASE WHEN $3 THEN $4::varchar ELSE credential_policy END,
+		        git_network_policy = CASE WHEN $5 THEN $6::varchar ELSE git_network_policy END,
 		        updated_at = NOW()
-		  WHERE id = $5 AND tenant_id = $6 AND COALESCE(user_id,'') = $7`,
-		networkSet, network, credentialSet, credential, sid, smTenantID(claims), claims.UserID)
+		  WHERE id = $7 AND tenant_id = $8 AND COALESCE(user_id,'') = $9`,
+		networkSet, network, credentialSet, credential, gitSet, gitNetwork,
+		sid, smTenantID(claims), claims.UserID)
 	if err != nil {
 		InternalError(w, "save session isolation failed")
 		return
 	}
 	db.AuditLog(r.Context(), claims.UserID, smTenantID(claims), "isolation.session", sid,
-		fmt.Sprintf("network_set=%t network=%v credentials_set=%t credentials=%v",
-			networkSet, network, credentialSet, credential), "", nil)
+		fmt.Sprintf("network_set=%t network=%v credentials_set=%t credentials=%v git_set=%t git_network=%v",
+			networkSet, network, credentialSet, credential, gitSet, gitNetwork), "", nil)
 	h.GetSession(w, r)
 }
 

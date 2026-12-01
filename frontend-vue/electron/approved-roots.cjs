@@ -82,10 +82,12 @@ function screenRootCandidate(input, options = {}) {
   const platform = options.platform || process.platform
   const raw = String(input || '').trim()
   if (!raw) return { ok: false, reason: 'empty-root', message: '项目根为空' }
-  if (!path.isAbsolute(raw)) return { ok: false, reason: 'root-not-absolute', message: '项目根必须是绝对路径' }
+  // UNC 先判，理由同 open-path-guard：`path.isAbsolute` 平台相关，而"网络共享不能当根"
+  // 这条判定在任何平台都成立。
   if (isUncPath(raw)) {
     return { ok: false, reason: 'unc-root', message: '不接受 UNC / 网络共享作为项目根' }
   }
+  if (!path.isAbsolute(raw)) return { ok: false, reason: 'root-not-absolute', message: '项目根必须是绝对路径' }
   const canonical = canonicalizeDir(raw)
   if (!canonical) return { ok: false, reason: 'empty-root', message: '项目根为空' }
   let st

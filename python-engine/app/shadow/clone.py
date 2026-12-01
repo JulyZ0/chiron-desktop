@@ -105,9 +105,18 @@ def _volume_mount_point(path: Path) -> str:
 
 
 def _volume_name(path: Path) -> str:
-    """``\\\\?\\Volume{guid}\\`` 形态；同卷判定用它（比比较盘符可靠）。"""
+    """卷标识；同卷判定用它（比比较盘符可靠）。
+
+    Windows：``\\\\?\\Volume{guid}\\``；
+    POSIX：``st_dev`` 的十进制串 —— 同一文件系统上的两个路径 st_dev 相同，
+    跨挂载点/跨设备（bind mount 到别的设备、tmpfs、独立分区）则不同。
+    探测失败返回空串，调用方按"不同卷"处理（安全侧：多一次真实复制，不谎称零拷贝）。
+    """
     if os.name != "nt":
-        return ""
+        try:
+            return f"dev:{os.stat(path).st_dev}"
+        except OSError:
+            return ""
     mount = _volume_mount_point(path)
     if not mount:
         return ""
@@ -224,10 +233,18 @@ def _probe_cached(root_str: str, source_str: str) -> VolumeInfo:
     if not same_volume:
         notes.append("shadow root is on a different volume than the project; copy is required")
     projfs = projfs_available()
-    if not projfs and os.name == "nt":
+    if os.name == "nt":
+        if not projfs:
+            notes.append(
+                "ProjFS is not available on this machine; the zero-copy strategy needs "
+                "`Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS`"
+            )
+    elif cow == "none":
+        # POSIX 上没有 ProjFS（Windows 专有）：不要给出在该平台无法执行的启用命令，
+        # 而是把"零拷贝为什么没生效"归因到真实条件（文件系统 / 同卷）。
         notes.append(
-            "ProjFS is not available on this machine; the zero-copy strategy needs "
-            "`Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS`"
+            "ProjFS is Windows-only and unavailable on this platform; zero-copy is off because "
+            f"fs={fs or 'unknown'} with same_volume={same_volume} offers no reflink/clonefile support"
         )
 
     return VolumeInfo(

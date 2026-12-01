@@ -13,6 +13,7 @@ import pytest
 
 from app.agent import git_checkpoint as gc
 from app.agent.prompt_engine import PromptEngine
+from app.tools.git_tools import GIT_NETWORK_PROTOCOLS
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -235,7 +236,9 @@ def test_checkpoint_git_environment_is_minimal_and_arguments_are_hardened(
     assert env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert env["GIT_TERMINAL_PROMPT"] == "0"
-    assert env["GIT_ALLOW_PROTOCOL"] == ""
+    # git 网络命令是**独立**策略（默认 allow）：allow 下不是空串，而是
+    # 限定协议白名单；deny 才是空串。见 tests/test_isolation_policy.py。
+    assert env["GIT_ALLOW_PROTOCOL"] == ":".join(GIT_NETWORK_PROTOCOLS)
     for name in (
         "GIT_DIR",
         "GIT_WORK_TREE",

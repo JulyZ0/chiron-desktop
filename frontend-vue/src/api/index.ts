@@ -1742,12 +1742,21 @@ export async function setKBVisibility(id: string, visibility: 'private' | 'tenan
 export type WorkspaceMode = 'none' | 'shadow'
 export type NetworkPolicy = 'default' | 'offline'
 export type CredentialPolicy = 'standard' | 'isolated'
+/**
+ * git 自己的网络子命令（clone/fetch/pull/push/…）能不能联网。
+ *
+ * 独立于 {@link NetworkPolicy}：`offline` 不顺手禁 git，`deny` 也不影响工具外呼。
+ * 默认 `allow` —— 历史实现把它硬编码成"永远禁网"，那是缺陷而不是设计。
+ */
+export type GitNetworkPolicy = 'allow' | 'deny'
 export type IsolationInherit = 'inherit'
 
 export interface WorkspaceIsolationSettings {
   workspace_mode: WorkspaceMode
   network_policy: NetworkPolicy
   credential_policy: CredentialPolicy
+  /** git 网络命令（独立设置，默认 allow）。 */
+  git_network?: GitNetworkPolicy
   /** 管理员配置的影子根目录（D3）；空 = 引擎侧默认。 */
   shadow_root?: string
   /** 换根后留在旧目录里的影子根（不会迁移也不会自动删；UI 提示手动清理）。 */
@@ -1811,8 +1820,10 @@ export interface IsolationEffective {
   workspace_mode: WorkspaceMode
   network_policy: NetworkPolicy
   credential_policy: CredentialPolicy
+  git_network?: GitNetworkPolicy
   source_network: string
   source_credentials: string
+  source_git_network?: string
   source_workspace: string
 }
 
@@ -1820,6 +1831,7 @@ export interface ProjectIsolation {
   project_id: string
   network_policy: NetworkPolicy | IsolationInherit
   credential_policy: CredentialPolicy | IsolationInherit
+  git_network: GitNetworkPolicy | IsolationInherit
   effective: IsolationEffective
 }
 
@@ -1827,6 +1839,7 @@ export interface SessionIsolation {
   session_id: string
   network_policy: NetworkPolicy | null
   credential_policy: CredentialPolicy | null
+  git_network: GitNetworkPolicy | null
   effective: IsolationEffective
 }
 
@@ -1928,6 +1941,20 @@ function unwrapData<T>(payload: unknown): T {
   return ((payload as { data?: T } | undefined)?.data ?? payload) as T
 }
 
+/** 只读隔离脉搏：普通账号也能读（`/v1/system/pulse`，不带 admin 权限要求）。 */
+export interface SystemPulse {
+  workspace_mode: WorkspaceMode
+  network_policy: NetworkPolicy
+  credential_policy: CredentialPolicy
+  git_network: GitNetworkPolicy
+}
+
+/** 读本机隔离脉搏（首页/状态条使用）。 */
+export async function getSystemPulse(): Promise<SystemPulse> {
+  const resp = await api.get('/v1/system/pulse')
+  return unwrapData<SystemPulse>(resp.data)
+}
+
 export async function getWorkspaceIsolation(): Promise<WorkspaceIsolationSettings> {
   const resp = await api.get('/v1/system/workspace-isolation')
   return unwrapData<WorkspaceIsolationSettings>(resp.data)
@@ -1976,7 +2003,11 @@ export async function getProjectIsolation(projectId: string): Promise<ProjectIso
 
 export async function setProjectIsolation(
   projectId: string,
-  body: { network_policy?: NetworkPolicy | IsolationInherit; credential_policy?: CredentialPolicy | IsolationInherit },
+  body: {
+    network_policy?: NetworkPolicy | IsolationInherit
+    credential_policy?: CredentialPolicy | IsolationInherit
+    git_network?: GitNetworkPolicy | IsolationInherit
+  },
 ): Promise<ProjectIsolation> {
   const resp = await api.put(`/v1/session-map/projects/${encodeURIComponent(projectId)}/isolation`, body)
   return unwrapData<ProjectIsolation>(resp.data)
@@ -1989,7 +2020,11 @@ export async function getSessionIsolation(sessionId: string): Promise<SessionIso
 
 export async function setSessionIsolation(
   sessionId: string,
-  body: { network_policy?: NetworkPolicy | null; credential_policy?: CredentialPolicy | null },
+  body: {
+    network_policy?: NetworkPolicy | null
+    credential_policy?: CredentialPolicy | null
+    git_network?: GitNetworkPolicy | null
+  },
 ): Promise<SessionIsolation> {
   const resp = await api.put(`/v1/sessions/${encodeURIComponent(sessionId)}/isolation`, body)
   return unwrapData<SessionIsolation>(resp.data)

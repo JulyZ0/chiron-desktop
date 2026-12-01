@@ -27,6 +27,7 @@ from app.tools.context import get_tool_context
 
 NETWORK_ENV_KEY = "isolation_network_policy"
 CREDENTIAL_ENV_KEY = "isolation_credential_policy"
+GIT_NETWORK_ENV_KEY = "isolation_git_network_policy"
 
 
 class NetworkPolicy(StrEnum):
@@ -37,6 +38,30 @@ class NetworkPolicy(StrEnum):
 class CredentialPolicy(StrEnum):
     STANDARD = "standard"
     ISOLATED = "isolated"
+
+
+class GitNetworkPolicy(StrEnum):
+    """git 的网络子命令（clone/fetch/pull/push…）能不能联网。
+
+    这一项**曾经不是**独立设置：它被硬编码在 sandbox 的 git 分支里，等于"永远禁网"，
+    并被文案写成 network=default 的一部分。两件事的语义其实不同：
+
+    * `network=offline` 说的是"Agent 的工具/子进程不要去外网"；
+    * git 的网络子命令是一次**用户可见的、以项目为单位的**操作（`git fetch`、
+      `git push`），被离线策略顺带干掉会让"禁外网"变成一个连同步代码都做不到的开关。
+
+    所以它独立成项，默认 `allow`（历史硬编码行为是 deny，那是个缺陷而不是设计）。
+    """
+
+    ALLOW = "allow"
+    DENY = "deny"
+
+
+#: 一定会联网的 git 子命令。`remote` 也在内：`git remote update` / `prune` 会外呼，
+#: 而"纯本地"的 `git remote -v` 在 deny 下被一起挡掉是可接受的（安全侧宁可多说一句）。
+GIT_NETWORK_SUBCOMMANDS: frozenset[str] = frozenset(
+    {"clone", "fetch", "pull", "push", "remote", "submodule", "archive", "ls-remote"}
+)
 
 
 #: 已知会发起外部网络请求的内置工具。MCP/插件工具由注册表按 ``source`` 另行判定。
@@ -122,8 +147,10 @@ SECRET_TEMPLATE_NAMES: frozenset[str] = frozenset(
 class IsolationPolicy:
     network: NetworkPolicy = NetworkPolicy.DEFAULT
     credentials: CredentialPolicy = CredentialPolicy.STANDARD
+    git_network: GitNetworkPolicy = GitNetworkPolicy.ALLOW
     source_network: str = "default"
     source_credentials: str = "default"
+    source_git_network: str = "default"
 
     @property
     def offline(self) -> bool:
@@ -133,12 +160,18 @@ class IsolationPolicy:
     def isolated_credentials(self) -> bool:
         return self.credentials is CredentialPolicy.ISOLATED
 
+    @property
+    def git_online(self) -> bool:
+        return self.git_network is GitNetworkPolicy.ALLOW
+
     def as_dict(self) -> dict[str, str]:
         return {
             "network": self.network.value,
             "credentials": self.credentials.value,
+            "git_network": self.git_network.value,
             "source_network": self.source_network,
             "source_credentials": self.source_credentials,
+            "source_git_network": self.source_git_network,
         }
 
 
@@ -165,14 +198,19 @@ def policy_from_context() -> IsolationPolicy:
     credentials = _parse_enum(
         raw.get("credentials"), CredentialPolicy, CredentialPolicy.STANDARD
     )
+    git_network = _parse_enum(
+        raw.get("git_network"), GitNetworkPolicy, GitNetworkPolicy.ALLOW
+    )
     # 项目密钥脱敏只在影子存在时成立；直接模式下不能给 "isolated" 这个假承诺。
     if credentials is CredentialPolicy.ISOLATED and not get_tool_context("shadow_root"):
         credentials = CredentialPolicy.STANDARD
     return IsolationPolicy(
         network=network,  # type: ignore[arg-type]
         credentials=credentials,  # type: ignore[arg-type]
+        git_network=git_network,  # type: ignore[arg-type]
         source_network=str(raw.get("source_network") or "default"),
         source_credentials=str(raw.get("source_credentials") or "default"),
+        source_git_network=str(raw.get("source_git_network") or "default"),
     )
 
 
@@ -187,8 +225,12 @@ def set_policy_context(raw: dict[str, Any] | None) -> IsolationPolicy:
             credentials=_parse_enum(
                 raw.get("credentials"), CredentialPolicy, CredentialPolicy.STANDARD
             ),  # type: ignore[arg-type]
+            git_network=_parse_enum(
+                raw.get("git_network"), GitNetworkPolicy, GitNetworkPolicy.ALLOW
+            ),  # type: ignore[arg-type]
             source_network=str(raw.get("source_network") or "default"),
             source_credentials=str(raw.get("source_credentials") or "default"),
+            source_git_network=str(raw.get("source_git_network") or "default"),
         )
     set_tool_context(isolation=policy.as_dict())
     return policy
@@ -296,6 +338,26 @@ def credential_write_denial(path: str) -> str | None:
             f"credential policy {policy.credentials.value} "
             f"(source={policy.source_credentials}); switch this session to 'standard' "
             "if you need to edit them"
+        )
+    return None
+
+
+def git_network_denial(subcommand: str) -> str | None:
+    """`git_network=deny` 下拦掉要联网的 git 子命令；``None`` = 放行。
+
+    这一项与 `network` 策略**互不相干**：`network=offline` 不会顺手禁掉 git 联网，
+    `git_network=deny` 也不影响 `web_fetch` 之类的网络工具。本地子命令（`status` /
+    `add` / `commit` / `log` …）在两挡下都放行。
+    """
+    policy = policy_from_context()
+    if policy.git_online:
+        return None
+    sub = (subcommand or "").strip().lower()
+    if sub in GIT_NETWORK_SUBCOMMANDS:
+        return (
+            f"git_network_denied: 'git {sub}' needs network access but git network "
+            f"commands are disabled (source={policy.source_git_network}); "
+            "enable git network commands for this project or session if you need it"
         )
     return None
 

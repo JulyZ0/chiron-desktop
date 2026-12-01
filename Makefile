@@ -51,6 +51,11 @@ dev-down:
 	docker compose down
 
 # ── 提交前自查 ──
+# `hooks`：安装仓库自带的 git hooks（.githooks/pre-commit = 编码门禁，
+# 与 CI 同一条命令，把 BOM / U+FFFD 挡在提交之前）。
+hooks:
+	bash scripts/install-git-hooks.sh
+
 # `check` 是快检（几十秒）；`check-all` 跑全量（pytest 约 2000 例 + 前端构建，数分钟）。
 docs-check:
 	python scripts/check_doc_links.py
@@ -131,7 +136,7 @@ docker-build:
 docker-run:
 	docker compose up -d
 
-.PHONY: all build run clean test lint fmt dev dev-up dev-up-scale dev-down \
+.PHONY: all build run clean test lint fmt dev dev-up dev-up-scale dev-down hooks \
 	docs-check check-go check check-py check-web check-all smoke smoke-fast \
 	release-ready integration integration-static \
 	integration integration-static verify-after-build verify-after-build-json \

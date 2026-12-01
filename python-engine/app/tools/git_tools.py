@@ -8,6 +8,7 @@ import os
 import time
 from typing import Any
 
+from app.isolation_policy import GitNetworkPolicy, policy_from_context
 from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
@@ -28,6 +29,38 @@ _GIT_SAFE_CONFIG: tuple[tuple[str, str], ...] = (
     ("core.askPass", ""),
     ("protocol.allow", "never"),
 )
+
+#: `git_network=allow` 时放行的协议。
+#:
+#: **刻意不含 `ext`**：`ext::sh -c …` 是"用 git 远程语法执行任意命令"，放开它等于
+#: 把硬化层整段作废。这里只放真实传输协议。
+GIT_NETWORK_PROTOCOLS: tuple[str, ...] = ("file", "git", "http", "https", "ssh")
+
+
+def git_safe_config(
+    git_network: GitNetworkPolicy | None = None,
+) -> tuple[tuple[str, str], ...]:
+    """按 `git_network` 策略给出 `-c` 安全配置。
+
+    两挡共用的部分（hooks / pager / fsmonitor / 外部 diff / 凭证助手 / ssh 命令）
+    一律保留 —— 那些是"仓库配置能执行程序"的入口，与能不能联网无关。
+
+    只有协议开关跟着 `git_network` 走：
+
+    * `deny`：`protocol.allow=never` 且不给任何协议例外（历史行为）；
+    * `allow`：仍以 `protocol.allow=never` 兜底，再逐个放开
+      :data:`GIT_NETWORK_PROTOCOLS` —— 而不是干脆 `always`，否则仓库配置里的
+      `protocol.ext` 之类会被一并信任。
+    """
+    policy_allow = git_network is GitNetworkPolicy.ALLOW
+    if not policy_allow:
+        return _GIT_SAFE_CONFIG
+    base = tuple(item for item in _GIT_SAFE_CONFIG if item[0] != "protocol.allow")
+    overrides: tuple[tuple[str, str], ...] = (
+        ("protocol.allow", "never"),
+        *((f"protocol.{name}.allow", "always") for name in GIT_NETWORK_PROTOCOLS),
+    )
+    return base + overrides
 _GIT_ENV_KEYS = frozenset({"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"})
 
 #: 模型给出的 git 参数里，这几个能**把安全配置重新打开**（或换一个仓库/一套配置来跑）——
@@ -47,9 +80,21 @@ _GIT_FORBIDDEN_OPTIONS: tuple[str, ...] = (
 )
 
 
+def git_allow_protocol_env(value: GitNetworkPolicy) -> str:
+    """`GIT_ALLOW_PROTOCOL` 的取值：`allow` 时是白名单，`deny` 时是空串。
+
+    空串是 git 的"一个协议都不许"，比不设这个变量更强（不设等于用默认规则）。
+    `git_network=allow` 时也只列白名单 —— 同样不含 `ext`。
+    """
+    if value is GitNetworkPolicy.ALLOW:
+        return ":".join(GIT_NETWORK_PROTOCOLS)
+    return ""
+
+
 def _git_environment() -> dict[str, str]:
     from app.tools.sandbox import sandboxed_env
 
+    policy = policy_from_context()
     env = {key: value for key, value in sandboxed_env().items() if key in _GIT_ENV_KEYS}
     env.update(
         {
@@ -59,7 +104,7 @@ def _git_environment() -> dict[str, str]:
             "GIT_PAGER": "cat",
             "PAGER": "cat",
             "GIT_OPTIONAL_LOCKS": "0",
-            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_ALLOW_PROTOCOL": git_allow_protocol_env(policy.git_network),
             "GIT_PROTOCOL_FROM_USER": "0",
             "LC_ALL": "C",
             "LANG": "C",
@@ -126,7 +171,7 @@ async def _run_git(
 
     started = time.monotonic()
     cmd = ["git", "--no-pager"]
-    for key, value in (*_GIT_SAFE_CONFIG, *config_overrides):
+    for key, value in (*git_safe_config(policy_from_context().git_network), *config_overrides):
         cmd.extend(("-c", f"{key}={value}"))
     cmd.extend(args)
     # 按隔离档位包装：git 能改工作区外的一切（`-C`、hooks、`core.pager`），
@@ -258,7 +303,7 @@ async def harden_shell_git(
     if probe_error:
         return None, probe_error
     cmd = ["git", "--no-pager"]
-    for key, value in (*_GIT_SAFE_CONFIG, *overrides):
+    for key, value in (*git_safe_config(policy_from_context().git_network), *overrides):
         cmd.extend(("-c", f"{key}={value}"))
     cmd.extend(argv)
     return cmd, None
@@ -276,6 +321,8 @@ def git_exec_env(base: dict[str, str] | None = None) -> dict[str, str]:
     """
     from app.tools.sandbox import sandboxed_env
 
+    policy = policy_from_context()
+    safe_config = git_safe_config(policy.git_network)
     env = dict(sandboxed_env() if base is None else base)
     env.update(
         {
@@ -285,14 +332,14 @@ def git_exec_env(base: dict[str, str] | None = None) -> dict[str, str]:
             "GIT_PAGER": "cat",
             "PAGER": "cat",
             "GIT_OPTIONAL_LOCKS": "0",
-            "GIT_ALLOW_PROTOCOL": "",
+            "GIT_ALLOW_PROTOCOL": git_allow_protocol_env(policy.git_network),
             "GIT_PROTOCOL_FROM_USER": "0",
         }
     )
-    for index, (key, value) in enumerate(_GIT_SAFE_CONFIG):
+    for index, (key, value) in enumerate(safe_config):
         env[f"GIT_CONFIG_KEY_{index}"] = key
         env[f"GIT_CONFIG_VALUE_{index}"] = value
-    env["GIT_CONFIG_COUNT"] = str(len(_GIT_SAFE_CONFIG))
+    env["GIT_CONFIG_COUNT"] = str(len(safe_config))
     return env
 
 

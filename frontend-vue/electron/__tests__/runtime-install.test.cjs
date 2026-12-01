@@ -1095,8 +1095,16 @@ test('ensureRuntime：minor 版本对不上时不做无用的增量同步，直�
  * 单次 249.9s，进度页从 installing-deps 起再无任何输出，用户只能杀掉进程）。
  */
 
-/** 一个永不结束、可以随时被 kill 的假子进程 */
-function silentChild() {
+/**
+ * 一个永不结束、可以随时被 kill 的假子进程。
+ *
+ * `keepAlive` 不是装饰：`runCommand` 的计时器全部 `unref()`（它们不该拖住应用退出），
+ * 而假子进程没有任何真实句柄。于是 await 期间事件循环是**空的** —— node 22 的 test
+ * runner 会因此判定 "Promise resolution is still pending but the event loop has already
+ * resolved"，把这条与后续的用例统统标成 `cancelledByParent`（CI 上是 1 fail + 10
+ * cancelled）。这里显式持有一个 ref 的计时器，让 await 有东西可等；测试结束即清掉。
+ */
+function silentChild(t) {
   const EventEmitter = require('node:events')
   const child = new EventEmitter()
   child.stdout = new EventEmitter()
@@ -1106,11 +1114,13 @@ function silentChild() {
     child.killed = true
     return true
   }
+  const keepAlive = setInterval(() => {}, 1000)
+  if (t && typeof t.after === 'function') t.after(() => clearInterval(keepAlive))
   return child
 }
 
-test('runCommand：静默超过 idleTimeout 就判定为网络阻塞并中止', async () => {
-  const child = silentChild()
+test('runCommand：静默超过 idleTimeout 就判定为网络阻塞并中止', async t => {
+  const child = silentChild(t)
   const started = Date.now()
   await assert.rejects(
     installer._internal.runCommand('uv.exe', ['pip', 'install'], {
@@ -1128,8 +1138,8 @@ test('runCommand：静默超过 idleTimeout 就判定为网络阻塞并中止', 
   assert.ok(Date.now() - started < 5000, '不该等到总超时才失败')
 })
 
-test('runCommand：持续有输出时不被无进展超时误杀', async () => {
-  const child = silentChild()
+test('runCommand：持续有输出时不被无进展超时误杀', async t => {
+  const child = silentChild(t)
   const lines = []
   const timer = setInterval(() => child.stdout.emit('data', Buffer.from('Downloading x\n')), 40)
   const pending = installer._internal.runCommand('uv.exe', ['pip', 'install'], {
@@ -1148,8 +1158,8 @@ test('runCommand：持续有输出时不被无进展超时误杀', async () => {
   assert.ok(lines.length >= 3, '输出应逐行进 onLine，这正是进度页的数据来源')
 })
 
-test('runCommand：取消信号立刻中止并杀掉子进程', async () => {
-  const child = silentChild()
+test('runCommand：取消信号立刻中止并杀掉子进程', async t => {
+  const child = silentChild(t)
   const controller = new AbortController()
   const pending = installer._internal.runCommand('uv.exe', ['pip', 'install'], {
     spawn: () => child,

@@ -36,6 +36,7 @@ export default {
   new_model_route: "مسار نموذج جديد",
   no_matching_skills: "لا توجد مهارات مطابقة",
   no_skills: "لا توجد مهارات",
+  install_skills_from_the_market_or_upload_a_local_skill_package: "ثبّت مهارة من السوق أو ارفع حزمة مهارة محلية.",
   source_agent_id_click_to_open: "وكيل المصدر #{id}، انقر للفتح",
   model_switched_model_affects_subsequent_messages_only: "تم تبديل النموذج: {model} (يؤثر على الرسائل اللاحقة فقط)",
   click_new_plugin_at_the_top_right_to_configure_cli_tool_integration: "انقر «New Plugin» في أعلى اليمين لإعداد تكامل أدوات سطر الأوامر",

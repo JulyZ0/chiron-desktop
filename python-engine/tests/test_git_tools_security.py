@@ -288,7 +288,8 @@ async def test_git_argv_and_environment_are_hardened(git_repo: Path, monkeypatch
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert env["GIT_TERMINAL_PROMPT"] == "0"
     assert env["GIT_PAGER"] == "cat"
-    assert env["GIT_ALLOW_PROTOCOL"] == ""
+    # 见 tests/test_isolation_policy.py：默认 allow 只放行协议白名单。
+    assert env["GIT_ALLOW_PROTOCOL"] == ":".join(git_tools.GIT_NETWORK_PROTOCOLS)
     assert env["GIT_PROTOCOL_FROM_USER"] == "0"
     for name in (
         "GIT_DIR",

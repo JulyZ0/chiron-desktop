@@ -32,6 +32,11 @@ if (!('ResizeObserver' in globalThis)) {
 const apiMocks = vi.hoisted(() => ({
   // 调用签名带 url：下面的 routeGet() 按 URL 分派响应；实现本身忽略入参
   get: vi.fn<(url: string) => Promise<unknown>>(() => Promise.resolve({ data: { data: [] } })),
+  // 隔离设置是 admin 接口：默认就让它是 403，模拟普通账号（首页必须优雅降级）。
+  isolation: vi.fn((): Promise<unknown> => Promise.reject(Object.assign(
+    new Error('forbidden'),
+    { response: { status: 403 } },
+  ))),
 }))
 
 const quickMocks = vi.hoisted(() => ({
@@ -43,6 +48,7 @@ const quickMocks = vi.hoisted(() => ({
 // 的那条说明）。值取中性：本套用例不测登录态，只挂载视图。
 vi.mock('../../api', () => ({
   api: { get: apiMocks.get },
+  getSystemPulse: apiMocks.isolation,
   currentAuthGeneration: () => 0,
   bumpAuthGeneration: () => 0,
   awaitAuthGeneration: async () => 0,
@@ -238,6 +244,40 @@ describe('HomeView（工作台仪表盘）', () => {
 
     expect(router.currentRoute.value.path).toBe('/chat')
     expect(router.currentRoute.value.query.session).toBe('s-1')
+    wrapper.unmount()
+  })
+
+  it('★ 本机脉搏：读不到隔离设置时如实说读不到，且不影响其它块', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(apiMocks.isolation).toHaveBeenCalled()
+    // 403 不伪装成"无影子 / 网络默认"这类猜测值，只说明读不到。
+    const pulse = wrapper.find('.pulse-panel')
+    expect(pulse.exists()).toBe(true)
+    expect(pulse.text()).toContain('读不到')
+    expect(pulse.text()).not.toContain('影子工作区')
+    // 其它块照常：会话仍在、用量仍在。
+    expect(wrapper.findAll('.session-row')).toHaveLength(2)
+    expect(wrapper.findAll('.usage-value')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('★ 本机脉搏：读得到时把 git 网络命令单独列出来（不与网络混成一条）', async () => {
+    apiMocks.isolation.mockResolvedValueOnce({
+      workspace_mode: 'shadow',
+      network_policy: 'offline',
+      credential_policy: 'standard',
+      git_network: 'allow',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const text = wrapper.find('.pulse-panel').text()
+    expect(text).toContain('影子工作区')
+    expect(text).toContain('禁外网')
+    // 关键契约：network=offline 与 git 网络是两件事，必须分别可见。
+    expect(text).toContain('git 网络：允许')
     wrapper.unmount()
   })
 })
