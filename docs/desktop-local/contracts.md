@@ -235,6 +235,22 @@ Windows 上写 `container` 会让所有命令 fail-closed（表面"隔离更强"
 所以默认策略仍是**串行复制 + 顺手哈希**；线程池/块克隆只是探测结果，不静默启用
 （块克隆仅 ReFS 且小文件反而更慢，另有零填充正确性陷阱）。
 
+**零拷贝（ProjFS）尚未实施**，只有能力探测：`status.volume.projfs` 表示本机是否具备
+ProjFS 运行时（判据是 `System32\ProjectedFSLib.dll` 是否存在，不需要提权）。
+启用脚本：`scripts/projfs_enable.ps1`（需管理员）。要不要投它，先过
+[projfs-poc.md](projfs-poc.md) 的四条门禁；最关键的一条是"典型回合跑不跑构建"——
+跑构建时水合退化成一次全量复制，ProjFS 救不了。
+
+### 懒拷贝（`CHIRON_SHADOW_LAZY=1`）
+
+不复制 tracked 文件，**读穿透**到真实仓库，写才落影子（`app/shadow/lazy.py`）。
+本机实测：创建 5.29 s / 90.1 MB → **3.64 s / 1.5 MB**。
+
+硬边界：**懒模式下 shell/git 命令被拒**（外部进程看不到未物化文件，跑构建会得到假失败），
+`status.mode` 为 `lazy`；用户点「物化全部文件」（`POST .../shadow/materialize`）后模式转
+`full`，shell 恢复。语义不变量是「未物化 ⇒ 影子内容 == 真实内容 == base 内容」，所以
+`manifest.scan(fallback_root=...)` 把未物化路径按真实仓库读，`apply` 只搬真正改过的文件。
+
 ### 影子与检查点的边界（薄合并）
 
 两者**共用检查点的存储与回滚**，但 diff 各管一段：影子用 `manifest`（噪声过滤、密钥占位、

@@ -118,6 +118,18 @@ def test_choose_strategy_is_serial_by_default(tmp_path: Path) -> None:
     assert clone.choose_strategy(info) == clone.STRATEGY_SERIAL
 
 
+def test_projfs_probe_never_raises(tmp_path: Path) -> None:
+    """能力探测是增强信息：本机没装 ProjFS 也必须给出确定的 False，而不是异常。"""
+    available = clone.projfs_available()
+    assert isinstance(available, bool)
+    payload = clone.volume_info(tmp_path, tmp_path).as_dict()
+    assert payload["projfs"] is available
+    if not available:
+        # 没有 ProjFS 时 notes 必须说明启用方式，否则用户不知道为什么"零拷贝"没生效。
+        notes = " ".join(payload["notes"])
+        assert "Client-ProjFS" in notes
+
+
 def test_scope_root_env_fallback(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """没下发配置时退回 `CHIRON_SHADOW_ROOT`（部署级 env）。"""
     monkeypatch.setenv("CHIRON_SHADOW_ROOT", str(tmp_path))

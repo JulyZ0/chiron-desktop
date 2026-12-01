@@ -177,6 +177,15 @@ async def shadow_sweep(request: Request) -> dict[str, Any]:
         return await asyncio.to_thread(manager.sweep_shadows)
 
 
+@router.post("/materialize")
+async def shadow_materialize(request: Request) -> dict[str, Any]:
+    """把懒拷贝影子物化全部（模式转 full），之后 shell 恢复可用。"""
+    body = await _body(request)
+    root, project_id = _root(body.get("root")), _project(body.get("project_id"))
+    with shadow_paths.shadow_root_scope(_scope(body)):
+        return await asyncio.to_thread(manager.materialize_all, root, project_id)
+
+
 @router.post("/list")
 async def shadow_list(request: Request) -> dict[str, Any]:
     """列出该影子根下的所有影子（设置页「影子管理」用它）。"""

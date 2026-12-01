@@ -194,6 +194,14 @@ async function save() {
     )
     apply(next)
     message.success(t('settings.workspace_saved'))
+    // 换根后旧目录里的影子不会被迁移也不会自动删：不提示就会静默占盘。
+    if (next.previous_shadow_root) {
+      message.warning(
+        t('settings.shadow_root_orphan', { path: next.previous_shadow_root }),
+        10,
+      )
+    }
+    await loadUsage()
   } catch (err) {
     message.error(serverErrorMessage(err, t('settings.workspace_save_failed')))
   } finally {

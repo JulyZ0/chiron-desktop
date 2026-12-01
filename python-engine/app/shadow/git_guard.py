@@ -218,3 +218,24 @@ def shadow_git_denial(
     if isolated_credentials:
         return _credential_reason(subcommand, rest)
     return None
+
+
+#: 会把"整个工作树"加进索引的 `git add` 形式。用它们时无法逐个确认被加入的路径，
+#: 于是密钥文件会**静默进对象库**（`git add` 之后即使不提交，blob 也已经写进 `.git`）。
+WHOLE_TREE_ADD_FLAGS = frozenset({"-A", "--all", "--no-ignore-removal", ":/"})
+
+
+def stages_whole_tree(argv: list[str]) -> bool:
+    """``git add`` 是否会整树暂存（``-A`` / ``--all`` / ``.`` / ``:/``）。纯 argv 判定。"""
+    subcommand, rest = split_subcommand(argv)
+    if subcommand != "add":
+        return False
+    for token in rest:
+        if token == "--":
+            continue
+        if token in WHOLE_TREE_ADD_FLAGS or token == ".":
+            return True
+        # 合并短选项（`-Av`）同样会整树暂存。
+        if token.startswith("-") and not token.startswith("--") and "A" in token[1:]:
+            return True
+    return False

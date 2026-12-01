@@ -98,6 +98,25 @@ SECRET_SUFFIXES: tuple[str, ...] = (
 )
 SECRET_PREFIXES: tuple[str, ...] = ("id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 
+#: 模板类文件名：**不含真实值**，是给人和 Agent 看的样板。
+#:
+#: 为什么必须单列：`.env.*` 通配会把 `.env.example` 也算成密钥，于是
+#: 1) 影子里它被替换成 `[redacted]`，Agent 改不了模板；
+#: 2) `git add -A` 的密钥拦截会因为仓库里有个模板就整条命令被拒 —— 噪声会把
+#:    真正的拦截淹没掉。
+#: 代价：若有人把真实值写进 `.env.example`，它不会被当作密钥。这是**命名约定**
+#: 的代价，比"模板不可编辑 + 拦截全是误报"更容易接受；文档里写明该约定。
+SECRET_TEMPLATE_NAMES: frozenset[str] = frozenset(
+    {
+        ".env.example",
+        ".env.sample",
+        ".env.template",
+        ".env.dist",
+        ".env.defaults",
+        ".env.example.local",
+    }
+)
+
 
 @dataclass(frozen=True)
 class IsolationPolicy:
@@ -184,9 +203,16 @@ def is_secret_path(path: str) -> bool:
     if any(part.lower() in SECRET_DIR_NAMES for part in parts):
         return True
     base = parts[-1].lower() if parts else normalized.lower()
+    if base in SECRET_TEMPLATE_NAMES:
+        return False
     if base in SECRET_FILE_NAMES:
         return True
     if base.startswith(".env."):
+        return True
+    # `*.env`：`prod.env` / `secrets.env` 这类命名与 `.env` 等价，
+    # 但早先只认 `.env` 前缀，于是它们在 isolated 下既不脱敏也不禁止写回
+    # （检查点侧 `SECRET_GLOBS` 一直排除它们 —— 两侧口径必须一致）。
+    if base.endswith(".env"):
         return True
     if base.startswith(SECRET_PREFIXES):
         return True

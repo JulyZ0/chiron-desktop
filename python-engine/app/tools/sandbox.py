@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shlex
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -979,6 +980,52 @@ def _assignment_reason(assignments: tuple[str, ...]) -> str | None:
     return None
 
 
+def _whole_tree_add_reason(argv: list[str]) -> str | None:
+    """`git add -A` / `--all` / `.` 会不会把密钥文件一并塞进对象库；是则拒绝。
+
+    为什么这条必须在 **shell 层**：文件工具（write_file 等）已经排除密钥路径，但
+    `git add -A` 一句话就能把 `.env` / `prod.env` / `*.pem` 写进 `.git` 的对象库 ——
+    即便随后不提交，blob 也已经落盘，`git cat-file` 就能读出来。影子共享真实仓库的
+    `.git`，所以这条同时是"影子不得污染用户对象库"的一部分。
+
+    只看**未跟踪且未被 ignore** 的文件：ignore 的文件不会被 `add -A` 收进去，而
+    枚举 ignored（`git ls-files --ignored`）在本机实测要 11.7 s，代价不可接受。
+    """
+    from app.isolation_policy import is_secret_path
+    from app.shadow.git_guard import stages_whole_tree
+
+    if not stages_whole_tree(argv):
+        return None
+    try:
+        root = Path(workspace_dir())
+    except Exception:  # noqa: BLE001 — 没有工作区就交给后续白名单判定
+        return None
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(root), "ls-files", "-z", "--others", "--exclude-standard"],
+            capture_output=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        # 枚举失败不阻断命令：这里只是**额外**一层保护，宁可放行也不要误杀。
+        return None
+    if proc.returncode != 0:
+        return None
+    hits = [
+        os.fsdecode(item)
+        for item in proc.stdout.split(b"\0")
+        if item and is_secret_path(os.fsdecode(item))
+    ]
+    if not hits:
+        return None
+    shown = ", ".join(sorted(hits)[:5])
+    more = f" 等 {len(hits)} 个" if len(hits) > 5 else ""
+    return (
+        f"git add 会整树暂存，而这会把密钥文件写进 .git 对象库：{shown}{more}。"
+        "请改为显式路径（git add <文件>），或先把它们加入 .gitignore。"
+    )
+
+
 def _command_text_reason(program: ShellProgram) -> str | None:
     for cmd in program.commands:
         reason = _assignment_reason(cmd.assignments)
@@ -1006,6 +1053,9 @@ def _command_text_reason(program: ShellProgram) -> str | None:
             shadow_reason = shadow_git_denial(list(cmd.argv[1:]))
             if shadow_reason:
                 return shadow_reason
+            secret_reason = _whole_tree_add_reason(list(cmd.argv[1:]))
+            if secret_reason:
+                return secret_reason
         if not _exe_allowed(exe_name, builtins=True):
             return f"executable not allowed: {exe_name}"
         offline_reason = offline_dev_reason(exe_name, list(cmd.argv[1:]))
@@ -1339,6 +1389,14 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
             "error": "command blocked: absolute-path / parent-directory access is not allowed in sandbox",
             "reason": esc,
         }
+
+    # 懒拷贝影子：未物化的文件在磁盘上不存在，外部命令会得到"假失败"。
+    # 明确拒绝优于让 `npm test` 报"文件不存在"——后者会被当成"代码是坏的"。
+    from app.shadow.lazy import shell_denial
+
+    lazy_reason = shell_denial()
+    if lazy_reason:
+        return {"error": f"command blocked: {lazy_reason}", "reason": "shadow_lazy"}
 
     # 第二层：解析命令 + 白名单校验
     args, reason = _parse_command(command)

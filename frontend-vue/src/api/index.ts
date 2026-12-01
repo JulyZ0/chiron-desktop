@@ -1750,6 +1750,8 @@ export interface WorkspaceIsolationSettings {
   credential_policy: CredentialPolicy
   /** 管理员配置的影子根目录（D3）；空 = 引擎侧默认。 */
   shadow_root?: string
+  /** 换根后留在旧目录里的影子根（不会迁移也不会自动删；UI 提示手动清理）。 */
+  previous_shadow_root?: string
 }
 
 /** 影子根所在卷的事实（引擎探测；用于告诉管理员"这块盘行不行"）。 */
@@ -1865,6 +1867,11 @@ export interface ShadowStatus {
   cancelable?: boolean
   // 影子根所在卷的事实（D3）：创建慢/配额兑现不了的根因大多在这里，而不是复制算法。
   volume?: ShadowVolumeInfo
+  /**
+   * lazy = 懒拷贝（文件按需读、未物化到磁盘，shell 不可用）；
+   * full = 全部物化。缺省按 full 处理（老数据）。
+   */
+  mode?: 'lazy' | 'full'
   busy?: boolean
   workspace_mode?: WorkspaceMode
   network_policy?: NetworkPolicy
@@ -2021,8 +2028,20 @@ export async function applyShadow(
   return unwrapData<ShadowApplyResult>(resp.data)
 }
 
-export async function discardShadow(projectId: string): Promise<{ ok: boolean; error?: string; cancelling?: boolean }> {
+/** 把懒拷贝影子物化全部（之后 shell 恢复可用）。 */
+export async function materializeShadow(
+  projectId: string,
+): Promise<{ ok: boolean; error?: string; materialized?: number; mode?: string }> {
   const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/materialize`,
+    {},
+  )
+  return unwrapData<{ ok: boolean; error?: string; materialized?: number; mode?: string }>(
+    resp.data,
+  )
+}
+
+export async function discardShadow(projectId: string): Promise<{ ok: boolean; error?: string; cancelling?: boolean }> {  const resp = await api.post(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/discard`,
     {},
   )

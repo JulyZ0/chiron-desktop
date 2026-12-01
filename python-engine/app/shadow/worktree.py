@@ -545,6 +545,7 @@ def create_worktree(
     credential_policy: CredentialPolicy,
     progress: ProgressFn = _no_progress,
     cancelled: CancelFn | None = None,
+    lazy: bool = False,
 ) -> dict[str, object]:
     """创建影子 worktree，返回可写入 meta 的字段。
 
@@ -552,6 +553,9 @@ def create_worktree(
     （本仓库实测 13 秒级），没有进度用户只会看到"发出去了不出字"。
     ``cancelled`` 在文件/阶段边界被检查，返回 True 即以 `ShadowError("cancelled")` 收尾
     —— **不做强制中断**：删一个正在被复制的目录只会留下半成品。
+    ``lazy``：懒拷贝（见 `app/shadow/lazy.py`）。tracked 文件**不复制**，只建清单；
+    读到未物化路径时由后端穿透到真实仓库，写才落影子。代价是 shell 不可用，直到
+    用户点「物化全部」。
     """
     real_root = Path(real_root).resolve()
     require_repo_root(real_root)
@@ -590,14 +594,30 @@ def create_worktree(
         raise ShadowError(f"git read-tree failed: {detail}")
 
     entries: dict[str, mf.FileEntry] = {}
-    tracked_copied, tracked_skipped = _copy_tracked(
-        real_root,
-        worktree,
-        credential_policy=credential_policy,
-        entries=entries,
-        progress=progress,
-        cancelled=cancelled,
-    )
+    if lazy:
+        # 懒拷贝：**不复制** tracked 文件，只为它们建立清单（读真实仓库算指纹）。
+        # 未物化的路径在影子里不存在，`manifest.scan(..., fallback_root=real)` 会把它们
+        # 按真实仓库读 —— 于是"未物化"与"未修改"在语义上完全等价。
+        #
+        # untracked / ignored 配置仍然**复制**：它们很小（本仓库 85 个文件 + 十几个配置，
+        # 合计几 MB），但工具链（tsconfig/.editorconfig/.npmrc）缺了就会误判。
+        tracked_entries = mf.scan(
+            worktree,
+            tracked_paths(real_root),
+            previous=None,
+            fallback_root=real_root,
+        )
+        entries.update(tracked_entries.files)
+        tracked_copied, tracked_skipped = len(tracked_entries.files), 0
+    else:
+        tracked_copied, tracked_skipped = _copy_tracked(
+            real_root,
+            worktree,
+            credential_policy=credential_policy,
+            entries=entries,
+            progress=progress,
+            cancelled=cancelled,
+        )
     untracked_copied, untracked_skipped = _copy_untracked(
         real_root, worktree, credential_policy=credential_policy, entries=entries
     )
@@ -627,6 +647,8 @@ def create_worktree(
         "base_head": original_head,
         "base_branch": branch,
         "strategy": "git-worktree",
+        # 懒拷贝标记：读穿透到真实仓库、shell 禁用，直到用户「物化全部」。
+        "mode": "lazy" if lazy else "full",
         "credential_policy": credential_policy.value,
         # 物化策略与卷事实：创建慢/配额兑现不了时，第一眼看这里（而不是猜复制算法）。
         "materialize": clone_mod.choose_strategy(volume),

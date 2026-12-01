@@ -169,6 +169,8 @@ def scan(
     root: Path,
     tracked: Iterable[str],
     previous: Manifest | None = None,
+    *,
+    fallback_root: Path | None = None,
 ) -> Manifest:
     """扫描影子工作区，返回可应用文件清单。
 
@@ -178,8 +180,13 @@ def scan(
     ``previous`` 是本路径上一次的清单：``(size, mtime_ns)`` 未变的文件直接复用它的
     sha256，不再重算。这是 ``status()`` 从 7.5 秒降到亚秒级的关键 —— 内容判等仍然看
     sha256（只要 mtime 变了就重算），所以正确性不依赖 mtime 的精度。
+
+    ``fallback_root`` 只给**懒拷贝**用：未物化的路径在 ``root`` 里根本不存在，但它的
+    内容与真实仓库里那份逐字节相同，于是按真实仓库读。没有它，懒模式下整树都会被报成
+    "已删除"（这正是 `_tracked()` 返回 None 之外的另一条"假清单"来路）。
     """
     root = Path(root)
+    fallback = Path(fallback_root) if fallback_root is not None else None
     tracked_set = {_norm(rel) for rel in tracked}
     tracked_prefixes: set[str] = set()
     for rel in tracked_set:
@@ -189,6 +196,39 @@ def scan(
             parent = parent.rsplit("/", 1)[0] if "/" in parent else ""
 
     files: dict[str, FileEntry] = {}
+    seen: set[str] = set()
+
+    def _absorb(target: Path, rel: str, *, is_tracked: bool) -> None:
+        """把一个已存在的文件收进清单（复用 `previous` 的 sha256）。"""
+        try:
+            st = target.stat()
+        except OSError:
+            return
+        if not stat.S_ISREG(st.st_mode):
+            return
+        old = previous.files.get(rel) if previous is not None else None
+        if (
+            old is not None
+            and old.sha256
+            and old.size == st.st_size
+            and old.mtime_ns
+            and old.mtime_ns == st.st_mtime_ns
+        ):
+            digest = old.sha256
+        else:
+            try:
+                digest = _sha256(target)
+            except OSError:
+                return
+        files[rel] = FileEntry(
+            sha256=digest,
+            size=st.st_size,
+            mode=stat.S_IMODE(st.st_mode),
+            tracked=is_tracked,
+            sensitive=is_secret_path(rel),
+            mtime_ns=st.st_mtime_ns,
+        )
+
     for dirpath, dirnames, filenames in os.walk(root):
         current = Path(dirpath)
         try:
@@ -215,35 +255,18 @@ def scan(
             is_tracked = rel in tracked_set
             if not is_tracked and is_noise(rel):
                 continue
-            target = root / rel
-            try:
-                st = target.stat()
-            except OSError:
+            seen.add(rel)
+            _absorb(root / rel, rel, is_tracked=is_tracked)
+
+    # 懒拷贝：未物化的 tracked 文件按真实仓库读（内容 == base，语义不变）。
+    if fallback is not None:
+        for rel in tracked_set:
+            if rel in seen:
                 continue
-            if not stat.S_ISREG(st.st_mode):
+            candidate = fallback / rel
+            if not candidate.is_file():
                 continue
-            old = previous.files.get(rel) if previous is not None else None
-            if (
-                old is not None
-                and old.sha256
-                and old.size == st.st_size
-                and old.mtime_ns
-                and old.mtime_ns == st.st_mtime_ns
-            ):
-                digest = old.sha256
-            else:
-                try:
-                    digest = _sha256(target)
-                except OSError:
-                    continue
-            files[rel] = FileEntry(
-                sha256=digest,
-                size=st.st_size,
-                mode=stat.S_IMODE(st.st_mode),
-                tracked=is_tracked,
-                sensitive=is_secret_path(rel),
-                mtime_ns=st.st_mtime_ns,
-            )
+            _absorb(candidate, rel, is_tracked=True)
     return Manifest(files=files)
 
 

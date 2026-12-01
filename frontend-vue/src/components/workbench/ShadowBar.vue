@@ -13,6 +13,7 @@ import {
   discardShadow,
   getShadowDiff,
   getShadowStatus,
+  materializeShadow,
   migrateShadowCommits,
   rebuildShadow,
   type ShadowChange,
@@ -76,6 +77,28 @@ const nearQuota = computed(() => {
   return value.size_bytes / quota >= 0.8
 })
 const hasMigratable = computed(() => Number(status.value?.unmigrated_commits || 0) > 0)
+// 懒拷贝：文件按需读、未物化到磁盘 ⇒ shell 不可用，必须给一条明确出口。
+const isLazy = computed(() => status.value?.mode === 'lazy')
+
+async function materialize() {
+  if (busy.value || !props.projectId) return
+  busy.value = true
+  try {
+    const result = await materializeShadow(props.projectId)
+    if (!result.ok) {
+      message.error(result.error === 'shadow_busy'
+        ? t('settings.shadow_busy')
+        : t('settings.shadow_materialize_failed'))
+    } else {
+      message.success(t('settings.shadow_materialized', { n: result.materialized ?? 0 }))
+    }
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_materialize_failed')))
+  } finally {
+    busy.value = false
+  }
+}
 // 卷的事实（D3）：创建慢/配额兑现不了，根因大多在这里；只在展开时提示，不占头部。
 const volumeWarnings = computed(() => {
   const info = status.value?.volume
@@ -383,6 +406,12 @@ watch(() => props.projectId, () => {
     </div>
 
     <div v-if="expanded && status" class="shadow-body">
+      <div v-if="isLazy" class="lazy-row">
+        <span class="hint">{{ t('settings.shadow_lazy_hint') }}</span>
+        <a-button size="small" :loading="busy" @click="materialize">
+          {{ t('settings.shadow_materialize') }}
+        </a-button>
+      </div>
       <p v-for="warn in volumeWarnings" :key="warn" class="hint warn">
         {{ warn }}
       </p>
@@ -488,6 +517,13 @@ watch(() => props.projectId, () => {
 }
 .hint.warn {
   color: var(--color-warning, #b45309);
+}
+.lazy-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 4px 0;
 }
 .changes {
   list-style: none;

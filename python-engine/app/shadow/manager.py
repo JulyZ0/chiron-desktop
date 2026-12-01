@@ -16,8 +16,8 @@ from pathlib import Path
 from typing import Any
 
 from app.isolation_policy import CredentialPolicy, is_secret_path
+from app.shadow import lazy, paths
 from app.shadow import manifest as mf
-from app.shadow import paths
 from app.shadow import worktree as wt
 from app.shadow.apply import apply_changes
 from app.shadow.paths import (
@@ -150,6 +150,43 @@ def clear_stale(project_id: str) -> None:
     meta = load_meta(project_id)
     if meta and meta.pop("stale", None) is not None:
         _save_meta(project_id, meta)
+
+
+def materialize_all(real_root: Path, project_id: str) -> dict[str, Any]:
+    """把懒拷贝的影子**物化全部**（tracked 文件落到影子目录），模式转 full。
+
+    为什么必须有这个动作：懒模式下 `shell`/`git` 看不到未物化文件，跑构建会得到
+    "文件不存在"的假失败。用户需要一条明确的出口 —— 物化一次（6–9 s，本仓库实测），
+    之后与完整模式完全一致。
+    """
+    meta = load_meta(project_id)
+    if not meta:
+        return {"ok": False, "error": "shadow_not_ready"}
+    if not lazy.is_lazy(meta):
+        return {"ok": True, "materialized": 0, "mode": lazy.MODE_FULL, "already_full": True}
+    worktree = _worktree_of(project_id, meta)
+    if not worktree.is_dir():
+        return {"ok": False, "error": "shadow_not_ready"}
+    if turn_active(project_id):
+        return {"ok": False, "error": "shadow_busy"}
+    entries: dict[str, mf.FileEntry] = {}
+    base = mf.load_manifest(shadow_manifest_path(project_id))
+    entries.update(base.files)
+    copied, skipped = wt._copy_tracked(
+        Path(real_root),
+        worktree,
+        credential_policy=CredentialPolicy(str(meta.get("credential_policy") or "standard")),
+        entries=entries,
+    )
+    meta["mode"] = lazy.MODE_FULL
+    meta["materialized_at"] = time.time()
+    _save_meta(project_id, meta)
+    return {
+        "ok": True,
+        "materialized": copied,
+        "skipped": skipped,
+        "mode": lazy.MODE_FULL,
+    }
 
 
 # ── 容量：预估、配额、GC（B2）─────────────────────────────────────────────
@@ -346,8 +383,13 @@ def list_shadows() -> dict[str, Any]:
         change_count = 0
         try:
             base = mf.load_manifest(shadow_manifest_path(pid))
-            current = mf.scan(worktree, _tracked(Path(str(meta.get("real_root") or ""))), previous=base)
-            change_count = len(mf.diff(base, current))
+            tracked = _tracked(Path(str(meta.get("real_root") or "")))
+            if tracked is None:
+                # -1 = "读不到"，与 0（确实没有改动）区分开：列表里不能把未知显示成干净。
+                change_count = -1
+            else:
+                current = mf.scan(worktree, tracked, previous=base)
+                change_count = len(mf.diff(base, current))
         except Exception:  # noqa: BLE001 — 单个影子读失败不影响列表
             change_count = -1
         items.append(
@@ -438,11 +480,26 @@ def _worktree_of(project_id: str, meta: dict[str, Any] | None = None) -> Path:
     return shadow_worktree(project_id)
 
 
-def _tracked(real_root: Path) -> list[str]:
+def _tracked(real_root: Path) -> list[str] | None:
+    """真实仓库的 tracked 清单；读不到返回 ``None``（**不再伪装成空清单**）。
+
+    为什么这个区别很要紧：清单为空时 `manifest.scan()` 会把整个 worktree 当成
+    "全是未跟踪文件"，于是 `diff()` 得到的是"改动全部消失"——用户看到的是
+    "我改的东西没了"，而不是"仓库读不到"。调用方必须显式处理 ``None``。
+    """
     try:
         return wt.tracked_paths(real_root)
-    except Exception:  # noqa: BLE001 — 仓库暂不可读时清单按空 tracked 扫描
-        return []
+    except Exception as exc:  # noqa: BLE001 — 交给调用方决定（status 报错、创建 fail-closed）
+        logger.warning("shadow: cannot read tracked paths for %s: %s", real_root, exc)
+        return None
+
+
+def lazy_enabled() -> bool:
+    """是否默认用懒拷贝建影子（`CHIRON_SHADOW_LAZY=1`）。
+
+    默认关闭：懒模式下 shell 不可用，这是**行为差异**，不该由升级静默改变。
+    """
+    return (os.environ.get("CHIRON_SHADOW_LAZY") or "").strip().lower() in {"1", "true", "yes"}
 
 
 async def _reset_runtime_handles() -> None:
@@ -486,9 +543,17 @@ def repo_drift(real_root: Path, meta: dict[str, Any]) -> dict[str, str]:
 
 
 def _dirty_secret_paths(project_id: str, real_root: Path, worktree: Path) -> list[str]:
-    """影子里有 Agent 改动（相对 base manifest）的密钥路径。"""
+    """影子里有 Agent 改动（相对 base manifest）的密钥路径。
+
+    清单读不到时返回空：调用方的目的是"切策略前确认不会覆盖用户改动"，读不到清单
+    并不等于"没有改动"，所以调用方（`_reconcile_credentials_locked`）会先自己判
+    ``_tracked() is None`` 并直接拒绝切换。
+    """
     base = mf.load_manifest(shadow_manifest_path(project_id))
-    current = mf.scan(worktree, _tracked(real_root), previous=base)
+    tracked = _tracked(real_root)
+    if tracked is None:
+        return []
+    current = mf.scan(worktree, tracked, previous=base)
     return [change.path for change in mf.diff(base, current) if change.sensitive]
 
 
@@ -557,7 +622,33 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         }
     base = mf.load_manifest(shadow_manifest_path(project_id))
     tracked = _tracked(real_root)
-    current = mf.scan(worktree, tracked, previous=base)
+    if tracked is None:
+        # 仓库读不到：**不能**按"空 tracked"扫描 —— 那会把整树当未跟踪，`diff()` 得出
+        # "改动全部消失"，用户看到的是"我改的东西没了"而不是"仓库读不到"。直接报错。
+        return {
+            "state": "error",
+            "project_id": project_id,
+            "real_root": str(real_root),
+            "shadow_root": str(worktree),
+            "changes": {"modified": 0, "added": 0, "deleted": 0, "sensitive": 0},
+            "change_list": [],
+            "conflicts": [],
+            "repo_drift": {},
+            "error": "tracked_unavailable",
+            "hint": (
+                "无法读取真实仓库的跟踪文件清单（仓库被移动/权限变化/磁盘异常）。"
+                "影子状态暂时不可信，请修复仓库后重试"
+            ),
+            "stale": meta.get("stale") or None,
+            "volume": _volume_payload(real_root),
+        }
+    current = mf.scan(
+        worktree,
+        tracked,
+        previous=base,
+        # 懒拷贝：未物化的路径按真实仓库读（内容 == base，语义不变）。
+        fallback_root=lazy.fallback_for(meta),
+    )
     changes = mf.diff(base, current)
     conflicts = _conflicts(real_root, base, changes)
     counts = {
@@ -575,6 +666,8 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         "real_root": str(real_root),
         "shadow_root": str(worktree),
         "strategy": meta.get("strategy", "git-worktree"),
+        # 懒拷贝：读穿透到真实仓库、shell 不可用，直到「物化全部」。
+        "mode": lazy.MODE_LAZY if lazy.is_lazy(meta) else lazy.MODE_FULL,
         "base_commit": meta.get("base_commit", ""),
         "base_head": meta.get("base_head", ""),
         "base_branch": meta.get("base_branch", ""),
@@ -647,14 +740,21 @@ def _reconcile_credentials_locked(
             f"{listed}{more}); switching credential policy would overwrite them — "
             "apply or discard the shadow first"
         )
+    tracked = _tracked(real_root)
+    if tracked is None:
+        # 切策略要重写密钥文件、并重算清单基线：清单读不到就不做（半途重写更危险）。
+        raise wt.ShadowError(
+            "cannot switch credential policy: tracked file list is unavailable "
+            "(real repository unreadable)"
+        )
     wt.refresh_secret_files(
         real_root,
         worktree,
         credential_policy=credential_policy,
-        tracked=_tracked(real_root),
+        tracked=tracked,
     )
     base = mf.load_manifest(shadow_manifest_path(project_id))
-    scanned = mf.scan(worktree, _tracked(real_root), previous=base)
+    scanned = mf.scan(worktree, tracked, previous=base)
     # 密钥文件的“基线”跟着当前策略走：切换策略本身不应被当成 Agent 改动。
     for rel in list(base.files) + list(scanned.files):
         if is_secret_path(rel):
@@ -764,6 +864,9 @@ def _create_locked(
             credential_policy=credential_policy,
             progress=_progress,
             cancelled=lambda: project_id in _cancel_requested,
+            # 懒拷贝：默认关闭（行为不变），由调用方/配置开启。开启后创建只需建索引
+            # 与清单（本仓库实测 6–9 s → 约 2 s），代价是 shell 不可用直到物化。
+            lazy=lazy_enabled(),
         )
     except wt.ShadowError as exc:
         # 半成品必须清掉：留着会让下一次创建卡在"already exists"，也会占着磁盘配额。
@@ -1196,7 +1299,10 @@ async def migrate_commits(
         _save_meta(project_id, meta)
         try:
             base = mf.load_manifest(shadow_manifest_path(project_id))
-            current = mf.scan(worktree, _tracked(real_root), previous=base)
+            tracked = _tracked(real_root)
+            if tracked is None:
+                raise wt.ShadowError("tracked file list unavailable after migration")
+            current = mf.scan(worktree, tracked, previous=base)
             for rel in touched:
                 entry = current.files.get(rel)
                 if entry is None:

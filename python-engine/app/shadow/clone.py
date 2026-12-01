@@ -57,6 +57,10 @@ class VolumeInfo:
     same_volume_as_source: bool = False
     #: "none" | "block-clone"（ReFS 同卷）| "reflink"（btrfs/xfs）| "clonefile"（APFS）
     cow: str = "none"
+    #: 本机是否具备 ProjFS（Windows "Projected File System" 可选功能）。
+    #: 具备 ≠ 已实现：我们只探测能力与给出启用方式，provider 还没做（见
+    #: `docs/desktop-local/projfs-poc.md` 的判定门禁）。
+    projfs: bool = False
     notes: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, object]:
@@ -67,9 +71,27 @@ class VolumeInfo:
             "total_bytes": self.total_bytes,
             "same_volume_as_source": self.same_volume_as_source,
             "cow": self.cow,
+            "projfs": self.projfs,
             "tight_free": 0 < self.free_bytes < TIGHT_FREE_BYTES,
             "notes": list(self.notes),
         }
+
+
+def projfs_available() -> bool:
+    """本机是否具备 ProjFS 运行时。
+
+    判据用 ``System32\\ProjectedFSLib.dll`` 是否存在，而不是
+    ``Get-WindowsOptionalFeature``：
+    * 后者**需要管理员**，而引擎是普通用户进程（探测不该要求提权）；
+    * provider 真正需要的正是这个 DLL —— 它在就说明功能已启用并可用。
+
+    启用方式（一次性，管理员）：
+    ``Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS -NoRestart``
+    """
+    if os.name != "nt":
+        return False
+    system_root = os.environ.get("SystemRoot") or r"C:\Windows"
+    return Path(system_root, "System32", "ProjectedFSLib.dll").exists()
 
 
 def _volume_mount_point(path: Path) -> str:
@@ -201,6 +223,12 @@ def _probe_cached(root_str: str, source_str: str) -> VolumeInfo:
         )
     if not same_volume:
         notes.append("shadow root is on a different volume than the project; copy is required")
+    projfs = projfs_available()
+    if not projfs and os.name == "nt":
+        notes.append(
+            "ProjFS is not available on this machine; the zero-copy strategy needs "
+            "`Enable-WindowsOptionalFeature -Online -FeatureName Client-ProjFS`"
+        )
 
     return VolumeInfo(
         root=str(root),
@@ -209,6 +237,7 @@ def _probe_cached(root_str: str, source_str: str) -> VolumeInfo:
         total_bytes=total_bytes,
         same_volume_as_source=same_volume,
         cow=cow,
+        projfs=projfs,
         notes=notes,
     )
 
@@ -254,6 +283,7 @@ __all__ = [
     "TIGHT_FREE_BYTES",
     "VolumeInfo",
     "choose_strategy",
+    "projfs_available",
     "reset_cache",
     "volume_info",
 ]

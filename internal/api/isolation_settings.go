@@ -248,6 +248,8 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	// B3：影子内提交的导出（apply 已导出 patch）与可选迁移。
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate", authMW(rlMW(http.HandlerFunc(h.ShadowMigrate))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/migrate/abort", authMW(rlMW(http.HandlerFunc(h.ShadowMigrateAbort))))
+	// 懒拷贝影子的出口：物化全部文件后 shell/git 恢复可用。
+	mux.Handle("POST /v1/session-map/projects/{id}/shadow/materialize", authMW(rlMW(http.HandlerFunc(h.ShadowMaterialize))))
 	// D3：管理员配置影子根。校验与"卷能力探测"都由引擎回答（只有它看得见真实文件系统）。
 	mux.Handle("POST /v1/system/workspace-isolation/shadow-config", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.ShadowConfigCheck)))))
 	// 影子管理（设置页）：列出所有影子 / 手动 GC。配额与 TTL 是"事后清理"，
@@ -283,6 +285,9 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := loadGlobalIsolation(r.Context())
+	// 记下改动前的影子根：换根后旧目录里的影子不会被迁移（也不会自动删除），
+	// 前端要能提示"去手动清理 X"，否则那些副本会静默占着磁盘。
+	previousShadowRoot := cfg.ShadowRoot
 	if body.WorkspaceMode != nil {
 		value := strings.TrimSpace(strings.ToLower(*body.WorkspaceMode))
 		if !validWorkspaceMode(value) {
@@ -357,7 +362,19 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
 		"shadow_root":       cfg.ShadowRoot,
+		// 非空 ⇒ 换根后旧目录里还留着影子副本（不会迁移、也不会自动删），UI 负责提示。
+		"previous_shadow_root": orphanRoot(previousShadowRoot, cfg.ShadowRoot),
 	})
+}
+
+// orphanRoot 返回"换根后被留在旧目录"的根；没换根则为空。
+func orphanRoot(previous, current string) string {
+	previous = strings.TrimSpace(previous)
+	current = strings.TrimSpace(current)
+	if previous == "" || previous == current {
+		return ""
+	}
+	return previous
 }
 
 func (h *IsolationHandler) GetProject(w http.ResponseWriter, r *http.Request) {
@@ -694,6 +711,26 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 	}
 	auditShadow(r, "isolation.shadow.apply", loc.ID,
 		fmt.Sprintf("ok=%v applied=%d conflicts=%d", out["ok"], lenStringSlice(out["applied"]), lenStringSlice(out["conflicts"])))
+	OK(w, out)
+}
+
+// ShadowMaterialize 把懒拷贝影子物化全部（模式转 full），之后 shell 恢复可用。
+func (h *IsolationHandler) ShadowMaterialize(w http.ResponseWriter, r *http.Request) {
+	loc, ok := h.shadowProject(w, r)
+	if !ok {
+		return
+	}
+	payload := map[string]interface{}{
+		"root":        loc.RootPath,
+		"project_id":  loc.ID,
+		"shadow_root": shadowRootForRequest(r.Context()),
+	}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/materialize", payload, &out) {
+		return
+	}
+	auditShadow(r, "isolation.shadow.materialize", loc.ID,
+		fmt.Sprintf("ok=%v files=%v", out["ok"], out["materialized"]))
 	OK(w, out)
 }
 

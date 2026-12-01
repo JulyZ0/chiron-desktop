@@ -229,11 +229,41 @@ def _read_window(target: Path, offset: int, limit: int) -> tuple[list[str], int]
 
 
 
+def _shadow_read_roots() -> tuple[Path, Path | None]:
+    """当前影子根与懒拷贝的兜底根（非懒模式时兜底根为 None，行为完全不变）。"""
+    from app.shadow import read_through
+
+    try:
+        root = safe_join(".")
+    except Exception:  # noqa: BLE001 — 没有工作区时按"无兜底"处理
+        return Path("."), None
+    return read_through.read_roots(root)
+
+
+def _read_target(path: Path) -> Path:
+    """读操作的目标：懒拷贝下未物化的路径穿透到真实仓库（零复制）。"""
+    root, fallback = _shadow_read_roots()
+    if fallback is None:
+        return path
+    from app.shadow import read_through
+
+    return read_through.resolve_read(path, worktree_root=root, fallback=fallback)
+
+
+def _mirror_path(path: Path, root: Path, fallback: Path) -> Path | None:
+    """把影子内路径映射到真实仓库的同名路径（不在影子根下时返回 None）。"""
+    try:
+        rel = path.resolve().relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return fallback / rel
+
+
 class LocalWorkspaceBackend:
     """`sandbox.safe_join` + 本地文件系统。"""
 
     async def read(self, path: str, *, offset: int = 0, limit: int = 200) -> ReadResult:
-        target = safe_join(path)
+        target = _read_target(safe_join(path))
         if not await asyncio.to_thread(target.exists):
             return ReadResult(path=str(target), error=f"file not found: {path}")
 
@@ -275,7 +305,7 @@ class LocalWorkspaceBackend:
         )
 
     async def read_bytes(self, path: str) -> ReadBytesResult:
-        target = safe_join(path)
+        target = _read_target(safe_join(path))
         if not await asyncio.to_thread(target.exists):
             return ReadBytesResult(path=str(target), error=f"file not found: {path}")
         try:
@@ -286,7 +316,7 @@ class LocalWorkspaceBackend:
             return ReadBytesResult(path=str(target), error=str(exc))
 
     async def stat(self, path: str) -> FileStat | None:
-        target = safe_join(path)
+        target = _read_target(safe_join(path))
         try:
             info = await asyncio.to_thread(target.stat)
             is_file = await asyncio.to_thread(target.is_file)
@@ -368,20 +398,44 @@ class LocalWorkspaceBackend:
 
     async def ls(self, path: str = ".") -> LsResult:
         target = safe_join(path)
-        if not await asyncio.to_thread(target.exists):
+        root, fallback = _shadow_read_roots()
+        mirror = _mirror_path(target, root, fallback) if fallback is not None else None
+        if not await asyncio.to_thread(target.exists) and (
+            mirror is None or not await asyncio.to_thread(mirror.exists)
+        ):
             return LsResult(error=f"path not found: {path}")
         if await asyncio.to_thread(target.is_file):
             return LsResult(entries=[str(target)])
-        entries = await asyncio.to_thread(
-            lambda: sorted(str(p) for p in target.iterdir())
-        )
+        if mirror is not None and await asyncio.to_thread(mirror.is_file):
+            return LsResult(entries=[str(mirror)])
+
+        def _list() -> list[str]:
+            seen: set[str] = set()
+            for base in (target, mirror):
+                if base is None or not base.is_dir():
+                    continue
+                for entry in base.iterdir():
+                    seen.add(str(entry))
+            return sorted(seen)
+
+        # 懒拷贝下目录里大部分文件还没物化，只列影子目录会让 Agent 看到"空仓库"。
+        entries = await asyncio.to_thread(_list)
         return LsResult(entries=entries)
 
     async def glob(self, pattern: str, *, path: str = ".") -> GlobResult:
         base = safe_join(path)
-        paths = await asyncio.to_thread(
-            lambda: sorted(str(p) for p in base.glob(pattern))
-        )
+        root, fallback = _shadow_read_roots()
+        mirror = _mirror_path(base, root, fallback) if fallback is not None else None
+
+        def _collect() -> list[str]:
+            found: set[str] = set()
+            for candidate in (base, mirror):
+                if candidate is None or not candidate.exists():
+                    continue
+                found.update(str(p) for p in candidate.glob(pattern))
+            return sorted(found)
+
+        paths = await asyncio.to_thread(_collect)
         return GlobResult(paths=paths)
 
     async def grep(
@@ -394,7 +448,30 @@ class LocalWorkspaceBackend:
             return GrepResult(error=f"invalid pattern: {exc}")
 
         # 目录遍历 + 逐文件读取下沉到线程池：这是本层最重的阻塞点。
-        return await asyncio.to_thread(_grep_sync, base, regex, max_results)
+        root, fallback = _shadow_read_roots()
+        mirror = _mirror_path(base, root, fallback) if fallback is not None else None
+        if mirror is None:
+            return await asyncio.to_thread(_grep_sync, base, regex, max_results)
+
+        # 懒拷贝：未物化的文件只在真实仓库里，必须两边都搜（影子优先、按路径去重）。
+        def _grep_both() -> GrepResult:
+            primary = _grep_sync(base, regex, max_results) if base.exists() else GrepResult()
+            secondary = _grep_sync(mirror, regex, max_results)
+            merged = list(primary.matches)
+            seen = {match.path for match in primary.matches}
+            for match in secondary.matches:
+                if match.path in seen:
+                    continue
+                merged.append(match)
+                if len(merged) >= max_results:
+                    return GrepResult(matches=merged, truncated=True, reason="budget")
+            return GrepResult(
+                matches=merged,
+                truncated=primary.truncated,
+                reason=primary.reason,
+            )
+
+        return await asyncio.to_thread(_grep_both)
 
     def supports_execution(self) -> bool:
         return True
