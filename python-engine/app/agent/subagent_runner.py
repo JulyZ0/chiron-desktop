@@ -830,21 +830,21 @@ class SubAgentRunner:
             or str(parent_isolation.get("credentials") or "standard") != "standard"
         )
         if parent_mode == "shadow" or non_default_isolation:
-            inherited: dict[str, Any] = {
+            child_workspace_context: dict[str, Any] = {
                 "workspace_mode": parent_mode,
                 "isolation": parent_isolation if isinstance(parent_isolation, dict) else {},
             }
             if parent_mode == "shadow":
                 # 只有影子模式才把项目根一起带过去；direct 模式保持既有“子 Agent
                 # 用沙箱 workspace”的行为，避免顺手扩大改动面。
-                inherited.update(
+                child_workspace_context.update(
                     {
                         "root_path": str(get_tool_context("project_root") or ""),
                         "project_locator": get_tool_context("project_locator") or {},
                         "project": str(get_tool_context("project") or ""),
                     }
                 )
-            child.workbench_context = inherited
+            child.workbench_context = child_workspace_context
 
         # S2：把继承的父上下文**前置到初始消息**（不是后续追加）—— 子 Agent 从第一轮起
         # 就能看到父的上下文，这正是 fork 的语义。文本已带 `<inherited-context>` 标记与

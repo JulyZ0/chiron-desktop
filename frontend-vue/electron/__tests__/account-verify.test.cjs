@@ -38,6 +38,8 @@ test('空密码不发进程', async () => {
 })
 
 test('Verified → ok', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   const r = await av.verifyAccountPassword({
     account: 'X' + SEP + 'u',
     password: 'pw',
@@ -48,6 +50,8 @@ test('Verified → ok', async () => {
 })
 
 test('1326 → bad-credential（唯一算「密码错」的错误码）', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   const r = await av.verifyAccountPassword({
     account: 'X' + SEP + 'u',
     password: 'pw',
@@ -58,6 +62,8 @@ test('1326 → bad-credential（唯一算「密码错」的错误码）', async 
 })
 
 test('账号层面问题不报成密码错', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   for (const code of [1330, 1907, 1331, 1327]) {
     const r = await av.verifyAccountPassword({
       account: 'X' + SEP + 'u',
@@ -70,6 +76,8 @@ test('账号层面问题不报成密码错', async () => {
 })
 
 test('未知错误码不当作通过', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   const r = await av.verifyAccountPassword({
     account: 'X' + SEP + 'u',
     password: 'pw',
@@ -80,6 +88,8 @@ test('未知错误码不当作通过', async () => {
 })
 
 test('验证函数抛错也不当作通过', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   const r = await av.verifyAccountPassword({
     account: 'X' + SEP + 'u',
     password: 'pw',
@@ -154,6 +164,8 @@ test('LOGON_TYPE 必须是 INTERACTIVE(2)：NETWORK(3) 断网时域账户必然�
 })
 
 test('域控不可达等环境问题报 unavailable，而不是密码错', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   for (const code of [1311, 1355, 1722, 5, 1909]) {
     const r = await av.verifyAccountPassword({
       account: 'CORP' + SEP + 'u',
@@ -167,6 +179,8 @@ test('域控不可达等环境问题报 unavailable，而不是密码错', async
 })
 
 test('1326 仍是 bad-credential，不被环境码吞掉', async () => {
+  // 注入 verify 的用例不依赖真实平台；显式固定 win32，避免 Linux CI 提前判 unsupported。
+  av._setDeps({ platform: 'win32' })
   const r = await av.verifyAccountPassword({
     account: 'CORP' + SEP + 'u',
     password: 'pw',

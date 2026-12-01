@@ -26,7 +26,7 @@ import subprocess
 from collections.abc import Iterable
 from pathlib import Path
 
-from app.isolation_policy import CredentialPolicy
+from app.isolation_policy import CredentialPolicy, is_secret_path
 from app.shadow import manifest as mf
 from app.shadow.paths import shadow_manifest_path
 
@@ -427,7 +427,7 @@ def refresh_secret_files(
         for name in filenames:
             rel = f"{rel_dir}/{name}" if rel_dir else name
             rel = rel.replace("\\", "/")
-            if not mf.is_secret_path(rel):
+            if not is_secret_path(rel):
                 continue
             if rel not in tracked_set and not mf.is_ignored_config_name(rel):
                 continue

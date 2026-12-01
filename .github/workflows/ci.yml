@@ -809,12 +809,16 @@ jobs:
             echo "::error::electron-builder.yml 缺少 extraResources 的 from: dist / to: web"
             fail=1
           fi
-          # 壳层按 process.resourcesPath/web 定位，两侧路径必须一致（main.cjs 的 resolveWebRoot）
-          if grep -q "resourcesPath" frontend-vue/electron/main.cjs \
-              && grep -q "'web'" frontend-vue/electron/main.cjs; then
-            echo "ok  main.cjs: resolveWebRoot 定位 resources/web"
+          # 壳层按 process.resourcesPath/web 定位，两侧路径必须一致。
+          # 实现只有一份（local-stack.cjs::resolveWebRoot），main.cjs 委托给它；
+          # 这里检查真实实现处，而不是继续要求 main.cjs 里出现字面量 'web'。
+          if grep -q "resolveWebRoot" frontend-vue/electron/main.cjs \
+              && grep -q "function resolveWebRoot" frontend-vue/electron/local-stack.cjs \
+              && grep -q "resourcesPath" frontend-vue/electron/local-stack.cjs \
+              && grep -q "path.join(resourcesDir, 'web')" frontend-vue/electron/local-stack.cjs; then
+            echo "ok  local-stack.cjs: resolveWebRoot 定位 resources/web"
           else
-            echo "::error::main.cjs 不再按 process.resourcesPath/'web' 定位前端产物"
+            echo "::error::resolveWebRoot 不再按 process.resourcesPath/'web' 定位前端产物"
             fail=1
           fi
 

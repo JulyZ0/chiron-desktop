@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app.isolation_policy import CredentialPolicy
+from app.isolation_policy import CredentialPolicy, is_secret_path
 from app.shadow import manifest as mf
 from app.shadow import worktree as wt
 from app.shadow.apply import apply_changes
@@ -223,7 +223,7 @@ def _reconcile_credentials_locked(
     scanned = mf.scan(worktree, _tracked(real_root))
     # 密钥文件的“基线”跟着当前策略走：切换策略本身不应被当成 Agent 改动。
     for rel in list(base.files) + list(scanned.files):
-        if mf.is_secret_path(rel):
+        if is_secret_path(rel):
             entry = scanned.files.get(rel)
             if entry is None:
                 base.files.pop(rel, None)
@@ -438,5 +438,5 @@ def diff_file(real_root: Path, project_id: str, rel: str) -> dict[str, Any]:
         "path": normalized,
         "binary": False,
         "diff": diff,
-        "sensitive": mf.is_secret_path(normalized),
+        "sensitive": is_secret_path(normalized),
     }
