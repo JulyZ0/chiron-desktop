@@ -1889,6 +1889,18 @@ export interface ShadowApplyResult {
   shadow_commits?: number
   patch_dir?: string
   patch_files?: string[]
+  // P2：写入真实项目**之前**建的还原点（可在时间线回滚到应用前）。
+  pre_apply?: {
+    kind: string
+    seq: number
+    ref_name?: string
+    commit_sha?: string
+    state?: string
+    succeeded?: boolean
+    file_count?: number
+  } | null
+  /** P2：影子基线已失效（真实项目被回滚过）；含原因，前端据此给"重建/丢弃"。 */
+  stale?: { reason?: string; at?: number; paths?: string[] } | null
 }
 
 /** 影子内提交的迁移（可选动作；会移动真实仓库 HEAD）。 */
@@ -1994,7 +2006,13 @@ export async function getShadowDiff(
 
 export async function applyShadow(
   projectId: string,
-  body: { allow_delete?: boolean; paths?: string[]; force?: boolean } = {},
+  body: {
+    allow_delete?: boolean
+    paths?: string[]
+    force?: boolean
+    /** 还原点建不出来时仍要写入（默认 false：apply 是写真实项目，无回滚路径就中止）。 */
+    skip_checkpoint?: boolean
+  } = {},
 ): Promise<ShadowApplyResult> {
   const resp = await api.post(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/apply`,
