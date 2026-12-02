@@ -1684,7 +1684,7 @@ async def _resolve_attachments(content: str) -> str:
     from app.tools.ssrf import fetch_url_safe
 
     # 附件只用于"前 8000 字符"的上下文注入；下载 4MB 已经远超需要。
-    # 不设上限时一个超大 text/plain 链接就能把进程内存打满（含 PDF 整包进 pymupdf）。
+    # 不设上限时一个超大 text/plain 链接就能把进程内存打满（含 PDF 整包进解析器）。
     attachment_max_bytes = 4 << 20
 
     # S 安全修复：禁用自动重定向，改用 ssrf.fetch_url_safe 逐跳校验
@@ -1746,11 +1746,9 @@ async def _resolve_attachments(content: str) -> str:
                 # ── PDF：尝试提取文本 ──
                 elif content_type == "application/pdf" or file_ext == "pdf":
                     try:
-                        import pymupdf
+                        from app.media.pdf_text import extract_text as extract_pdf_text
 
-                        doc: Any = pymupdf.open(stream=resp.content, filetype="pdf")
-                        pdf_text = "\n".join(page.get_text() for page in doc)
-                        doc.close()
+                        pdf_text = extract_pdf_text(resp.content)
                         MAX_PDF_CHARS = 8000  # noqa: N806 — 同上
                         snippet = pdf_text[:MAX_PDF_CHARS]
                         file_block = (

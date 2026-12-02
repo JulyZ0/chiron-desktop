@@ -30,14 +30,9 @@ def _png_bytes(width: int = 8, height: int = 6) -> bytes:
 
 
 def _pdf_bytes(pages: int = 2) -> bytes:
-    import fitz
+    from tests.pdf_fixture import make_pdf
 
-    doc = fitz.open()
-    for _ in range(pages):
-        doc.new_page()
-    data = doc.tobytes()
-    doc.close()
-    return data
+    return make_pdf(*([""] * pages))
 
 
 async def test_image_returns_real_dimensions():

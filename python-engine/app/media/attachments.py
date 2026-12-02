@@ -117,16 +117,9 @@ def _image_data_url(data: bytes, mime: str, name: str) -> str | None:
 
 def _pdf_text(data: bytes) -> str:
     try:
-        import pymupdf
+        from app.media.pdf_text import extract_text as extract_pdf_text
 
-        doc = pymupdf.open(stream=data, filetype="pdf")
-        try:
-            # 走 `pages()` 而不是 `for page in doc`：Document 没有 `__iter__`，靠的是
-            # `__getitem__` 的旧式迭代协议（越界靠 IndexError 收尾）—— 能跑，但既不是
-            # 官方口径、类型上也只能报"not iterable"。
-            return "\n".join(page.get_text() for page in doc.pages())
-        finally:
-            doc.close()
+        return extract_pdf_text(data)
     except Exception as exc:  # noqa: BLE001 — 解析失败按"提取不出"处理
         logger.info("attachment pdf extract failed: %s", exc)
         return ""

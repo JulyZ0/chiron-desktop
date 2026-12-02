@@ -127,17 +127,17 @@ def _image_metadata(data: bytes) -> dict[str, Any]:
 
 
 def _document_metadata(data: bytes, media_url: str) -> dict[str, Any]:
-    """文档元数据：PDF（pymupdf）/ docx（python-docx）/ 纯文本。"""
+    """文档元数据：PDF（pypdf）/ docx（python-docx）/ 纯文本。"""
     lowered = media_url.lower()
     if lowered.endswith(".pdf") or data[:4] == b"%PDF":
-        import fitz  # pymupdf
+        from app.media.pdf_text import metadata as pdf_metadata
+        from app.media.pdf_text import page_count as pdf_page_count
 
-        with fitz.open(stream=data, filetype="pdf") as doc:
-            return {
-                "format": "pdf",
-                "pages": doc.page_count,
-                "doc_metadata": {k: str(v) for k, v in (doc.metadata or {}).items() if v},
-            }
+        return {
+            "format": "pdf",
+            "pages": pdf_page_count(data),
+            "doc_metadata": pdf_metadata(data),
+        }
     if lowered.endswith(".docx") or data[:2] == b"PK":
         import io
 
@@ -205,7 +205,7 @@ async def extract_metadata(
                 "error": f"file too large for metadata extraction ({len(raw)} bytes)",
             }
 
-        # PIL / pymupdf / python-docx 都是**同步且 CPU 密集**的解析：直接在
+        # PIL / pypdf / python-docx 都是**同步且 CPU 密集**的解析：直接在
         # event loop 里跑，大文件会冻结整个进程数百 ms~数秒（P1）。下沉到线程池。
         if media_type == "image":
             detail = await asyncio.to_thread(_image_metadata, raw)

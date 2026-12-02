@@ -107,16 +107,9 @@ async def test_to_text_flags_images_and_extracts_docx():
 
 
 def _pdf(*lines: str) -> bytes:
-    import pytest
+    from tests.pdf_fixture import make_pdf
 
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open()
-    for line in lines:
-        page = doc.new_page()
-        page.insert_text((72, 72), line)
-    data = doc.tobytes()
-    doc.close()
-    return data
+    return make_pdf(*lines)
 
 
 async def test_to_text_extracts_every_pdf_page_in_order():

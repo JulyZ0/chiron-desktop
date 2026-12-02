@@ -213,14 +213,9 @@ async def test_upload_rejects_oversize_payload() -> None:
 
 
 def test_preview_text_extracts_pdf_text() -> None:
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open()
-    try:
-        page = doc.new_page()
-        page.insert_text((72, 72), "hello chiron")
-        raw = doc.tobytes()
-    finally:
-        doc.close()
+    from tests.pdf_fixture import make_pdf
+
+    raw = make_pdf("hello chiron")
 
     text, note = _preview_text(".pdf", raw)
     assert "hello chiron" in text
@@ -228,13 +223,9 @@ def test_preview_text_extracts_pdf_text() -> None:
 
 
 def test_preview_text_pdf_without_text_layer_explains_ocr() -> None:
-    pymupdf = pytest.importorskip("pymupdf")
-    doc = pymupdf.open()
-    try:
-        doc.new_page()
-        raw = doc.tobytes()
-    finally:
-        doc.close()
+    from tests.pdf_fixture import make_pdf
+
+    raw = make_pdf("")
 
     text, note = _preview_text(".pdf", raw)
     assert text == ""

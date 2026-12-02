@@ -1327,22 +1327,9 @@ def _preview_text(
         return "", f"该文件类型（{suffix.lstrip('.') or '未知'}）暂不支持文本预览，可下载查看。"
 
     try:
-        import pymupdf
+        from app.media.pdf_text import extract_text as extract_pdf_text
 
-        pdf: Any = pymupdf.open(stream=raw, filetype="pdf")
-        try:
-            chunks: list[str] = []
-            total = 0
-            for page in pdf.pages():
-                piece = str(page.get_text() or "")
-                if piece:
-                    chunks.append(piece)
-                    total += len(piece)
-                if total >= max_chars:
-                    break
-            text = "\n".join(chunks)[:max_chars]
-        finally:
-            pdf.close()
+        text = extract_pdf_text(raw, max_chars=max_chars)
     except Exception as exc:  # noqa: BLE001 — 解析失败按"提取不出"处理
         logger.warning("knowledge preview: pdf extract failed: %s", exc)
         return "", f"PDF 文本提取失败：{exc}"

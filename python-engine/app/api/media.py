@@ -431,7 +431,7 @@ async def extract_metadata(media_id: str, request: Request) -> Any:
     数据流：经网关 `GET /v1/media/{id}/download` 取文件内容（响应头给出 MIME），
     再交给 `app.media.analyzer.extract_metadata` 真实解析。
 
-    能力边界：图片 EXIF（Pillow）与文档（pymupdf / python-docx）返回真实元数据；
+    能力边界：图片 EXIF（Pillow）与文档（pypdf / python-docx）返回真实元数据；
     音视频需要 ffprobe，未安装时返回 `available: false` + 原因，**不假装成功**。
     """
     from app.media.analyzer import extract_metadata as extract

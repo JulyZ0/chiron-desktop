@@ -22,7 +22,7 @@ import logging
 import os
 import re
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 from app.http_client import shared_client
 from app.media.store import get_store
@@ -863,15 +863,9 @@ async def file_analyzer(
         # 文本类文件 → 提取文本后用 LLM 分析
         text = ""
         if is_pdf:
-            import pymupdf
+            from app.media.pdf_text import extract_text as extract_pdf_text
 
-            doc = pymupdf.open(stream=file_data, filetype="pdf")
-            # pymupdf 自带 py.typed，但 Document 的 stub 缺 __iter__（运行期按页可迭代），
-            # 且 open/close 无注解（后者由 pyproject 对该文件豁免 untyped-calls）。
-            text = "\n".join(
-                page.get_text() for page in cast("list[Any]", doc)
-            )
-            doc.close()
+            text = extract_pdf_text(file_data)
         elif is_csv:
             text = file_data.decode("utf-8", errors="replace")
             lines = text.splitlines()

@@ -146,4 +146,4 @@ transcript 单写者、RTL 逻辑属性。
 
 ## 许可
 
-MIT（见 [LICENSE](LICENSE)）。
+MIT（见 [LICENSE](LICENSE)）。第三方组件许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
