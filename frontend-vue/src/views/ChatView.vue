@@ -578,12 +578,12 @@ function toggleZcodeSidebar() {
 }
 
 async function onZCodeOpenSession(id: string, projectId?: string) {
-  if (projectId) projectWorkspace.ensureProjectTab(projectId)
+  if (projectId) ensureProjectTab(projectId)
   await switchSession(id)
 }
 
 async function onZCodeCreateSession(projectId?: string) {
-  if (projectId) projectWorkspace.ensureProjectTab(projectId)
+  if (projectId) ensureProjectTab(projectId)
   await createSession(projectId)
   zcodeSidebarRef.value?.refresh()
 }
@@ -594,7 +594,7 @@ async function onZCodeBindingChanged() {
 }
 
 function onZCodeOpenCanvas(projectId: string) {
-  projectWorkspace.ensureProjectTab(projectId)
+  ensureProjectTab(projectId)
   synapseMapOpen.value = true
 }
 
@@ -4187,7 +4187,7 @@ function continueGeneration() {
       :active-session-id="activeSessionId"
       :context-chips="contextChips"
       :running-session-ids="sidebarRunningIds"
-      @update:view="(v: 'trajectory' | 'sessions') => (panelView = v)"
+      @update:view="(v: 'trajectory' | 'sessions' | 'jobs') => (panelView = v)"
       @open-map="synapseMapOpen = true"
       @focus="onTrajectoryFocus"
       @close="panelOpen = false"
