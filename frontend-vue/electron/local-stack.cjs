@@ -1208,6 +1208,13 @@ function buildEngineEnv(info, options = {}) {
   // 引擎侧内置技能源：打包态 `market/skills` **不在** resources 里（见 electron-builder.yml），
   // 引擎会去找 `<resources>/market/skills` 并在缺失时告警"不含内置技能"。这是**告警**不是
   // 启动失败，所以这里不替它编一个路径：静默指向不存在的目录比保留那条告警更难查。
+  //
+  // ZCode 插件包是另一条源：electron-builder 把 `bundled/zcode-plugins` 拷到
+  // `resources/zcode-plugins`，引擎按 CHIRON_ZCODE_PLUGINS_PATH 加载其中的 skills。
+  // 开发态不设该变量，引擎会回落到仓库根 `bundled/zcode-plugins`。
+  if (resourcesDir && (options.env || {}).CHIRON_ZCODE_PLUGINS_PATH === undefined) {
+    env.CHIRON_ZCODE_PLUGINS_PATH = path.join(resourcesDir, 'zcode-plugins')
+  }
 
   // 引擎要回调网关（工具 broker、媒体资产、agent-followup、webhook-event、系统设置下发）。
   // 引擎侧默认值是 `http://127.0.0.1:8080`：本地网关几乎不可能在这个端口，而这台机器上

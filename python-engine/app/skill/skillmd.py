@@ -311,6 +311,34 @@ def builtin_skills_root() -> Path | None:
     return None
 
 
+def builtin_skill_roots() -> list[Path]:
+    """全部内置技能源：`market/skills` + 可加载的 ZCode 插件包 `skills/`。
+
+    `CHIRON_BUILTIN_SKILLS_PATH` 仍然表示**替换**内置源（测试隔离依赖这一点），
+    设置后不再追加 bundled 包。返回顺序即搜索优先级，同名技能先命中者生效。
+    """
+    override = os.getenv(BUILTIN_SKILLS_ENV, "").strip()
+    roots: list[Path] = []
+    base = builtin_skills_root()
+    if base is not None:
+        roots.append(base)
+    if not override:
+        # 延迟导入：zcode_packages 只依赖标准库，但保持 skillmd 的轻启动。
+        from app.plugins.zcode_packages import enabled_skill_roots
+
+        roots.extend(enabled_skill_roots())
+
+    out: list[Path] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = str(root.resolve())
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(root)
+    return out
+
+
 def _warn_missing_source(path: Path, *, explicit: bool) -> None:
     """内置技能源缺失：必须可见，不能静默变成"没有内置技能"。"""
     key = str(path)

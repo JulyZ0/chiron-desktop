@@ -115,6 +115,19 @@ Direct dependencies:
 | embedded PostgreSQL / pgvector binaries | PostgreSQL License |
 | psycopg2-binary | LGPL-3.0 with OpenSSL exception (dynamic import only) |
 
+## Bundled ZCode plugins
+
+| Plugin | Version | License | Notes |
+|---|---|---|---|
+| `visualize` | 0.1.2 | Apache-2.0 | `skills/visualize/assets/vendor/` includes Floating UI (MIT), Lucide/D3 (ISC); see `skills/visualize/LICENSE.md` |
+| `design` | 0.8.0 | Apache-2.0 | `design-resources/` includes third-party templates (MIT); see the per-template `LICENSE` files |
+| `skill-creator` | 0.1.0 | MIT | |
+
+`pdf` / `documents` / `presentations` / `spreadsheets` are deliberately **not bundled**
+in this release: their skill frontmatter declares Proprietary while the shipped
+`LICENSE.txt` is Apache-2.0. See `bundled/zcode-plugins/README.md` for the license gate
+and update process.
+
 ## Skills
 
 Several skill files under `market/skills/` are believed to be derived from the MIT-licensed

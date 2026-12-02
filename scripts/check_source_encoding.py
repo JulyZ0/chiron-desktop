@@ -33,6 +33,11 @@ import sys
 
 REPLACEMENT = "\ufffd"
 
+#: 第三方 vendor 内容不参与本守卫：上游文档可能把 U+FFFD 当作**数据**（例如字幕
+#: 指南里的“音乐符号占位”），而我们不改写上游字节；来源与许可证由
+#: `bundled/zcode-plugins/manifest.json` + 各包 LICENSE 记录。
+SKIP_PREFIXES = ("bundled/",)
+
 #: UTF-8 BOM。**为什么也要拦**：`Set-Content -Encoding UTF8`（Windows PowerShell）会给文件
 #: **加 BOM**，而 BOM 对若干消费者是**真故障** —— `Dockerfile` 的首个指令会被读成 `\ufeffFROM`、
 #: Makefile 的首行会被当成非法规则、严格的 JSON / shell 解析器直接拒绝。
@@ -95,6 +100,8 @@ def main() -> int:
     problems: list[tuple[str, str]] = []
 
     for path in files:
+        if path.startswith(SKIP_PREFIXES):
+            continue
         for issue in check(path):
             problems.append((path, issue))
 

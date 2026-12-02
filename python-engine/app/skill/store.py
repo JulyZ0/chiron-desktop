@@ -257,20 +257,19 @@ class SkillRoots:
 def _with_builtin_source(
     search: list[tuple[Path, str]],
 ) -> list[tuple[Path, str]]:
-    """在搜索路径**末尾**追加内置技能源（`market/skills`，最低优先级）。
+    """在搜索路径**末尾**追加全部内置技能源（最低优先级）。
 
-    对位 deepagents 的 `built_in_skills`。`search` 高优先级在前，而
-    `_iter_search` 是 first-wins，因此**用户同名技能覆盖内置** —— 等价于 deepagents
-    的 last-wins（其加载顺序是 built_in 先、用户后）。
+    内置源包括 `market/skills` 与 `bundled/zcode-plugins/*/*/skills` 中许可证
+    允许加载的包。`search` 高优先级在前，而 `_iter_search` 是 first-wins，因此
+    **用户同名技能覆盖内置**。
 
     内置目录缺失时静默跳过：只是「没有内置技能」，不该让技能列表报错。
     """
     # 延迟导入：skillmd 顶层依赖 store.SkillDef，顶层互相 import 会成环
-    from app.skill.skillmd import builtin_skills_root
+    from app.skill.skillmd import builtin_skill_roots
 
-    builtin = builtin_skills_root()
-    if builtin is not None:
-        search.append((builtin, SCOPE_BUILTIN))
+    for root in builtin_skill_roots():
+        search.append((root, SCOPE_BUILTIN))
     return search
 
 

@@ -86,6 +86,14 @@ extraResources:
     filter:
       - "components/**/*"
       - "!components/**/.gitkeep"
+  # 内置 ZCode 插件包（只读 vendor 副本）。引擎按 CHIRON_ZCODE_PLUGINS_PATH 读取；
+  # 打包态该变量由 local-stack.cjs 指向 resources/zcode-plugins。
+  # 许可证门禁在引擎侧：blocked 的包即使在这里也不会加载。
+  - from: ../bundled/zcode-plugins
+    to: zcode-plugins
+    filter:
+      - "**/*"
+      - "!README.md"
   # 受管 CPython 解释器：引导器与 python-engine 共用这一份。
   #
   # 由 `desktop-local/scripts/prepare_python.py` 在打包前就位
