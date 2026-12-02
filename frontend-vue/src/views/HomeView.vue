@@ -1,45 +1,4 @@
 <script setup lang="ts">
-/**
- * 首页 = 本机 Agent 的「调度台」。
- *
- * ## 这一版为什么整体重做
- *
- * 旧版是"上中下三段堆叠"的 SaaS 仪表盘：问候横幅 → 指挥台 → 项目/会话 → 六格能力坞 →
- * 带计费数字的页脚。它在桌面应用里读起来像产品落地页，而用户每天打开它只想做三件事：
- *
- *   1. 交代一件事（或接着上次那件）；
- *   2. 看见"我这台机器的 Agent 现在什么状态"；
- *   3. 找到上次那个会话 / 那个项目。
- *
- * 所以信息架构改成**横向双栏工作台**：
- *
- *   ┌───────────────────────────────┬────────────────┐
- *   │ 命令条（唯一视觉焦点）          │ 继续上次        │
- *   │ 最近会话（主列表）              │ 本机脉搏        │
- *   │ 正在推进的项目（紧凑卡）        │ 近 7 天用量     │
- *   │                               │ 能力入口        │
- *   └───────────────────────────────┴────────────────┘
- *
- * 几条刻意的取舍：
- *
- * * **不再有页脚统计条**：用量是一个次要事实，放侧栏比横在页面底部更像工具。
- * * **"本机脉搏"只报真实事实**（工作区模式 / 网络 / git 网络），读不到就说读不到 ——
- *   隔离设置是 admin 接口，普通账号 403 时整块隐藏，绝不用猜的值填满卡片。
- * * **键盘优先**：`Ctrl/⌘ + K` 聚焦命令条（`/` 也行），Enter 直接执行。
- *   桌面应用里"必须先点输入框"是没有理由的摩擦。
- * * **数据契约保持**：`.session-row` / `.session-list` / `.usage-value` /
- *   `.usage-stats` / `.quick-run` 与 placeholder 文案都不变，`HomeView.spec.ts` 里
- *   那几条"改坏了不会报错、只会静默出错"的断言继续有效。
- *
- * 数据来源（都是既有端点，不新增后端）：
- *   - `GET /v1/conversations?per_page=6` → 最近会话（后端已按 pinned DESC, updated_at DESC 排序）；
- *   - `GET /v1/billing/usage?groupBy=day&range=7d` → 用量概览（金额单位是分）；
- *   - `GET /v1/session-map/projects` → 项目卡；
- *   - `GET /v1/system/workspace-isolation` → 本机脉搏（admin；失败即隐藏）；
- *   - 快捷命令复用 `executeQuickCommand`：建会话 → /v1/quick-execute → 跳 /chat?task=。
- *
- * 失败降级：四块数据各自独立加载、独立报错 —— 会话拉不到不该让用量卡片也变成错误态。
- */
 import { computed, markRaw, onBeforeUnmount, onMounted, ref } from 'vue'
 import type { Component } from 'vue'
 import { useRouter } from 'vue-router'
@@ -507,7 +466,6 @@ onBeforeUnmount(() => {
               </li>
             </ul>
             <p v-else class="panel-hint">{{ $t('common.home_pulse_no_access') }}</p>
-            <p class="panel-note">{{ $t('common.home_pulse_hint') }}</p>
           </section>
 
           <!-- 用量：次要事实，紧凑呈现 -->

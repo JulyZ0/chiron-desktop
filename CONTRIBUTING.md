@@ -65,12 +65,7 @@ make check-all                            # 全量：再加 Python(pytest/ruff/m
 
 ## 文档
 
-| 想知道 | 去哪 |
-|---|---|
-| 启动步骤、目录结构、部署入口 | [README.md](README.md) |
-| 本地模式的完整契约（运行模式、preload 暴露面、本地身份、数据隔离、组件、推理代理、用量） | [本地模式契约](docs/desktop-local/contracts.md) |
-| 接下来的开发任务与验收判据 | [开发计划](docs/plan.md) |
-| 团队 Web 部署 / 备份恢复 / 升级回滚 / 告警 / 故障处置 | [运维手册](docs/ops-runbook.md) |
+完整文档入口见根 [README 的“文档”表](README.md#文档)；本文件只保留开发态约定。
 
 ## 数据库迁移
 

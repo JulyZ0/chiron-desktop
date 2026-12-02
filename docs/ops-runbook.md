@@ -7,10 +7,11 @@
 
 | 形态 | 适用 | 需要补的 |
 |---|---|---|
-| **A. 单机桌面托管** | 小团队、Windows 主机 + Caddy | 进程守护（NSSM/计划任务）、日志轮转、数据目录备份、单点故障说明 |
+| **A. 单机桌面托管** | 小团队、Windows 主机 + Caddy | 进程守护、日志轮转、数据目录备份、单点故障说明 |
 | **B. 容器化** | 多实例/云主机 | 生产 compose（gateway/engine/pageindex/pg/redis + healthcheck + 资源上限 + 卷）、迁移 job、反代 |
 
-当前仓库只有集成用 compose；生产编排需要按上表补齐。`make dev-up`/`docker-build` 引用的文件不在仓库里，不要照抄。
+当前仓库只有集成用 compose；生产编排见 [plan.md](plan.md) OPS-1。
+`make dev-up`/`docker-build` 引用的文件不在仓库里，不要照抄。
 
 ## 2. 生产环境基线（必须显式设置）
 
@@ -141,9 +142,4 @@ Chiron 桌面程序（owner = 首个 Windows 用户），本机反向代理终�
 
 ## 9. 已知未覆盖
 
-任务编号与验收判据见 [plan.md](plan.md)（OPS-1/OPS-2、C1/C1b/C2、H51）。
-
-- 多实例演练（C2）、影子工作区真机 E2E（C1b）、团队主机压测（C1）仍需环境；
-- 发布签名（H51）未落地：自动更新只校验同一仓库清单的 SHA-512；
-- 媒体/知识库 blob/日志/审计的自动清理未纳入 retention；
-- 容器化生产编排尚未入库（第 1 节 B 形态）。
+需要环境的验收项与任务编号见 [plan.md](plan.md)：L26/L28、OPS-1/OPS-2、C1/C1b/C2/C3、H51。
