@@ -211,12 +211,12 @@ watch(() => props.projectId, load)
 .cp-set-trigger:hover { color: var(--text-primary); border-color: var(--border); }
 .cp-set-trigger:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: 1px; }
 .cp-set-panel {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
+  position: absolute; top: calc(100% + 6px); right: 0; z-index: var(--z-dropdown);
   width: 320px; max-height: 70vh; overflow-y: auto;
   padding: 10px 12px;
   border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg-card); color: var(--text-secondary);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-lg);
   font-size: var(--fs-sm);
 }
 .cp-set-title { margin-bottom: 4px; color: var(--text-primary); font-weight: 500; }
