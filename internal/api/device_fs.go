@@ -9,7 +9,7 @@ package api
 //
 // 设计约束：
 //   - 只读：v1 只有 canonicalize/stat/list/read；写与 git 在 S2。
-//   - 身份：复用登录 token（与 /ws/rpa 同一口径），device_id 由客户端上报并只在该
+//   - 身份：复用登录 token 的鉴权/撤销口径换取一次性票据，device_id 由客户端上报并只在该
 //     用户/租户内生效；跨用户不可见。
 //   - 服务端不信任客户端路径：所有 op 都带 root，由**客户端**做包含校验（路径语义
 //     属于客户端 OS），服务端只负责把结果转给 ProjectFS。
@@ -441,7 +441,7 @@ func (h *deviceHub) Call(ctx context.Context, tenant, user, device string, req d
 //
 // 判定用用户级代次（`tokenRevokedByEpoch`）：票据把 user 钉住了，撤销一个用户的会话
 // 就该让他名下所有设备桥一起断（否则被撤销的凭据仍能通过设备读本机文件）。
-// 间隔沿用 `wsAuthRevalidateInterval`，与 /ws/rpa 同频。
+// 间隔沿用 `wsAuthRevalidateInterval`，与其它 WebSocket 撤销监控同源。
 func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func() {
 	if conn == nil || conn.ws == nil {
 		return func() {}
@@ -486,14 +486,14 @@ func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func()
 				if revoked {
 					slog.Warn("device fs connection closed: session revoked", "device", ticket.device)
 					// 4401 语义（ClosePolicyViolation 的相邻取值由客户端按 4401/4403 识别）：
-					// 这里复用 /ws/rpa 同一套关连接实现，保证两条桥的语义一致。
+					// 这里复用共享的关连接实现（closeWebSocketForAuth），保持撤销语义一致。
 					closeWebSocketForAuth(conn.ws)
 					return
 				}
 			}
 		}
 	}()
-	// 与 `monitorWebSocketAuth` 同一个理由：stop 返回后不得再有一次 `db.Redis` 读取。
+	// stop 必须是**屏障**：返回后不得再有一次 `db.Redis` 读取。
 	return func() {
 		cancel()
 		<-stopped

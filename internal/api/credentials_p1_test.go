@@ -36,3 +36,14 @@ func TestAPIKeyAuthQueryCarriesIssuedAtAndRevocation(t *testing.T) {
 		t.Errorf("apiKeyAuthQuery 未对 NULL 签发时刻兜底：\n%s", apiKeyAuthQuery)
 	}
 }
+
+// API Key 鉴权 SQL 必须自己判定用户状态（不依赖会话纪元是否写成功）。
+func TestAPIKeyAuthQueryRequiresActiveUser(t *testing.T) {
+	if !strings.Contains(apiKeyAuthQuery, "u.status") {
+		t.Fatalf("apiKeyAuthQuery 未校验 users.status —— 禁用用户的长期 API key 仍可用：\n%s",
+			apiKeyAuthQuery)
+	}
+	if !strings.Contains(apiKeyAuthQuery, "= 'active'") {
+		t.Fatalf("apiKeyAuthQuery 的状态谓词必须要求 active：\n%s", apiKeyAuthQuery)
+	}
+}

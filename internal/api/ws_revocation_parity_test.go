@@ -41,18 +41,19 @@ func wsHandshakeStatus(t *testing.T, env *wsAuthTestEnv, path string) int {
 }
 
 func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
-	const wsUpgraded = http.StatusSwitchingProtocols
 	cases := []struct {
 		name       string
 		mustChange bool
 		setup      func(t *testing.T, env *wsAuthTestEnv, rdb *wsAuthTestRedis) func()
 		httpWant   int
-		wsWant     int
+		ticketWant int
+		upgrade    bool
 	}{
 		{
-			name:     "有效凭据",
-			httpWant: http.StatusNoContent,
-			wsWant:   wsUpgraded,
+			name:       "有效凭据",
+			httpWant:   http.StatusNoContent,
+			ticketWant: http.StatusOK,
+			upgrade:    true,
 		},
 		{
 			// 改密/重置/禁用/撤销/强制下线都走这条：纪元严格大于 token.iat ⇒ 撤销。
@@ -65,8 +66,8 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 				}
 				return nil
 			},
-			httpWant: http.StatusUnauthorized,
-			wsWant:   http.StatusUnauthorized,
+			httpWant:   http.StatusUnauthorized,
+			ticketWant: http.StatusUnauthorized,
 		},
 		{
 			// 同秒边界：改密响应里新签发的 token 与纪元同秒，必须能继续用。
@@ -76,8 +77,9 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 					env.claims.IssuedAt.Unix(), time.Hour)
 				return nil
 			},
-			httpWant: http.StatusNoContent,
-			wsWant:   wsUpgraded,
+			httpWant:   http.StatusNoContent,
+			ticketWant: http.StatusOK,
+			upgrade:    true,
 		},
 		{
 			name: "登出（jti 黑名单）",
@@ -86,14 +88,14 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 				markJWTBlacklisted(env.claims.ID)
 				return func() { jwtBlacklistCache.Delete(env.claims.ID) }
 			},
-			httpWant: http.StatusUnauthorized,
-			wsWant:   http.StatusUnauthorized,
+			httpWant:   http.StatusUnauthorized,
+			ticketWant: http.StatusUnauthorized,
 		},
 		{
 			name:       "强制改密",
 			mustChange: true,
 			httpWant:   http.StatusForbidden,
-			wsWant:     http.StatusForbidden,
+			ticketWant: http.StatusForbidden,
 		},
 		{
 			name: "撤销存储不可用",
@@ -103,8 +105,8 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 				return func() { db.Redis = previous }
 			},
 			// 存储不可用 ≠ 凭据被撤销：必须回 503（可重试），前端才不会清登录态。
-			httpWant: http.StatusServiceUnavailable,
-			wsWant:   http.StatusServiceUnavailable,
+			httpWant:   http.StatusServiceUnavailable,
+			ticketWant: http.StatusServiceUnavailable,
 		},
 		{
 			name: "撤销存储读失败",
@@ -118,8 +120,8 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 					rdb.mu.Unlock()
 				}
 			},
-			httpWant: http.StatusServiceUnavailable,
-			wsWant:   http.StatusServiceUnavailable,
+			httpWant:   http.StatusServiceUnavailable,
+			ticketWant: http.StatusServiceUnavailable,
 		},
 	}
 
@@ -141,27 +143,19 @@ func TestSessionRevocationParityBetweenHTTPAndWebSocket(t *testing.T) {
 			if got := env.httpStatus(t); got != tc.httpWant {
 				t.Fatalf("HTTP 状态=%d，want %d", got, tc.httpWant)
 			}
-			if got := wsHandshakeStatus(t, env, "/ws/rpa"); got != tc.wsWant {
-				t.Fatalf("WS 握手状态=%d，want %d（与 HTTP 必须同口径）", got, tc.wsWant)
-			}
 			// H46：设备桥凭据是**一次性票据**，握手不再查撤销存储 —— 那一环挪到
 			// `POST /v1/device-fs/ticket`（走 authMW，与 HTTP 同口径）。
 			// 因此断言"换票状态"，并额外钉住"旧 query token 恒定 401"。
 			if got := deviceLegacyTokenStatus(t, env); got != http.StatusUnauthorized {
 				t.Fatalf("device-fs 旧 query token 应 401（该路径已删除），得到 %d", got)
 			}
-			ticketStatus := env.ticketExchangeStatus(t)
-			if tc.wsWant == wsUpgraded {
-				if ticketStatus != http.StatusOK {
-					t.Fatalf("device-fs 换票状态=%d, want 200", ticketStatus)
-				}
-				if got := wsHandshakeStatus(t, env, "/ws/device-fs"); got != wsUpgraded {
+			if got := env.ticketExchangeStatus(t); got != tc.ticketWant {
+				t.Fatalf("device-fs 换票状态=%d, want %d（与 HTTP 必须同口径）", got, tc.ticketWant)
+			}
+			if tc.upgrade {
+				if got := wsHandshakeStatus(t, env, "/ws/device-fs"); got != http.StatusSwitchingProtocols {
 					t.Fatalf("device-fs 握手状态=%d, want 101", got)
 				}
-				return
-			}
-			if ticketStatus != tc.wsWant {
-				t.Fatalf("device-fs 换票状态=%d, want %d（与 HTTP 必须同口径）", ticketStatus, tc.wsWant)
 			}
 		})
 	}
@@ -192,8 +186,8 @@ func TestRevokeUserSessionsBroadcastsEpochEventAndClosesConnections(t *testing.T
 
 	env := newWSAuthTestEnv(t)
 	env.issueToken(t, false)
-	conns := make([]*websocket.Conn, 0, 2)
-	for _, path := range []string{"/ws/rpa", "/ws/device-fs"} {
+	conns := make([]*websocket.Conn, 0, 1)
+	for _, path := range []string{"/ws/device-fs"} {
 		conn := dialWSAuth(t, env, path)
 		readWSHello(t, conn, path)
 		conns = append(conns, conn)
@@ -223,7 +217,9 @@ func TestRevokeUserSessionsBroadcastsEpochEventAndClosesConnections(t *testing.T
 		assertWSClosedBefore(t, conn, time.Second)
 	}
 	waitWSAuthHubsEmpty(t, env)
-	assertWSHandshakeRejected(t, env, http.StatusUnauthorized)
+	if got := env.ticketExchangeStatus(t); got != http.StatusUnauthorized {
+		t.Fatalf("撤销后换票状态=%d，want 401", got)
+	}
 }
 
 // 事件分流：epoch JSON 是事件，不是 jti。若按 jti 处理，会污染黑名单缓存。

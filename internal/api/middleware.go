@@ -556,7 +556,7 @@ func AuthMiddleware(a *auth.Authenticator) func(http.Handler) http.Handler {
 			}
 
 			// ── 会话撤销判定（纪元 / 黑名单 / 强制改密）──
-			// 与 /ws/rpa、/ws/device-fs 共用 evaluateSessionRevocation，
+			// 与 /ws/device-fs 共用 evaluateSessionRevocation，
 			// 保证"HTTP 拒绝的凭据也开不了长连接"。任一存储不可用时 fail-close：
 			// Redis 故障期间撤销必须继续生效，不能退化成放行。
 			if revocation := evaluateSessionRevocation(r.Context(), claims, r.URL.Path); revocation != nil {

@@ -40,8 +40,6 @@ func registerAgentRoutes(
 	eventHub *broadcast.Hub,
 	sessionMgr *session.Manager,
 	authenticator *auth.Authenticator,
-	rpaHub *RPAHub,
-	internalToken string,
 	// submitTimeout 单次提交（一条 SSE 回合）的后台执行上限；
 	// 来自 config.AgentSubmitTimeout，<=0 时回退 DefaultAgentTimeout。
 	submitTimeout time.Duration,
@@ -292,20 +290,16 @@ func registerAgentRoutes(
 	mux.Handle("POST /v1/agent/cancel", cancelMW)
 
 	// 实时通道统一为 SSE（events.go：Redis Stream + Pub/Sub 跨实例、Last-Event-ID 断线重放）。
-	// 批 B-3′：下线 /ws/{sessionId} 与 WebSocketHub（前端仅 EventSource）；RPA 插件通道 /ws/rpa 保留。
+	// 批 B-3′：下线 /ws/{sessionId} 与 WebSocketHub（前端仅 EventSource）。
 	sseHandler := SSEHandler(eventHub, sessionMgr)
 	mux.Handle("GET /events", authMW(rlMW(sseHandler)))
 	mux.Handle("GET /v1/events", authMW(rlMW(sseHandler)))
-	mux.HandleFunc("GET /ws/rpa", RPAWebSocketHandler(rpaHub, authenticator))
 	// 设备文件桥（S1，只读）：桌面端主动外连，供远程模式读写本机项目文件。
-	// 与 /ws/rpa 同一鉴权口径（query token + device_id），不做浏览器来源限制以外
-	// 的额外放行：checkWebSocketOrigin 仍是显式白名单。
+	// 鉴权只认一次性票据，不做浏览器来源限制以外的额外放行：
+	// checkWebSocketOrigin 仍是显式白名单。
 	// H46：WS 只认**一次性票据**；票据由下面的 cockpit 端点用登录 token + Ed25519
 	// 设备归属证明换取（query token 的旧路径已删除）。
 	mux.HandleFunc("GET /ws/device-fs", DeviceFSHandler(deviceHubSingleton, deviceTicketSingleton))
 	mux.Handle("POST /v1/device-fs/ticket", authMW(rlMW(http.HandlerFunc(
 		DeviceFSTicketHandler(deviceTicketSingleton, authenticator)))))
-	// 浏览器 RPA 桥（Python engine → 网关 → 插件；仅共享 internal token 可调）
-	mux.Handle("POST /v1/rpa/exec", rlMW(http.HandlerFunc(RPAExecHandler(rpaHub, internalToken))))
-	mux.Handle("GET /v1/rpa/clients", rlMW(http.HandlerFunc(RPAClientsHandler(rpaHub, internalToken))))
 }

@@ -8,7 +8,7 @@
 // 以下例外路由保持原址（非 /v1/ 前缀）：
 //   - /health, /ready          — 编排器探活，不参与版本化
 //   - /metrics, /docs/         — Prometheus / API 文档，不参与版本化
-//   - /ws/{sessionId}, /ws/rpa — WebSocket 升级，不参与版本化
+//   - /ws/device-fs — WebSocket 升级，不参与版本化
 //   - /media/s/{assetID}       — 签名媒体 URL，不参与版本化
 //
 // 二、Legacy 路由兼容

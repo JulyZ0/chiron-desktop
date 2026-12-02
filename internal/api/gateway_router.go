@@ -163,7 +163,6 @@ func NewGatewayRouter(
 	sessionMgr *session.Manager,
 	fileStore *storage.AtomicStore,
 	atomicRedis *db.AtomicRedis,
-	rpaHub *RPAHub,
 ) http.Handler {
 	mux := http.NewServeMux()
 
@@ -382,7 +381,7 @@ func NewGatewayRouter(
 	// ── Route registration by functional domain ──
 
 	registerPublicEndpoints(mux, authMW, rlMW, publicMW, searchHandler, shareHandler, systemHandler, mediaHandler, cfg, fileStore)
-	registerAgentRoutes(mux, authMW, rlMW, publicMW, sanitizeMW, submitHandler, agentSem, userSem, eventHub, sessionMgr, authenticator, rpaHub, cfg.InternalToken, cfg.AgentSubmitTimeout, pythonClient)
+	registerAgentRoutes(mux, authMW, rlMW, publicMW, sanitizeMW, submitHandler, agentSem, userSem, eventHub, sessionMgr, authenticator, cfg.AgentSubmitTimeout, pythonClient)
 
 	// 会话分叉：地图"按真实分支连线"的前提（见 session_fork.go）。
 	// 放这里而不是 registerAgentRoutes：那个函数的作用域里没有 sessionMgr。

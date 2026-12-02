@@ -4,11 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"net/http"
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
 	"github.com/athenavi/chiron/internal/db"
 	"github.com/gorilla/websocket"
 )
@@ -30,58 +28,6 @@ type wsAuthEpochEvent struct {
 	Epoch  int64  `json:"epoch"`
 }
 
-type wsAuthError struct {
-	status  int
-	code    string
-	message string
-	cause   error
-}
-
-func (e *wsAuthError) Error() string {
-	if e.cause != nil {
-		return e.message + ": " + e.cause.Error()
-	}
-	return e.message
-}
-
-func (e *wsAuthError) write(w http.ResponseWriter) {
-	JSONWithCode(w, e.status, e.code, nil, e.message)
-}
-
-func writeWebSocketAuthError(w http.ResponseWriter, err error) {
-	if failure, ok := err.(*wsAuthError); ok {
-		failure.write(w)
-		return
-	}
-	Unauthorized(w, "invalid or expired token")
-}
-
-func validateWebSocketToken(ctx context.Context, a *auth.Authenticator, token, path string) (*auth.Claims, error) {
-	claims, err := a.ValidateToken(token)
-	if err != nil || claims == nil {
-		return nil, &wsAuthError{status: http.StatusUnauthorized, message: "invalid or expired token", cause: err}
-	}
-	if err := validateWebSocketClaims(ctx, claims, path); err != nil {
-		return nil, err
-	}
-	return claims, nil
-}
-
-func validateWebSocketClaims(ctx context.Context, claims *auth.Claims, path string) error {
-	// 与 HTTP 中间件**同一套**判定（见 session_revocation.go）：
-	// 纪元（改密/禁用/撤销/强制下线）、jti 黑名单（登出）、强制改密、存储不可用时 fail-close。
-	// 这里刻意不再自己实现比较逻辑 —— 两边各写一份必然漂移，那头破的就是"撤销"。
-	if revocation := evaluateSessionRevocation(ctx, claims, path); revocation != nil {
-		return &wsAuthError{
-			status:  revocation.status,
-			code:    revocation.code,
-			message: revocation.message,
-			cause:   revocation.cause,
-		}
-	}
-	return nil
-}
-
 type wsAuthConnection struct {
 	jti          string
 	userID       string
@@ -99,49 +45,6 @@ func closeWebSocketForAuth(conn *websocket.Conn) {
 		websocket.FormatCloseMessage(websocket.ClosePolicyViolation, "authentication revoked"),
 		time.Now().Add(wsAuthCloseWriteTimeout))
 	_ = conn.Close()
-}
-
-func monitorWebSocketAuth(conn *websocket.Conn, claims *auth.Claims, a *auth.Authenticator, token, path string) func() {
-	entry := &wsAuthConnection{jti: claims.ID, userID: claims.UserID, conn: conn}
-	if claims.IssuedAt != nil {
-		entry.issuedAtUnix = claims.IssuedAt.Unix()
-	}
-	wsAuthConnections.Store(entry, struct{}{})
-	startWebSocketBlacklistWatcher()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	revalidateWait := wsAuthRevalidateInterval
-	stopped := make(chan struct{})
-	go func() {
-		defer close(stopped)
-		ticker := time.NewTicker(revalidateWait)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				checkCtx, stop := context.WithTimeout(context.Background(), wsAuthCheckTimeout)
-				_, authErr := validateWebSocketToken(checkCtx, a, token, path)
-				stop()
-				if authErr != nil {
-					slog.Warn("websocket session revoked during revalidation", "path", path, "error", authErr)
-					closeWebSocketForAuth(conn)
-					return
-				}
-			}
-		}
-	}()
-	// stop 必须是**屏障**：返回后不再有本连接的读取（`db.Redis`、连接表）。
-	//
-	// 只 cancel 不等退出的话，goroutine 可能正停在 `tokenRevokedByEpoch` 的读里：
-	// 测试在 handler 返回后恢复 `db.Redis`，就会与这次读撞成数据竞争；
-	// 生产侧则表现为"连接已摘除、后台还在用旧凭据查一次"。
-	return func() {
-		cancel()
-		<-stopped
-		wsAuthConnections.Delete(entry)
-	}
 }
 
 func startWebSocketBlacklistWatcher() {

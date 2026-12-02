@@ -7,7 +7,7 @@ package api
 //   - 批量撤销（改密、重置密码、禁用、撤销、强制下线、删除用户）：`jwt:epoch:<userID>`
 //   - 首登/重置后强制改密：claims.MustChangePassword
 //
-// HTTP 中间件与 `/ws/rpa`、`/ws/device-fs` 必须给出**同一个结论**：只要有一条入口
+// HTTP 中间件与 `/ws/device-fs` 必须给出**同一个结论**：只要有一条入口
 // 的判定比另一条宽松，撤销就等于没做 —— "HTTP 已经 401 的凭据还能开一条长连接"，
 // 攻击者只要先开 WS 就能继续读到项目文件。因此这里把判定收敛成一处，两条入口都调用，
 // 避免两边各自实现后再漂移（历史上 WS 侧曾用 `epoch >= iat`、HTTP 用 `epoch > iat`，

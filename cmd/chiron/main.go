@@ -268,10 +268,6 @@ func main() {
 		slog.Warn("no python engine address configured — agent/graph/skill will be unavailable")
 	}
 
-	// ── RPA Browser Hub ──
-	// 传入 db.Redis 以启用跨网关副本桥接（批 D）;Redis 不可用时自动退回单机模式。
-	rpaHub := api.NewRPAHub(db.Redis)
-
 	// ── Storage / Session Manager / HTTP ──
 	var sessionMgr *session.Manager
 	var router http.Handler
@@ -331,7 +327,7 @@ func main() {
 		slog.Info("database connection pool auto-tuner started")
 	}
 
-	router = api.NewGatewayRouter(lifecycleCtx, cfg, pythonClient, eventHub, sessionMgr, atomicStore, atomicRedis, rpaHub)
+	router = api.NewGatewayRouter(lifecycleCtx, cfg, pythonClient, eventHub, sessionMgr, atomicStore, atomicRedis)
 
 	// ── HTTP Server ──
 	srv := &http.Server{

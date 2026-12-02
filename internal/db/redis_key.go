@@ -9,7 +9,7 @@ import "os"
 // RedisKey 给 Redis key/channel/stream 加统一前缀，返回带前缀的完整名。
 //
 // 刻意不做缓存：包级变量（internal/api 的 semaphoreKeyPrefix、retentionLockKey、
-// llmKeysHashPrefix、llmKeysVerKey、llmKeysChangedChannel、rpa registryKeyPrefix）
+// llmKeysHashPrefix、llmKeysVerKey、llmKeysChangedChannel）
 // 会在 main() 之前的**包初始化**阶段调用本函数，而 .env 是由 config.loadDotEnv()
 // 在运行时注入的（compose/K8s 直接来自进程环境，不受影响）。若在此缓存首次取值，
 // 这些键会永久丢掉 REDIS_KEY_PREFIX —— 多环境共用同一 Redis 时 `llm:keys:`（LLM
