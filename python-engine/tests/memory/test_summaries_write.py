@@ -103,14 +103,18 @@ class _RecordingPool:
 
 
 class _MilvusSpy:
+    """MilvusClient 替身：记录 (collection, rows)，不真的连 Milvus。"""
+
     def __init__(self) -> None:
-        self.inserted: list[list] = []
+        self.inserted: list[dict[str, Any]] = []
+        self.flushed: list[str] = []
 
-    def insert(self, data: list) -> None:
-        self.inserted.append(data)
+    def insert(self, collection_name: str, data: list[dict[str, Any]]) -> None:
+        assert collection_name == "memory_store"
+        self.inserted.extend(data)
 
-    def flush(self, **kwargs) -> None:
-        pass
+    def flush(self, collection_name: str) -> None:
+        self.flushed.append(collection_name)
 
 
 def _entry(content: str = "讨论 Go 架构", **kw: Any) -> SummaryEntry:
@@ -166,8 +170,11 @@ class TestVectorLandsInPg:
         await SummaryStore(pool, milvus).insert(_entry(), embedding=VEC)
 
         assert len(milvus.inserted) == 1
-        # data 是按字段分列的列表：[ids], [tenant], [user], [session], [content], [type], [vector], ...
-        assert milvus.inserted[0][6] == [VEC]
+        # MilvusClient 的写入形状是按字段的 dict（不再按列对齐的列表）。
+        assert milvus.inserted[0]["embedding"] == VEC
+        assert milvus.inserted[0]["tenant_id"] == "t1"
+        assert milvus.inserted[0]["memory_type"] == "summary"
+        assert milvus.flushed == ["memory_store"]
         # 镜像只是副本：PG 那份必须同时在（切回 pg 才不至于没有数据）
         assert next(iter(pool.rows.values()))["embedding"] == VEC
 
@@ -259,3 +266,109 @@ class TestProjection:
         row = await SummaryStore(pool, milvus).get_by_id("t1", "u1", "sms_test0000000000000")
 
         assert row.embedding is None
+
+
+class _FakeMilvusClient:
+    """MilvusClient 最小替身：只记录本模块用到的调用。"""
+
+    def __init__(self, uri: str = "") -> None:
+        self.uri = uri
+        self.loaded: list[str] = []
+        self.has: list[str] = []
+
+    def has_collection(self, name: str) -> bool:
+        self.has.append(name)
+        return True
+
+    def load_collection(self, name: str) -> None:
+        self.loaded.append(name)
+
+    def close(self) -> None:
+        pass
+
+
+class TestMilvusClientMigration:
+    """PY-1：摘要镜像必须走 MilvusClient，不能再碰 ORM 入口。"""
+
+    def test_get_milvus_builds_a_milvus_client(self, pool, monkeypatch):
+        import pymilvus
+
+        created: list[str] = []
+
+        def _factory(*args, **kwargs) -> _FakeMilvusClient:
+            client = _FakeMilvusClient(uri=kwargs.get("uri", ""))
+            created.append(client.uri)
+            return client
+
+        monkeypatch.setattr(pymilvus, "MilvusClient", _factory)
+
+        store = SummaryStore(pool, None)
+        client = store._get_milvus()
+
+        assert isinstance(client, _FakeMilvusClient)
+        assert created and created[0].startswith(("http://", "https://"))
+        assert client.loaded == ["memory_store"]
+
+    def test_get_milvus_creates_collection_when_missing(self, pool, monkeypatch):
+        """缺集合时按 Manager 同 schema 建出来，而不是等第一次写入才炸。"""
+        import pymilvus
+
+        class _Schema:
+            def __init__(self) -> None:
+                self.fields: list[tuple[str, object, dict]] = []
+
+            def add_field(self, name, dtype, **kwargs) -> None:
+                self.fields.append((name, dtype, kwargs))
+
+        class _IndexParams:
+            def __init__(self) -> None:
+                self.indexes: list[dict] = []
+
+            def add_index(self, **kwargs) -> None:
+                self.indexes.append(kwargs)
+
+        class _MissingCollectionClient(_FakeMilvusClient):
+            def __init__(self, uri: str = "") -> None:
+                super().__init__(uri)
+                self.created: list[tuple[str, object, object]] = []
+
+            def has_collection(self, name: str) -> bool:
+                return False
+
+            def create_schema(self, **kwargs) -> _Schema:
+                return _Schema()
+
+            def prepare_index_params(self) -> _IndexParams:
+                return _IndexParams()
+
+            def create_collection(self, name, schema=None, index_params=None) -> None:
+                self.created.append((name, schema, index_params))
+
+        monkeypatch.setattr(pymilvus, "MilvusClient", _MissingCollectionClient)
+
+        client = SummaryStore(pool, None)._get_milvus()
+
+        assert client.created and client.created[0][0] == "memory_store"
+        schema = client.created[0][1]
+        assert [f[0] for f in schema.fields] == [
+            "id",
+            "tenant_id",
+            "user_id",
+            "session_id",
+            "content",
+            "memory_type",
+            "embedding",
+            "created_at",
+            "metadata_json",
+        ]
+
+    def test_migrated_modules_have_no_orm_entrypoints(self):
+        """守住 PY-1 的验收口径：没有 connections.connect / Collection 调用。"""
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[2]
+        for rel in ("app/memory/summaries.py", "app/providers/vectorstore/milvus.py"):
+            source = (root / rel).read_text(encoding="utf-8")
+            assert "connections.connect(" not in source, rel
+            assert "from pymilvus import Collection" not in source, rel
+            assert "pymilvus import connections" not in source, rel

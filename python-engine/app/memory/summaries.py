@@ -36,6 +36,9 @@ _COLUMNS = (
 # 口径标签（迁移 0020）跟着向量走：不认得"这个向量属于哪个模型/几维"的读侧无法判断可比性。
 _COLUMNS_WITH_VECTOR = f"{_COLUMNS}, embedding, embedding_model, embedding_dim"
 
+#: 与 `MemoryManager` 共用的集合名与 schema 口径。
+_MILVUS_COLLECTION = "memory_store"
+
 
 def new_summary_id() -> str:
     return f"sms_{uuid.uuid4().hex[:20]}"
@@ -88,29 +91,66 @@ class SummaryStore:
         self._milvus_fail = FailureLog("Milvus 摘要写入")
 
     def _get_milvus(self) -> Any:
-        """延迟获取 Milvus collection（与 MemoryManager 同模式）。"""
+        """延迟获取 MilvusClient（与 MemoryManager 同模式）。
+
+        不再走 pymilvus 的 ORM 入口（`connections.connect` / `Collection`）：3.0 起已
+        标记 deprecated，3.1 会移除。MilvusClient 同时负责建连、建集合与写入。
+        """
         if self._milvus_collection is not None:
             return self._milvus_collection
         try:
-            from pymilvus import Collection, connections
+            from pymilvus import MilvusClient
 
             from app.config import settings
 
-            host = settings.milvus_address.split(":")[0]
-            port = (
-                int(settings.milvus_address.split(":")[1])
-                if ":" in settings.milvus_address
-                else 19530
-            )
-            connections.connect(alias="memory", host=host, port=port)
-            self._milvus_collection = Collection("memory_store", using="memory")
-            self._milvus_collection.load(using="memory")
+            address = (settings.milvus_address or "127.0.0.1:19530").strip()
+            if not address.startswith(("http://", "https://")):
+                address = f"http://{address}"
+            client = MilvusClient(uri=address)
+            self._ensure_collection(client)
+            client.load_collection(_MILVUS_COLLECTION)
+            self._milvus_collection = client
             self._milvus_fail.success()
         except Exception as e:
             # 不可达要看得见：静默返回 None 的话，症状只是"镜像里没有数据"。
             self._milvus_fail.failure(str(e))
             self._milvus_collection = None
         return self._milvus_collection
+
+    def _ensure_collection(self, client: Any) -> None:
+        """按 `MemoryManager` 的同一 schema 确保 ``memory_store`` 存在。
+
+        两个 store 写的是同一个集合；schema 在这里重复一份是为了保持本模块独立可装配，
+        字段名/维度必须与 `MemoryManager._get_milvus_collection` 一致。
+        """
+        if client.has_collection(_MILVUS_COLLECTION):
+            return
+        from pymilvus import DataType
+
+        from app.config import settings
+
+        schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=64)
+        schema.add_field("tenant_id", DataType.VARCHAR, max_length=64)
+        schema.add_field("user_id", DataType.VARCHAR, max_length=64)
+        schema.add_field("session_id", DataType.VARCHAR, max_length=64)
+        schema.add_field("content", DataType.VARCHAR, max_length=65535)
+        schema.add_field("memory_type", DataType.VARCHAR, max_length=32)
+        schema.add_field(
+            "embedding", DataType.FLOAT_VECTOR, dim=settings.embedding_dim
+        )
+        schema.add_field("created_at", DataType.VARCHAR, max_length=32)
+        schema.add_field("metadata_json", DataType.VARCHAR, max_length=65535)
+        index_params = client.prepare_index_params()
+        index_params.add_index(
+            field_name="embedding",
+            index_type="IVF_FLAT",
+            metric_type="COSINE",
+            params={"nlist": 256},
+        )
+        client.create_collection(
+            _MILVUS_COLLECTION, schema=schema, index_params=index_params
+        )
 
     async def insert(
         self, entry: SummaryEntry, embedding: list[float] | None = None
@@ -194,19 +234,22 @@ class SummaryStore:
                 ensure_ascii=False,
             )
             coll.insert(
+                _MILVUS_COLLECTION,
                 [
-                    [entry.id],
-                    [entry.tenant_id],
-                    [entry.user_id],
-                    [entry.session_id],
-                    [entry.content],
-                    ["summary"],
-                    [embedding],
-                    [str(int(time.time()))],
-                    [metadata],
-                ]
+                    {
+                        "id": entry.id,
+                        "tenant_id": str(entry.tenant_id),
+                        "user_id": entry.user_id,
+                        "session_id": entry.session_id or "",
+                        "content": entry.content,
+                        "memory_type": "summary",
+                        "embedding": embedding,
+                        "created_at": str(int(time.time())),
+                        "metadata_json": metadata,
+                    }
+                ],
             )
-            coll.flush(using="memory")
+            coll.flush(_MILVUS_COLLECTION)
             self._milvus_fail.success()
         except Exception as e:
             # PG 已经有这条（含向量），所以镜像失败不致命 —— 但必须记，

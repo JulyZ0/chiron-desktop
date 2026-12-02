@@ -1,5 +1,9 @@
 """
-Milvus Vector Store — 连接池化实现，对接 VectorStore Protocol
+Milvus Vector Store — 基于 MilvusClient 的实现，对接 VectorStore Protocol
+
+不再使用 pymilvus 的 ORM 入口（``connections.connect`` / ``Collection`` /
+``utility``）：3.0 起已标记 deprecated，3.1 会移除。``MilvusClient`` 一个对象同时负责
+建连、建集合、写入与检索，与 ``app/memory/manager.py`` 的迁移口径一致。
 """
 
 from __future__ import annotations
@@ -20,20 +24,21 @@ class MilvusVectorStore:
     ):
         self._address = address
         self._collection_prefix = collection_prefix
+        self._client: Any = None
         self._connected = False
 
-    def _ensure_connected(self) -> None:
-        """确保连接已建立"""
-        if not self._connected:
-            from pymilvus import connections
+    def _ensure_connected(self) -> Any:
+        """确保连接已建立，返回 MilvusClient。"""
+        if self._client is None:
+            from pymilvus import MilvusClient
 
-            connections.connect(
-                "default",
-                host=self._address.split(":")[0],
-                port=self._address.split(":")[1] if ":" in self._address else "19530",
-            )
+            address = (self._address or "127.0.0.1:19530").strip()
+            if not address.startswith(("http://", "https://")):
+                address = f"http://{address}"
+            self._client = MilvusClient(uri=address)
             self._connected = True
-            logger.info("Milvus connected: %s", self._address)
+            logger.info("Milvus connected: %s", address)
+        return self._client
 
     def _get_collection_name(self, name: str) -> str:
         """获取带前缀的集合名"""
@@ -49,25 +54,31 @@ class MilvusVectorStore:
         payloads: list[dict[str, Any]],
     ) -> int:
         """插入向量数据"""
-        self._ensure_connected()
-        from pymilvus import Collection
+        if not ids:
+            return 0
+        client = self._ensure_connected()
 
         col_name = self._get_collection_name(collection)
-        col = Collection(col_name)
 
-        # 准备数据
+        # 集合 schema 只声明 id/embedding/content/tenant_id；MilvusClient.insert
+        # 关闭了 dynamic field，多出来的 payload 字段必须在这里投影掉。
         data = [
-            ids,
-            vectors,
-            [p.get("content", "") for p in payloads],
-            [p.get("tenant_id", "") for p in payloads],
+            {
+                "id": str(vec_id),
+                "embedding": vector,
+                "content": payload.get("content", "") or "",
+                "tenant_id": str(payload.get("tenant_id", "") or ""),
+            }
+            for vec_id, vector, payload in zip(
+                ids, vectors, payloads, strict=True
+            )
         ]
+        if data:
+            client.insert(col_name, data)
+            client.flush(col_name)
 
-        col.insert(data)
-        col.flush()
-
-        logger.info("Inserted %d vectors into %s", len(ids), col_name)
-        return len(ids)
+        logger.info("Inserted %d vectors into %s", len(data), col_name)
+        return len(data)
 
     async def search(
         self,
@@ -78,32 +89,31 @@ class MilvusVectorStore:
         filter_expr: str | None = None,
     ) -> list[dict[str, Any]]:
         """搜索相似向量"""
-        self._ensure_connected()
-        from pymilvus import Collection
+        client = self._ensure_connected()
 
         col_name = self._get_collection_name(collection)
-        col = Collection(col_name)
-        col.load()
+        client.load_collection(col_name)
 
-        results = col.search(
+        results = client.search(
+            collection_name=col_name,
             data=[query_vector],
             anns_field="embedding",
-            param={"metric_type": "COSINE", "params": {"nprobe": 10}},
+            search_params={"metric_type": "COSINE", "params": {"nprobe": 10}},
             limit=top_k,
-            expr=filter_expr,
+            filter=filter_expr or "",
             output_fields=["content", "tenant_id"],
         )
 
         return [
             {
-                "id": hit.id,
-                "content": hit.entity.get("content", ""),
-                "score": hit.score,
-                "tenant_id": hit.entity.get("tenant_id", ""),
+                "id": hit.get("id"),
+                "content": (hit.get("entity") or {}).get("content", ""),
+                "score": float(hit.get("distance", 0.0)),
+                "tenant_id": (hit.get("entity") or {}).get("tenant_id", ""),
             }
             for hits in results
             for hit in hits
-            if hit.score >= threshold
+            if float(hit.get("distance", 0.0)) >= threshold
         ]
 
     async def delete(
@@ -112,14 +122,12 @@ class MilvusVectorStore:
         ids: list[str],
     ) -> int:
         """删除向量数据"""
-        self._ensure_connected()
-        from pymilvus import Collection
+        if not ids:
+            return 0
+        client = self._ensure_connected()
 
         col_name = self._get_collection_name(collection)
-        col = Collection(col_name)
-
-        expr = f"id in {ids}"
-        col.delete(expr)
+        client.delete(collection_name=col_name, ids=list(ids))
 
         logger.info("Deleted %d vectors from %s", len(ids), col_name)
         return len(ids)
@@ -131,37 +139,32 @@ class MilvusVectorStore:
         index_type: str = "IVF_FLAT",
     ) -> None:
         """确保集合存在"""
-        self._ensure_connected()
-        from pymilvus import Collection, CollectionSchema, DataType, FieldSchema
+        client = self._ensure_connected()
 
         col_name = self._get_collection_name(name)
 
-        # 检查集合是否已存在
-        from pymilvus import utility
-
-        if utility.has_collection(col_name):
+        if client.has_collection(col_name):
             logger.info("Collection %s already exists", col_name)
             return
 
         # 创建集合
-        fields = [
-            FieldSchema(
-                name="id", dtype=DataType.VARCHAR, is_primary=True, max_length=64
-            ),
-            FieldSchema(name="embedding", dtype=DataType.FLOAT_VECTOR, dim=dim),
-            FieldSchema(name="content", dtype=DataType.VARCHAR, max_length=65535),
-            FieldSchema(name="tenant_id", dtype=DataType.VARCHAR, max_length=64),
-        ]
-        schema = CollectionSchema(fields)
-        col = Collection(col_name, schema)
+        from pymilvus import DataType
+
+        schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=64)
+        schema.add_field("embedding", DataType.FLOAT_VECTOR, dim=dim)
+        schema.add_field("content", DataType.VARCHAR, max_length=65535)
+        schema.add_field("tenant_id", DataType.VARCHAR, max_length=64)
 
         # 创建索引
-        index_params = {
-            "metric_type": "COSINE",
-            "index_type": index_type,
-            "params": {"nlist": 1024},
-        }
-        col.create_index("embedding", index_params)
+        index_params = client.prepare_index_params()
+        index_params.add_index(
+            field_name="embedding",
+            index_type=index_type,
+            metric_type="COSINE",
+            params={"nlist": 1024},
+        )
+        client.create_collection(col_name, schema=schema, index_params=index_params)
 
         logger.info(
             "Created collection %s (dim=%d, index=%s)", col_name, dim, index_type
@@ -169,9 +172,9 @@ class MilvusVectorStore:
 
     async def close(self) -> None:
         """关闭连接"""
+        if self._client is not None:
+            self._client.close()
+            self._client = None
         if self._connected:
-            from pymilvus import connections
-
-            connections.disconnect("default")
             self._connected = False
             logger.info("Milvus connection closed")
