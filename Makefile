@@ -69,6 +69,12 @@ check-go:
 	go vet -mod=mod ./...
 	go test -mod=mod ./internal/... -count=1
 
+# 许可证收口（LIC-1）：扫描生产依赖清单，报告 GPL/AGPL/SSPL/Commons Clause/Unknown。
+# 证据来自本机 tmp/go-licenses.txt、tmp/python-licenses.json 或已安装 metadata；
+# 证据缺失时退出 2（SKIP），**不把"没查"当通过**。
+check-licenses:
+	python scripts/check_licenses.py
+
 check: check-go docs-check
 	@echo "check: OK（全量请用 make check-all）"
 
@@ -138,7 +144,7 @@ docker-run:
 
 .PHONY: all build run clean test lint fmt dev dev-up dev-up-scale dev-down hooks \
 	docs-check check-go check check-py check-web check-all smoke smoke-fast \
-	release-ready integration integration-static \
+	check-licenses release-ready integration integration-static \
 	integration integration-static verify-after-build verify-after-build-json \
 	docker-build docker-run
 

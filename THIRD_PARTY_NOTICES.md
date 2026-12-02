@@ -115,6 +115,14 @@ Direct dependencies:
 | embedded PostgreSQL / pgvector binaries | PostgreSQL License |
 | psycopg2-binary | LGPL-3.0 with OpenSSL exception (dynamic import only) |
 
+`psycopg2-binary` is a dependency of `desktop-local` used for **synchronous** SQL
+(``run_sql`` / migrations / health checks via Alembic's `psycopg2` dialect). It is never
+statically linked into Chiron: the application imports it dynamically inside the helper
+functions, ships it as a separate wheel, and the async data path uses `asyncpg`. If
+psycopg2 is ever vendored or frozen into a distribution, treat it as LGPL-3.0 (with the
+upstream OpenSSL exception) and keep it dynamically linked / replaceable. The full
+LGPL-3.0 text is in `licenses/LGPL-3.0.txt`.
+
 ## Bundled ZCode plugins
 
 | Plugin | Version | License | Notes |
@@ -132,11 +140,51 @@ and update process.
 
 ## Skills
 
-Several skill files under `market/skills/` are believed to be derived from the MIT-licensed
-`obra/superpowers` project (https://github.com/obra/superpowers). Before publishing,
-verify each file's header/provenance; for the confirmed files, retain the upstream MIT
-copyright notice when distributing them.
+**Provenance: 待确认 (unconfirmed).** Several skill files under `market/skills/` are
+believed to be derived from the MIT-licensed `obra/superpowers` project
+(https://github.com/obra/superpowers), but the derivation has **not** been confirmed
+file-by-file for this release. Do not treat this note as an attribution.
+
+Confirmation method (to be completed before publishing an installer):
+
+1. For each file, locate the upstream source: search `obra/superpowers` for the file's
+   title/heading and diff the body (ignoring Chiron-specific tool names and paths).
+2. Record the upstream path plus the upstream commit/tag in this file or in the file
+   header, and keep the upstream MIT copyright notice next to the adapted text.
+3. Files with no upstream match, or with an incompatible header, must be listed as
+   `待确认` and either rewritten from scratch or removed from the distribution.
+4. Re-run `python scripts/check_licenses.py` after the list changes; the script does not
+   yet scan `market/skills/`, so this remains a manual gate.
+
+For any file confirmed as derived from `obra/superpowers`, retain the upstream MIT
+copyright notice when distributing it.
 
 ## License texts
 
-Required texts (Apache-2.0 NOTICE, MPL-2.0, LGPL-3.0, PostgreSQL License, MIT, BSD-2-Clause, BSD-3-Clause, PSF-2.0, Unlicense) are distributed with the corresponding packages. Before publishing an installer, copy the full texts into the distribution's license directory; this file is the inventory, not a substitute for the texts themselves.
+Full texts for the licenses used by production dependencies live in `licenses/`:
+
+| File | License |
+|---|---|
+| `licenses/Apache-2.0.txt` | Apache-2.0 |
+| `licenses/MPL-2.0.txt` | MPL-2.0 |
+| `licenses/LGPL-3.0.txt` | LGPL-3.0 |
+| `licenses/PostgreSQL.txt` | PostgreSQL License |
+| `licenses/MIT.txt` | MIT |
+| `licenses/BSD-2-Clause.txt` | BSD-2-Clause |
+| `licenses/BSD-3-Clause.txt` | BSD-3-Clause |
+
+These texts were copied verbatim from the SPDX license-list-data repository
+(https://github.com/spdx/license-list-data, `text/<SPDX-id>.txt`); they are canonical
+templates, so MIT/BSD files carry `<year> <copyright holders>` placeholders rather than
+project-specific copyright lines. Per-package copyright notices remain with the
+corresponding packages (see each package's `LICENSE` / `dist-info`).
+
+Before publishing an installer, copy `licenses/` into the distribution's license
+directory. This file is the inventory, not a substitute for the texts themselves.
+
+`scripts/check_licenses.py` scans the production manifests (`go.mod`,
+`python-engine/requirements.txt`, `pageindex-service/requirements.txt`,
+`desktop-local/pyproject.toml`, `bundled/zcode-plugins/manifest.json`) and reports
+GPL/AGPL/SSPL/Commons Clause/Unknown licenses. Run it with `make check-licenses`.
+When the local evidence files `tmp/go-licenses.txt` / `tmp/python-licenses.json` are
+missing, the script reports **SKIP** (exit code 2) instead of passing.
