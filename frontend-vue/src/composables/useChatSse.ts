@@ -95,6 +95,9 @@ export interface ChatSsePorts {
   cacheSnapshot: Ref<CacheSnapshot | null>
   /** 本轮验证结论（N6）：工作台 diff 头部的徽标用它，与消息流提示同源。 */
   verificationSnapshot: Ref<VerificationSnapshot | null>
+  // ── 后台作业 ──
+  /** `job.started` / `job.settled`：只更新状态，命令/输出由列表接口补齐。 */
+  pushJobEvent?: (sid: string, event: Record<string, unknown>) => void
   // ── 子 Agent ──
   pushSubagentEvent: (event: SubagentEvent, frameId: string) => void
   // ── UI ──
@@ -246,6 +249,9 @@ export function createSseDispatcher(ports: ChatSsePorts) {
           rawText ? ports.actionableStreamError(rawText) : ports.t('errors.request_failed_2'),
         )
       }
+    } else if (type === 'job.started' || type === 'job.settled') {
+      // 作业事件是旁路（没有 tool_call 卡片）：单独进后台任务状态。
+      ports.pushJobEvent?.(sid, { ...d, type })
     } else if (typeof type === 'string' && type.startsWith('subagent.')) {
       const event = (Object.keys(d).length ? { ...d, type } : { ...evt }) as unknown as SubagentEvent
       ports.pushSubagentEvent(event, frameId)

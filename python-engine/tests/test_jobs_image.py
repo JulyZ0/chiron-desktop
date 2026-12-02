@@ -8,7 +8,7 @@ import pytest
 
 from app.tools.context import set_tool_context
 from app.tools.core import read_image
-from app.tools.jobs import job_kill, job_output, run_in_background
+from app.tools.jobs import job_kill, job_list, job_output, run_in_background
 from app.tools.sandbox import workspace_dir
 from app.tools.terminal import _terminal
 
@@ -44,6 +44,34 @@ class TestJobs:
             await asyncio.sleep(0.1)
         assert res["status"] == "completed"
         assert "bg-done" in res["output"]
+        # 已完成的作业不能再被“取消”成 cancelled；否则 UI/模型会误判它被终止。
+        killed = await job_kill(job_id)
+        assert "error" in killed and "already finished" in killed["error"]
+        await _terminal.close_all()
+
+    @pytest.mark.asyncio
+    async def test_job_list_recovers_session_jobs(self, monkeypatch):
+        """job_list 是模型丢失 job_id 后的恢复入口，必须带命令与终态。"""
+        set_tool_context(session_id="j-list-sess")
+        import app.tools.jobs as jobs_mod
+
+        async def _no_enqueue(*_args: object, **_kwargs: object) -> bool:
+            return False
+
+        monkeypatch.setattr(jobs_mod, "_enqueue_tool_job", _no_enqueue)
+        start = await run_in_background("echo list-done")
+        job_id = start["job_id"]
+        for _ in range(50):
+            res = await job_output(job_id)
+            if res["status"] == "completed":
+                break
+            await asyncio.sleep(0.1)
+        out = await job_list()
+        job = next((j for j in out["jobs"] if j["job_id"] == job_id), None)
+        assert job is not None
+        assert job["command"] == "echo list-done"
+        assert job["status"] == "completed"
+        assert "list-done" in job["output"]
         await _terminal.close_all()
 
     @pytest.mark.asyncio

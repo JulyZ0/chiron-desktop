@@ -239,6 +239,8 @@ export default {
     no_description: "No description",
     no_plugins: "No plugins",
     warm_paper_reading: "Warm paper reading",
+    zcode_style: "ZCode style",
+    zcode_style_desc: "Dark neutral greys, 14px system type and compact 28px controls, matched to ZCode's pixel spec",
     updated_on_date: "Updated on {date}",
     earlier: "Earlier",
     up_to_n_rounds: "Up to {n} rounds",

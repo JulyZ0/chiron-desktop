@@ -48,9 +48,10 @@ const themeConfig = computed(() => ({
   token: themeStore.antdTokens,
 }))
 
-onMounted(() => {
-  themeStore.init()
-})
+// 在首个 watchEffect 之前读取持久化主题：index.html 的内联脚本已经先把
+// data-theme 落到 <html>，这里再用同一份存储值收敛，避免"默认 zcode-dark
+// 覆盖已保存主题"造成首帧闪一下再跳回。
+themeStore.init()
 
 watchEffect(() => {
   const root = document.documentElement

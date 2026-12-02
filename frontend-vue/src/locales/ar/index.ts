@@ -241,6 +241,8 @@ export default {
     no_description: "لا يوجد وصف",
     no_plugins: "لا توجد إضافات",
     warm_paper_reading: "قراءة الورق الدافئ",
+    zcode_style: "نمط ZCode",
+    zcode_style_desc: "تدرجات رمادية داكنة، خط نظام 14px وعناصر تحكم مضغوطة 28px وفق مواصفات ZCode",
     updated_on_date: "حُدّث في {date}",
     earlier: "أقدم",
     up_to_n_rounds: "حتى {n} جولة",

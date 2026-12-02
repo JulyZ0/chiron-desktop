@@ -98,7 +98,8 @@ describe('stores/theme', () => {
     const store = useThemeStore()
     store.init()
 
-    expect(store.activeThemeId).toBe('notion')                       // 回退默认
+    expect(store.activeThemeId).toBe('zcode')                        // 回退默认
+    expect(store.preference).toBe('dark')
     expect(localStorage.getItem('chiron-theme')).toBeNull()          // 脏值被清
   })
 

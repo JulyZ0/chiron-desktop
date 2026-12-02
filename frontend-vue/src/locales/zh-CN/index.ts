@@ -254,6 +254,8 @@ export default {
     no_description: "暂无描述",
     no_plugins: "暂无插件",
     warm_paper_reading: "暖纸阅读",
+    zcode_style: "ZCode 风格",
+    zcode_style_desc: "深色中性灰阶、14px 系统字体、紧凑 28px 控件，按 ZCode 像素规格复刻",
     updated_on_date: "更新于 {date}",
     earlier: "更早",
     up_to_n_rounds: "最多 {n} 轮",

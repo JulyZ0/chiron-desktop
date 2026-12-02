@@ -10,6 +10,16 @@ const open = ref(false)
 
 const presets = computed(() => themeStore.getAvailableThemes())
 
+/** 每个预设的真实色板（不随当前主题变化），让选择器里的圆点真正能预览主题。 */
+const PRESET_SWATCH: Record<ThemeId, { bg: string; fg: string; accent: string }> = {
+  notion: { bg: '#ffffff', fg: '#0f172a', accent: '#0ea5e9' },
+  paper: { bg: '#fcfcfb', fg: '#151515', accent: '#d97757' },
+  terminal: { bg: '#f1f3f2', fg: '#0b1512', accent: '#047857' },
+  aurora: { bg: '#f7f8ff', fg: '#6366f1', accent: '#8b5cf6' },
+  zcode: { bg: '#161616', fg: '#f5f5f5', accent: '#4099ff' },
+}
+
+
 function selectTheme(id: ThemeId) {
   themeStore.setTheme(id)
 }
@@ -49,11 +59,20 @@ const isSystem = computed(() => themeStore.preference === 'system')
             >
               <span
                 class="ts-swatch"
-                :class="`ts-swatch--${p.id}`"
+                :style="{ background: PRESET_SWATCH[p.id].bg }"
               >
-                <span class="ts-swatch-dot ts-swatch-primary" />
-                <span class="ts-swatch-dot ts-swatch-accent" />
-                <span class="ts-swatch-dot ts-swatch-bg" />
+                <span
+                  class="ts-swatch-dot"
+                  :style="{ background: PRESET_SWATCH[p.id].fg }"
+                />
+                <span
+                  class="ts-swatch-dot"
+                  :style="{ background: PRESET_SWATCH[p.id].accent }"
+                />
+                <span
+                  class="ts-swatch-dot"
+                  :style="{ background: PRESET_SWATCH[p.id].bg, borderColor: PRESET_SWATCH[p.id].fg }"
+                />
               </span>
               <span class="ts-theme-info">
                 <span class="ts-theme-name">{{ p.name }}</span>

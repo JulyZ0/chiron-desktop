@@ -45,6 +45,15 @@ _DELEGATE_RULE = (
     "the handoff costs more than it saves."
 )
 
+_BACKGROUND_RULE = (
+    "- **Run long commands in the background.** Builds, test suites, dev servers and "
+    "anything likely to exceed about 30 seconds should go through `run_in_background` "
+    "with the full command instead of blocking the turn. Poll with `job_output(job_id)`, "
+    "use `job_list` to recover job ids and status after a long stretch, and call "
+    "`job_kill` only when the user asks to stop it or the process is clearly runaway. "
+    "Do not background interactive commands that need prompts — they will hang."
+)
+
 _FINISH_RULE = (
     "- **A turn is not finished while the list still has `pending` or `in_progress` "
     "items.** If you are blocked, say which item is blocked and what you need, instead of "
@@ -58,10 +67,12 @@ _CONCISE_NOTE = (
 )
 
 
-def render_planning_guidance(*, has_todo: bool, has_subagent: bool) -> str:
-    """渲染执行规范；两个能力都没有时返回空串（调用点据此保持原始 prompt 不变）。
+def render_planning_guidance(
+    *, has_todo: bool, has_subagent: bool, has_background: bool = False
+) -> str:
+    """渲染执行规范；三个能力都没有时返回空串（调用点据此保持原始 prompt 不变）。
 
-    参数是两个**能力开关**而不是模式名：模式的工具集可由 `mode_overrides.json`
+    参数是**能力开关**而不是模式名：模式的工具集可由 `mode_overrides.json`
     覆盖，按模式名判断会在覆盖之后与实际工具清单不一致。
     """
     rules: list[str] = []
@@ -69,6 +80,8 @@ def render_planning_guidance(*, has_todo: bool, has_subagent: bool) -> str:
         rules.append(_PLAN_RULE)
     if has_subagent:
         rules.append(_DELEGATE_RULE)
+    if has_background:
+        rules.append(_BACKGROUND_RULE)
     if not rules:
         return ""
     # 收工条件只对"有清单"的模式成立：没有 todo_write 时模型无从表达"剩余项"，

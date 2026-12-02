@@ -44,6 +44,16 @@ def test_only_subagent_mode_omits_the_finish_rule():
     assert "not finished while the list still has" not in out
 
 
+def test_background_rule_names_the_lifecycle():
+    """长命令必须走后台，且模型要知道轮询/恢复/终止三个动作。
+
+    这条防的是"工具在白名单里，但模型从没被要求用" —— 与 todo_write 的历史问题同型。
+    """
+    out = render_planning_guidance(has_todo=False, has_subagent=False, has_background=True)
+    for name in ("run_in_background", "job_output", "job_list", "job_kill"):
+        assert name in out
+
+
 def test_concise_never_licenses_skipping_required_steps():
     """`main.py` 的默认 persona 写着 "Reply briefly in Chinese" ——
     必须显式声明它只约束措辞，否则模型会把"简短"读成"少做事"。"""

@@ -13,6 +13,8 @@
 | IM-2 | IM Profile 服务端强校验：`model/provider` 必须在 provider 目录内且当前用户可用；`tools/skills/plugins` 名称必须存在且对用户可见（KB/人格已有归属校验） | `PUT /v1/im/connections/{id}/profile` 对不存在的模型/工具返回 400 并点名字段；保存成功后运行期不再出现 `unknown tool` / `no usable key` | `internal/api/im_profile.go`、`internal/im/profile.go`、目录/注册表 |
 | CP-1 | 检查点跨机器元数据降级提示：回滚结果汇总无法复现的 ACL/ADS/硬链接/mtime，并在 UI 明示 | `restore` 响应新增 `metadata_degraded[]`（或等价结构）；前端结果块列出；有 Go/引擎/前端测试 | `python-engine/app/agent/git_checkpoint.py`、`internal/api/checkpoint_restore.go`、`CheckpointTimeline.vue` |
 | N8-1 | 桌面端凭据 push/PR 端到端走查：HTTPS Token / Basic / SSH 三种凭据的保存、push、compare/PR、失败提示 | 打包后的桌面端按清单逐项通过；UI 与日志不出现密钥明文；结果记录在本文件或发布说明 | 桌面端 + N8 现有端点 |
+| UI-1 | ZCode 皮肤真机视觉验收：48px 顶栏、264px 侧栏、6px 面板、无边框 Composer、zcode-light/dark、100%/125%/150% DPI | 打包后的 Electron 在 1204×804 下逐项截图比对；≤1024px 抽屉模式不遮住主操作；记录偏差与修复项 | 桌面端；无后端也可看壳层 |
+| BG-1 | 后台任务链路剩余 E2E：真实 worker 消费队列 + 网关 SSE 中继 + 浏览器四态可见 | 运行中/完成/失败/取消四态可见；跨刷新列表仍在；跨会话不能读取或终止；输出预览与完整输出一致。数据层（索引/执行/`/internal/jobs`/kill/事件发布）已用真实 Redis 验证 | Redis + 引擎 + 网关 + 前端 |
 
 ## P1：次优先（环境相关或体验补全）
 
@@ -27,6 +29,7 @@
 | C2 | 多实例验证 | 两副本下 run 锁、SSE 重放、队列围栏、撤销校验均正确 | 两台实例 + 共享 PG/Redis |
 | C1b | 影子工作区真机 E2E | Git 项目创建影子、diff/apply/discard 与漂移中止均通过 | Windows 主机 |
 | C3 | 租户删除与观测走查 | 删除租户后无残留数据；关键面板指标齐全 | 团队主机 |
+| UI-4 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高 | 与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 前端 |
 
 ## P2 / 待决策
 
@@ -37,6 +40,8 @@
 | H19/H22 | ACP 完整协议 / 构造性只读子 Agent | 待产品决策（当前建议暂缓） |
 | CP-3 | 设备侧 ACL/硬链接协议 | 设备代理需支持读安全描述符/建链接；当前只传 mtime/mode |
 | CP-4 | `project_checkpoints.branch_before` 列 | 仅为审计直查方便；现有 `head_before + branch_from + transition` 已够用 |
+| BG-3 | 定时/周期后台任务（cron 语义） | 当前 `run_in_background` 只负责立即执行；周期调度需要持久化、时区、错过补偿与并发策略，单独设计后再开工 |
+| BG-4 | 作业历史跨重启/长期保留 | 目前结果与索引 24h TTL；若要长期可查，需要落库与 retention 口径，和现有 GC 一起设计 |
 
 ## 明确不做
 
@@ -47,6 +52,7 @@
 ## 推进顺序
 
 1. P0 全部完成并跑跨包回归（Go `./internal/...`、Python 相关套件、前端 `check:ui` + vitest）。
+   UI-1/BG-1 是无外部新产品开发、可直接验收的两项；Go 迁移链测试（原 CI-1）已修复。
 2. 有主机后并行做 L26/L28，再排 OPS-1/OPS-2。
 3. C1/C2/C1b/C3 需要环境，按可用性插入，不阻塞 P0。
 4. 合入后：从本文件删除对应行；不需要保留“已完成”清单（git 历史即记录）。

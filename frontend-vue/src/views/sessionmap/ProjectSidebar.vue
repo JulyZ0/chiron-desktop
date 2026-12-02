@@ -42,7 +42,7 @@ import type { ProjectSessionSummary, ProjectSummary } from './types'
 
 const emit = defineEmits<{
   /** 切到某个会话 */
-  (e: 'open-session', id: string): void
+  (e: 'open-session', id: string, projectId?: string): void
   /** 在项目内新建会话（父级带项目上下文） */
   (e: 'create-session', projectId: string): void
   /** 请求看某个项目的画布（降级为详情页次要视图） */
@@ -448,8 +448,8 @@ defineExpose({ refresh })
               class="proj-session"
               role="button"
               tabindex="0"
-              @click="emit('open-session', s.id)"
-              @keydown.enter.prevent="emit('open-session', s.id)"
+              @click="emit('open-session', s.id, p.id)"
+              @keydown.enter.prevent="emit('open-session', s.id, p.id)"
             >
               <span class="proj-session-title">{{ s.title || tr('chat.new_conversation') }}</span>
               <span class="proj-session-time">{{ relative(s.updated_at) }}</span>

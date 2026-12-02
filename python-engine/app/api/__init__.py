@@ -16,6 +16,7 @@ from app.api.internal_git import router as internal_git_router
 from app.api.internal_knowledge import router as internal_knowledge_router
 from app.api.internal_market import router as internal_market_router
 from app.api.internal_subagent import router as internal_subagent_router
+from app.api.jobs import router as jobs_router
 from app.api.knowledge import public_router as knowledge_public_router
 from app.api.knowledge import router as knowledge_router
 from app.api.memory import router as memory_router
@@ -33,6 +34,7 @@ api_router = APIRouter()
 api_router.include_router(tools_router)
 api_router.include_router(agents_router)
 api_router.include_router(internal_subagent_router)
+api_router.include_router(jobs_router)
 api_router.include_router(internal_market_router)
 api_router.include_router(internal_knowledge_router)
 # 后台「自诊断」：必需表存在性（只读 information_schema，清单与启动自检同源）

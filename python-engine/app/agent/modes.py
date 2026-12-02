@@ -57,6 +57,10 @@ CORE_TOOL_NAMES = frozenset(
         "grep_files",  # 搜索文件
         "media_create",  # 产出可下载的资产（媒体库；含二进制——见 app/tools/media.py）
         "subagent",  # 子 agent 委派（多 agent 协作核心）
+        "run_in_background",  # 长命令后台执行（构建/测试/服务），立即拿 job_id
+        "job_output",  # 轮询后台作业状态/结果
+        "job_kill",  # 终止后台作业（delete 级，需人工确认）
+        "job_list",  # 恢复本会话的后台作业清单（job_id 丢失时）
         "use_capability",  # P7：外部能力（MCP / 插件）的单一代理入口
         "best_of_n",  # 差距D：多条路并排比较后选优（重构/修 bug/设计取舍）
         # 模型自主整理上下文。注册了却不可见 = 这条能力等于不存在（`media_create` 踩过
@@ -96,6 +100,10 @@ CODE_TOOL_NAMES = frozenset(
         "glob_files",  # 按文件名定位
         "shell_exec",  # 一次性命令（编译、测试）
         "persistent_shell",  # 长驻 shell（cwd/环境跨调用保持）
+        "run_in_background",  # 长构建/长测试放后台，避免阻塞回合
+        "job_output",  # 后台作业状态/结果
+        "job_kill",  # 终止后台作业（delete 级，需人工确认）
+        "job_list",  # 恢复本会话的后台作业清单
         "run_code",  # 程序化批量操作（沙箱内执行）
         "git_status",  # 看工作区状态
         "git_diff",  # 看改动内容

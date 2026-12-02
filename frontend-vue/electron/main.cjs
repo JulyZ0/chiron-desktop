@@ -114,8 +114,8 @@ const { normalizeUnread, trayTooltip, showWindowLabel } = require('./tray-badge.
 const isDev = process.argv.includes('--dev')
 const DEV_URL = process.env.CHIRON_DEV_URL || DEFAULT_DEV_URL
 
-/** 窗口底色取 --bg-page 的浅色值：主进程拿不到 CSS 变量，只能写字面值。 */
-const WINDOW_BACKGROUND = '#f9f9f7'
+/** 窗口底色取 ZCode zai-dark 的 --bg-page：主进程拿不到 CSS 变量，只能写字面值。 */
+const WINDOW_BACKGROUND = '#161616'
 
 /**
  * 是否用自绘标题栏（`frame: false`）。

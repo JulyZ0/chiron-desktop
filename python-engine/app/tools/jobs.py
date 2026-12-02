@@ -28,7 +28,38 @@ _JOB_TTL_HOURS = 24
 # 本地降级路径（Redis 不可用）用
 _jobs: dict[str, asyncio.Task[Any]] = {}
 _job_created_at: dict[str, float] = {}
+#: 本地作业的会话/命令：Redis 不可用时 job_list 仍能按会话恢复列表。
+_job_sessions: dict[str, str] = {}
+_job_commands: dict[str, str] = {}
 _cleanup_started = False
+
+
+def index_key(session_id: str) -> str:
+    """会话 → 作业索引（Redis ZSET，score=创建时间）。"""
+    return rkey(f"job:index:{session_id or 'default'}")
+
+
+async def _index_job(redis: Any, job_id: str, session_id: str, command: str) -> None:
+    """把作业写进会话索引与 meta；失败只记日志，不影响命令执行。"""
+    from app.tools.job_runner import JOB_RESULT_TTL, meta_key
+
+    now = time.time()
+    try:
+        await redis.zadd(index_key(session_id), {job_id: now})
+        await redis.expire(index_key(session_id), JOB_RESULT_TTL)
+        await redis.hset(
+            meta_key(job_id),
+            mapping={
+                "status": "running",
+                "command": command,
+                "session_id": session_id or "",
+                "created_at": str(now),
+                "updated_at": str(now),
+            },
+        )
+        await redis.expire(meta_key(job_id), JOB_RESULT_TTL)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("tool_job index/meta write failed: %s", exc)
 
 
 async def _get_redis() -> Any:
@@ -80,24 +111,25 @@ async def _enqueue_tool_job(job_id: str, command: str, shell_key: str) -> bool:
     }
     try:
         await redis.xadd(TASK_STREAM, msg, maxlen=100000)
-        # meta 置 running，供 job_output 区分 running / unknown
-        from app.tools.job_runner import JOB_RESULT_TTL, meta_key
-
-        await redis.hset(meta_key(job_id), mapping={"status": "running"})
-        await redis.expire(meta_key(job_id), JOB_RESULT_TTL)
+        # meta + 会话索引：job_output 区分 running/unknown，job_list 恢复列表。
+        await _index_job(redis, job_id, shell_key, command)
         return True
     except Exception as exc:  # noqa: BLE001
         logger.warning("tool_job enqueue failed, falling back to local: %s", exc)
         return False
 
 
-async def _local_run(job_id: str, command: str) -> asyncio.Task[Any]:
+async def _local_run(
+    job_id: str, command: str, session_id: str = ""
+) -> asyncio.Task[Any]:
     """Redis 不可用时的本地降级执行（单实例语义）。"""
     from app.tools.job_runner import execute_tool_job
 
     task = asyncio.create_task(execute_tool_job(None, job_id, command))
     _jobs[job_id] = task
     _job_created_at[job_id] = time.monotonic()
+    _job_sessions[job_id] = session_id or "default"
+    _job_commands[job_id] = command
     _ensure_cleanup_started()
     return task
 
@@ -130,7 +162,7 @@ async def run_in_background(command: str) -> dict[str, Any]:
     ok = await _enqueue_tool_job(job_id, command, shell_key)
     if not ok:
         # 队列/Redis 不可达：本进程执行（与旧版一致；job_output/job_kill 走本地表）
-        await _local_run(job_id, command)
+        await _local_run(job_id, command, shell_key)
 
     return {
         "job_id": job_id,
@@ -172,8 +204,8 @@ async def job_output(job_id: str) -> dict[str, Any]:
     if task is None:
         return {"error": f"unknown job: {job_id}"}
     if task.done():
-        _jobs.pop(job_id, None)
-        _job_created_at.pop(job_id, None)
+        # 保留到 TTL 清理：job_list / UI 需要能回看刚结束的作业；
+        # 这里 pop 会让"轮询一次 job_output 后作业就从列表里消失"。
         try:
             result = task.result()
         except asyncio.CancelledError:
@@ -193,9 +225,11 @@ async def job_kill(job_id: str) -> dict[str, Any]:
     # 1) 本地降级任务：直接 cancel（execute_tool_job 捕获 CancelledError 会 kill 子进程）
     task = _jobs.get(job_id)
     if task is not None:
+        if task.done():
+            # 已完成的任务不能被“取消”：返回明确错误，而不是伪造一个 cancelled 终态。
+            return {"error": f"job already finished: {job_id}"}
         task.cancel()
-        _jobs.pop(job_id, None)
-        _job_created_at.pop(job_id, None)
+        # 同样保留到 TTL：取消后 job_list/job_output 仍应看到 cancelled 终态。
         return {"job_id": job_id, "status": "cancelled"}
 
     # 2) 远程任务：置 Redis kill 标志，worker watcher 轮询后 kill 子进程
@@ -204,7 +238,7 @@ async def job_kill(job_id: str) -> dict[str, Any]:
     except Exception:  # noqa: BLE001
         redis = None
     if redis is not None:
-        from app.tools.job_runner import JOB_KILL_TTL, kill_key, meta_key
+        from app.tools.job_runner import JOB_KILL_TTL, kill_key, meta_key, result_key
 
         # 先确认这个 job 真的存在。少了这一步，任意 job_id 都会走到下面、写一个 kill 标志
         # 然后返回 "cancelled" —— 调用方（和模型）会以为取消成功了，实际只是往一个没人读的
@@ -213,6 +247,13 @@ async def job_kill(job_id: str) -> dict[str, Any]:
         try:
             if not await redis.exists(meta_key(job_id)):
                 return {"error": f"unknown job: {job_id}"}
+            # 终态作业再写 kill 标志只会留下一个没人读的 key；明确拒绝，避免
+            # 调用方把“已经完成”误读成“刚刚取消成功”。
+            if await redis.exists(result_key(job_id)):
+                return {"error": f"job already finished: {job_id}"}
+            meta_status = _decode(await redis.hget(meta_key(job_id), "status"))
+            if meta_status in ("completed", "failed", "cancelled", "blocked", "discarded"):
+                return {"error": f"job already finished: {job_id}"}
         except Exception as exc:  # noqa: BLE001 - 查不通存在性时不敢假装成功
             logger.warning("job_kill existence check failed: %s", exc)
             return {"error": f"kill failed: {exc}"}
@@ -225,6 +266,120 @@ async def job_kill(job_id: str) -> dict[str, Any]:
             return {"error": f"kill failed: {exc}"}
 
     return {"error": f"unknown job: {job_id}"}
+
+
+def _decode(value: Any) -> str:
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return "" if value is None else str(value)
+
+
+async def job_session_id(job_id: str) -> str:
+    """作业归属的会话 id；查不到返回空串（内部 API 用它做归属校验）。"""
+    local = _job_sessions.get(job_id)
+    if local:
+        return local
+    try:
+        redis = await _get_redis()
+    except Exception:  # noqa: BLE001
+        return ""
+    if redis is None:
+        return ""
+    try:
+        from app.tools.job_runner import meta_key
+
+        return _decode(await redis.hget(meta_key(job_id), "session_id"))
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+async def _list_jobs(session_id: str, limit: int = 20) -> dict[str, Any]:
+    """列出某会话的后台作业（最新在前）。
+
+    优先走 Redis 索引；Redis 不可用时回退本地降级表。返回的是**摘要**：
+    输出截到 4KB，避免一个 `yes` 作业把列表接口打爆；完整输出仍由 job_output 取。
+    """
+    limit = max(1, min(int(limit or 20), 100))
+    sid = session_id or "default"
+    jobs: list[dict[str, Any]] = []
+
+    redis = None
+    try:
+        redis = await _get_redis()
+    except Exception:  # noqa: BLE001
+        redis = None
+    if redis is not None:
+        try:
+            from app.tools.job_runner import meta_key, result_key
+
+            ids = await redis.zrevrange(index_key(sid), 0, limit - 1)
+            for raw in ids:
+                job_id = _decode(raw)
+                if not job_id:
+                    continue
+                meta = await redis.hgetall(meta_key(job_id)) or {}
+                meta = {_decode(k): _decode(v) for k, v in meta.items()}
+                result: dict[str, Any] = {}
+                raw_result = await redis.get(result_key(job_id))
+                if raw_result:
+                    try:
+                        parsed = json.loads(_decode(raw_result))
+                        result = parsed if isinstance(parsed, dict) else {}
+                    except ValueError:
+                        result = {}
+                output = str(result.get("output") or "")
+                status = str(result.get("status") or meta.get("status") or "running")
+                jobs.append({
+                    "job_id": job_id,
+                    "command": meta.get("command", ""),
+                    "status": status,
+                    "exit_code": result.get("exit_code", meta.get("exit_code")),
+                    "created_at": meta.get("created_at", ""),
+                    "updated_at": meta.get("updated_at", meta.get("created_at", "")),
+                    "output": output[:4096],
+                    "output_truncated": len(output) > 4096,
+                })
+            if jobs:
+                return {"jobs": jobs, "count": len(jobs), "session_id": sid}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("job_list redis query failed: %s", exc)
+
+    # 本地降级
+    for job_id, task in list(_jobs.items()):
+        if _job_sessions.get(job_id) != sid:
+            continue
+        status = "running"
+        output = ""
+        exit_code = None
+        if task.done():
+            try:
+                result = task.result()
+                status = str(result.get("status") or "completed")
+                output = str(result.get("output") or "")
+                exit_code = result.get("exit_code")
+            except asyncio.CancelledError:
+                status = "cancelled"
+            except Exception as exc:  # noqa: BLE001
+                status = "failed"
+                output = str(exc)
+        jobs.append({
+            "job_id": job_id,
+            "command": _job_commands.get(job_id, ""),
+            "status": status,
+            "exit_code": exit_code,
+            "created_at": "",
+            "updated_at": "",
+            "output": output[:4096],
+            "output_truncated": len(output) > 4096,
+        })
+        if len(jobs) >= limit:
+            break
+    return {"jobs": jobs, "count": len(jobs), "session_id": sid}
+
+
+async def job_list(limit: int = 20) -> dict[str, Any]:
+    """List background jobs started in the current session, newest first."""
+    return await _list_jobs(get_session_id() or "default", limit)
 
 
 # ── 本地降级任务的清理循环（仅本进程 _jobs；远程任务由 Redis TTL 回收）──
@@ -254,6 +409,8 @@ async def _start_cleanup_loop() -> None:
         for job_id in stale_ids:
             _jobs.pop(job_id, None)
             _job_created_at.pop(job_id, None)
+            _job_sessions.pop(job_id, None)
+            _job_commands.pop(job_id, None)
         if stale_ids:
             logger.info("cleaned up %d stale local background jobs", len(stale_ids))
 
@@ -295,4 +452,26 @@ registry.register(
         "required": ["job_id"],
     },
     handler=job_kill,
+)
+
+registry.register(
+    name="job_list",
+    description=(
+        "List background jobs started in this session (newest first), including status, "
+        "exit code and an output preview. Use this to recover job ids after a long task "
+        "or to check what is still running."
+    ),
+    parameters={
+        "type": "object",
+        "properties": {
+            "limit": {
+                "type": "integer",
+                "description": "Max jobs to return (default 20, max 100)",
+                "default": 20,
+            }
+        },
+        "required": [],
+    },
+    handler=job_list,
+    concurrency_safe=True,
 )

@@ -61,7 +61,7 @@ _READ_TOOLS: frozenset[str] = frozenset(
         # 图/工作流：与 Go 权威表同构（部分工具当前由工作流适配层按需注册，
         # 名字必须先在镜像里挂号，否则未注册的调用会 fail-closed 到 write）。
         "graph_templates",
-        "read_subagent_result", "read_tool_result", "read_archive", "list_subagent_runs", "job_output", "stderr_drain",
+        "read_subagent_result", "read_tool_result", "read_archive", "list_subagent_runs", "job_output", "job_list", "stderr_drain",
         # LSP 查询（G23）：只读工作区文件、不写盘、不连外网 ⇒ read 级。
         # 不登记就会被 fail-closed 到 write，每跳一次定义都要人确认。
         "lsp_definition", "lsp_diagnostics",
@@ -114,7 +114,7 @@ for _names, _level in (
 
 #: 命令类工具：级别取决于**命令内容**，先按最严起步，再按内容判定
 COMMAND_TOOLS: frozenset[str] = frozenset(
-    {"shell_exec", "execute_command", "persistent_shell", "execute_python", "run_code"}
+    {"shell_exec", "execute_command", "persistent_shell", "execute_python", "run_code", "run_in_background"}
 )
 
 #: Only a parsed, single read-only invocation may be downgraded. A matching prefix is not evidence.

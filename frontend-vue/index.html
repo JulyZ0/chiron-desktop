@@ -10,6 +10,34 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>Chiron AI Agent 工作平台</title>
+    <script>
+      /* 首帧主题：在 CSS/JS 加载前把 data-theme 落到 <html>，避免 zcode-dark 首帧闪白。
+         键与 stores/theme.ts 保持一致；新增主题时两边同时改。 */
+      (function () {
+        try {
+          var ids = ['notion', 'paper', 'terminal', 'aurora', 'zcode']
+          var stored = localStorage.getItem('chiron-theme') || 'zcode'
+          var theme = ids.indexOf(stored) >= 0 ? stored : 'zcode'
+          var pref = localStorage.getItem('chiron-theme-pref') || 'dark'
+          var systemDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+          var mode = pref === 'light' || pref === 'dark' ? pref : systemDark ? 'dark' : 'light'
+          var bg = {
+            'notion-light': '#ffffff', 'notion-dark': '#0f172a',
+            'paper-light': '#fcfcfb', 'paper-dark': '#151515',
+            'terminal-light': '#f1f3f2', 'terminal-dark': '#060a09',
+            'aurora-light': '#f7f8ff', 'aurora-dark': '#0b0a14',
+            'zcode-light': '#f8f8f8', 'zcode-dark': '#161616'
+          }[theme + '-' + mode]
+          var root = document.documentElement
+          root.setAttribute('data-theme', theme + '-' + mode)
+          root.classList.toggle('dark', mode === 'dark')
+          root.style.colorScheme = mode
+          if (bg) root.style.setProperty('--boot-bg', bg)
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta && bg) meta.setAttribute('content', bg)
+        } catch (e) {}
+      })()
+    </script>
     <style>
       /* 启动加载动画 - 减少白屏时间 */
       #app:empty::before {
@@ -28,14 +56,11 @@
       @keyframes app-loading {
         to { transform: translate(-50%, -50%) rotate(360deg); }
       }
-      /* 确保加载期间有背景色 */
+      /* 确保加载期间有背景色：首帧脚本会写入 --boot-bg */
       body {
-        background: #fafafa;
+        background: var(--boot-bg, #fafafa);
         margin: 0;
         padding: 0;
-      }
-      @media (prefers-color-scheme: dark) {
-        body { background: #151517; }
       }
     </style>
   </head>

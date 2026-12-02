@@ -205,7 +205,7 @@ const maximizeLabel = computed(() =>
   top: 0;
   inset-inline: 0;
   z-index: var(--z-drawer);
-  height: 36px;
+  height: var(--app-titlebar-h, 36px);
   display: flex;
   align-items: stretch;
   justify-content: flex-end;
@@ -215,7 +215,7 @@ const maximizeLabel = computed(() =>
 }
 
 .titlebar--inset {
-  height: 28px;
+  height: var(--app-titlebar-h, 28px);
   /* 红绿灯在最左，给它们留出位置，避免本条的背景压住系统画的按钮 */
   background: transparent;
 }

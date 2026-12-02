@@ -94,6 +94,13 @@ func registerAgentRoutes(
 			authMW(rlMW(http.HandlerFunc(interactionH.ListForUser))))
 		mux.Handle("GET /v1/agent/interactions/stream",
 			authMW(rlMW(UserSSEHandler(eventHub))))
+
+		// 后台作业管理：列表/详情/终止。作业生命周期在引擎的 Redis 里，
+		// 即使发起它的 turn 已结束或前端刷新过，仍可查询与终止。
+		jobsH := NewJobsHandler(pythonClient, sessionMgr)
+		mux.Handle("GET /v1/jobs", authMW(rlMW(http.HandlerFunc(jobsH.List))))
+		mux.Handle("GET /v1/jobs/{job_id}", authMW(rlMW(http.HandlerFunc(jobsH.Get))))
+		mux.Handle("POST /v1/jobs/{job_id}/kill", authMW(rlMW(http.HandlerFunc(jobsH.Kill))))
 	}
 
 	// submitHandlerFunc 提取为命名函数，用于 legacy 和 v1 双路由注册

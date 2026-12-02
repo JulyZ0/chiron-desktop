@@ -152,7 +152,7 @@ prd_generate tech_design task_decompose requirement_validate
 image_generate media_create text_to_speech`.split(/\s+/))
 
 const SHELL_TOOLS = new Set(`shell_exec execute_python run_code persistent_shell
-run_in_background job_output job_kill
+run_in_background job_output job_kill job_list
 browser_navigate browser_click browser_type browser_screenshot browser_scroll
 browser_tab_create browser_tab_switch browser_tab_close`.split(/\s+/))
 
@@ -161,7 +161,7 @@ const SEARCH_TOOLS = new Set(`grep_files search_files glob_files web_search web_
 kb_list kb_search rag_query recall memory_search`.split(/\s+/))
 const WRITE_TOOLS = new Set(`write_file git_commit`.split(/\s+/))
 const EDIT_TOOLS = new Set(`edit_file skill_install skill_generate remember forget`.split(/\s+/))
-const JOB_TOOLS = new Set(`run_in_background job_output job_kill`.split(/\s+/))
+const JOB_TOOLS = new Set(`run_in_background job_output job_kill job_list`.split(/\s+/))
 
 /**
  * 分组标题：写成**函数**而不是常量表 —— 常量表在模块加载时求值一次，语言切换后

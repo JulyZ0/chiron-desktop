@@ -46,11 +46,12 @@ var toolLevelPrefixes = []struct {
 
 // 命令类工具：级别取决于**命令内容**（既能 ls 也能 rm -rf），先按最严起步。
 var commandTools = map[string]bool{
-	"shell_exec":       true,
-	"execute_command":  true,
-	"persistent_shell": true,
-	"execute_python":   true,
-	"run_code":         true,
+	"shell_exec":        true,
+	"execute_command":   true,
+	"persistent_shell":  true,
+	"execute_python":    true,
+	"run_code":          true,
+	"run_in_background": true,
 }
 
 var toolLevelTable = func() map[string]ToolLevel {
@@ -70,7 +71,7 @@ var toolLevelTable = func() map[string]ToolLevel {
 		// 不碰文件、不触外部 ⇒ read 级。与 python-engine/app/agent/tool_policy.py 同构。
 		"compact_conversation",
 		"graph_templates",
-		"read_subagent_result", "read_tool_result", "read_archive", "list_subagent_runs", "job_output",
+		"read_subagent_result", "read_tool_result", "read_archive", "list_subagent_runs", "job_output", "job_list",
 		// LSP 查询（G23）：只读查询，与 Python 镜像逐级别一致。
 		"lsp_definition", "lsp_diagnostics", "stderr_drain",
 		"requirement_validate", "task_decompose", "tech_design", "prd_generate",

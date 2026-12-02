@@ -23,6 +23,9 @@ out/
 # ── IDE ──
 .idea/
 .vscode/
+
+# ── Agent 会话产物（规划/临时计划，不属于仓库文档）──
+.zcode/
 *.swp
 *.swo
 *~

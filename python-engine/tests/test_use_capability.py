@@ -72,6 +72,13 @@ async def test_use_capability_lists_when_no_args() -> None:
     assert any(c["name"] == "mcp_hidden" for c in out["capabilities"])
 
 
+async def test_registry_accepts_no_args_for_discovery() -> None:
+    """无参调用必须能穿过 registry 的 schema 校验 —— 这是模型发现能力的唯一入口。"""
+    out = await registry.execute("use_capability", {})
+    assert "capabilities" in out
+    assert "error" not in out
+
+
 async def test_use_capability_invokes_hidden_capability() -> None:
     _register_mcp("mcp_echo")
     out = await uc.use_capability("mcp_echo", {"x": 1})
@@ -80,10 +87,12 @@ async def test_use_capability_invokes_hidden_capability() -> None:
 
 
 async def test_use_capability_rejects_builtin() -> None:
-    # 内置工具不经代理（它们本就在清单里）。
+    # 内置工具不经代理；若它恰好不在当前可见清单（如 browser_navigate），
+    # 错误信息必须给出 tool_search 的恢复路径，否则模型只会原样重试。
     out = await uc.use_capability("read_file", {"path": "a"})
     assert "error" in out
     assert "built-in" in out["error"]
+    assert "tool_search" in out["error"]
 
 
 async def test_use_capability_unknown() -> None:
@@ -101,4 +110,6 @@ def test_schema_shape() -> None:
     schema = copy.deepcopy(uc.capability_schema())
     assert schema["type"] == "object"
     assert set(schema["properties"]) == {"capability", "arguments"}
-    assert schema["required"] == ["capability"]
+    # 无参调用是发现能力的唯一入口：schema 不能再把 capability 标成 required，
+    # 否则 provider 会在 handler 之前拒绝调用，工具描述里的 "Omit to list" 永远不可达。
+    assert not schema.get("required")

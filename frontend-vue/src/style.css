@@ -1286,6 +1286,232 @@ html.dark {
     --shadow-popover: inset 0 0 0 var(--hairline-width) rgba(255, 255, 255, 0.10), 0 8px 28px color-mix(in srgb, var(--shadow-base) 65%, transparent), 0 2px 8px color-mix(in srgb, var(--shadow-base) 45%, transparent);
 }
 
+/* ZCode 皮肤：色值/圆角/阴影取自 ZCode Desktop 4.1.2 的 zai-light / zai-dark。
+   两块的 token 名必须与上面 8 套主题完全一致，check-theme-token-parity 会校验。 */
+[data-theme='zcode-light'] {
+    --brand-50: #fafafa;
+    --brand-100: #f5f5f5;
+    --brand-200: #e5e5e5;
+    --brand-300: #d4d4d4;
+    --brand-400: #a3a3a3;
+    --brand-500: #737373;
+    --brand-600: #525252;
+    --brand-700: #404040;
+    --brand-800: #262626;
+    --brand-900: #171717;
+
+    --primary: #000000;
+    --primary-hover: #262626;
+    --primary-active: #404040;
+    --primary-bg: rgba(0, 0, 0, 0.05);
+    --primary-border: rgba(0, 0, 0, 0.1);
+
+    --accent: #0b7fff;
+    --accent-light: #338fff;
+    --accent-bg: #ebf4ff;
+
+    --success: #1e8a3e;
+    --success-bg: rgba(30, 138, 62, 0.1);
+    --warning: #e07b00;
+    --warning-bg: rgba(205, 137, 0, 0.12);
+    --error: #e03131;
+    --error-bg: rgba(228, 0, 20, 0.1);
+    --info: #0b7fff;
+    --info-bg: #ebf4ff;
+
+    --bg-base: #f8f8f8;
+    --bg-page: #f8f8f8;
+    --bg-surface: #ffffff;
+    --bg-surface-hover: #0d0d0d0d;
+    --bg-elevated: #ffffff;
+    --bg-overlay: rgba(0, 0, 0, 0.6);
+    --bg-sidebar: #f0f0f0;
+    --bg-sidebar-hover: #e6e6e6;
+    --bg-input: #ffffff;
+    --bg-input-focus: #ffffff;
+    --bg-code: #f0f0f0;
+    --bg-bubble-user: #0d0d0d0d;
+    --bg-bubble-assistant: #f8f8f8;
+
+    --text-primary: #171717;
+    --text-secondary: #171717b3;
+    --text-tertiary: #17171766;
+    --text-quaternary: #1717174d;
+    --text-disabled: #17171733;
+    --text-inverse: #ffffff;
+    --text-link: #0b7fff;
+    --text-link-hover: #0066cc;
+    --text-bubble-user: #171717;
+    --text-bubble-assistant: #171717;
+
+    --border-default: #0d0d0d1a;
+    --border-subtle: #0d0d0d0d;
+    --border-strong: #0d0d0d26;
+
+    --comp-header-bg: #ffffff;
+    --comp-card-radius: 12px;
+    --comp-input-radius: 6px;
+    --comp-button-radius: 6px;
+    --comp-button-primary-shadow: none;
+    --chat-bubble-radius-lg: 12px;
+    --chat-bubble-radius-sm: 8px;
+    --bubble-user: #0d0d0d0d;
+    --bubble-user-text: #171717;
+
+    --hljs-fg: #24292e;
+    --hljs-bg: #ffffff;
+    --hljs-keyword: #d73a49;
+    --hljs-string: #032f62;
+    --hljs-number: #005cc5;
+    --hljs-comment: #6a737d;
+    --hljs-title: #6f42c1;
+    --hljs-built-in: #005cc5;
+    --hljs-meta: #6f42c1;
+
+    --terminal-bg: #f8f8f8;
+    --terminal-header-bg: #ffffff;
+    --terminal-text: #171717;
+
+    --sig-radius-card: 12px;
+    --sig-radius-button: 6px;
+    --sig-radius-bubble: 12px;
+    --sig-radius-bubble-assistant: 12px;
+    --sig-radius-code: 8px;
+    --sig-radius-input: 6px;
+    --sig-border-width: 1px;
+    --sig-blur-header: 0px;
+    --sig-blur-panel: 0px;
+    --sig-glass-opacity: 1;
+    --sig-shadow-card: none;
+    --sig-shadow-hover: none;
+    --sig-input-shadow: none;
+    --sig-input-ring: 0px;
+    --sig-glow-color: transparent;
+    --sig-glow-intensity: 0;
+    --sig-bg-decor: none;
+    --sig-accent-gradient: none;
+
+    --shadow-base: #000000;
+    --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --shadow-sm: 0 1px 3px 0 #0000001a, 0 1px 2px -1px #0000001a;
+    --shadow-md: 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a;
+    --shadow-lg: 0 10px 15px -3px #0000001a, 0 4px 6px -4px #0000001a;
+    --shadow-xl: 0 20px 25px -5px #0000001a, 0 8px 10px -6px #0000001a;
+    --shadow-popover: 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a;
+}
+
+[data-theme='zcode-dark'] {
+    --brand-50: #0a0a0a;
+    --brand-100: #171717;
+    --brand-200: #262626;
+    --brand-300: #404040;
+    --brand-400: #525252;
+    --brand-500: #737373;
+    --brand-600: #a3a3a3;
+    --brand-700: #d4d4d4;
+    --brand-800: #e5e5e5;
+    --brand-900: #fafafa;
+
+    --primary: #ffffff;
+    --primary-hover: #e5e5e5;
+    --primary-active: #d4d4d4;
+    --primary-bg: rgba(255, 255, 255, 0.1);
+    --primary-border: rgba(255, 255, 255, 0.1);
+
+    --accent: #4099ff;
+    --accent-light: #80beff;
+    --accent-bg: #001d3d;
+
+    --success: #46bf72;
+    --success-bg: rgba(70, 191, 114, 0.16);
+    --warning: #ff8a30;
+    --warning-bg: rgba(205, 137, 0, 0.16);
+    --error: #ff5c5c;
+    --error-bg: rgba(228, 0, 20, 0.16);
+    --info: #4099ff;
+    --info-bg: #001d3d;
+
+    --bg-base: #161616;
+    --bg-page: #161616;
+    --bg-surface: #202020;
+    --bg-surface-hover: #ffffff1a;
+    --bg-elevated: #2b2b2b;
+    --bg-overlay: rgba(0, 0, 0, 0.6);
+    --bg-sidebar: #161616;
+    --bg-sidebar-hover: #2a2a2a;
+    --bg-input: #2b2b2b;
+    --bg-input-focus: #2b2b2b;
+    --bg-code: #2b2b2b;
+    --bg-bubble-user: #ffffff14;
+    --bg-bubble-assistant: #161616;
+
+    --text-primary: #f5f5f5;
+    --text-secondary: #d4d4d499;
+    --text-tertiary: #d4d4d44d;
+    --text-quaternary: #d4d4d433;
+    --text-disabled: #d4d4d433;
+    --text-inverse: #000000;
+    --text-link: #4099ff;
+    --text-link-hover: #80beff;
+    --text-bubble-user: #f5f5f5;
+    --text-bubble-assistant: #f5f5f5;
+
+    --border-default: #ffffff1a;
+    --border-subtle: #ffffff0d;
+    --border-strong: #ffffff26;
+
+    --comp-header-bg: #202020;
+    --comp-card-radius: 12px;
+    --comp-input-radius: 6px;
+    --comp-button-radius: 6px;
+    --comp-button-primary-shadow: none;
+    --chat-bubble-radius-lg: 12px;
+    --chat-bubble-radius-sm: 8px;
+    --bubble-user: #ffffff14;
+    --bubble-user-text: #f5f5f5;
+
+    --hljs-fg: #c9d1d9;
+    --hljs-bg: #24292e;
+    --hljs-keyword: #ff7b72;
+    --hljs-string: #a5d6ff;
+    --hljs-number: #79c0ff;
+    --hljs-comment: #8b949e;
+    --hljs-title: #d2a8ff;
+    --hljs-built-in: #79c0ff;
+    --hljs-meta: #d2a8ff;
+
+    --terminal-bg: #161616;
+    --terminal-header-bg: #202020;
+    --terminal-text: #f5f5f5;
+
+    --sig-radius-card: 12px;
+    --sig-radius-button: 6px;
+    --sig-radius-bubble: 12px;
+    --sig-radius-bubble-assistant: 12px;
+    --sig-radius-code: 8px;
+    --sig-radius-input: 6px;
+    --sig-border-width: 1px;
+    --sig-blur-header: 0px;
+    --sig-blur-panel: 0px;
+    --sig-glass-opacity: 1;
+    --sig-shadow-card: none;
+    --sig-shadow-hover: none;
+    --sig-input-shadow: none;
+    --sig-input-ring: 0px;
+    --sig-glow-color: transparent;
+    --sig-glow-intensity: 0;
+    --sig-bg-decor: none;
+    --sig-accent-gradient: none;
+
+    --shadow-base: #000000;
+    --shadow-xs: 0 1px 2px 0 rgba(0, 0, 0, 0.05);
+    --shadow-sm: 0 1px 3px 0 #0000001a, 0 1px 2px -1px #0000001a;
+    --shadow-md: 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a;
+    --shadow-lg: 0 10px 15px -3px #0000001a, 0 4px 6px -4px #0000001a;
+    --shadow-xl: 0 20px 25px -5px #0000001a, 0 8px 10px -6px #0000001a;
+    --shadow-popover: 0 4px 6px -1px #0000001a, 0 2px 4px -2px #0000001a;
+}
+
 
 /* ============================================================ */
 *,
@@ -1953,19 +2179,17 @@ body {
   --composer-ambient: color-mix(in srgb, var(--bg-overlay) 8%, transparent);
   --composer-ambient-hover: color-mix(in srgb, var(--bg-overlay) 12%, transparent);
   --composer-ambient-focus: color-mix(in srgb, var(--bg-overlay) 16%, transparent);
-  /* 常态：托起感 + 内环发丝线。内环用 inset 阴影而不是 border —— 不参与盒模型，
-     所以从常态切到聚焦态不会挤出 1px 的位移抖动。 */
-  --composer-shadow: 0 4px 20px var(--composer-ambient), inset 0 0 0 var(--hairline-width) var(--border-subtle);
-  /* 悬停：投影加深、内环变实 */
-  --composer-shadow-hover: 0 4px 24px var(--composer-ambient-hover), inset 0 0 0 var(--hairline-width) var(--border-default);
-  /* 聚焦：内环 + 外环双环咬合。环宽交给 --sig-input-ring，
-     让各主题的性格参与（如 aurora 是 4px 柔光、notion 是 2px 硬边）。 */
-  --composer-shadow-focus: 0 4px 24px var(--composer-ambient-focus), inset 0 0 0 var(--sig-input-ring) var(--ring-inner), 0 0 0 var(--sig-input-ring) var(--ring-outer);
+  /* Composer 不再画任何边框：常态/悬停/聚焦都只保留外投影。
+     此前内环发丝线与聚焦双环虽然实现为 box-shadow，视觉上仍是一条边框；
+     现在层次完全由背景色阶与外投影承担（ChatInput 的 .input-card 同时 border:0）。 */
+  --composer-shadow: 0 4px 20px var(--composer-ambient);
+  --composer-shadow-hover: 0 4px 24px var(--composer-ambient-hover);
+  --composer-shadow-focus: 0 4px 24px var(--composer-ambient-focus);
 }
 
 /* ── 2c. 单闭合边框纪律（CDS §1.4.2）──────────────────────────
-   `.input-card` 自身已经有一圈闭合的环，它内部的工具栏按钮与模型选择器就不该
-   再各带一条边框 —— 否则同一条视线里会穿过两层边框，也就是 CDS 说的"套娃边框"。
+   `.input-card` 现在不画外框（见 2d）；内部工具栏按钮与模型选择器仍保持无边框，
+   避免同一视线里出现多层描边，也就是 CDS 说的"套娃边框"。
    降级为 ghost 时**保留 1px 边框宽度、只把颜色置空**：改宽度会让控件尺寸跳一下，
    而且 1px 的透明描边还能托住 hover 填色的边缘。发送按钮除外（它是主操作，本就该有实底）。 */
 .input-card .input-actions .ant-btn:not(.send-btn) {
@@ -1982,6 +2206,35 @@ body {
     border-color: transparent !important;
     background: transparent !important;
     box-shadow: none !important;
+}
+
+/* ── 2d. Composer 无边框（所有主题）─────────────────────────────
+   输入区不再画外框，输入框本体也不再描边，工具栏与输入区之间不画分隔横线。
+   层次由背景色阶与 composer 阴影承担；焦点仍由 `.input-card:focus-within`
+   的既有 composer-shadow-focus 反馈，不靠边框。
+   用 !important 是因为 ChatInput 的 scoped 规则与 antd 输入框默认边框都在
+   组件样式中，且注入顺序不稳定。 */
+.input-card,
+.input-card:hover,
+.input-card:focus-within {
+    border: 0 !important;
+}
+
+.input-card .input-field,
+.input-card .input-field textarea,
+.input-card .ant-input {
+    border: 0 !important;
+    box-shadow: none !important;
+    background: transparent !important;
+}
+
+.input-card .input-actions {
+    border-top: 0 !important;
+}
+
+/* 底部状态栏是独立一行，但它的上边线同样属于"横条"；一并去掉。 */
+.chat-status {
+    border-top: 0 !important;
 }
 
 /* ── 3. 排印防御（CDS v1/01 §1.5）──────────────────────────────

@@ -112,11 +112,23 @@ async def _kill_watcher(redis: Any, job_id: str, proc: asyncio.subprocess.Proces
             return
 
 
-async def _write_meta(redis: Any, job_id: str, status: str) -> None:
+async def _write_meta(
+    redis: Any, job_id: str, status: str, command: str = "", session_id: str = ""
+) -> None:
     if redis is None:
         return
     try:
-        await redis.hset(meta_key(job_id), mapping={"status": status})
+        mapping: dict[str, str] = {
+            "status": status,
+            "updated_at": str(time.time()),
+        }
+        if command:
+            mapping["command"] = command
+        if session_id:
+            mapping["session_id"] = session_id
+        await redis.hset(meta_key(job_id), mapping=mapping)
+        # created_at 只在第一次写入，避免后续状态更新把它改成"刚创建"。
+        await redis.hsetnx(meta_key(job_id), "created_at", str(time.time()))
         await redis.expire(meta_key(job_id), JOB_RESULT_TTL)
     except Exception as exc:  # noqa: BLE001
         logger.warning("tool_job meta write failed: %s", exc)
@@ -130,6 +142,14 @@ async def _write_result(redis: Any, job_id: str, status: str, output: str = "", 
             result_key(job_id),
             json.dumps({"job_id": job_id, "status": status, "output": output, "exit_code": exit_code}, ensure_ascii=False),
             ex=JOB_RESULT_TTL,
+        )
+        await redis.hset(
+            meta_key(job_id),
+            mapping={
+                "status": status,
+                "exit_code": str(exit_code),
+                "updated_at": str(time.time()),
+            },
         )
         await redis.delete(kill_key(job_id))
     except Exception as exc:  # noqa: BLE001
@@ -203,6 +223,9 @@ async def execute_tool_job(
     )
 
     started = time.monotonic()
+    from app.tools.context import get_session_id
+
+    session_id = get_session_id() or ""
 
     # 准入检查：与 shell_exec / persistent_shell 同一套口径 —— 逃逸拦截 + 可执行名
     # 白名单 + python 代码静态检查。此前这里只有 `_has_escape`，于是
@@ -211,12 +234,12 @@ async def execute_tool_job(
     blocked_reason = await check_shell_command(command)
     if blocked_reason:
         msg = f"[blocked: {blocked_reason}] command not allowed in sandbox"
-        await _write_meta(redis, job_id, "completed")
+        await _write_meta(redis, job_id, "completed", command, session_id)
         await _write_result(redis, job_id, "blocked", msg, -1)
         _audit_job(command, OUTCOME_BLOCKED, started=started, reason=msg)
         return {"job_id": job_id, "status": "blocked", "output": msg, "exit_code": -1}
 
-    await _write_meta(redis, job_id, "running")
+    await _write_meta(redis, job_id, "running", command, session_id)
     # 按档位包装：后台命令跑得比前台久得多（JOB_TIMEOUT 是 1 小时），若这里不降级，
     # 它就是绕开隔离档位最长的一条路。装不上隔离层时 fail-closed（记 blocked），
     # 不退回无隔离开启。
@@ -224,7 +247,7 @@ async def execute_tool_job(
         exec_argv = isolation_exec_argv([*_shell_cmd(), command])
     except Exception as exc:  # noqa: BLE001
         msg = f"[blocked: isolation unavailable] {exc}"
-        await _write_meta(redis, job_id, "completed")
+        await _write_meta(redis, job_id, "completed", command, session_id)
         await _write_result(redis, job_id, "blocked", msg, -1)
         _audit_job(command, OUTCOME_BLOCKED, started=started, reason=msg)
         return {"job_id": job_id, "status": "blocked", "output": msg, "exit_code": -1}
@@ -303,10 +326,10 @@ async def execute_tool_job(
             watcher.cancel()
 
     if status == "cancelled":
-        await _write_meta(redis, job_id, "cancelled")
+        await _write_meta(redis, job_id, "cancelled", command, session_id)
         await _write_result(redis, job_id, "cancelled", output or "", exit_code)
     else:
-        await _write_meta(redis, job_id, status)
+        await _write_meta(redis, job_id, status, command, session_id)
         await _write_result(redis, job_id, status, output, exit_code)
 
     # 终态审计：后台命令此前**完全没有** exec 痕迹（shell_exec/run_code/persistent_shell 有），

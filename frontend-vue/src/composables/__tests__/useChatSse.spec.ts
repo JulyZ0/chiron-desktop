@@ -114,6 +114,15 @@ describe('createSseDispatcher：事件 → 生命周期', () => {
     expect(items.value[1]).toMatchObject({ kind: 'tool_result', toolCallId: 'tc1' })
   })
 
+  it('job.started / job.settled 交给后台任务状态，不落成消息卡片', () => {
+    const { ports, items } = makePorts()
+    const pushJob = vi.fn()
+    const onSSE = createSseDispatcher({ ...ports, pushJobEvent: pushJob })
+    onSSE({ type: 'job.started', data: { job_id: 'j1', status: 'running' } }, 's1')
+    expect(pushJob).toHaveBeenCalledWith('s1', expect.objectContaining({ job_id: 'j1', status: 'running', type: 'job.started' }))
+    expect(items.value).toHaveLength(0)
+  })
+
   it('done 只收本段：写 turn_stats/快照，不关流、不落 loading', () => {
     const { ports, items, calls } = makePorts()
     const onSSE = createSseDispatcher(ports)

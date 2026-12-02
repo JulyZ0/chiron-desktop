@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref, watch, computed } from 'vue'
 
 import { t } from '../i18n'
-export type ThemeId = 'notion' | 'paper' | 'terminal' | 'aurora'
+export type ThemeId = 'notion' | 'paper' | 'terminal' | 'aurora' | 'zcode'
 export type ThemeMode = 'light' | 'dark'
 export type ThemePreference = ThemeMode | 'system'
 
@@ -16,6 +16,9 @@ export interface ThemePreset {
 
 const FONT_SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
+/** ZCode 的 UI 字体栈：不加载 Inter/Geist，直接吃系统 UI 字体。 */
+const FONT_SANS_ZCODE = "ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'"
+
 /**
  * 四套主题与 src/style.css 的 [data-theme='<id>-(light|dark)'] 一一对应。
  *
@@ -28,6 +31,41 @@ const FONT_SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Ping
  * 结果；因此让 antd 组件不透明、自研组件半透明，色相一致、观感协调。
  */
 const THEME_REGISTRY: Record<ThemeId, ThemePreset> = {
+  zcode: {
+    id: 'zcode',
+    name: t('common.zcode_style'),
+    description: t('common.zcode_style_desc'),
+    lightTokens: {
+      colorPrimary: '#000000',
+      colorInfo: '#0b7fff',
+      borderRadius: 6,
+      colorBgLayout: '#f8f8f8',
+      colorBgContainer: '#ffffff',
+      colorBgElevated: '#ffffff',
+      colorBorder: '#0d0d0d1a',
+      colorBorderSecondary: '#0d0d0d0d',
+      colorText: '#171717',
+      colorTextSecondary: '#171717b3',
+      colorTextTertiary: '#17171766',
+      controlOutline: 'rgba(0, 0, 0, 0.08)',
+      fontFamily: FONT_SANS_ZCODE,
+    },
+    darkTokens: {
+      colorPrimary: '#ffffff',
+      colorInfo: '#4099ff',
+      borderRadius: 6,
+      colorBgLayout: '#161616',
+      colorBgContainer: '#202020',
+      colorBgElevated: '#2b2b2b',
+      colorBorder: '#ffffff1a',
+      colorBorderSecondary: '#ffffff0d',
+      colorText: '#f5f5f5',
+      colorTextSecondary: '#d4d4d499',
+      colorTextTertiary: '#d4d4d44d',
+      controlOutline: 'rgba(255, 255, 255, 0.12)',
+      fontFamily: FONT_SANS_ZCODE,
+    },
+  },
   notion: {
     id: 'notion',
     name: t('common.minimal'),
@@ -171,8 +209,8 @@ const THEME_REGISTRY: Record<ThemeId, ThemePreset> = {
 }
 
 export const useThemeStore = defineStore('theme', () => {
-  const activeThemeId = ref<ThemeId>('notion')
-  const preference = ref<ThemePreference>('system')
+  const activeThemeId = ref<ThemeId>('zcode')
+  const preference = ref<ThemePreference>('dark')
 
   const accent = ref<string | null>(null)
 

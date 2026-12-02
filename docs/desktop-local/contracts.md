@@ -275,3 +275,50 @@ untracked 口径都由它定），检查点用 git tree + CAS。硬规则只有�
 生效值由 Go 网关解析（`session > project > global`）后放进
 `workbench_context.isolation`；引擎不信任客户端自报值。切换只影响后续回合，
 运行中的 shell/LSP 不受影响。
+
+## §11 后台任务（跨本地/团队模式）
+
+后台命令不是内嵌终端，也不是子 Agent；它是一个**会话级的一次性作业**，由队列 worker
+在独立子进程执行，结果写 Redis 并在会话 SSE 上发生命周期事件。
+
+### 工具面
+
+| 工具 | 语义 |
+|---|---|
+| `run_in_background` | 提交一条命令，立即返回 `job_id`；单条最长 1 小时，输出上限 8MB |
+| `job_output` | 取作业状态/结果；运行中返回 `running` |
+| `job_list` | 列出当前会话的作业（命令、状态、退出码、输出预览）；丢失 `job_id` 时用它恢复 |
+| `job_kill` | 终止运行中的作业；已完成作业返回 `job already finished`，不会伪造 `cancelled` |
+
+normal / code 模式默认暴露这四个工具；`job_list`、`job_output` 为只读，
+`run_in_background` 按命令内容分级，`job_kill` 为 delete 级（需人工确认）。
+
+### 数据与事件
+
+- Redis 索引：`job:index:{session_id}`（ZSET，score=创建时间）；
+- 元数据：`job:meta:{job_id}`（status / command / session_id / created_at / updated_at）；
+- 结果：`job:result:{job_id}`（status / output / exit_code），TTL 24h；
+- 事件：`job.started` / `job.settled`，字段
+  `{type, job_id, task_type, status, session_id, error, ts, tenant_id}`；
+- status：`running` / `completed` / `failed` / `cancelled` / `blocked` /
+  `deferred` / `discarded`。`deferred` 是“本次尝试结束、等待重投”，不是终态；
+- Redis 不可用时降级为**本进程** asyncio 任务：`job_list` / `job_output` / `job_kill`
+  仍可用，但不跨实例、不发队列 worker 事件。
+
+### 网关 API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| `GET` | `/v1/jobs?session_id=&limit=` | 会话作业列表（最新在前，输出预览 4KB） |
+| `GET` | `/v1/jobs/{job_id}?session_id=` | 单个作业（完整输出） |
+| `POST` | `/v1/jobs/{job_id}/kill?session_id=` | 终止运行中的作业 |
+
+三条路由都要求登录，并由 `ensureSessionOwner` 校验会话归属；引擎内部端点
+（`/internal/jobs*`）只接受 `X-Internal-Token`，并再次复核 job 的 session 归属。
+
+### 前端
+
+- 聊天顶栏“后台任务”入口打开右侧面板；运行中显示黄点；
+- 面板打开时 2.5s 轮询，页面级 8s 兜底轮询（覆盖 `turn_done` 后会话流关闭）；
+- 面板展示命令、状态、退出码、输出预览；展开时拉完整输出；终止需二次确认；
+- 作业完成/失败会给一次通知；首次加载的历史作业不补发通知。

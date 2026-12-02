@@ -173,3 +173,31 @@ class TestPlanningToolsAreVisible:
             for t in registry.to_openai_tools()
         }
         assert "todo_write" in names
+
+
+class TestBackgroundJobToolsAreVisible:
+    """后台作业工具必须默认可见。
+
+    之前 `run_in_background` / `job_output` / `job_kill` 只注册、不在任何模式的
+    `include_tools` 里，模型只能看到 `use_capability`，于是出现
+    “用 use_capability 代理 browser_navigate / 后台命令”的必然误用。
+    `job_list` 则是模型丢失 job_id 后恢复清单的入口。
+    """
+
+    NAMES = ("run_in_background", "job_output", "job_kill", "job_list")
+
+    @pytest.mark.parametrize("mode", ["normal", "code"])
+    def test_visible_in_mode(self, mode):
+        cfg = get_mode_config(mode)
+        for name in self.NAMES:
+            assert name in cfg.include_tools, f"{mode} 模式缺少 {name}"
+
+    def test_actually_registered(self):
+        from app.tools import registry
+
+        names = {
+            t.get("function", {}).get("name")
+            for t in registry.to_openai_tools()
+        }
+        for name in self.NAMES:
+            assert name in names, f"{name} 未注册，白名单写了也不存在"

@@ -49,7 +49,9 @@ _CAPABILITY_SCHEMA: dict[str, Any] = {
             "description": "Arguments object for the capability (matches its parameters).",
         },
     },
-    "required": ["capability"],
+    # 无参调用用于列出能力（见 handler 与工具描述）；若把 capability 标成 required，
+    # provider 会在进入 handler 前就拒绝无参调用，模型只能看到一个"永远无法发现"的代理。
+    # 因此这里刻意不设 required。
 }
 
 
@@ -104,7 +106,9 @@ async def use_capability(
             "count": len(caps),
             "note": (
                 "Pass {'capability': '<name>', 'arguments': {...}} to invoke one. "
-                "These are external integrations; built-in tools are called directly."
+                "These are external integrations; built-in tools are called directly. "
+                "If a built-in tool is not in the current tool list, activate it with "
+                "tool_search first, then call it directly on the next turn."
             ),
         }
         if selected:
@@ -122,7 +126,9 @@ async def use_capability(
         return {
             "error": (
                 f"'{name}' is a built-in tool; call it directly instead of via "
-                f"{USE_CAPABILITY_NAME}"
+                f"{USE_CAPABILITY_NAME}. If it is not in the current tool list, call "
+                f"tool_search with a query like 'browser' to activate it first, then "
+                f"call it directly on the next turn."
             )
         }
     if not _allowed(name, selected):
@@ -145,7 +151,9 @@ registry.register(
         "Invoke an external capability (MCP server / plugin tool) by name. Call it with no "
         "arguments to list the available capabilities, then call it again with the capability "
         "name and an arguments object matching that capability's parameters. Built-in tools "
-        "are called directly, not through this tool."
+        "are called directly, not through this tool; if a built-in tool (for example "
+        "browser_navigate) is missing from the current tool list, activate it with "
+        "tool_search first and call it directly on the next turn."
     ),
     parameters=_CAPABILITY_SCHEMA,
     handler=use_capability,

@@ -4,6 +4,10 @@ import { narrowSidebarQuery } from '../composables/layoutBreakpoints'
 import { Button, Input, Modal, Checkbox, Alert, Dropdown, Menu, MenuItem, MenuDivider, SubMenu } from 'ant-design-vue'
 import { MenuOutlined, CopyOutlined, LinkOutlined, CloseOutlined, PushpinOutlined } from '@ant-design/icons-vue'
 import {
+  PanelLeftClose, PanelLeftOpen, Clock, Columns2, FolderOpen, History,
+  Map as MapIcon, Search, Ellipsis,
+} from '@lucide/vue'
+import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
   getChatSessionMessages, resolveMediaUrl, listModels,
   createAgent, interruptAgentRun, registerAuthScopedReset, SSE_SILENT_TIMEOUT_MS,
@@ -28,6 +32,7 @@ import SessionStatsPanel from '../components/chat/SessionStatsPanel.vue'
 import ChatHealthPanel from '../components/chat/ChatHealthPanel.vue'
 import { fetchComponentsHealth, isComponentUp, type ComponentsHealth } from '../api/systemHealth'
 import ChatReferenceDock from '../components/chat/ChatReferenceDock.vue'
+import ZCodeSidebar from '../components/shell/ZCodeSidebar.vue'
 import { useAuthStore } from '../stores/auth'
 import { privateKey } from '../utils/privateStorage'
 import { playUiSound } from '../utils/uiSounds'
@@ -37,6 +42,8 @@ import { consumeQuickAsk, consumeQuickAskText, onQuickAsk, onQuickAskText } from
 import { useThemeStore } from '../stores/theme'
 import { useChatSessionStore } from '../stores/chatSession'
 import { useChatRunState } from '../composables/useChatRunState'
+import { useBackgroundJobs } from '../composables/useBackgroundJobs'
+import { isTerminalJob } from '../api/jobs'
 import { useChatStreamText } from '../composables/useChatStreamText'
 import { createSseDispatcher } from '../composables/useChatSse'
 import type { CompactionInfo, VerificationSnapshot } from '../components/chat/sseProjection'
@@ -118,7 +125,7 @@ import InteractionInbox from '../components/chat/InteractionInbox.vue'
 import InteractionBadge from '../components/chat/InteractionBadge.vue'
 import SessionIsolationMenu from '../components/chat/SessionIsolationMenu.vue'
 import CallChainTimeline from '../components/CallChainTimeline.vue'
-import { HistoryOutlined, ExportOutlined, BulbOutlined, BulbFilled, MoreOutlined, FontSizeOutlined, SearchOutlined, PartitionOutlined, RobotOutlined, DatabaseOutlined, SwapOutlined, SplitCellsOutlined, FolderOpenOutlined } from '@ant-design/icons-vue'
+import { ExportOutlined, BulbOutlined, BulbFilled, FontSizeOutlined, RobotOutlined, DatabaseOutlined, SwapOutlined } from '@ant-design/icons-vue'
 import { effortLabelOf, normalizeEffort } from '../components/chat/effort'
 import { splitThinking, stripUserInputTag, formatClock, formatSize, countItemsAfter, mergeTurnStats } from '../components/chat/chat-types'
 import { normalizeMeta } from '../components/chat/chat-history'
@@ -520,6 +527,76 @@ const {
 // 项目归属的解析（含失败原因、晚到结果丢弃）已抽到 `stores/chatSession.ts`。
 // 这里只保留 UI 直接消费的派生 id。
 const activeProjectId = computed(() => activeProject.value?.id || '')
+
+/** ZCode 会话头标题：项目 · 会话；两者都没有时不显示，避免和品牌名重复。 */
+const zcodeHeaderTitle = computed(() =>
+  [activeProject.value?.name || '', activeSession.value?.title || '']
+    .filter(Boolean)
+    .join(' · '),
+)
+
+// ── ZCode 皮肤：左侧项目/会话栏 ─────────────────────────────────────────────
+// 只在 zcode 主题下启用；其他主题保持原来的顶栏项目标签 + 右侧会话面板。
+// 折叠状态是纯 UI 偏好，放 localStorage，不进入任何服务端设置。
+const ZCODE_SIDEBAR_OPEN_KEY = 'chiron-zcode-sidebar-open'
+function readZcodeSidebarOpen(): boolean {
+  try {
+    return localStorage.getItem(ZCODE_SIDEBAR_OPEN_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+const zcodeSidebarOpen = ref(readZcodeSidebarOpen())
+const zcodeSidebarRef = ref<InstanceType<typeof ZCodeSidebar> | null>(null)
+const zcodeSidebarEnabled = computed(() => themeStore.activeThemeId === 'zcode')
+const zcodeSidebarVisible = computed(
+  () => zcodeSidebarEnabled.value && zcodeSidebarOpen.value,
+)
+// 窄屏侧栏是覆盖式抽屉：需要遮罩、Esc 关闭与焦点陷阱（见 ZCodeSidebar）。
+const zcodeSidebarNarrow = ref(false)
+let zcodeSidebarMql: MediaQueryList | null = null
+function syncZcodeSidebarNarrow() {
+  zcodeSidebarNarrow.value = zcodeSidebarMql?.matches ?? false
+}
+onMounted(() => {
+  zcodeSidebarMql = window.matchMedia(narrowSidebarQuery())
+  syncZcodeSidebarNarrow()
+  zcodeSidebarMql.addEventListener?.('change', syncZcodeSidebarNarrow)
+})
+onUnmounted(() => {
+  zcodeSidebarMql?.removeEventListener?.('change', syncZcodeSidebarNarrow)
+  zcodeSidebarMql = null
+})
+
+function toggleZcodeSidebar() {
+  zcodeSidebarOpen.value = !zcodeSidebarOpen.value
+  try {
+    localStorage.setItem(ZCODE_SIDEBAR_OPEN_KEY, zcodeSidebarOpen.value ? '1' : '0')
+  } catch {
+    /* 存不了只影响下次启动，不影响本次操作 */
+  }
+}
+
+async function onZCodeOpenSession(id: string, projectId?: string) {
+  if (projectId) projectWorkspace.ensureProjectTab(projectId)
+  await switchSession(id)
+}
+
+async function onZCodeCreateSession(projectId?: string) {
+  if (projectId) projectWorkspace.ensureProjectTab(projectId)
+  await createSession(projectId)
+  zcodeSidebarRef.value?.refresh()
+}
+
+async function onZCodeBindingChanged() {
+  await refreshActiveProject()
+  zcodeSidebarRef.value?.refresh()
+}
+
+function onZCodeOpenCanvas(projectId: string) {
+  projectWorkspace.ensureProjectTab(projectId)
+  synapseMapOpen.value = true
+}
 
 // ── N7 v1：项目标签 ────────────────────────────────────────────────────────
 // 每个项目记住自己的活跃会话与工作台开合；切换标签 = 恢复现场。
@@ -2006,20 +2083,69 @@ const { open: panelOpen } = usePanelCollapse({
   narrowQuery: '(max-width: 1024px)',
 })
 const PANEL_VIEW_KEY = 'chiron:chat-panel-view:v1'
-function readPanelView(): 'trajectory' | 'sessions' {
+type PanelView = 'trajectory' | 'sessions' | 'jobs'
+function readPanelView(): PanelView {
   try {
     const raw = globalThis.localStorage?.getItem(PANEL_VIEW_KEY)
-    return raw === 'sessions' ? 'sessions' : 'trajectory'
+    return raw === 'sessions' || raw === 'jobs' ? raw : 'trajectory'
   } catch {
     return 'trajectory'
   }
 }
-const panelView = ref<'trajectory' | 'sessions'>(readPanelView())
+const panelView = ref<PanelView>(readPanelView())
 watch(panelView, (view) => {
   try {
     globalThis.localStorage?.setItem(PANEL_VIEW_KEY, view)
   } catch {
     /* 存不下不影响使用 */
+  }
+})
+
+// 后台任务：进入会话先拉一次（刷新后恢复列表），之后由 job.* SSE 事件增量更新。
+const backgroundJobs = useBackgroundJobs()
+watch(activeSessionId, (id) => {
+  if (id) void backgroundJobs.refresh(id)
+}, { immediate: true })
+const runningBackgroundJobs = computed(
+  () => backgroundJobs.runningCount(activeSessionId.value),
+)
+
+// 作业从非终态变成终态时提示一次。首次加载的已完成作业不提示（没有 previous 状态）。
+const lastJobStatus = new Map<string, string>()
+watch(
+  () => backgroundJobs.jobsFor(activeSessionId.value)
+    .map(j => `${j.job_id}:${j.status}`)
+    .join('|'),
+  () => {
+    for (const job of backgroundJobs.jobsFor(activeSessionId.value)) {
+      const prev = lastJobStatus.get(job.job_id)
+      lastJobStatus.set(job.job_id, String(job.status))
+      if (!prev || isTerminalJob(prev) || !isTerminalJob(String(job.status))) continue
+      const command = job.command || job.job_id
+      if (job.status === 'completed') {
+        notify.success(t('chat.jobs_completed_toast', { command }))
+      } else if (job.status === 'failed') {
+        notify.error(t('chat.jobs_failed_toast', { command }))
+      }
+    }
+  },
+  { immediate: true },
+)
+
+// 后台作业的 SSE 可能在该轮 `turn_done` 之后才到达（此时会话流已关闭）。
+// 低频兜底轮询保证角标与面板最终一致；面板打开时会用更快的 2.5s 轮询。
+let backgroundJobsPoll: ReturnType<typeof setInterval> | null = null
+onMounted(() => {
+  backgroundJobsPoll = setInterval(() => {
+    if (document.visibilityState === 'visible' && activeSessionId.value) {
+      void backgroundJobs.refresh(activeSessionId.value)
+    }
+  }, 8000)
+})
+onUnmounted(() => {
+  if (backgroundJobsPoll) {
+    clearInterval(backgroundJobsPoll)
+    backgroundJobsPoll = null
   }
 })
 
@@ -2029,6 +2155,11 @@ let narrowSideQuery: MediaQueryList | null = null
 function syncNarrowSidePanel() {
   narrowSidePanel.value = narrowSideQuery?.matches ?? false
 }
+
+// 左侧栏承担会话列表后，右侧面板不再默认停在 sessions，避免同一份列表出现两次。
+watch(zcodeSidebarVisible, (visible) => {
+  if (visible && panelView.value === 'sessions') panelView.value = 'trajectory'
+})
 /**
  * 会话地图：**独立的整屏大窗格**（不是侧栏里的一个小视图 —— 侧栏太窄，
  * 放不下"空间化排布"这件事本身）。位置稳定性是它的立身之本，
@@ -2139,7 +2270,7 @@ function onTrajectoryFocus(index: number) {
 }
 
 // 打开面板并直达指定视图；点击已激活的入口则收起
-function openPanel(view: 'trajectory' | 'sessions') {
+function openPanel(view: PanelView) {
   if (panelOpen.value && panelView.value === view) {
     panelOpen.value = false
     return
@@ -2884,6 +3015,7 @@ const onSSEMessage = createSseDispatcher({
   contextSnapshot,
   cacheSnapshot,
   verificationSnapshot,
+  pushJobEvent: (sid, event) => backgroundJobs.applyEvent(sid, event),
   pushSubagentEvent,
   notify,
   offerSetupTour,
@@ -3250,8 +3382,24 @@ function continueGeneration() {
 <template>
   <div
     class="chat-layout"
-    :class="{ 'is-swapped': layoutSwapped }"
+    :class="{ 'is-swapped': layoutSwapped, 'has-zcode-sidebar': zcodeSidebarVisible }"
   >
+    <div
+      v-if="zcodeSidebarVisible && zcodeSidebarNarrow"
+      class="zcode-sidebar-overlay"
+      aria-hidden="true"
+      @click="toggleZcodeSidebar"
+    />
+    <ZCodeSidebar
+      v-if="zcodeSidebarVisible"
+      ref="zcodeSidebarRef"
+      :narrow="zcodeSidebarNarrow"
+      @close="toggleZcodeSidebar"
+      @open-session="onZCodeOpenSession"
+      @create-session="onZCodeCreateSession"
+      @open-canvas="onZCodeOpenCanvas"
+      @binding-changed="onZCodeBindingChanged"
+    />
     <!-- 分屏 6a：**只读参考栏**（左侧）。
          布局本身是 flex，所以加一栏不需要改任何 CSS；它自己滚动，
          不会把主会话的滚动位置带跑（与主列表的滚动锚定互不干扰）。 -->
@@ -3320,8 +3468,31 @@ function continueGeneration() {
         :disabled="!topbarSlots?.left?.value"
       >
         <div class="topbar-cluster">
+          <Button
+            v-if="zcodeSidebarEnabled"
+            type="text"
+            size="small"
+            class="toolbar-btn"
+            :class="{ active: zcodeSidebarVisible }"
+            :title="zcodeSidebarVisible ? $t('common.collapse_sidebar') : $t('common.expand_sidebar')"
+            :aria-label="zcodeSidebarVisible ? $t('common.collapse_sidebar') : $t('common.expand_sidebar')"
+            :aria-pressed="zcodeSidebarVisible"
+            @click="toggleZcodeSidebar"
+          >
+            <template #icon>
+              <PanelLeftClose v-if="zcodeSidebarVisible" />
+              <PanelLeftOpen v-else />
+            </template>
+          </Button>
+          <span
+            v-if="zcodeSidebarVisible && zcodeHeaderTitle"
+            class="zcode-topbar-title"
+            :title="zcodeHeaderTitle"
+          >
+            {{ zcodeHeaderTitle }}
+          </span>
           <div
-            v-if="openProjectTabs.length"
+            v-if="openProjectTabs.length && !zcodeSidebarVisible"
             ref="projectTabsRef"
             class="project-tabs"
             role="tablist"
@@ -3507,7 +3678,7 @@ function continueGeneration() {
               @click="toggleSplit()"
             >
               <template #icon>
-                <SplitCellsOutlined />
+                <Columns2 />
               </template>
             </Button>
             <!-- 工作台（项目文件）：`aria-expanded` + `aria-controls` —— 折叠态由
@@ -3524,7 +3695,7 @@ function continueGeneration() {
               @click="toggleWorkbench()"
             >
               <template #icon>
-                <FolderOpenOutlined />
+                <FolderOpen />
               </template>
             </Button>
             <span
@@ -3532,6 +3703,7 @@ function continueGeneration() {
               aria-hidden="true"
             />
             <Button
+              v-if="!zcodeSidebarVisible"
               type="text"
               size="small"
               class="toolbar-btn"
@@ -3550,6 +3722,21 @@ function continueGeneration() {
               type="text"
               size="small"
               class="toolbar-btn"
+              :class="{ active: panelOpen && panelView === 'jobs', 'has-running-jobs': runningBackgroundJobs > 0 }"
+              :title="runningBackgroundJobs > 0 ? `${$t('chat.jobs_title')} (${runningBackgroundJobs})` : $t('chat.jobs_title')"
+              :aria-label="runningBackgroundJobs > 0 ? `${$t('chat.jobs_title')} (${runningBackgroundJobs})` : $t('chat.jobs_title')"
+              :aria-expanded="panelOpen && panelView === 'jobs'"
+              aria-controls="chat-side-panel"
+              @click="openPanel('jobs')"
+            >
+              <template #icon>
+                <Clock />
+              </template>
+            </Button>
+            <Button
+              type="text"
+              size="small"
+              class="toolbar-btn"
               :class="{ active: panelOpen && panelView === 'trajectory' }"
               :title="panelOpen && panelView === 'trajectory' ? $t('common.collapse_trace') : $t('common.view_past_questions')"
               :aria-label="panelOpen && panelView === 'trajectory' ? $t('common.collapse_trace') : $t('common.view_past_questions')"
@@ -3558,7 +3745,7 @@ function continueGeneration() {
               @click="openPanel('trajectory')"
             >
               <template #icon>
-                <HistoryOutlined />
+                <History />
               </template>
             </Button>
             <Button
@@ -3571,7 +3758,7 @@ function continueGeneration() {
               @click="synapseMapOpen = true"
             >
               <template #icon>
-                <PartitionOutlined />
+                <MapIcon />
               </template>
             </Button>
             <Button
@@ -3584,7 +3771,7 @@ function continueGeneration() {
               @click="searchOpen ? closeSearch() : openSearch()"
             >
               <template #icon>
-                <SearchOutlined />
+                <Search />
               </template>
             </Button>
             <!-- 用 #overlay + <Menu>，与 ChatSidePanel 里那个**确实可用**的会话菜单保持一致。
@@ -3604,7 +3791,7 @@ function continueGeneration() {
                 @click.stop
               >
                 <template #icon>
-                  <MoreOutlined />
+                  <Ellipsis />
                 </template>
               </Button>
               <template #overlay>
@@ -3634,7 +3821,7 @@ function continueGeneration() {
           v-if="searchOpen"
           class="chat-search"
         >
-          <SearchOutlined class="chat-search-icon" />
+          <Search class="chat-search-icon" />
           <input
             ref="searchInputRef"
             v-model="searchQuery"
@@ -4166,6 +4353,12 @@ function continueGeneration() {
 
 <style scoped>
 .chat-layout { position: relative; display: flex; height: 100%; background: var(--bg-page); overflow: hidden; }
+.zcode-sidebar-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-drawer);
+  background: color-mix(in srgb, var(--shadow-base) 55%, transparent);
+}
 .chat-main { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; }
 /* N7 v1：项目标签 —— 现在住在标题栏左插槽（停靠坞右侧）。
    横向滚动而不是换行：标签数取决于用户打开过多少项目，换行会把标题栏撑高。
@@ -4271,6 +4464,17 @@ function continueGeneration() {
 
 /* 标题栏右插槽里的会话导航：始终纯图标，26px 见方，靠 title/aria-label 说明 */
 .topbar-chat-actions { display: flex; align-items: center; gap: 2px; }
+.zcode-topbar-title {
+  min-width: 0;
+  max-width: 42vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-inline: 4px;
+  color: var(--text-secondary);
+  font-size: var(--fs-base);
+  font-weight: var(--fw-medium);
+}
 .topbar-actions-divider {
   flex: none;
   width: var(--hairline-width);
@@ -4286,7 +4490,22 @@ function continueGeneration() {
   color: var(--text-secondary);
   border-radius: var(--radius-md);
 }
+.toolbar-btn svg {
+  width: 16px;
+  height: 16px;
+}
 .toolbar-btn:hover { color: var(--text-primary) !important; background: var(--bg-hover) !important; }
+.toolbar-btn.has-running-jobs { position: relative; }
+.toolbar-btn.has-running-jobs::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  inset-inline-end: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
 .toolbar-btn.active { color: var(--primary); background: var(--primary-bg); }
 .toolbar-btn:not(:disabled):active { transform: scale(0.94); }
 /* 交换布局：侧边栏移到左侧、分屏移到右侧。
@@ -4305,6 +4524,43 @@ function continueGeneration() {
 .chat-layout.is-swapped :deep(.side-panel) { order: -1; }
 .chat-layout.is-swapped :deep(.workbench-panel) { order: 2; }
 .chat-layout.is-swapped :deep(.reference-dock) { order: 1; }
+
+/* ZCode 皮肤：左侧栏在左，主会话居中，工作台/参考栏靠右，右侧面板最后。
+   这些规则的类名比 is-swapped 多一层，排在后面，因此同时满足时以这里为准。 */
+.chat-layout.has-zcode-sidebar :deep(.zcode-sidebar) { order: -1; }
+.chat-layout.has-zcode-sidebar .chat-main { order: 0; }
+.chat-layout.has-zcode-sidebar :deep(.workbench-panel),
+.chat-layout.has-zcode-sidebar :deep(.reference-dock),
+.chat-layout.has-zcode-sidebar :deep(.subagent-pane) { order: 2; }
+.chat-layout.has-zcode-sidebar :deep(.side-panel) { order: 3; }
+
+/* 面板化：ZCode 的会话区是一块 0.5px 边框、6px 圆角的独立纸面。 */
+.chat-layout.has-zcode-sidebar .chat-main {
+  margin: 8px;
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--zcode-panel-radius, 6px);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+.chat-layout.has-zcode-sidebar :deep(.side-panel),
+.chat-layout.has-zcode-sidebar :deep(.workbench-panel),
+.chat-layout.has-zcode-sidebar :deep(.reference-dock) {
+  margin-block: 8px;
+  margin-inline-end: 8px;
+  border: 0.5px solid var(--border-default);
+  border-radius: var(--zcode-panel-radius, 6px);
+  background: var(--bg-page);
+  box-shadow: var(--shadow-xs);
+  overflow: hidden;
+}
+
+@media (max-width: 1024px) {
+  .chat-layout.has-zcode-sidebar .chat-main {
+    margin-inline-start: 0;
+  }
+}
 .chat-body { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; }
 /* 任务清单挂在输入区正上方：与输入框留一点呼吸，但不占满整行宽度 */
 .chat-todo-panel { flex: none; margin: 0 16px 6px; }
@@ -4317,7 +4573,7 @@ function continueGeneration() {
   border: var(--hairline-width) solid var(--border); border-radius: var(--radius-lg);
   background: var(--bg-card);
 }
-.chat-search-icon { flex: none; font-size: var(--fs-sm); color: var(--text-tertiary); }
+.chat-search-icon { flex: none; width: 14px; height: 14px; color: var(--text-tertiary); }
 .chat-search-input { flex: 1; min-width: 0; border: none; background: none; outline: none; color: var(--text-primary); font-size: var(--fs-sm); }
 /* 输入框自己 outline: none，焦点提示交给整条检索栏（它的按钮已各自有 :focus-visible） */
 .chat-search:focus-within { box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-glow); }

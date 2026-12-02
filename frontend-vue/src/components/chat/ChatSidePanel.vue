@@ -13,6 +13,7 @@ import { formatRelativeTime } from './chat-types'
 import type { ChatItem, ChatSession } from './chat-types'
 import { mergeTagOptions, normalizeTag, TAG_MAX_LEN } from './sessionTags'
 import SessionStatsPanel from './SessionStatsPanel.vue'
+import BackgroundJobsPanel from './BackgroundJobsPanel.vue'
 import ProjectSidebar from '../../views/sessionmap/ProjectSidebar.vue'
 
 import { useI18n } from 'vue-i18n'
@@ -22,8 +23,8 @@ const props = withDefaults(defineProps<{
   items: ChatItem[]
   selectedIndex: number | null
   open: boolean
-  /** 面板视图：trajectory（主）/ sessions（从，会话历史列表）/ agents（子 Agent 层级）/ stats（会话统计）/ map（会话地图，见 internal/session/manager_branch.go） */
-  view: 'trajectory' | 'sessions'
+  /** 面板视图：trajectory（主）/ sessions（会话历史）/ jobs（后台任务）/ stats（会话统计）。 */
+  view: 'trajectory' | 'sessions' | 'jobs'
   sessions: ChatSession[]
   activeSessionId: string
   /** 当前会话上下文芯片（知识库/Agent/技能/工作流，可移除） */
@@ -38,7 +39,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (e: 'focus', index: number): void
   (e: 'close'): void
-  (e: 'update:view', view: 'trajectory' | 'sessions'): void
+  (e: 'update:view', view: 'trajectory' | 'sessions' | 'jobs'): void
   /** 打开会话地图（整屏大窗格；由 ChatView 渲染，不在侧栏内嵌） */
   (e: 'open-map'): void
   (e: 'create', projectId?: string): void
@@ -775,6 +776,13 @@ function onPanelKeydown(e: KeyboardEvent) {
           @press-enter="applyCustomTag"
         />
       </Modal>
+    </template>
+
+    <template v-else-if="view === 'jobs'">
+      <BackgroundJobsPanel
+        :session-id="activeSessionId"
+        :active="open"
+      />
     </template>
   </div>
 </template>

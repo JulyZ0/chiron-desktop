@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { Input, Button, Select, Popover } from 'ant-design-vue'
-import { SendOutlined, StopOutlined, PaperClipOutlined, CloseOutlined, BranchesOutlined, FolderOpenOutlined, SettingOutlined } from '@ant-design/icons-vue'
+import { CloseOutlined } from '@ant-design/icons-vue'
+import { ArrowUp, Square, Paperclip, FolderOpen, Settings, GitBranch } from '@lucide/vue'
 import api, { uploadFile, listModels } from '../../api'
 import type { LlmModel } from '../../api'
 import { serverErrorDetail } from '../../utils/apiError'
@@ -1302,7 +1303,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
             @click="triggerFilePick"
           >
             <template #icon>
-              <PaperClipOutlined />
+              <Paperclip />
             </template>
           </Button>
           <Button
@@ -1313,7 +1314,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
             @click="showMediaPicker = true"
           >
             <template #icon>
-              <FolderOpenOutlined />
+              <FolderOpen />
             </template>
           </Button>
           <!-- 对话设置收进一个 popover：模式/风格/语言/思考都是"偶发调整"的设置项，
@@ -1414,7 +1415,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
               :title="$t('chat.conversation_settings')"
             >
               <template #icon>
-                <SettingOutlined />
+                <Settings />
               </template>
               <span class="context-label">{{ $t('settings.settings') }}</span>
             </Button>
@@ -1441,7 +1442,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
 <!--            @click="emit('open-panel')"-->
 <!--          >-->
 <!--            <template #icon>-->
-<!--              <BranchesOutlined />-->
+<!--              <GitBranch />-->
 <!--            </template>-->
 <!--            <span class="context-label">{{ $t('common.context') }}</span>-->
 <!--          </Button>-->
@@ -1469,7 +1470,7 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
             @click="steerSubmit"
           >
             <template #icon>
-              <BranchesOutlined />
+              <GitBranch />
             </template>
           </Button>
           <Button
@@ -1481,8 +1482,8 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
             @click="loading ? emit('stop') : submit()"
           >
             <template #icon>
-              <StopOutlined v-if="loading" />
-              <SendOutlined v-else />
+              <Square v-if="loading" />
+              <ArrowUp v-else />
             </template>
           </Button>
         </div>
@@ -1589,6 +1590,11 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
   gap: 8px; flex-wrap: wrap;
   padding-top: 8px; margin-top: 6px;
   border-top: var(--hairline-width) solid var(--border-soft, var(--border));
+}
+.input-actions svg,
+.send-btn svg {
+  width: 16px;
+  height: 16px;
 }
 .input-left { display: flex; align-items: center; gap: 2px; }
 /* 竖分隔线：把"工具按钮组"与"模型下拉"在视觉上分开，避免一堆控件糊成一片 */
