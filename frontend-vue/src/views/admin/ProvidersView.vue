@@ -562,7 +562,7 @@ onMounted(() => {
           <FormItem :label="$t('admin.providers.base_url')">
             <Input
               v-model:value="formData.base_url"
-              :placeholder="selectedProvider.base_url || 'https://…'"
+              :placeholder="selectedProvider?.base_url || 'https://…'"
             />
           </FormItem>
           <FormItem :label="$t('memory.note')">

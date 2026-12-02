@@ -76,6 +76,14 @@ const form = reactive({
   project_id: '',
 })
 
+// vue-tsc 3.3 在 v-model:value / v-if 里会把 reactive 对象误当成 Ref（报 form.value
+// 不存在）。用两个薄 computed 承接模板读写，既保持响应性，也不改脚本侧的调用方式。
+const formProvider = computed(() => form.provider)
+const formProjectId = computed({
+  get: () => form.project_id,
+  set: (value: string) => { form.project_id = value },
+})
+
 const providerOptions = computed(() => [
   { value: 'feishu', label: t('settings.im_bots_provider_feishu') },
   { value: 'dingtalk', label: t('settings.im_bots_provider_dingtalk') },
@@ -530,9 +538,9 @@ onUnmounted(() => {
           </Form.Item>
         </template>
         <p v-else-if="isWebhook" class="im-hint">{{ $t('settings.im_bots_rotate_webhook_hint') }}</p>
-        <p v-if="form.provider === 'weixin'" class="im-hint">{{ $t('settings.im_bots_weixin_hint') }}</p>
+        <p v-if="formProvider === 'weixin'" class="im-hint">{{ $t('settings.im_bots_weixin_hint') }}</p>
         <Form.Item :label="$t('settings.im_bots_project')">
-          <Select v-model:value="form.project_id" allow-clear :options="projectOptions" />
+          <Select v-model:value="formProjectId" allow-clear :options="projectOptions" />
         </Form.Item>
         <p class="im-hint">{{ $t('settings.im_bots_profile_hint') }}</p>
       </Form>
