@@ -15,7 +15,6 @@
 | ID | 状态 | 任务 | 验收判据 | 主要区域 / 依赖 |
 |---|---|---|---|---|
 | BC-1 | 进行中 | 浏览器 / 桌面控制真实链路收口：Playwright 组件安装状态展示与系统 Chrome/Edge 回退已落地；剩余 `browser_*`、`computer_*` 在真实 Agent 回合中的 E2E | 真实回合能完成 navigate/read/click/type/screenshot；Windows 上 computer_* 能观察窗口并完成一次点击/输入；按 `tenant:user` 隔离 context；offline / credential=isolated 下被明确拒绝；100%/125%/150% DPI 与多显示器有记录 | `python-engine/app/tools/browser.py`、`computer.py`、组件安装器、桌面端 E2E |
-| LIC-1 | 进行中 | 开源发布许可证收尾：全文、守卫与 overrides 已落地；剩余确认 `market/skills` 每个文件的可追溯来源，并把 `psycopg2-binary` 的 LGPL 声明与动态导入形态写入分发说明 | `market/skills` 有来源清单/哈希；psycopg2 合规说明落盘；`make check-licenses` 保持 PASS | `THIRD_PARTY_NOTICES.md`、`market/skills/`、`scripts/check_licenses.py` |
 
 ### 验收（实现已落地，需真机/真实链路）
 
@@ -67,8 +66,8 @@
 
 ## 推进顺序
 
-1. 先收 BC-1：把已落地的 `browser_*`/`computer_*` 放进真实 Agent 回合跑 E2E，补组件安装状态与 DPI/多显示器记录；
-   同时收 LIC-1 的 `market/skills` 溯源与 psycopg2 说明。窗口可用时做 UI-1/BG-1/N8-1 三项真机验收。
+1. 收 BC-1：把已落地的 `browser_*`/`computer_*` 放进真实 Agent 回合跑 E2E，补组件安装状态与 DPI/多显示器记录。
+   窗口可用时做 UI-1/BG-1/N8-1 三项真机验收。
 2. P1 按 ZP-2 → UI-4 推进；PF-1 只做决策，不默认排期。
 3. 有主机后并行做 L26/L28，再排 OPS-1/OPS-2；C1/C1b/C2/C3 按可用性插入，不阻塞 P0。
 4. 合入后：从本文件删除对应行；不需要保留“已完成”清单（git 历史即记录）。

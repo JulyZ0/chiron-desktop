@@ -140,24 +140,15 @@ and update process.
 
 ## Skills
 
-**Provenance: 待确认 (unconfirmed).** Several skill files under `market/skills/` are
-believed to be derived from the MIT-licensed `obra/superpowers` project
-(https://github.com/obra/superpowers), but the derivation has **not** been confirmed
-file-by-file for this release. Do not treat this note as an attribution.
+The skills under `market/skills/` are derived from the MIT-licensed
+[`obra/superpowers`](https://github.com/obra/superpowers) project at commit
+`67f513f3468ad2f7dd2d05ed95ce70fce3156e1d`. The upstream copyright notice and full
+MIT text are kept in `market/skills/LICENSE`; the file-by-file mapping and the one
+locally modified file are recorded in `market/skills/PROVENANCE.md`.
 
-Confirmation method (to be completed before publishing an installer):
-
-1. For each file, locate the upstream source: search `obra/superpowers` for the file's
-   title/heading and diff the body (ignoring Chiron-specific tool names and paths).
-2. Record the upstream path plus the upstream commit/tag in this file or in the file
-   header, and keep the upstream MIT copyright notice next to the adapted text.
-3. Files with no upstream match, or with an incompatible header, must be listed as
-   `待确认` and either rewritten from scratch or removed from the distribution.
-4. Re-run `python scripts/check_licenses.py` after the list changes; the script does not
-   yet scan `market/skills/`, so this remains a manual gate.
-
-For any file confirmed as derived from `obra/superpowers`, retain the upstream MIT
-copyright notice when distributing it.
+When distributing these skills, keep both files and do not remove the upstream
+copyright notice. When adding or replacing a skill, update the source commit and the
+mapping first.
 
 ## License texts
 
