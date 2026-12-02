@@ -42,17 +42,19 @@ func adapterFor(dataDir string, conn im.Connection, secret im.Secret, logger *sl
 		}, logger), nil
 	case "weixin":
 		return weixin.New(config.WeixinBotConfig{
-			Enabled:   conn.Enabled,
-			AccountID: secret.AccountID,
-			Token:     secret.Token,
-			APIBase:   secret.BaseURL,
-			DataDir:   dataDir,
+			Enabled:        conn.Enabled,
+			AccountID:      secret.AccountID,
+			Token:          secret.Token,
+			APIBase:        secret.BaseURL,
+			DataDir:        dataDir,
+			RequireMention: conn.Config.RequireMention,
 		}, logger), nil
 	case "qq":
 		return qq.New(config.QQBotConfig{
-			Enabled:   conn.Enabled,
-			AppID:     conn.Config.AppID,
-			AppSecret: secret.AppSecret,
+			Enabled:        conn.Enabled,
+			AppID:          conn.Config.AppID,
+			AppSecret:      secret.AppSecret,
+			RequireMention: conn.Config.RequireMention,
 		}, logger), nil
 	case "dingtalk":
 		cfg := config.DingtalkBotConfig{

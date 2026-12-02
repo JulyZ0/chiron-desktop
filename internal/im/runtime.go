@@ -18,7 +18,7 @@ import (
 type API interface {
 	CreateSession(ctx context.Context, title string) (string, error)
 	BindProject(ctx context.Context, projectID, sessionID string) error
-	Submit(ctx context.Context, sessionID, text string, llmConfig, workbenchCtx map[string]any) error
+	Submit(ctx context.Context, sessionID, text string, llmConfig, workbenchCtx map[string]any, attachments []map[string]any) error
 	Approval(ctx context.Context, sessionID, toolCallID string, approved bool, reason string) error
 	Answer(ctx context.Context, sessionID, toolCallID, answer string) error
 	Interrupt(ctx context.Context, sessionID string) error
@@ -86,6 +86,7 @@ type chatState struct {
 type queuedMessage struct {
 	text      string
 	messageID string
+	media     []InboundMedia
 }
 
 type approvalRef struct {
@@ -269,7 +270,7 @@ func (r *Runtime) handleMessage(ctx context.Context, st *connState, msg InboundM
 	if msg.MessageID != "" && r.markSeen(st.conn.ID, msg.MessageID+":"+text) {
 		return
 	}
-	if text == "" {
+	if text == "" && len(msg.Media) == 0 {
 		_ = r.sendText(ctx, st, msg, "目前只支持文本消息。")
 		return
 	}
@@ -517,7 +518,7 @@ func (r *Runtime) enqueueTurn(ctx context.Context, st *connState, state *chatSta
 			_ = r.sendText(ctx, st, msg, "当前任务仍在运行，排队已满。请等待完成或发送 /stop。")
 			return
 		}
-		state.queue = append(state.queue, queuedMessage{text: text, messageID: msg.MessageID})
+		state.queue = append(state.queue, queuedMessage{text: text, messageID: msg.MessageID, media: msg.Media})
 		state.mu.Unlock()
 		_ = r.sendText(ctx, st, msg, "已排队，当前任务结束后处理。")
 		return
@@ -559,9 +560,22 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 		}
 		state.mu.Unlock()
 		if hasNext {
-			go r.runTurn(ctx, st, state, msg, next.text)
+			nextMsg := msg
+			nextMsg.Media = next.media
+			go r.runTurn(ctx, st, state, nextMsg, next.text)
 		}
 	}()
+
+	// 媒体在网关放行发送者之后才下载（适配器只提供 Load 回调）。下载失败的
+	// 条目立即回一条可读提示，其余成功项作为附件随本轮提交；全部失败且没有
+	// 正文时不再提交空回合，避免会话静默卡住。
+	attachments, failures := r.loadInboundMedia(runCtx, msg.Media)
+	for _, failure := range failures {
+		_ = r.sendText(ctx, st, msg, failure)
+	}
+	if strings.TrimSpace(text) == "" && len(attachments) == 0 {
+		return
+	}
 
 	subID := "im:" + st.conn.ID + ":" + state.key + ":" + fmt.Sprint(time.Now().UnixNano())
 	ch := r.cfg.Hub.Subscribe(subID)
@@ -569,7 +583,7 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 
 	render := newRenderer(r, st, state, msg)
 	llm, wbCtx := profile.RequestPayload(st.conn.PlatformLabel(), msg.MessageID)
-	if err := st.api.Submit(runCtx, sessionID, text, llm, wbCtx); err != nil {
+	if err := st.api.Submit(runCtx, sessionID, text, llm, wbCtx, attachments); err != nil {
 		_ = r.sendText(ctx, st, msg, "发送失败："+err.Error())
 		return
 	}

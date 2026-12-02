@@ -48,7 +48,7 @@ func TestLocalAPIReturnsStructuredError(t *testing.T) {
 		})
 	})
 	api := NewLocalAPI(handler, auth.NewAuthenticator("test-secret-test-secret-test-secret", time.Hour), "u1", "", "user", 1)
-	err := api.Submit(context.Background(), "s1", "hi", nil, nil)
+	err := api.Submit(context.Background(), "s1", "hi", nil, nil, nil)
 	apiErr, ok := err.(*APIError)
 	if !ok {
 		t.Fatalf("err = %T %v", err, err)

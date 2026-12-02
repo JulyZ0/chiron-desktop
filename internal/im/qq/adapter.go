@@ -46,6 +46,9 @@ type adapter struct {
 	sendMu             sync.Mutex
 	nextOutboundMsgSeq int
 	markdownDisabled   bool
+
+	// fetchMedia 覆盖入站附件下载（测试注入）；nil 时用 fetchQQMedia。
+	fetchMedia func(ctx context.Context, url string) ([]byte, string, error)
 }
 
 func (a *adapter) Platform() bot.Platform { return bot.PlatformQQ }

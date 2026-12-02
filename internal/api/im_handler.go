@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/athenavi/chiron/internal/auth"
 	"github.com/athenavi/chiron/internal/db"
+	"github.com/athenavi/chiron/internal/engine"
 	"github.com/athenavi/chiron/internal/id"
 	"github.com/athenavi/chiron/internal/im"
 	"github.com/athenavi/chiron/internal/im/dingtalk"
@@ -22,6 +24,10 @@ type IMHandler struct {
 	store   *im.Store
 	rt      *im.Runtime
 	dataDir string
+	// python 用于校验 Profile 绑定的工具/技能目录（与前端列表同一注册表）。
+	python *engine.PythonClient
+	// profileCatalogLoader 仅测试注入；nil 时走真实目录加载。
+	profileCatalogLoader func(context.Context, *auth.Claims, *im.Profile) (*imProfileCatalog, error)
 
 	mu       sync.Mutex
 	weixinQR map[string]*weixinLogin
@@ -42,6 +48,8 @@ type weixinLogin struct {
 func NewIMHandler(store *im.Store, rt *im.Runtime, dataDir string) *IMHandler {
 	return &IMHandler{
 		store: store, rt: rt, dataDir: dataDir,
+		// 网关在注册 IM 路由前已 SetShadowPythonClient，与模型/工具代理共用同一实例。
+		python:    shadowPythonClient,
 		weixinQR:  make(map[string]*weixinLogin),
 		feishuReg: make(map[string]*feishuRegistrationState),
 	}

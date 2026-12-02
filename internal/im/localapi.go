@@ -85,7 +85,7 @@ func (a *LocalAPI) BindProject(ctx context.Context, projectID, sessionID string)
 		"/v1/session-map/projects/"+urlPath(projectID)+"/sessions/"+urlPath(sessionID), nil, nil)
 }
 
-func (a *LocalAPI) Submit(ctx context.Context, sessionID, text string, llmConfig map[string]any, workbenchCtx map[string]any) error {
+func (a *LocalAPI) Submit(ctx context.Context, sessionID, text string, llmConfig map[string]any, workbenchCtx map[string]any, attachments []map[string]any) error {
 	body := map[string]any{
 		"content":    text,
 		"session_id": sessionID,
@@ -93,6 +93,9 @@ func (a *LocalAPI) Submit(ctx context.Context, sessionID, text string, llmConfig
 	}
 	if len(workbenchCtx) > 0 {
 		body["context"] = workbenchCtx
+	}
+	if len(attachments) > 0 {
+		body["attachments"] = attachments
 	}
 	return a.do(ctx, http.MethodPost, "/v1/agent/submit", body, nil)
 }

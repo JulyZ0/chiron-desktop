@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -47,11 +48,18 @@ const (
 	// thinkingEmotion 收到消息时贴的表情（"已收到，处理中"信号，回复完成后撤回）。
 	// 与 dsh-dingtalk-channel transport.ts 的 THINKING_EMOTION 一致。
 	thinkingEmotion = "🤔思考中"
+	// maxDingtalkMediaBytes 与 IM 网关/引擎的入站附件上限一致。
+	maxDingtalkMediaBytes = 20 * 1024 * 1024
+	// mediaDownloadTimeout 单次入站媒体下载超时。
+	mediaDownloadTimeout = 30 * time.Second
 )
 
 // emotionURL 贴/撤机器人消息表情的基址（reply=贴，recall=撤）。包级变量
 // 以便测试覆盖为 httptest 桩地址。
 var emotionURL = "https://api.dingtalk.com/v1.0/robot/emotion"
+
+// robotFileDownloadURL 用 downloadCode 换取临时下载地址。包级变量以便测试覆盖。
+var robotFileDownloadURL = "https://api.dingtalk.com/v1.0/robot/messageFiles/download"
 
 // adapter 钉钉适配器实现。
 type adapter struct {
@@ -89,6 +97,9 @@ type adapter struct {
 	// 还原会话（gateway 的 reaction 接口只传 messageID）。
 	msgChatsMu sync.Mutex
 	msgChats   map[string]string
+
+	// fetchMedia 覆盖入站图片/文件的下载（测试注入）；nil 时用 downloadRobotMedia。
+	fetchMedia func(ctx context.Context, downloadCode, fileName string) ([]byte, string, error)
 }
 
 // robotMessage 钉钉 Stream 模式机器人消息载荷（/v1.0/im/bot/messages/get）。
@@ -100,10 +111,20 @@ type robotMessage struct {
 	MsgID            string            `json:"msgId"`
 	MsgType          string            `json:"msgtype"`
 	Text             *robotTextContent `json:"text"`
-	SessionWebhook   string            `json:"sessionWebhook"`
+	// Content 是 picture/file 等非文本消息的载荷：
+	//   picture: {"downloadCode": "..."}
+	//   file:    {"downloadCode": "...", "fileName": "..."}
+	Content        json.RawMessage `json:"content"`
+	SessionWebhook string          `json:"sessionWebhook"`
 	// IsInAtList 官方回调的结构化 @ 标记：true 表示本消息 @ 了机器人。
 	// 正文示例不保留前导 @token，须以该字段为准（见 dingtalk 开放平台文档）。
 	IsInAtList bool `json:"isInAtList"`
+}
+
+// robotMediaContent 是 picture/file 消息的 content 载荷。
+type robotMediaContent struct {
+	DownloadCode string `json:"downloadCode"`
+	FileName     string `json:"fileName"`
 }
 
 // robotTextContent 钉钉文本消息内容。
@@ -500,6 +521,7 @@ func (a *adapter) normalizeMessage(raw robotMessage) *bot.InboundMessage {
 	if raw.Text != nil {
 		text = strings.TrimSpace(raw.Text.Content)
 	}
+	media := a.parseRobotMedia(raw)
 	// 群聊 @ 判断：以官方回调的结构化 isInAtList 为准（正文示例不保留
 	// 前导 @token）；仅当回调未标记被 @ 时，才回退到文本前导 @ 解析。
 	if isGroup {
@@ -553,7 +575,132 @@ func (a *adapter) normalizeMessage(raw robotMessage) *bot.InboundMessage {
 		Text:           text,
 		MessageID:      messageID,
 		SessionWebhook: webhook,
+		Media:          media,
 	}
+}
+
+// parseRobotMedia 把 picture/file 消息归一化为同一个 InboundMedia 通道。
+// 下载延迟到网关放行发送者之后（Load 回调），与飞书适配器一致。
+func (a *adapter) parseRobotMedia(raw robotMessage) []bot.InboundMedia {
+	msgType := strings.ToLower(strings.TrimSpace(raw.MsgType))
+	if msgType != "picture" && msgType != "image" && msgType != "file" {
+		return nil
+	}
+	var content robotMediaContent
+	if len(raw.Content) == 0 || json.Unmarshal(raw.Content, &content) != nil {
+		return nil
+	}
+	code := strings.TrimSpace(content.DownloadCode)
+	if code == "" {
+		return nil
+	}
+	name := strings.TrimSpace(content.FileName)
+	failureText := "[图片下载失败]"
+	if msgType == "file" {
+		if name != "" {
+			failureText = fmt.Sprintf("[文件下载失败: %s]", name)
+		} else {
+			failureText = "[文件下载失败]"
+		}
+	}
+	return []bot.InboundMedia{a.deferredMedia(code, name, failureText)}
+}
+
+// deferredMedia 构造带懒加载回调的入站媒体；下载失败时保留可读的 FailureText，
+// 由运行时回一条提示，避免会话静默卡住。
+func (a *adapter) deferredMedia(downloadCode, name, failureText string) bot.InboundMedia {
+	return bot.InboundMedia{
+		Name:        name,
+		FailureText: failureText,
+		Load: func(ctx context.Context) ([]byte, string, error) {
+			fetch := a.fetchMedia
+			if fetch == nil {
+				fetch = a.downloadRobotMedia
+			}
+			data, fetchedName, err := fetch(ctx, downloadCode, name)
+			if err != nil {
+				a.logger.Warn("dingtalk media download failed", "type", "robot", "err", err)
+				return nil, "", err
+			}
+			if strings.TrimSpace(name) != "" {
+				fetchedName = name
+			}
+			return data, fetchedName, nil
+		},
+	}
+}
+
+// downloadRobotMedia 先用 downloadCode 换临时下载地址，再取回字节。
+// 只允许 HTTPS 下载地址，并限制单文件大小。
+func (a *adapter) downloadRobotMedia(ctx context.Context, downloadCode, fileName string) ([]byte, string, error) {
+	token, err := a.accessToken(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	payload, err := json.Marshal(map[string]string{
+		"downloadCode": downloadCode,
+		"robotCode":    a.clientID(),
+	})
+	if err != nil {
+		return nil, "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, mediaDownloadTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, robotFileDownloadURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("x-acs-dingtalk-access-token", token)
+	resp, err := a.httpClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, "", err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("dingtalk media download code rejected (%d): %s", resp.StatusCode, truncate(string(body), 200))
+	}
+	var out struct {
+		DownloadURL string `json:"downloadUrl"`
+	}
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, "", fmt.Errorf("dingtalk media download: bad response: %s", truncate(string(body), 200))
+	}
+	downloadURL := strings.TrimSpace(out.DownloadURL)
+	parsed, err := url.Parse(downloadURL)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return nil, "", fmt.Errorf("dingtalk media download: refusing non-https download url")
+	}
+	fileReq, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	fileResp, err := a.httpClient.Do(fileReq)
+	if err != nil {
+		return nil, "", err
+	}
+	defer fileResp.Body.Close()
+	if fileResp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("dingtalk media fetch failed (%d)", fileResp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(fileResp.Body, maxDingtalkMediaBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) == 0 || len(data) > maxDingtalkMediaBytes {
+		return nil, "", fmt.Errorf("dingtalk media must be between 1 byte and %d bytes", maxDingtalkMediaBytes)
+	}
+	if strings.TrimSpace(fileName) == "" {
+		fileName = path.Base(parsed.Path)
+		if fileName == "." || fileName == "/" {
+			fileName = ""
+		}
+	}
+	return data, fileName, nil
 }
 
 // webhookFor 返回某会话最新的回复 webhook；无记录时返回空串。

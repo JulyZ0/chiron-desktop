@@ -19,6 +19,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,8 +43,13 @@ const (
 	ilinkClientVersion  = (2 << 16) | (2 << 8)
 	ilinkChannelVersion = "2.2.0"
 	weixinItemText      = 1
+	weixinItemImage     = 2
+	weixinItemFile      = 3
 	weixinMsgTypeBot    = 2
 	weixinMsgStateDone  = 2
+
+	// maxWeixinMediaBytes 与 IM 网关/引擎的入站附件上限一致。
+	maxWeixinMediaBytes = 20 * 1024 * 1024
 
 	weixinHTTPTimeout = 30 * time.Second
 )
@@ -64,7 +70,33 @@ type ilinkUpdate struct {
 		} `json:"from"`
 		Text      string `json:"text"`
 		Timestamp int64  `json:"timestamp"`
+		// Mentioned / AtUsers 是部分 iLink 版本携带的结构化 @ 标记；
+		// 缺失时适配器退化为检查正文是否包含 "@"。
+		Mentioned bool     `json:"mentioned"`
+		AtUsers   []string `json:"at_users"`
 	} `json:"message"`
+}
+
+// ilinkItem 是 iLink 消息 item_list 的一项（文本 / 图片 / 文件）。
+type ilinkItem struct {
+	Type     int `json:"type"`
+	TextItem struct {
+		Text string `json:"text"`
+	} `json:"text_item"`
+	// 不同 iLink 版本把媒体字段放在顶层或 *_item 子对象里，这里都接住。
+	URL       string          `json:"url"`
+	FileName  string          `json:"file_name"`
+	ImageItem *ilinkMediaItem `json:"image_item"`
+	FileItem  *ilinkMediaItem `json:"file_item"`
+	MediaItem *ilinkMediaItem `json:"media_item"`
+	VoiceItem *ilinkMediaItem `json:"voice_item"`
+	VideoItem *ilinkMediaItem `json:"video_item"`
+}
+
+type ilinkMediaItem struct {
+	URL      string `json:"url"`
+	FileName string `json:"file_name"`
+	Name     string `json:"name"`
 }
 
 type ilinkMessage struct {
@@ -75,12 +107,10 @@ type ilinkMessage struct {
 	ChatRoomID   string      `json:"chat_room_id"`
 	ContextToken string      `json:"context_token"`
 	MsgType      int         `json:"msg_type"`
-	ItemList     []struct {
-		Type     int `json:"type"`
-		TextItem struct {
-			Text string `json:"text"`
-		} `json:"text_item"`
-	} `json:"item_list"`
+	// Mentioned / AtUsers 见 ilinkUpdate.Message 的同名字段。
+	Mentioned bool        `json:"mentioned"`
+	AtUsers   []string    `json:"at_users"`
+	ItemList  []ilinkItem `json:"item_list"`
 }
 
 type ilinkResponse struct {
@@ -128,6 +158,9 @@ type adapter struct {
 	lastUpdateID  int64
 	pollReadyOnce sync.Once
 	lastPollLog   time.Time
+
+	// fetchMedia 覆盖入站附件下载（测试注入）；nil 时用 fetchWeixinMedia。
+	fetchMedia func(ctx context.Context, url string) ([]byte, string, error)
 }
 
 // New 创建微信 Bot 适配器。
@@ -458,6 +491,14 @@ func (a *adapter) handleUpdate(upd ilinkUpdate) {
 	if m.ChatType == "group" {
 		chatType = bot.ChatGroup
 	}
+	text := strings.TrimSpace(m.Text)
+	if chatType == bot.ChatGroup {
+		if a.cfg.RequireMention && !weixinMentioned(m.Mentioned, m.AtUsers, text) {
+			a.logger.Info("weixin update ignored", "reason", "missing_mention", "chat", logHash(m.ChatID), "message", logHash(string(m.MessageID)))
+			return
+		}
+		text = stripLeadingWeixinMention(text)
+	}
 
 	ib := bot.InboundMessage{
 		Platform:  bot.PlatformWeixin,
@@ -465,7 +506,7 @@ func (a *adapter) handleUpdate(upd ilinkUpdate) {
 		ChatID:    m.ChatID,
 		UserID:    m.From.UserID,
 		UserName:  m.From.UserName,
-		Text:      m.Text,
+		Text:      text,
 		MessageID: string(m.MessageID),
 	}
 
@@ -482,14 +523,25 @@ func (a *adapter) handleIlinkMessage(m ilinkMessage) {
 		a.logger.Info("weixin message ignored", "reason", "self_or_missing_sender", "from", logHash(m.FromUserID), "message", logHash(string(m.MessageID)))
 		return
 	}
-	text := extractIlinkText(m.ItemList)
-	if text == "" {
-		a.logger.Info("weixin message ignored", "reason", "empty_text", "from", logHash(m.FromUserID), "message", logHash(string(m.MessageID)))
-		return
-	}
 	chatType, chatID := guessIlinkChat(m, a.accountID())
 	if chatID == "" {
 		a.logger.Info("weixin message ignored", "reason", "missing_chat", "from", logHash(m.FromUserID), "message", logHash(string(m.MessageID)))
+		return
+	}
+	text, media, unsupported := a.parseIlinkItems(m.ItemList)
+	if chatType == bot.ChatGroup {
+		if a.cfg.RequireMention && !weixinMentioned(m.Mentioned, m.AtUsers, text) {
+			a.logger.Info("weixin message ignored", "reason", "missing_mention", "chat", logHash(chatID), "message", logHash(string(m.MessageID)))
+			return
+		}
+		text = stripLeadingWeixinMention(text)
+	}
+	if unsupported && text == "" && len(media) == 0 {
+		// 平台只给了无法识别的非文本项：给用户一条可读提示，而不是静默丢弃。
+		text = "[收到一条暂不支持的微信消息类型]"
+	}
+	if text == "" && len(media) == 0 {
+		a.logger.Info("weixin message ignored", "reason", "empty_text", "from", logHash(m.FromUserID), "message", logHash(string(m.MessageID)))
 		return
 	}
 	if m.ContextToken != "" {
@@ -503,13 +555,37 @@ func (a *adapter) handleIlinkMessage(m ilinkMessage) {
 		UserName:  m.FromUserID,
 		Text:      text,
 		MessageID: string(m.MessageID),
+		Media:     media,
 	}
 	select {
 	case a.msgCh <- ib:
-		a.logger.Info("weixin inbound queued", "source", "message", "chat_type", chatType, "chat", logHash(ib.ChatID), "user", logHash(ib.UserID), "message", logHash(ib.MessageID), "text_chars", len([]rune(ib.Text)))
+		a.logger.Info("weixin inbound queued", "source", "message", "chat_type", chatType, "chat", logHash(ib.ChatID), "user", logHash(ib.UserID), "message", logHash(ib.MessageID), "text_chars", len([]rune(ib.Text)), "media_items", len(media))
 	default:
 		a.logger.Warn("weixin message channel full")
 	}
+}
+
+// weixinMentioned 判断群聊消息是否 @ 了机器人。iLink 没有统一的 @ 列表，
+// 因此优先用结构化字段，缺失时退化为正文包含 "@"。
+func weixinMentioned(mentioned bool, atUsers []string, text string) bool {
+	if mentioned || len(atUsers) > 0 {
+		return true
+	}
+	return strings.Contains(text, "@")
+}
+
+// stripLeadingWeixinMention 去掉群聊正文开头的 "@xxx"（机器人昵称未知，
+// 只剥离第一个 @词元）。
+func stripLeadingWeixinMention(text string) string {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "@") {
+		return text
+	}
+	rest := text[1:]
+	if end := strings.IndexAny(rest, " \t\n"); end >= 0 {
+		return strings.TrimSpace(rest[end:])
+	}
+	return ""
 }
 
 func logHash(id string) string {
@@ -520,12 +596,7 @@ func logHash(id string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func extractIlinkText(items []struct {
-	Type     int `json:"type"`
-	TextItem struct {
-		Text string `json:"text"`
-	} `json:"text_item"`
-}) string {
+func extractIlinkText(items []ilinkItem) string {
 	var out []string
 	for _, item := range items {
 		if item.Type == weixinItemText && item.TextItem.Text != "" {
@@ -533,6 +604,105 @@ func extractIlinkText(items []struct {
 		}
 	}
 	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// parseIlinkItems 把 item_list 拆成文本与统一的 InboundMedia 通道。
+// 返回 unsupported=true 表示出现了既无文本也无下载地址的项（调用方给出提示）。
+func (a *adapter) parseIlinkItems(items []ilinkItem) (string, []bot.InboundMedia, bool) {
+	text := extractIlinkText(items)
+	media := make([]bot.InboundMedia, 0)
+	unsupported := false
+	for _, item := range items {
+		if item.Type == weixinItemText {
+			continue
+		}
+		rawURL, name := ilinkItemMedia(item)
+		if rawURL == "" {
+			unsupported = true
+			continue
+		}
+		isImage := item.Type == weixinItemImage || item.ImageItem != nil
+		failureText := "[图片下载失败]"
+		if !isImage {
+			if name != "" {
+				failureText = fmt.Sprintf("[文件下载失败: %s]", name)
+			} else {
+				failureText = "[文件下载失败]"
+			}
+		}
+		media = append(media, a.deferredMedia(rawURL, name, isImage, failureText))
+	}
+	return text, media, unsupported
+}
+
+func ilinkItemMedia(item ilinkItem) (string, string) {
+	for _, mediaItem := range []*ilinkMediaItem{item.ImageItem, item.FileItem, item.MediaItem, item.VoiceItem, item.VideoItem} {
+		if mediaItem == nil {
+			continue
+		}
+		if rawURL := strings.TrimSpace(mediaItem.URL); rawURL != "" {
+			name := firstNonEmptyString(mediaItem.FileName, mediaItem.Name)
+			return rawURL, name
+		}
+	}
+	return strings.TrimSpace(item.URL), strings.TrimSpace(item.FileName)
+}
+
+// deferredMedia 构造延迟下载的入站媒体；失败时保留可读 FailureText。
+func (a *adapter) deferredMedia(rawURL, name string, isImage bool, failureText string) bot.InboundMedia {
+	mimeType := ""
+	if isImage {
+		mimeType = "image/*"
+	}
+	return bot.InboundMedia{
+		Name:        name,
+		MIME:        mimeType,
+		FailureText: failureText,
+		Load: func(ctx context.Context) ([]byte, string, error) {
+			fetch := a.fetchMedia
+			if fetch == nil {
+				fetch = fetchWeixinMedia
+			}
+			data, _, err := fetch(ctx, rawURL)
+			if err != nil {
+				a.logger.Warn("weixin media download failed", "err", err)
+				return nil, "", err
+			}
+			return data, name, nil
+		},
+	}
+}
+
+// fetchWeixinMedia 下载 iLink 附件 URL。只允许 HTTPS。
+func fetchWeixinMedia(ctx context.Context, rawURL string) ([]byte, string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return nil, "", fmt.Errorf("weixin media download: refusing non-https attachment url")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := weixinHTTPClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("weixin media fetch failed (%d)", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxWeixinMediaBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) == 0 || len(data) > maxWeixinMediaBytes {
+		return nil, "", fmt.Errorf("weixin media must be between 1 byte and %d bytes", maxWeixinMediaBytes)
+	}
+	mimeType := ""
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		mimeType = strings.TrimSpace(strings.Split(ct, ";")[0])
+	}
+	return data, mimeType, nil
 }
 
 func guessIlinkChat(m ilinkMessage, accountID string) (bot.ChatType, string) {

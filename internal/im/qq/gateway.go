@@ -94,6 +94,23 @@ type dispatchEvent struct {
 	ChannelID   string `json:"channel_id"`
 	GuildID     string `json:"guild_id"`
 	GroupOpenID string `json:"group_openid"`
+	// Attachments 是图片/文件等入站附件（QQ Bot v2）。图片与文件均给出
+	// 临时下载 URL；下载推迟到网关放行发送者之后。
+	Attachments []qqAttachment `json:"attachments"`
+	// Mentions 是部分事件类型携带的结构化 @ 列表（群/频道）。
+	Mentions []qqMention `json:"mentions"`
+}
+
+type qqAttachment struct {
+	ContentType string `json:"content_type"`
+	Filename    string `json:"filename"`
+	Size        int64  `json:"size"`
+	URL         string `json:"url"`
+}
+
+type qqMention struct {
+	ID         string `json:"id"`
+	UserOpenID string `json:"user_openid"`
 }
 
 // wsClient 管理 QQ WebSocket 连接。
@@ -512,6 +529,10 @@ func (a *adapter) handleDispatch(msg gatewayPayload) {
 		MessageID: evt.ID,
 	}
 
+	// mentioned 表示这条事件是否 @ 了机器人。QQ 官方 API 在群里只推送
+	// GROUP_AT_MESSAGE_CREATE（已确认 @），但保留显式门控：其他事件类型
+	// （如群普通消息）在 RequireMention 时一律拒绝。
+	mentioned := true
 	switch msg.T {
 	case "C2C_MESSAGE_CREATE":
 		ib.ChatType = bot.ChatDM
@@ -519,28 +540,131 @@ func (a *adapter) handleDispatch(msg gatewayPayload) {
 	case "GROUP_AT_MESSAGE_CREATE":
 		ib.ChatType = bot.ChatGroup
 		ib.ChatID = evt.GroupOpenID
+		mentioned = true
+	case "GROUP_MESSAGE_CREATE":
+		ib.ChatType = bot.ChatGroup
+		ib.ChatID = evt.GroupOpenID
+		mentioned = qqEventMentionsBot(evt)
 	case "AT_MESSAGE_CREATE":
 		ib.ChatType = bot.ChatGuild
 		ib.ChatID = evt.ChannelID
-	case "DIRECT_MESSAGE_CREATE":
-		ib.ChatType = bot.ChatDirect
-		ib.ChatID = evt.GuildID
+		mentioned = true
 	case "MESSAGE_CREATE":
 		ib.ChatType = bot.ChatDM
 		ib.ChatID = evt.ChannelID
+		mentioned = qqEventMentionsBot(evt)
+	case "DIRECT_MESSAGE_CREATE":
+		ib.ChatType = bot.ChatDirect
+		ib.ChatID = evt.GuildID
 	default:
 		if strings.TrimSpace(msg.T) != "" {
 			a.logger.Info("qq dispatch ignored", "event", msg.T)
 		}
 		return // 忽略其他事件
 	}
-	a.logger.Info("qq dispatch received", "event", msg.T, "chat_type", ib.ChatType)
+	if a.cfg.RequireMention && ib.ChatType != bot.ChatDM && ib.ChatType != bot.ChatDirect && !mentioned {
+		a.logger.Info("qq message ignored", "reason", "missing_mention", "chat_type", ib.ChatType, "event", msg.T)
+		return
+	}
+	// 群/频道正文可能残留 <@!id> 形式的 @ 标记；去掉后模型不会把它当正文。
+	ib.Text = stripQQMentionTokens(ib.Text)
+	ib.Media = a.buildInboundMedia(evt.Attachments)
+	a.logger.Info("qq dispatch received", "event", msg.T, "chat_type", ib.ChatType, "media_items", len(ib.Media))
 
 	select {
 	case a.msgCh <- ib:
 	default:
 		a.logger.Warn("message channel full, dropping message")
 	}
+}
+
+// qqEventMentionsBot 在没有结构化 @ 列表时，用正文里的 <@!...> 标记兜底判断。
+func qqEventMentionsBot(evt dispatchEvent) bool {
+	if len(evt.Mentions) > 0 {
+		return true
+	}
+	return qqMentionTokenRe.MatchString(evt.Content)
+}
+
+var qqMentionTokenRe = regexp.MustCompile(`<@!?[^>]+>`)
+
+func stripQQMentionTokens(text string) string {
+	return strings.TrimSpace(qqMentionTokenRe.ReplaceAllString(text, ""))
+}
+
+// buildInboundMedia 把 QQ 附件归一化为统一的 InboundMedia 通道。下载延迟到
+// 网关放行发送者之后；失败时由运行时回一条可读提示。
+func (a *adapter) buildInboundMedia(attachments []qqAttachment) []bot.InboundMedia {
+	media := make([]bot.InboundMedia, 0, len(attachments))
+	for _, att := range attachments {
+		rawURL := strings.TrimSpace(att.URL)
+		if rawURL == "" {
+			continue
+		}
+		name := strings.TrimSpace(att.Filename)
+		mimeType := strings.TrimSpace(att.ContentType)
+		failureText := "[图片下载失败]"
+		if !strings.HasPrefix(strings.ToLower(mimeType), "image/") {
+			if name != "" {
+				failureText = fmt.Sprintf("[文件下载失败: %s]", name)
+			} else {
+				failureText = "[文件下载失败]"
+			}
+		}
+		media = append(media, bot.InboundMedia{
+			Name:        name,
+			MIME:        mimeType,
+			FailureText: failureText,
+			Load: func(ctx context.Context) ([]byte, string, error) {
+				fetch := a.fetchMedia
+				if fetch == nil {
+					fetch = fetchQQMedia
+				}
+				data, _, err := fetch(ctx, rawURL)
+				if err != nil {
+					a.logger.Warn("qq media download failed", "err", err)
+					return nil, "", err
+				}
+				return data, name, nil
+			},
+		})
+	}
+	return media
+}
+
+// maxQQMediaBytes 与 IM 网关/引擎的入站附件上限一致。
+const maxQQMediaBytes = 20 * 1024 * 1024
+
+// fetchQQMedia 下载 QQ 附件临时 URL。只允许 HTTPS，避免被回调注入任意明文地址。
+func fetchQQMedia(ctx context.Context, rawURL string) ([]byte, string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
+		return nil, "", fmt.Errorf("qq media download: refusing non-https attachment url")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return nil, "", err
+	}
+	resp, err := qqHTTPClient.Do(req)
+	if err != nil {
+		return nil, "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", fmt.Errorf("qq media fetch failed (%d)", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxQQMediaBytes+1))
+	if err != nil {
+		return nil, "", err
+	}
+	if len(data) == 0 || len(data) > maxQQMediaBytes {
+		return nil, "", fmt.Errorf("qq media must be between 1 byte and %d bytes", maxQQMediaBytes)
+	}
+	mimeType := ""
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		mimeType = strings.TrimSpace(strings.Split(ct, ";")[0])
+	}
+	return data, mimeType, nil
 }
 
 func qqAuthorID(evt dispatchEvent) string {

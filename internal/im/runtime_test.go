@@ -3,6 +3,7 @@ package im
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -126,6 +127,7 @@ func (f *fakeAdapter) texts() []string {
 type fakeAPI struct {
 	hub         *broadcast.Hub
 	submitted   []string
+	attachments [][]map[string]any
 	approvals   []string
 	sessions    int
 	submitEvent func(*fakeAPI)
@@ -136,8 +138,9 @@ func (f *fakeAPI) CreateSession(context.Context, string) (string, error) {
 	return "s1", nil
 }
 func (f *fakeAPI) BindProject(context.Context, string, string) error { return nil }
-func (f *fakeAPI) Submit(_ context.Context, sessionID, text string, _ map[string]any, _ map[string]any) error {
+func (f *fakeAPI) Submit(_ context.Context, sessionID, text string, _ map[string]any, _ map[string]any, attachments []map[string]any) error {
 	f.submitted = append(f.submitted, text)
+	f.attachments = append(f.attachments, attachments)
 	if f.submitEvent != nil {
 		f.submitEvent(f)
 	} else {
@@ -314,5 +317,65 @@ func TestConnectionFromRowAcceptsJSONBMap(t *testing.T) {
 	})
 	if c.Config.AppID != "1906569137" {
 		t.Fatalf("app_id = %q, want 1906569137 (config=%+v)", c.Config.AppID, c.Config)
+	}
+}
+
+func TestInboundMediaIsSubmittedAsAttachment(t *testing.T) {
+	conn := Connection{ID: "c1", TenantID: 1, UserID: "u1", Provider: "feishu", Domain: "feishu", Enabled: true, OwnerRemoteID: "remote1"}
+	adapter := newFakeAdapter()
+	api := &fakeAPI{}
+	rt := newTestRuntime(t, conn, adapter, api)
+	_ = rt
+	adapter.ch <- InboundMessage{
+		Platform: PlatformFeishu, ChatType: ChatDM, ChatID: "chat1", UserID: "remote1",
+		MessageID: "m-media",
+		Media: []InboundMedia{{
+			Name: "pic.png", MIME: "image/png",
+			Data: []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'},
+		}},
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(api.submitted) > 0 {
+			if api.submitted[0] != "" {
+				t.Fatalf("submitted text = %q, want empty for media-only message", api.submitted[0])
+			}
+			if len(api.attachments) != 1 || len(api.attachments[0]) != 1 {
+				t.Fatalf("attachments = %#v, want one attachment", api.attachments)
+			}
+			att := api.attachments[0][0]
+			if att["name"] != "pic.png" || att["mime_type"] != "image/png" || att["is_image"] != true {
+				t.Fatalf("attachment = %#v", att)
+			}
+			if url, _ := att["url"].(string); !strings.HasPrefix(url, "data:image/png;base64,") {
+				t.Fatalf("attachment url = %q, want image data url", url)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("media-only message was not submitted")
+}
+
+func TestInboundMediaFailureRepliesAndDoesNotSubmit(t *testing.T) {
+	conn := Connection{ID: "c1", TenantID: 1, UserID: "u1", Provider: "feishu", Domain: "feishu", Enabled: true, OwnerRemoteID: "remote1"}
+	adapter := newFakeAdapter()
+	api := &fakeAPI{}
+	rt := newTestRuntime(t, conn, adapter, api)
+	_ = rt
+	adapter.ch <- InboundMessage{
+		Platform: PlatformFeishu, ChatType: ChatDM, ChatID: "chat1", UserID: "remote1",
+		MessageID: "m-media-fail",
+		Media: []InboundMedia{{
+			Name: "report.pdf", FailureText: "[文件下载失败: report.pdf]",
+			Load: func(context.Context) ([]byte, string, error) {
+				return nil, "", fmt.Errorf("boom")
+			},
+		}},
+	}
+	waitText(t, adapter, "文件下载失败: report.pdf")
+	time.Sleep(100 * time.Millisecond)
+	if len(api.submitted) != 0 {
+		t.Fatalf("media-only failure should not submit an empty turn, got %v", api.submitted)
 	}
 }

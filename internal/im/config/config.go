@@ -49,6 +49,9 @@ type WeixinBotConfig struct {
 	TokenEnv  string
 	APIBase   string
 	DataDir   string
+	// RequireMention 群聊是否必须 @ 机器人；iLink 回调没有可靠的结构化 @ 标记，
+	// 适配器退化为"正文包含 @ 才放行"。
+	RequireMention bool
 }
 
 // QQBotConfig 是 QQ 官方 Bot API v2 配置。
@@ -58,4 +61,7 @@ type QQBotConfig struct {
 	AppSecret    string
 	AppSecretEnv string
 	Sandbox      bool
+	// RequireMention 群聊/频道是否必须 @ 机器人。QQ 群消息通常只推送
+	// GROUP_AT_MESSAGE_CREATE，但保留开关以便显式拒绝非 @ 事件。
+	RequireMention bool
 }

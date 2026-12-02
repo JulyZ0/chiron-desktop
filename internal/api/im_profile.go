@@ -54,6 +54,9 @@ func (h *IMHandler) PutProfile(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, msg)
 		return
 	}
+	if !h.validateProfileBindingsForSave(w, r, claims, &body) {
+		return
+	}
 	if err := h.store.ValidateProfileRefs(r.Context(), claims.TenantID, claims.UserID, body.KBIDs, body.PersonaID); err != nil {
 		BadRequest(w, err.Error())
 		return

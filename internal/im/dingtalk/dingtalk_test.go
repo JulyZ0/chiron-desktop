@@ -3,6 +3,7 @@ package dingtalk
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -697,5 +698,92 @@ func TestAddPendingReactionUnknownMessage(t *testing.T) {
 		t.Fatal("unknown message should fail")
 	} else if !strings.Contains(err.Error(), "unknown chat") {
 		t.Fatalf("error = %q, want unknown-chat hint", err.Error())
+	}
+}
+
+var dingtalkPngHeader = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+
+func TestNormalizePictureDefersMediaDownload(t *testing.T) {
+	fetchCalls := 0
+	a := testAdapter(config.DingtalkBotConfig{})
+	a.fetchMedia = func(_ context.Context, downloadCode, fileName string) ([]byte, string, error) {
+		fetchCalls++
+		if downloadCode != "code-img" {
+			t.Fatalf("downloadCode = %q, want code-img", downloadCode)
+		}
+		return dingtalkPngHeader, fileName, nil
+	}
+	msg := a.normalizeMessage(robotMessage{
+		SenderStaffID:    "user-1",
+		ConversationID:   "cid-img",
+		ConversationType: "1",
+		MsgID:            "msg-img",
+		MsgType:          "picture",
+		Content:          json.RawMessage(`{"downloadCode":"code-img"}`),
+	})
+	if msg == nil {
+		t.Fatal("picture message should be accepted")
+	}
+	if len(msg.Media) != 1 {
+		t.Fatalf("media items = %d, want 1", len(msg.Media))
+	}
+	if fetchCalls != 0 {
+		t.Fatalf("media fetched %d times before admission, want 0", fetchCalls)
+	}
+	if msg.Media[0].FailureText == "" {
+		t.Fatal("media must carry a readable failure placeholder")
+	}
+	data, _, err := msg.Media[0].Load(context.Background())
+	if err != nil || len(data) != len(dingtalkPngHeader) {
+		t.Fatalf("deferred load = %x, %v; want png bytes", data, err)
+	}
+	if fetchCalls != 1 {
+		t.Fatalf("media fetched %d times after load, want 1", fetchCalls)
+	}
+}
+
+func TestNormalizeFileDownloadFailureKeepsReadablePlaceholder(t *testing.T) {
+	a := testAdapter(config.DingtalkBotConfig{})
+	a.fetchMedia = func(context.Context, string, string) ([]byte, string, error) {
+		return nil, "", fmt.Errorf("boom")
+	}
+	msg := a.normalizeMessage(robotMessage{
+		SenderStaffID:    "user-1",
+		ConversationID:   "cid-file",
+		ConversationType: "1",
+		MsgID:            "msg-file",
+		MsgType:          "file",
+		Content:          json.RawMessage(`{"downloadCode":"code-file","fileName":"report.pdf"}`),
+	})
+	if msg == nil || len(msg.Media) != 1 {
+		t.Fatalf("file message media = %#v, want one deferred item", msg)
+	}
+	if _, _, err := msg.Media[0].Load(context.Background()); err == nil {
+		t.Fatal("deferred load should report the injected failure")
+	}
+	if !strings.Contains(msg.Media[0].FailureText, "report.pdf") {
+		t.Fatalf("failure text = %q, want it to name the file", msg.Media[0].FailureText)
+	}
+}
+
+// TestNormalizeGroupPictureRequiresMention: 群聊图片同样受 @ 门控约束。
+func TestNormalizeGroupPictureRequiresMention(t *testing.T) {
+	a := testAdapter(config.DingtalkBotConfig{RequireMention: true, BotName: "我的助手"})
+	picture := robotMessage{
+		SenderStaffID:    "user-1",
+		ConversationID:   "cid-grp",
+		ConversationType: "2",
+		MsgID:            "msg-pic",
+		MsgType:          "picture",
+		Content:          json.RawMessage(`{"downloadCode":"code-pic"}`),
+	}
+	if msg := a.normalizeMessage(picture); msg != nil {
+		t.Fatal("group picture without @bot should be rejected")
+	}
+	picture.MsgID = "msg-pic-2"
+	picture.IsInAtList = true
+	msg := a.normalizeMessage(picture)
+	if msg == nil || len(msg.Media) != 1 {
+		t.Fatalf("group picture with @bot should be accepted, got %#v", msg)
 	}
 }

@@ -3,6 +3,7 @@ package weixin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -188,5 +189,119 @@ func TestSaveAccountRejectsTraversalID(t *testing.T) {
 	}
 	if err := saveAccount("bot-123", savedAccount{Token: "t"}); err != nil {
 		t.Fatalf("saveAccount(valid id): %v", err)
+	}
+}
+
+func TestGroupUpdateWithoutMentionIgnored(t *testing.T) {
+	a := &adapter{
+		cfg:           config.WeixinBotConfig{RequireMention: true},
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		msgCh:         make(chan bot.InboundMessage, 1),
+		contextTokens: make(map[string]string),
+	}
+	var upd ilinkUpdate
+	upd.UpdateType = "message"
+	upd.Message.ChatType = "group"
+	upd.Message.ChatID = "room-1"
+	upd.Message.Text = "普通群消息"
+	upd.Message.MessageID = "msg-1"
+	a.handleUpdate(upd)
+	select {
+	case msg := <-a.msgCh:
+		t.Fatalf("group update without @bot should be ignored, got %+v", msg)
+	default:
+	}
+}
+
+func TestGroupUpdateWithMentionQueuedAndStripped(t *testing.T) {
+	a := &adapter{
+		cfg:           config.WeixinBotConfig{RequireMention: true},
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		msgCh:         make(chan bot.InboundMessage, 1),
+		contextTokens: make(map[string]string),
+	}
+	var upd ilinkUpdate
+	upd.UpdateType = "message"
+	upd.Message.ChatType = "group"
+	upd.Message.ChatID = "room-1"
+	upd.Message.Text = "@bot 你好"
+	upd.Message.MessageID = "msg-2"
+	a.handleUpdate(upd)
+	msg := <-a.msgCh
+	if msg.ChatType != bot.ChatGroup || msg.Text != "你好" {
+		t.Fatalf("message = %+v, want group message with mention stripped", msg)
+	}
+}
+
+func TestIlinkGroupImageEntersMediaChannel(t *testing.T) {
+	fetchCalls := 0
+	a := &adapter{
+		cfg:           config.WeixinBotConfig{RequireMention: true},
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		msgCh:         make(chan bot.InboundMessage, 1),
+		contextTokens: make(map[string]string),
+		fetchMedia: func(_ context.Context, rawURL string) ([]byte, string, error) {
+			fetchCalls++
+			return []byte("png-bytes"), "image/png", nil
+		},
+	}
+	a.handleIlinkMessage(ilinkMessage{
+		MessageID:  "msg-img",
+		FromUserID: "wx-user-1",
+		RoomID:     "room-1",
+		Mentioned:  true,
+		ItemList: []ilinkItem{{
+			Type:      weixinItemImage,
+			ImageItem: &ilinkMediaItem{URL: "https://example.com/pic.png", FileName: "pic.png"},
+		}},
+	})
+	msg := <-a.msgCh
+	if msg.ChatType != bot.ChatGroup {
+		t.Fatalf("chat type = %q, want group", msg.ChatType)
+	}
+	if len(msg.Media) != 1 {
+		t.Fatalf("media items = %d, want 1", len(msg.Media))
+	}
+	if fetchCalls != 0 {
+		t.Fatalf("media fetched %d times before admission, want 0", fetchCalls)
+	}
+	data, _, err := msg.Media[0].Load(context.Background())
+	if err != nil || string(data) != "png-bytes" {
+		t.Fatalf("deferred load = %q, %v", data, err)
+	}
+	if fetchCalls != 1 {
+		t.Fatalf("media fetched %d times after load, want 1", fetchCalls)
+	}
+}
+
+func TestIlinkFileDownloadFailureKeepsReadablePlaceholder(t *testing.T) {
+	a := &adapter{
+		cfg:           config.WeixinBotConfig{RequireMention: true},
+		logger:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		msgCh:         make(chan bot.InboundMessage, 1),
+		contextTokens: make(map[string]string),
+		fetchMedia: func(context.Context, string) ([]byte, string, error) {
+			return nil, "", fmt.Errorf("boom")
+		},
+	}
+	a.handleIlinkMessage(ilinkMessage{
+		MessageID:  "msg-file",
+		FromUserID: "wx-user-1",
+		RoomID:     "room-1",
+		Mentioned:  true,
+		ItemList: []ilinkItem{{
+			Type:     weixinItemFile,
+			FileItem: &ilinkMediaItem{URL: "https://example.com/report.pdf", FileName: "report.pdf"},
+		}},
+	})
+	msg := <-a.msgCh
+	if len(msg.Media) != 1 {
+		t.Fatalf("media items = %d, want 1", len(msg.Media))
+	}
+	if _, _, err := msg.Media[0].Load(context.Background()); err == nil {
+		t.Fatal("deferred load should report the injected failure")
+	}
+	if !strings.Contains(msg.Media[0].FailureText, "report.pdf") {
+		t.Fatalf("failure text = %q, want it to name the file", msg.Media[0].FailureText)
 	}
 }
