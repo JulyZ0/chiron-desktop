@@ -28,9 +28,10 @@ python-multipart==0.0.34
 cryptography==50.0.2
 pypdf==7.2.0
 python-docx==1.2.0
-# 浏览器工具（app/tools/browser.py）：Playwright。首次使用前需
-# `python -m playwright install chromium`，或通过 CHIRON_BROWSER_CDP_URL 连接现有浏览器。
-playwright==1.57.0
+# 浏览器工具（app/tools/browser.py）：Playwright。优先用 Playwright Chromium；
+# 未下载时自动回退系统 Chrome/Edge。也可用 CHIRON_BROWSER_EXECUTABLE 指定浏览器，
+# 或 CHIRON_BROWSER_CDP_URL 连接现有 CDP 端点。
+playwright==1.65.3
 # 桌面控制工具（app/tools/computer.py）：Windows UIAutomation；非 Windows 不安装。
 uiautomation==2.0.29; sys_platform == "win32"
 # HTTP / HTML —— app/gateway/router.py 顶层 import aiohttp、app/tools/web.py 顶层 import bs4，

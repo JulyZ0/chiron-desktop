@@ -5,7 +5,8 @@ Playwright。这样浏览器能力不依赖网关的 RPA 桥，桌面端和团�
 
 隔离边界：
 - 每个 `tenant:user` 一个独立的 BrowserContext，cookie / storage 不串；
-- 默认 headless；设置 `CHIRON_BROWSER_CDP_URL` 可连接 Electron/Chrome 的 CDP；
+- 默认 headless；Playwright Chromium 未下载时自动回退系统 Chrome/Edge；
+- `CHIRON_BROWSER_EXECUTABLE` 指定浏览器，`CHIRON_BROWSER_CDP_URL` 连接现有 CDP；
 - `CHIRON_BROWSER_HEADLESS=0` 可让本机调试时显示窗口。
 
 失败语义：Playwright 未安装、浏览器二进制缺失、CDP 连接失败都抛
@@ -32,6 +33,31 @@ _MAX_HTML = 20000
 
 class BrowserUnavailableError(RuntimeError):
     """浏览器后端不可用（未安装 / 无浏览器二进制 / CDP 连不上）。"""
+
+
+def _detect_system_browser() -> str | None:
+    """找本机已安装的 Chrome/Edge；找不到返回 None。
+
+    Playwright 自带的 Chromium 未下载时，用它兜底，避免“工具装了但浏览器没装”
+    直接不可用。显式 `CHIRON_BROWSER_EXECUTABLE` 优先于这里的探测。
+    """
+    import shutil
+
+    candidates = [
+        os.path.join(os.environ.get("PROGRAMFILES", ""), "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("PROGRAMFILES(X86)", ""), "Google", "Chrome", "Application", "chrome.exe"),
+        os.path.join(os.environ.get("PROGRAMFILES", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("PROGRAMFILES(X86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
+    ]
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "msedge"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return None
 
 
 @dataclass
@@ -65,6 +91,7 @@ class BrowserManager:
 
         self._pw = await async_playwright().start()
         cdp = os.getenv("CHIRON_BROWSER_CDP_URL", "").strip()
+        executable = os.getenv("CHIRON_BROWSER_EXECUTABLE", "").strip()
         headless = os.getenv("CHIRON_BROWSER_HEADLESS", "1").strip().lower() not in {
             "0",
             "false",
@@ -74,7 +101,24 @@ class BrowserManager:
             if cdp:
                 self._browser = await self._pw.chromium.connect_over_cdp(cdp)
             else:
-                self._browser = await self._pw.chromium.launch(headless=headless)
+                kwargs: dict[str, Any] = {"headless": headless}
+                if executable:
+                    # 复用已安装的 Chrome/Edge，避免强制下载 Playwright Chromium。
+                    kwargs["executable_path"] = executable
+                try:
+                    self._browser = await self._pw.chromium.launch(**kwargs)
+                except Exception as first:  # noqa: BLE001 — 先尝试 Playwright 自带 Chromium
+                    system = None if executable else _detect_system_browser()
+                    if system is None:
+                        raise
+                    try:
+                        self._browser = await self._pw.chromium.launch(
+                            headless=headless, executable_path=system
+                        )
+                    except Exception as second:  # noqa: BLE001
+                        raise BrowserUnavailableError(
+                            f"browser launch failed: {first}; fallback {system}: {second}"
+                        ) from second
         except Exception as exc:  # noqa: BLE001 — 统一翻译成可操作错误
             await self._pw.stop()
             self._pw = None
