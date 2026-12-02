@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import logging
 import time
@@ -96,7 +97,7 @@ class InMemoryContextBus:
         # 触发订阅者回调
         for callback in self._subscriptions[topic]:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(message)
                 else:
                     callback(message)
@@ -203,7 +204,7 @@ class RedisContextBus:
         # 本地订阅者推送 (同一进程)
         for callback in self._local_subs[topic]:
             try:
-                if asyncio.iscoroutinefunction(callback):
+                if inspect.iscoroutinefunction(callback):
                     await callback(message)
                 else:
                     callback(message)
@@ -308,7 +309,7 @@ class RedisContextBus:
                         # 分发到本地回调
                         for cb in self._local_subs.get(topic, []):
                             try:
-                                if asyncio.iscoroutinefunction(cb):
+                                if inspect.iscoroutinefunction(cb):
                                     await cb(message)
                                 else:
                                     cb(message)

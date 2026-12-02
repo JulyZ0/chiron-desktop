@@ -32,60 +32,62 @@ class MemoryManager:
         self._redis = redis
         self._vector_store = vector_store
         self._cache_client = cache_client
-        self._milvus_connected = False
-        self._milvus_collection: Any = None
+        self._milvus_client: Any = None
+        self._milvus_ready = False
 
-    def _ensure_milvus(self) -> None:
-        if not self._milvus_connected:
-            from pymilvus import connections
+    def _ensure_milvus(self) -> Any:
+        if self._milvus_client is None:
+            from pymilvus import MilvusClient
 
-            host = settings.milvus_address.split(":")[0]
-            port = (
-                int(settings.milvus_address.split(":")[1])
-                if ":" in settings.milvus_address
-                else 19530
-            )
-            connections.connect(alias="memory", host=host, port=port)
-            self._milvus_connected = True
+            address = (settings.milvus_address or "127.0.0.1:19530").strip()
+            if not address.startswith(("http://", "https://")):
+                address = f"http://{address}"
+            self._milvus_client = MilvusClient(uri=address)
+        return self._milvus_client
 
     def _get_milvus_collection(self) -> Any:
-        if self._milvus_collection is not None:
-            return self._milvus_collection
-        self._ensure_milvus()
-        from pymilvus import Collection, CollectionSchema, DataType, FieldSchema
+        """确保集合存在并返回 MilvusClient。
 
-        fields = [
-            FieldSchema(
-                name="id", dtype=DataType.VARCHAR, is_primary=True, max_length=64
-            ),
-            FieldSchema(name="tenant_id", dtype=DataType.VARCHAR, max_length=64),
-            FieldSchema(name="user_id", dtype=DataType.VARCHAR, max_length=64),
-            FieldSchema(name="session_id", dtype=DataType.VARCHAR, max_length=64),
-            FieldSchema(name="content", dtype=DataType.VARCHAR, max_length=65535),
-            FieldSchema(name="memory_type", dtype=DataType.VARCHAR, max_length=32),
-            FieldSchema(
-                name="embedding",
-                dtype=DataType.FLOAT_VECTOR,
-                dim=settings.embedding_dim,
-            ),
-            FieldSchema(name="created_at", dtype=DataType.VARCHAR, max_length=32),
-            FieldSchema(name="metadata_json", dtype=DataType.VARCHAR, max_length=65535),
-        ]
-        schema = CollectionSchema(fields, description="Long-term memory")
+        不再使用 pymilvus 的 ORM 入口（`connections.connect` / `Collection`）：
+        3.0 起已标记为 deprecated，3.1 会移除；MilvusClient 同时负责建连、建集合与检索。
+        """
+        if self._milvus_ready and self._milvus_client is not None:
+            return self._milvus_client
+        from pymilvus import DataType
+
+        client = self._ensure_milvus()
         try:
-            self._milvus_collection = Collection("memory_store", using="memory")
+            if not client.has_collection("memory_store"):
+                schema = client.create_schema(auto_id=False, enable_dynamic_field=False)
+                schema.add_field("id", DataType.VARCHAR, is_primary=True, max_length=64)
+                schema.add_field("tenant_id", DataType.VARCHAR, max_length=64)
+                schema.add_field("user_id", DataType.VARCHAR, max_length=64)
+                schema.add_field("session_id", DataType.VARCHAR, max_length=64)
+                schema.add_field("content", DataType.VARCHAR, max_length=65535)
+                schema.add_field("memory_type", DataType.VARCHAR, max_length=32)
+                schema.add_field(
+                    "embedding", DataType.FLOAT_VECTOR, dim=settings.embedding_dim
+                )
+                schema.add_field("created_at", DataType.VARCHAR, max_length=32)
+                schema.add_field("metadata_json", DataType.VARCHAR, max_length=65535)
+                index_params = client.prepare_index_params()
+                index_params.add_index(
+                    field_name="embedding",
+                    index_type="IVF_FLAT",
+                    metric_type="COSINE",
+                    params={"nlist": 256},
+                )
+                client.create_collection(
+                    "memory_store", schema=schema, index_params=index_params
+                )
+            client.load_collection("memory_store")
+            self._milvus_ready = True
+            return client
         except Exception:
-            self._milvus_collection = Collection("memory_store", schema, using="memory")
-            self._milvus_collection.create_index(
-                "embedding",
-                {
-                    "metric_type": "COSINE",
-                    "index_type": "IVF_FLAT",
-                    "params": {"nlist": 256},
-                },
-            )
-        self._milvus_collection.load(using="memory")
-        return self._milvus_collection
+            # 连接失败不缓存半成品：下一次调用要能重新建连。
+            self._milvus_client = None
+            self._milvus_ready = False
+            raise
 
     async def save_memory(
         self,
@@ -201,21 +203,24 @@ class MemoryManager:
             )
         else:
             # 直接使用 Milvus
-            collection = self._get_milvus_collection()
-            collection.insert(
+            client = self._get_milvus_collection()
+            client.insert(
+                "memory_store",
                 [
-                    [memory_id],
-                    [tenant_id],
-                    [user_id],
-                    [session_id],
-                    [content],
-                    ["long_term"],
-                    [resp.embedding],
-                    [created_at],
-                    [json.dumps(metadata or {})],
-                ]
+                    {
+                        "id": memory_id,
+                        "tenant_id": str(tenant_id),
+                        "user_id": user_id,
+                        "session_id": session_id,
+                        "content": content,
+                        "memory_type": "long_term",
+                        "embedding": resp.embedding,
+                        "created_at": created_at,
+                        "metadata_json": json.dumps(metadata or {}),
+                    }
+                ],
             )
-            collection.flush(using="memory")
+            client.flush("memory_store")
         return {"memory_id": memory_id, "status": "saved"}
 
     async def query_memory(
@@ -348,31 +353,35 @@ class MemoryManager:
         else:
             # 直接使用 Milvus
             try:
-                collection = self._get_milvus_collection()
-                results = collection.search(
+                client = self._get_milvus_collection()
+                results = client.search(
+                    collection_name="memory_store",
                     data=[resp.embedding],
                     anns_field="embedding",
-                    param={"metric_type": "COSINE", "params": {"nprobe": 10}},
+                    search_params={"metric_type": "COSINE", "params": {"nprobe": 10}},
                     limit=top_k,
-                    expr=scope_expr,
+                    filter=scope_expr,
                     output_fields=["content", "created_at", "metadata_json"],
                 )
                 memories = []
                 for hits in results:
                     for hit in hits:
-                        if hit.score >= 0.5:
-                            memories.append(
-                                {
-                                    "memory_id": hit.id,
-                                    "content": hit.entity.get("content", ""),
-                                    "relevance": hit.score,
-                                    "created_at": hit.entity.get("created_at", ""),
-                                    "memory_type": "long_term",
-                                    "metadata": json.loads(
-                                        hit.entity.get("metadata_json", "{}")
-                                    ),
-                                }
-                            )
+                        score = float(hit.get("distance", 0.0))
+                        if score < 0.5:
+                            continue
+                        entity = hit.get("entity", {}) or {}
+                        memories.append(
+                            {
+                                "memory_id": hit.get("id"),
+                                "content": entity.get("content", ""),
+                                "relevance": score,
+                                "created_at": entity.get("created_at", ""),
+                                "memory_type": "long_term",
+                                "metadata": json.loads(
+                                    entity.get("metadata_json", "{}")
+                                ),
+                            }
+                        )
                 return memories
             except Exception as e:
                 logger.error("长期记忆查询失败: %s", e)

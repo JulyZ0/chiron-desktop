@@ -899,9 +899,9 @@ Return ONLY valid JSON without markdown formatting."""
         # 执行
         start_time = time.time()
         try:
-            import asyncio
+            import inspect
 
-            if asyncio.iscoroutinefunction(executor):
+            if inspect.iscoroutinefunction(executor):
                 output = await executor(**input_params)
             else:
                 output = executor(**input_params)
