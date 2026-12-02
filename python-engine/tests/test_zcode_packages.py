@@ -2,12 +2,34 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
 from app.plugins import zcode_packages as zp
 from app.skill.skillmd import iter_skill_dirs, load_skill_dir
 from app.skill.store import SCOPE_BUILTIN, SkillStore
+
+
+def test_tree_hash_sorts_by_posix_path_not_platform_path(tmp_path) -> None:
+    """`LICENSE` 必须排在 `calendar.txt` 前，Windows 与 Linux 才能算出同一哈希。
+
+    直接 `sorted(Path)` 在 Windows 上按大小写不敏感比较，Linux 上按字节比较；
+    包内大小写混合时顺序会漂移。这里用固定期望锁定“按 POSIX 字符串排序”。
+    """
+    package = tmp_path / "package"
+    package.mkdir()
+    (package / "LICENSE").write_text("license\n", encoding="utf-8")
+    (package / "calendar.txt").write_text("calendar\n", encoding="utf-8")
+
+    expected = hashlib.sha256()
+    for name in ("LICENSE", "calendar.txt"):
+        expected.update(name.encode("utf-8"))
+        expected.update(b"\0")
+        expected.update((package / name).read_bytes().replace(b"\r\n", b"\n"))
+        expected.update(b"\0")
+
+    assert zp.tree_hash(package) == expected.hexdigest()
 
 
 def test_manifest_has_expected_packages() -> None:

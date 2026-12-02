@@ -15,7 +15,7 @@
       "commands": null,
       "mcp": null,
       "ui": null,
-      "sha256": "0e6a963bf1a08411a4ebe99d8f9719cca296b990ffc0297fe1a58e95f3912458"
+      "sha256": "dd2124e17bd9b9139c48a0f1b6f7d4240f2164245d0caea4e0eb72ed0273c476"
     },
     {
       "name": "design",
@@ -29,7 +29,7 @@
       "commands": null,
       "mcp": null,
       "ui": null,
-      "sha256": "0907958089ae5113d7b0a4d850ec929ab865a8e55f0faed62a4f7ab412a23070"
+      "sha256": "7e7300a4395917a3bbd935cd6f60f882c763e14276367713e649e90923a9cf32"
     },
     {
       "name": "skill-creator",

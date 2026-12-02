@@ -111,11 +111,23 @@ def tree_hash(package_dir: Path) -> str:
     vendored 文本改成 CRLF；不归一化的话“文件没变”也会被判成哈希不符。
     二进制文件（含 NUL）保持原始字节。
 
+    **按 POSIX 相对路径字符串排序**，不能直接 `sorted(Path)`：WindowsPath 的比较
+    会忽略大小写，Linux 上则区分大小写。包内同时有 `LICENSE` 与 `calendar.*`
+    这类路径时，两个平台会得到不同顺序，同一个包算出不同哈希。
+
     只用于发现“文件被换过”，不是签名；签名/来源校验在发布流程做。
     """
     digest = hashlib.sha256()
-    for file in sorted(p for p in package_dir.rglob("*") if p.is_file()):
-        digest.update(file.relative_to(package_dir).as_posix().encode("utf-8"))
+    entries = sorted(
+        (
+            (file.relative_to(package_dir).as_posix(), file)
+            for file in package_dir.rglob("*")
+            if file.is_file()
+        ),
+        key=lambda item: item[0],
+    )
+    for rel, file in entries:
+        digest.update(rel.encode("utf-8"))
         digest.update(b"\0")
         data = file.read_bytes()
         if b"\0" not in data:
