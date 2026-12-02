@@ -98,6 +98,7 @@ _EXTERNAL_TOOLS: frozenset[str] = frozenset({"web_fetch", "web_search", "skill_i
 #: 规则先于精确表生效，避免"新增一个 browser_xxx 就漏登记"。
 _PREFIX_LEVELS: tuple[tuple[str, str], ...] = (
     ("browser", EXTERNAL),
+    ("computer", EXTERNAL),
     ("web_", EXTERNAL),
     ("mcp_", EXTERNAL),
 )

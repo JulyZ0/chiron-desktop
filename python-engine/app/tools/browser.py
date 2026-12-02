@@ -1,220 +1,310 @@
-"""Browser RPA tools 注册到本地工具注册表。
+"""Browser tools backed by Playwright.
 
-实现对标 Go `internal/tools/rpa_browser.go` 注册的 11 个浏览器工具。
-默认使用内存 StubHub；生产环境可注入真实 Hub（Chrome Extension WebSocket 等）。
+旧的 RPA Hub（Chrome 扩展 / `/ws/rpa`）已退役：工具名与参数保持不变，执行后端换成
+Playwright。这样浏览器能力不依赖网关的 RPA 桥，桌面端和团队模式走同一套实现。
+
+隔离边界：
+- 每个 `tenant:user` 一个独立的 BrowserContext，cookie / storage 不串；
+- 默认 headless；设置 `CHIRON_BROWSER_CDP_URL` 可连接 Electron/Chrome 的 CDP；
+- `CHIRON_BROWSER_HEADLESS=0` 可让本机调试时显示窗口。
+
+失败语义：Playwright 未安装、浏览器二进制缺失、CDP 连接失败都抛
+``BrowserUnavailableError``；工具层不返回“假成功”。
 """
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import logging
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from typing import Any, Protocol
+import os
+from dataclasses import dataclass
+from typing import Any
 
+from app.tools.context import get_tenant_id_int, get_user_id
 from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
+_MAX_TEXT = 8000
+_MAX_HTML = 20000
 
-# ── Hub 协议 ──────────────────────────────────────────────────
-# 协议与实现都必须是 async：唯一的生产实现 GatewayBrowserHub 走 httpx 异步客户端，
-# 而调用点（下面的 browser_* 工具）本身也是 async def —— 协议若声明同步方法，
-# 调用点拿到的会是 coroutine，`ids[0]` 直接 TypeError（历史 bug，见提交信息）。
-class BrowserHub(Protocol):
-    async def connected_client_ids(self, user_id: str = "") -> list[str]: ...
-    async def exec_command(
-        self, client_id: str, method: str, params: dict[str, Any], user_id: str = ""
-    ) -> Any: ...
+
+class BrowserUnavailableError(RuntimeError):
+    """浏览器后端不可用（未安装 / 无浏览器二进制 / CDP 连不上）。"""
 
 
 @dataclass
-class StubHub:
-    """内存 Hub，仅作测试夹具。生产不得使用（见 _hub 说明）。"""
+class _Tab:
+    id: int
+    page: Any
 
-    _clients: dict[str, dict[str, Any]] = field(
-        default_factory=lambda: {"stub-client": {"url": "about:blank"}}
-    )
 
-    async def connected_client_ids(self, user_id: str = "") -> list[str]:
-        return list(self._clients.keys())
+class BrowserManager:
+    """进程内 Playwright 浏览器 + 按用户隔离的 context。"""
 
-    async def exec_command(
-        self, client_id: str, method: str, params: dict[str, Any], user_id: str = ""
-    ) -> Any:
+    def __init__(self) -> None:
+        self._pw: Any = None
+        self._browser: Any = None
+        self._contexts: dict[str, Any] = {}
+        self._tabs: dict[str, list[_Tab]] = {}
+        self._active: dict[str, int] = {}
+        self._next_tab = 1
+        self._lock = asyncio.Lock()
+
+    async def _ensure_browser(self) -> Any:
+        if self._browser is not None:
+            return self._browser
+        try:
+            from playwright.async_api import async_playwright
+        except ImportError as exc:  # pragma: no cover - 环境缺失
+            raise BrowserUnavailableError(
+                "playwright is not installed; install the browser component "
+                "(pip install playwright && python -m playwright install chromium)"
+            ) from exc
+
+        self._pw = await async_playwright().start()
+        cdp = os.getenv("CHIRON_BROWSER_CDP_URL", "").strip()
+        headless = os.getenv("CHIRON_BROWSER_HEADLESS", "1").strip().lower() not in {
+            "0",
+            "false",
+            "no",
+        }
+        try:
+            if cdp:
+                self._browser = await self._pw.chromium.connect_over_cdp(cdp)
+            else:
+                self._browser = await self._pw.chromium.launch(headless=headless)
+        except Exception as exc:  # noqa: BLE001 — 统一翻译成可操作错误
+            await self._pw.stop()
+            self._pw = None
+            raise BrowserUnavailableError(
+                "browser launch failed: "
+                f"{exc}. If the browser binary is missing, run "
+                "`python -m playwright install chromium`, or set "
+                "CHIRON_BROWSER_CDP_URL to an existing Chrome/Electron CDP endpoint."
+            ) from exc
+        return self._browser
+
+    async def _context(self, owner: str) -> Any:
+        async with self._lock:
+            browser = await self._ensure_browser()
+            ctx = self._contexts.get(owner)
+            if ctx is None:
+                ctx = await browser.new_context()
+                self._contexts[owner] = ctx
+                self._tabs[owner] = []
+            return ctx
+
+    async def _tabs_for(self, owner: str) -> list[_Tab]:
+        await self._context(owner)
+        return self._tabs[owner]
+
+    async def _new_tab(self, owner: str, url: str = "") -> _Tab:
+        ctx = await self._context(owner)
+        page = await ctx.new_page()
+        tab = _Tab(id=self._next_tab, page=page)
+        self._next_tab += 1
+        self._tabs[owner].append(tab)
+        self._active[owner] = tab.id
+        if url:
+            await page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        return tab
+
+    async def _current(self, owner: str, tab_id: int | None = None) -> _Tab:
+        tabs = await self._tabs_for(owner)
+        if tab_id and tab_id > 0:
+            for tab in tabs:
+                if tab.id == tab_id:
+                    self._active[owner] = tab.id
+                    return tab
+            raise BrowserUnavailableError(f"tab {tab_id} not found")
+        if not tabs:
+            return await self._new_tab(owner)
+        active = self._active.get(owner)
+        for tab in tabs:
+            if tab.id == active:
+                return tab
+        return tabs[-1]
+
+    async def _info(self, owner: str, tab: _Tab) -> dict[str, Any]:
+        try:
+            title = await tab.page.title()
+        except Exception:  # noqa: BLE001 — 页面可能已关闭
+            title = ""
         return {
-            "status": "ok",
-            "method": method,
-            "client_id": client_id,
-            "params": params,
-            "note": "stub hub",
+            "tab_id": tab.id,
+            "url": getattr(tab.page, "url", ""),
+            "title": title,
+            "active": self._active.get(owner) == tab.id,
         }
 
+    async def navigate(
+        self, owner: str, url: str, tab_id: int | None = None
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        resp = await tab.page.goto(url, wait_until="domcontentloaded", timeout=30000)
+        return {
+            **await self._info(owner, tab),
+            "status": getattr(resp, "status", 0) if resp is not None else 0,
+        }
 
-# 生产默认为 None：未绑定真实 Hub 时浏览器工具 fail-loud，绝不返回假的默认结果
-# （原来默认 StubHub 会让 LLM 以为浏览器 RPA 成功，实则什么都没做 — S 修复）。
-_hub: BrowserHub | None = None
+    async def click(
+        self, owner: str, selector: str, tab_id: int | None = None
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        await tab.page.locator(selector).first.click(timeout=15000)
+        return {"ok": True, **await self._info(owner, tab)}
 
+    async def type_text(
+        self, owner: str, selector: str, text: str, tab_id: int | None = None
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        await tab.page.locator(selector).first.fill(text, timeout=15000)
+        return {"ok": True, **await self._info(owner, tab)}
 
-def bind_hub(hub: BrowserHub) -> None:
-    global _hub
-    _hub = hub
+    async def read(
+        self, owner: str, selector: str, tab_id: int | None = None
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        locator = tab.page.locator(selector).first
+        text = await locator.inner_text(timeout=15000)
+        html = await locator.inner_html(timeout=15000)
+        return {
+            "text": text[:_MAX_TEXT],
+            "html": html[:_MAX_HTML],
+            "truncated": len(text) > _MAX_TEXT or len(html) > _MAX_HTML,
+            **await self._info(owner, tab),
+        }
 
+    async def screenshot(
+        self, owner: str, *, full_page: bool = False, tab_id: int | None = None
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        data = await tab.page.screenshot(full_page=full_page, type="png")
+        return {
+            "mime": "image/png",
+            "bytes": len(data),
+            "image_base64": base64.b64encode(data).decode("ascii"),
+            **await self._info(owner, tab),
+        }
 
-class GatewayBrowserHub:
-    """真实 Hub：经 Go 网关 /v1/rpa/exec 把命令发给已连接浏览器插件(Chrome Extension /ws/rpa)。
-
-    通过环境变量 RPA_GATEWAY_URL(=http://gateway:8080) 开启；未配置则浏览器工具不可用。
-    请求携带共享 X-Internal-Token，由 Go 网关校验（与网关→引擎互信同源）。
-    使用共享 httpx.AsyncClient 连接池，避免每次调用新建连接（R6 修复）。
-    """
-
-    def __init__(self, base_url: str, *, trusted_internal: bool = False):
-        import httpx
-
-        from app.tools.ssrf import assert_safe_url
-
-        # `trusted_internal`：地址来自**我们自己的配置**（`settings.gateway_internal_url`），
-        # 不是模型可控输入，所以跳过私网/回环拦截 —— 桌面端网关就监听在 127.0.0.1，
-        # 照常检查会让浏览器工具在单机部署下必然起不来。
-        # scheme 仍然校验：只允许 http/https，避免被配置成 `file://` 之类。
-        if trusted_internal:
-            from urllib.parse import urlparse
-
-            parsed = urlparse(base_url)
-            if parsed.scheme not in ("http", "https") or not parsed.hostname:
-                raise ValueError(f"invalid internal gateway url: {base_url}")
+    async def scroll(
+        self,
+        owner: str,
+        direction: str = "down",
+        amount: int = 500,
+        tab_id: int | None = None,
+    ) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
+        dx = dy = 0
+        if direction == "down":
+            dy = amount
+        elif direction == "up":
+            dy = -amount
+        elif direction == "right":
+            dx = amount
+        elif direction == "left":
+            dx = -amount
         else:
-            assert_safe_url(base_url)
-        self._base_url = base_url.rstrip("/")
-        self._client = httpx.AsyncClient(
-            timeout=httpx.Timeout(60.0),
-            follow_redirects=False,
-        )
+            return {"error": "direction must be up/down/left/right"}
+        await tab.page.evaluate("([x, y]) => window.scrollBy(x, y)", [dx, dy])
+        return {
+            "ok": True,
+            "direction": direction,
+            "amount": amount,
+            **await self._info(owner, tab),
+        }
 
-    async def connected_client_ids(self, user_id: str = "") -> list[str]:
-        import os
-
-        from app.config import settings
-
-        url = f"{self._base_url}/v1/rpa/clients"
-        resp = await self._client.get(
-            url,
-            params={"user_id": user_id} if user_id else None,
-            headers={
-                "X-Internal-Token": settings.internal_token
-                or os.getenv("INTERNAL_TOKEN", "")
-            },
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        return data.get("client_ids") or []
-
-    async def exec_command(
-        self, client_id: str, method: str, params: dict[str, Any], user_id: str = ""
-    ) -> Any:
-        import os
-
-        from app.config import settings
-
-        url = f"{self._base_url}/v1/rpa/exec"
-        body: dict[str, Any] = {"client_id": client_id, "method": method, "params": params}
-        if user_id:
-            body["user_id"] = user_id
-        resp = await self._client.post(
-            url,
-            json=body,
-            headers={
-                "X-Internal-Token": settings.internal_token
-                or os.getenv("INTERNAL_TOKEN", "")
-            },
-        )
-        resp.raise_for_status()
-        return resp.json()
-
-
-def _init_default_hub() -> None:
-    """依据配置绑定真实网关 Hub；无配置则保持 None（工具 fail-loud）。
-
-    地址优先级：`RPA_GATEWAY_URL` > `settings.gateway_internal_url`。
-
-    为什么要回落到 `gateway_internal_url`：Go 网关**本来就**挂载了
-    `POST /v1/rpa/exec` 与 `/v1/rpa/clients`（`internal/api/routes_agent.go`），
-    而桌面端从不设置 `RPA_GATEWAY_URL`，于是浏览器工具恒报 "no hub bound" ——
-    一个已经具备的服务因为一个没人设的环境变量而整套不可用。这是配置默认值问题，
-    不是缺实现。
-
-    标记 `trusted_internal=True`：该地址来自我们自己的配置，不是模型输入，
-    因此跳过 SSRF 的私网拦截（桌面端网关就监听 127.0.0.1）。
-    """
-    import os
-
-    global _hub
-    addr = os.getenv("RPA_GATEWAY_URL", "").strip()
-    trusted = True
-    if not addr:
+    async def state(self, owner: str, tab_id: int | None = None) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
         try:
-            from app.config import settings
+            text = await tab.page.locator("body").inner_text(timeout=5000)
+        except Exception:  # noqa: BLE001 — 页面无 body / 已关闭
+            text = ""
+        return {
+            "text": text[:_MAX_TEXT],
+            "truncated": len(text) > _MAX_TEXT,
+            **await self._info(owner, tab),
+        }
 
-            addr = (settings.gateway_internal_url or "").strip()
-        except Exception as exc:  # noqa: BLE001 — 配置不可读就不绑，保持 fail-loud
-            logger.warning("browser hub: settings unavailable: %s", exc)
-            return
-    if addr:
+    async def tab_list(self, owner: str) -> dict[str, Any]:
+        tabs = self._tabs.get(owner)
+        if not tabs:
+            return {"tabs": []}
+        return {"tabs": [await self._info(owner, tab) for tab in tabs]}
+
+    async def tab_create(self, owner: str, url: str = "") -> dict[str, Any]:
+        tab = await self._new_tab(owner, url)
+        return await self._info(owner, tab)
+
+    async def tab_switch(self, owner: str, tab_id: int) -> dict[str, Any]:
+        tab = await self._current(owner, tab_id)
         try:
-            _hub = GatewayBrowserHub(addr, trusted_internal=trusted)
-            logger.info("Browser RPA hub bound to gateway: %s", addr)
-        except Exception as exc:  # noqa: BLE001
-            # 绑不上不是致命错误：浏览器工具会继续 fail-loud 并说清原因，
-            # 而引擎其余能力不受影响。
-            logger.warning("browser hub bind failed (%s): %s", addr, exc)
+            await tab.page.bring_to_front()
+        except Exception:  # noqa: BLE001 — headless 下可能不支持
+            pass
+        return await self._info(owner, tab)
+
+    async def tab_close(self, owner: str, tab_id: int) -> dict[str, Any]:
+        tabs = await self._tabs_for(owner)
+        target = next((tab for tab in tabs if tab.id == tab_id), None)
+        if target is None:
+            raise BrowserUnavailableError(f"tab {tab_id} not found")
+        await target.page.close()
+        self._tabs[owner] = [tab for tab in tabs if tab.id != tab_id]
+        if self._active.get(owner) == tab_id:
+            self._active[owner] = self._tabs[owner][-1].id if self._tabs[owner] else 0
+        return {"closed": tab_id, "active": self._active.get(owner, 0)}
 
 
-_init_default_hub()
+_manager: BrowserManager | None = None
 
 
-def _hub_or_raise() -> BrowserHub:
-    """取当前 Hub；未绑定即 fail-loud（生产不落 StubHub 假实现）。"""
-    if _hub is None:
-        raise RuntimeError(
-            "browser RPA not available: no hub bound (set RPA_GATEWAY_URL to the Go gateway)"
-        )
-    return _hub
+def _owner() -> str:
+    tenant = get_tenant_id_int()
+    user = get_user_id()
+    return f"{tenant}:{user}" if tenant or user else "local"
 
 
-async def _resolve_client(tab_id: int | None = None) -> str:
-    from app.tools.context import get_user_id
+def _validate_url(url: str) -> str | None:
+    """只允许 http/https；阻止 file/javascript/data 等本地/脚本路径。"""
+    from urllib.parse import urlparse
 
-    # 按当前用户过滤：只在该用户自己的浏览器插件里挑选，避免选到（或投给）他人连接。
-    ids = await _hub_or_raise().connected_client_ids(get_user_id())
-    if not ids:
-        raise RuntimeError("no connected browser clients")
-    return ids[0]
-
-
-async def _exec(
-    method: str, params: dict[str, Any], tab_id: int | None = None
-) -> dict[str, Any]:
-    from app.tools.context import get_user_id
-
-    hub = _hub_or_raise()
-    client_id = await _resolve_client(tab_id)
-    if tab_id and tab_id > 0:
-        params = {**params, "tabId": tab_id}
-    result = await hub.exec_command(client_id, method, params, get_user_id())
-    return result if isinstance(result, dict) else {"result": result}
+    if urlparse(url).scheme.lower() not in ("http", "https"):
+        return "only http/https URLs are allowed"
+    return None
 
 
-# ── 工具实现 ──────────────────────────────────────────────────
+def _mgr() -> BrowserManager:
+    global _manager
+    if _manager is None:
+        _manager = BrowserManager()
+    return _manager
+
+
+def bind_manager(manager: BrowserManager | None) -> None:
+    """测试注入点；生产使用进程内单例。"""
+    global _manager
+    _manager = manager
+
+
+# ── 工具实现（工具名/参数保持旧契约） ─────────────────────────
+
+
 async def browser_navigate(url: str, tab_id: int | None = None) -> dict[str, Any]:
     if not url:
         return {"error": "url is required"}
-    return await _exec("browser_navigate", {"url": url}, tab_id)
+    invalid = _validate_url(url)
+    if invalid:
+        return {"error": invalid}
+    return await _mgr().navigate(_owner(), url, tab_id)
 
 
 async def browser_click(selector: str, tab_id: int | None = None) -> dict[str, Any]:
     if not selector:
         return {"error": "selector is required"}
-    return await _exec("browser_click", {"selector": selector}, tab_id)
+    return await _mgr().click(_owner(), selector, tab_id)
 
 
 async def browser_type(
@@ -222,61 +312,60 @@ async def browser_type(
 ) -> dict[str, Any]:
     if not selector or not text:
         return {"error": "selector and text are required"}
-    return await _exec("browser_type", {"selector": selector, "text": text}, tab_id)
+    return await _mgr().type_text(_owner(), selector, text, tab_id)
 
 
 async def browser_read(selector: str, tab_id: int | None = None) -> dict[str, Any]:
     if not selector:
         return {"error": "selector is required"}
-    return await _exec("browser_read", {"selector": selector}, tab_id)
+    return await _mgr().read(_owner(), selector, tab_id)
 
 
 async def browser_screenshot(
     tab_id: int | None = None, full_page: bool = False
 ) -> dict[str, Any]:
-    return await _exec("browser_screenshot", {"fullPage": full_page}, tab_id)
+    return await _mgr().screenshot(_owner(), full_page=full_page, tab_id=tab_id)
 
 
 async def browser_scroll(
     direction: str = "down", amount: int = 500, tab_id: int | None = None
 ) -> dict[str, Any]:
-    return await _exec("browser_scroll", {"direction": direction, "amount": amount}, tab_id)
+    return await _mgr().scroll(_owner(), direction, amount, tab_id)
 
 
 async def browser_get_state(tab_id: int | None = None) -> dict[str, Any]:
-    return await _exec("browser_get_state", {}, tab_id)
+    return await _mgr().state(_owner(), tab_id)
 
 
 async def browser_tab_list() -> dict[str, Any]:
-    return await _exec("browser_tab_list", {})
+    return await _mgr().tab_list(_owner())
 
 
 async def browser_tab_create(
     url: str = "", tab_id: int | None = None
 ) -> dict[str, Any]:
-    params: dict[str, Any] = {}
     if url:
-        params["url"] = url
-    return await _exec("browser_tab_create", params)
+        invalid = _validate_url(url)
+        if invalid:
+            return {"error": invalid}
+    return await _mgr().tab_create(_owner(), url)
 
 
 async def browser_tab_switch(tab_id: int) -> dict[str, Any]:
     if not tab_id or tab_id <= 0:
         return {"error": "tabId is required"}
-    return await _exec("browser_tab_switch", {"tabId": tab_id})
+    return await _mgr().tab_switch(_owner(), tab_id)
 
 
 async def browser_tab_close(tab_id: int) -> dict[str, Any]:
     if not tab_id or tab_id <= 0:
         return {"error": "tabId is required"}
-    return await _exec("browser_tab_close", {"tabId": tab_id})
+    return await _mgr().tab_close(_owner(), tab_id)
 
 
-# ── 注册 ──────────────────────────────────────────────────────
-# 显式标注 handler 类型：11 个工具签名各不相同，不标注的话 mypy 会把它们 join 成
-# `function`，注册时匹配不上 registry 要求的 Callable[..., Awaitable[Any]]。
-_BrowserHandler = Callable[..., Awaitable[dict[str, Any]]]
-_BROWSER_TOOLS: list[tuple[str, str, dict[str, Any], list[str], _BrowserHandler]] = [
+# ── 注册（11 个工具，名称/顺序与旧契约一致） ──────────────────
+
+_TOOL_DEFS: list[tuple[str, str, dict[str, Any], list[str], Any]] = [
     (
         "browser_navigate",
         "Navigate to a URL",
@@ -361,10 +450,10 @@ _BROWSER_TOOLS: list[tuple[str, str, dict[str, Any], list[str], _BrowserHandler]
     ),
 ]
 
-for name, desc, props, required, handler in _BROWSER_TOOLS:
+for _name, _desc, _props, _required, _handler in _TOOL_DEFS:
     registry.register(
-        name=name,
-        description=desc,
-        parameters={"type": "object", "properties": props, "required": required},
-        handler=handler,
+        name=_name,
+        description=_desc,
+        parameters={"type": "object", "properties": _props, "required": _required},
+        handler=_handler,
     )

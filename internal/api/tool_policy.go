@@ -40,6 +40,7 @@ var toolLevelPrefixes = []struct {
 	level  ToolLevel
 }{
 	{"browser", ToolLevelExternal},
+	{"computer", ToolLevelExternal},
 	{"web_", ToolLevelExternal},
 	{"mcp_", ToolLevelExternal},
 }

@@ -86,9 +86,13 @@ NETWORK_TOOL_NAMES: frozenset[str] = frozenset(
 )
 
 #: 浏览器工具的公共前缀。``credential=isolated`` 下整体禁用，理由见
-#: :func:`credential_tool_denial` —— 它们跑在**用户自己的 Chrome** 里（带 cookie/session），
-#: 那是用户凭据的一部分，不是项目文件。
+#: :func:`credential_tool_denial` —— 浏览器可能通过 CHIRON_BROWSER_CDP_URL 连到
+#: 用户自己的 Chrome（带 cookie/session），即使 headless 也能用已有登录态访问站点。
 BROWSER_TOOL_PREFIX = "browser_"
+
+#: 桌面控制工具的公共前缀。它可以操作任意应用（包括浏览器与凭据管理器），
+#: 因此在 offline 与 credential=isolated 下都整体禁用。
+COMPUTER_TOOL_PREFIX = "computer_"
 
 #: 代理外部能力的单一入口（``use_capability``）：背后挂什么工具由 MCP/插件决定，
 #: 库里无法保证只读 ⇒ 凭证隔离下不放行。
@@ -271,7 +275,12 @@ def network_tool_denial(tool_name: str, *, source: str = "builtin") -> str | Non
     if not policy.offline:
         return None
     name = (tool_name or "").strip()
-    if source == "mcp" or name in NETWORK_TOOL_NAMES or name in NETWORK_ADMIN_TOOL_NAMES:
+    if (
+        source == "mcp"
+        or name in NETWORK_TOOL_NAMES
+        or name in NETWORK_ADMIN_TOOL_NAMES
+        or name.startswith(COMPUTER_TOOL_PREFIX)
+    ):
         return (
             f"isolation_network_denied: tool '{name}' is not allowed when "
             f"network policy is {policy.network.value} "
@@ -311,8 +320,13 @@ def credential_tool_denial(
     )
     if name.startswith(BROWSER_TOOL_PREFIX):
         return (
-            "isolation_credential_denied: browser tools run inside your own Chrome "
-            f"profile (cookies / logged-in sessions) and are disabled under {suffix}"
+            "isolation_credential_denied: browser tools can connect to your browser "
+            f"profile (CDP) and reach logged-in sessions; disabled under {suffix}"
+        )
+    if name.startswith(COMPUTER_TOOL_PREFIX):
+        return (
+            "isolation_credential_denied: computer control can read any desktop app "
+            f"(including credential stores) and is disabled under {suffix}"
         )
     if name in CREDENTIAL_PROXY_TOOL_NAMES:
         return (

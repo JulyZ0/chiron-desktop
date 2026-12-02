@@ -1,12 +1,9 @@
-"""browser.py RPA 工具注册与 StubHub 行为测试。
+"""browser.py 注册契约与 Playwright 后端注入测试。
 
-核心意图:
-- 11 个浏览器工具必须全部注册到本地 registry（对标 Go rpa_browser.go）
-- StubHub 命令透传（method/params/client_id 完整到达 Hub）
-- bind_hub 注入点可替换真实 Hub（Chrome Extension WebSocket）
-- 无已连接客户端时 fail-loud（RuntimeError，不返回假结果）
-- 参数校验: 缺 url/selector/text/tabId 时返回明确 error
+工具名/参数是模型可见契约，必须与旧版一致；执行后端已从 RPA Hub 换成 Playwright，
+这里用 FakeManager 验证参数透传与 fail-loud 语义，不启动真实浏览器。
 """
+
 from __future__ import annotations
 
 import pytest
@@ -15,25 +12,80 @@ import app.main  # noqa: F401 — 初始化 app 包，避免循环导入
 from app.tools import browser
 from app.tools.registry import registry
 
-# ── 注册完整性 ──────────────────────────────────────────────
-
 EXPECTED_TOOLS = {
-    "browser_navigate", "browser_click", "browser_type", "browser_read",
-    "browser_screenshot", "browser_scroll", "browser_get_state",
-    "browser_tab_list", "browser_tab_create", "browser_tab_switch",
+    "browser_navigate",
+    "browser_click",
+    "browser_type",
+    "browser_read",
+    "browser_screenshot",
+    "browser_scroll",
+    "browser_get_state",
+    "browser_tab_list",
+    "browser_tab_create",
+    "browser_tab_switch",
     "browser_tab_close",
 }
 
 
+class FakeManager:
+    """记录调用参数的浏览器替身。"""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, dict]] = []
+
+    async def _record(self, method: str, owner: str, **kwargs) -> dict:
+        self.calls.append((owner, method, kwargs))
+        return {"ok": True, "method": method}
+
+    async def navigate(self, owner, url, tab_id=None):
+        return await self._record("navigate", owner, url=url, tab_id=tab_id)
+
+    async def click(self, owner, selector, tab_id=None):
+        return await self._record("click", owner, selector=selector, tab_id=tab_id)
+
+    async def type_text(self, owner, selector, text, tab_id=None):
+        return await self._record("type", owner, selector=selector, text=text, tab_id=tab_id)
+
+    async def read(self, owner, selector, tab_id=None):
+        return await self._record("read", owner, selector=selector, tab_id=tab_id)
+
+    async def screenshot(self, owner, *, full_page=False, tab_id=None):
+        return await self._record("screenshot", owner, full_page=full_page, tab_id=tab_id)
+
+    async def scroll(self, owner, direction="down", amount=500, tab_id=None):
+        return await self._record(
+            "scroll", owner, direction=direction, amount=amount, tab_id=tab_id
+        )
+
+    async def state(self, owner, tab_id=None):
+        return await self._record("state", owner, tab_id=tab_id)
+
+    async def tab_list(self, owner):
+        return await self._record("tab_list", owner)
+
+    async def tab_create(self, owner, url=""):
+        return await self._record("tab_create", owner, url=url)
+
+    async def tab_switch(self, owner, tab_id):
+        return await self._record("tab_switch", owner, tab_id=tab_id)
+
+    async def tab_close(self, owner, tab_id):
+        return await self._record("tab_close", owner, tab_id=tab_id)
+
+
+@pytest.fixture
+def fake_manager(monkeypatch):
+    manager = FakeManager()
+    monkeypatch.setattr(browser, "_manager", manager)
+    return manager
+
+
 def test_all_11_browser_tools_registered():
-    """对标 Go rpa_browser.go: 11 个工具一个不少。"""
     registered = {n for n in registry.list_names() if n.startswith("browser_")}
-    assert EXPECTED_TOOLS <= registered, f"缺失: {EXPECTED_TOOLS - registered}"
-    assert len(registered) == len(EXPECTED_TOOLS), f"多余: {registered - EXPECTED_TOOLS}"
+    assert registered == EXPECTED_TOOLS
 
 
 def test_browser_tool_schemas_have_required_params():
-    """必填参数（url/selector/text/tabId）必须在 schema.required 中声明。"""
     navigate = registry.get("browser_navigate")
     assert navigate is not None
     assert "url" in navigate.parameters.get("required", [])
@@ -44,175 +96,81 @@ def test_browser_tool_schemas_have_required_params():
 
     switch = registry.get("browser_tab_switch")
     assert switch is not None
-    # 参数名必须是 **snake_case**：handler 签名为 `browser_tab_switch(tab_id)`，
-    # schema 若写 camelCase（曾经的 "tabId"）会让模型传了却收不到 ⇒ 调用必 TypeError。
     assert "tab_id" in switch.parameters.get("required", [])
 
 
-# ── StubHub 命令透传 ────────────────────────────────────────
-
-
-@pytest.fixture
-def stub_hub(monkeypatch):
-    """显式绑定 StubHub，验证命令透传（仅测试夹具；生产默认无 hub → fail-loud）。"""
-    monkeypatch.setattr(browser, "_hub", browser.StubHub())
-
-
-async def test_navigate_forwards_url_to_hub(stub_hub):
+async def test_navigate_forwards_url(fake_manager):
     result = await browser.browser_navigate("https://example.com")
-    assert result["method"] == "browser_navigate"
-    assert result["params"]["url"] == "https://example.com"
-    assert result["status"] == "ok"
+    assert result["method"] == "navigate"
+    assert fake_manager.calls[0][1:] == (
+        "navigate",
+        {"url": "https://example.com", "tab_id": None},
+    )
 
 
-async def test_click_forwards_selector(stub_hub):
-    result = await browser.browser_click("#submit-btn")
-    assert result["method"] == "browser_click"
-    assert result["params"]["selector"] == "#submit-btn"
+async def test_click_forwards_selector(fake_manager):
+    await browser.browser_click("#submit-btn")
+    assert fake_manager.calls[0][2]["selector"] == "#submit-btn"
 
 
-async def test_type_forwards_selector_and_text(stub_hub):
-    result = await browser.browser_type("#search", "hello world")
-    assert result["params"]["selector"] == "#search"
-    assert result["params"]["text"] == "hello world"
+async def test_type_forwards_selector_and_text(fake_manager):
+    await browser.browser_type("#search", "hello world")
+    call = fake_manager.calls[0][2]
+    assert call["selector"] == "#search"
+    assert call["text"] == "hello world"
 
 
-async def test_screenshot_defaults(stub_hub):
-    result = await browser.browser_screenshot(full_page=True)
-    assert result["method"] == "browser_screenshot"
-    assert result["params"]["fullPage"] is True
+async def test_screenshot_defaults(fake_manager):
+    await browser.browser_screenshot(full_page=True)
+    assert fake_manager.calls[0][2]["full_page"] is True
 
 
-async def test_scroll_params(stub_hub):
-    result = await browser.browser_scroll(direction="up", amount=300)
-    assert result["params"]["direction"] == "up"
-    assert result["params"]["amount"] == 300
+async def test_scroll_params(fake_manager):
+    await browser.browser_scroll(direction="up", amount=300)
+    call = fake_manager.calls[0][2]
+    assert call["direction"] == "up"
+    assert call["amount"] == 300
 
 
-async def test_tab_id_injected_into_params(stub_hub):
-    result = await browser.browser_navigate("https://example.com", tab_id=7)
-    assert result["params"]["tabId"] == 7
+async def test_tab_id_forwarded(fake_manager):
+    await browser.browser_navigate("https://example.com", tab_id=7)
+    assert fake_manager.calls[0][2]["tab_id"] == 7
 
 
-# ── 参数校验 (fail-loud 语义) ───────────────────────────────
-
-async def test_navigate_empty_url_rejected():
-    result = await browser.browser_navigate("")
-    assert "error" in result
+async def test_navigate_empty_url_rejected(fake_manager):
+    assert "error" in await browser.browser_navigate("")
 
 
-async def test_click_empty_selector_rejected():
-    result = await browser.browser_click("")
-    assert "error" in result
+async def test_navigate_rejects_non_http_scheme(fake_manager):
+    for url in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"):
+        assert "error" in await browser.browser_navigate(url), url
 
 
-async def test_type_empty_text_rejected():
-    result = await browser.browser_type("#sel", "")
-    assert "error" in result
+async def test_click_empty_selector_rejected(fake_manager):
+    assert "error" in await browser.browser_click("")
 
 
-async def test_tab_switch_invalid_id_rejected():
+async def test_type_empty_text_rejected(fake_manager):
+    assert "error" in await browser.browser_type("#sel", "")
+
+
+async def test_tab_switch_invalid_id_rejected(fake_manager):
     assert "error" in await browser.browser_tab_switch(0)
     assert "error" in await browser.browser_tab_switch(-1)
 
 
-# ── bind_hub 注入点 ─────────────────────────────────────────
+async def test_playwright_missing_fails_loud(monkeypatch):
+    """未安装 Playwright 时必须明确报错，不返回假成功。"""
+    import builtins
 
-class RecordingHub:
-    """记录命令的真实 Hub 替身（模拟 Chrome Extension WebSocket）。"""
+    real_import = builtins.__import__
 
-    def __init__(self):
-        self.commands: list[tuple[str, str, dict]] = []
+    def _fake_import(name, *args, **kwargs):
+        if name.startswith("playwright"):
+            raise ImportError("no playwright")
+        return real_import(name, *args, **kwargs)
 
-    async def connected_client_ids(self, user_id: str = "") -> list[str]:
-        return ["ext-client-1"]
-
-    async def exec_command(
-        self, client_id: str, method: str, params: dict, user_id: str = ""
-    ) -> dict:
-        self.commands.append((client_id, method, dict(params)))
-        return {"status": "ok", "real": True}
-
-
-@pytest.fixture
-def recording_hub(monkeypatch):
-    hub = RecordingHub()
-    monkeypatch.setattr(browser, "_hub", hub)
-    return hub
-
-
-async def test_bind_hub_replaces_stub(recording_hub):
-    """bind_hub/_hub 替换后命令走真实 Hub。"""
-    result = await browser.browser_navigate("https://real.example.com")
-    assert result == {"status": "ok", "real": True}
-    client_id, method, params = recording_hub.commands[0]
-    assert client_id == "ext-client-1"
-    assert method == "browser_navigate"
-    assert params["url"] == "https://real.example.com"
-
-
-async def test_no_connected_clients_fails_loud(monkeypatch):
-    """Hub 无客户端连接必须抛错，不返回假结果。"""
-
-    class EmptyHub:
-        async def connected_client_ids(self, user_id: str = "") -> list[str]:
-            return []
-
-        async def exec_command(self, client_id, method, params, user_id: str = ""):
-            raise AssertionError("should not be called")
-
-    monkeypatch.setattr(browser, "_hub", EmptyHub())
-    with pytest.raises(RuntimeError, match="no connected browser clients"):
-        await browser.browser_navigate("https://example.com")
-
-
-async def test_stubhub_connected_client_ids():
-    """默认 StubHub 提供 stub-client 占位。"""
-    ids = await browser.StubHub().connected_client_ids()
-    assert "stub-client" in ids
-
-
-# ── S 修复:生产无真实 hub 绝不返回假成功 ───────────────────────
-
-async def test_no_hub_fails_loud(monkeypatch):
-    """未绑定任何 hub 时浏览器工具必须明确报错,不得返回假成功。"""
-    monkeypatch.setattr(browser, "_hub", None)
-    with pytest.raises(RuntimeError, match="browser RPA not available"):
-        await browser.browser_navigate("https://example.com")
-
-
-def test_default_hub_is_none():
-    """默认 _hub 必须为 None(生产不落 StubHub 假实现)。"""
-    assert browser._hub is None or not isinstance(browser._hub, browser.StubHub)
-
-# ── 桌面端默认绑定：不再依赖用户手工设 RPA_GATEWAY_URL ──────────
-
-def test_init_default_hub_falls_back_to_gateway_internal_url(monkeypatch):
-    """没设 RPA_GATEWAY_URL 时，必须回落到 settings.gateway_internal_url。
-
-    Go 网关本来就挂载了 /v1/rpa/exec 与 /v1/rpa/clients，而桌面端从不设置
-    RPA_GATEWAY_URL —— 不回落的直接后果是浏览器工具在一台齐全的机器上恒报
-    "no hub bound"，11 个工具全部不可用。
-    """
-    from app.config import settings
-
-    monkeypatch.delenv("RPA_GATEWAY_URL", raising=False)
-    monkeypatch.setattr(settings, "gateway_internal_url", "http://127.0.0.1:8080", raising=False)
-    monkeypatch.setattr(browser, "_hub", None)
-
-    browser._init_default_hub()
-
-    assert isinstance(browser._hub, browser.GatewayBrowserHub)
-    # 回环地址必须能建起来：它来自我们自己的配置，不该被 SSRF 私网规则挡掉
-    assert "127.0.0.1" in browser._hub._base_url
-
-
-def test_init_default_hub_keeps_env_override(monkeypatch):
-    """显式设了 RPA_GATEWAY_URL 就听它的（运维覆盖优先于默认值）。"""
-    monkeypatch.setenv("RPA_GATEWAY_URL", "http://gateway:8080")
-    monkeypatch.setattr(browser, "_hub", None)
-
-    browser._init_default_hub()
-
-    assert isinstance(browser._hub, browser.GatewayBrowserHub)
-    assert browser._hub._base_url == "http://gateway:8080"
+    monkeypatch.setattr(builtins, "__import__", _fake_import)
+    manager = browser.BrowserManager()
+    with pytest.raises(browser.BrowserUnavailableError, match="playwright is not installed"):
+        await manager._ensure_browser()

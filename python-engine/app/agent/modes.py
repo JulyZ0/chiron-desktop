@@ -62,6 +62,28 @@ CORE_TOOL_NAMES = frozenset(
         "job_kill",  # 终止后台作业（delete 级，需人工确认）
         "job_list",  # 恢复本会话的后台作业清单（job_id 丢失时）
         "use_capability",  # P7：外部能力（MCP / 插件）的单一代理入口
+        # 浏览器（Playwright 后端）。旧实现藏在 use_capability 后面，模型要先
+        # “发现再代理”才能用；browser-use skill 直接调用这些名字，必须默认可见。
+        "browser_navigate",
+        "browser_click",
+        "browser_type",
+        "browser_read",
+        "browser_screenshot",
+        "browser_scroll",
+        "browser_get_state",
+        "browser_tab_list",
+        "browser_tab_create",
+        "browser_tab_switch",
+        "browser_tab_close",
+        # Windows 桌面控制（UIA）；动作是 external 级，运行时仍需人工确认。
+        "computer_list_windows",
+        "computer_get_app_state",
+        "computer_click",
+        "computer_type",
+        "computer_set_value",
+        "computer_key",
+        "computer_scroll",
+        "computer_screenshot",
         "best_of_n",  # 差距D：多条路并排比较后选优（重构/修 bug/设计取舍）
         # 模型自主整理上下文。注册了却不可见 = 这条能力等于不存在（`media_create` 踩过
         # 同一个坑）。它只在模型主动调用时才占上下文，平时零成本。

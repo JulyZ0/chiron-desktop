@@ -37,6 +37,9 @@ dependencies = [
     "python-multipart>=0.0.20",
     "pypdf>=7.0",
     "python-docx>=1.1.0",
+    # 浏览器 / 桌面控制（app/tools/browser.py、app/tools/computer.py）
+    "playwright>=1.50",
+    "uiautomation>=2.0; sys_platform == 'win32'",
     # HTTP / HTML —— gateway/router.py 顶层用 aiohttp、tools/web.py 顶层用 bs4
     "aiohttp>=3.12.0",
     "beautifulsoup4>=4.13.0",
@@ -159,7 +162,7 @@ warn_unused_configs = true
 # 若日后要更严的检查，可分别评估 types-psutil / asyncpg-stubs。
 # jsonschema 同理（S4 用它做完整 JSON Schema 校验）：发行版不保证带 py.typed。
 [[tool.mypy.overrides]]
-module = ["asyncpg", "boto3.*", "botocore.*", "docx", "jsonschema", "langchain.*", "markitdown", "openpyxl", "opentelemetry.*", "pdfplumber", "psutil", "pymilvus", "sentence_transformers", "unstructured.*", "uvicorn"]
+module = ["asyncpg", "boto3.*", "botocore.*", "docx", "jsonschema", "langchain.*", "markitdown", "openpyxl", "opentelemetry.*", "pdfplumber", "psutil", "pymilvus", "sentence_transformers", "uiautomation", "unstructured.*", "uvicorn"]
 ignore_missing_imports = true
 
 # jsonschema 已在上面的 ignore_missing_imports 里，但发行版不带 py.typed：

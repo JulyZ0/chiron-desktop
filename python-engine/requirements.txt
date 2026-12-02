@@ -28,6 +28,11 @@ python-multipart==0.0.34
 cryptography==50.0.2
 pypdf==7.2.0
 python-docx==1.2.0
+# 浏览器工具（app/tools/browser.py）：Playwright。首次使用前需
+# `python -m playwright install chromium`，或通过 CHIRON_BROWSER_CDP_URL 连接现有浏览器。
+playwright==1.57.0
+# 桌面控制工具（app/tools/computer.py）：Windows UIAutomation；非 Windows 不安装。
+uiautomation==2.0.29; sys_platform == "win32"
 # HTTP / HTML —— app/gateway/router.py 顶层 import aiohttp、app/tools/web.py 顶层 import bs4，
 # 两者都不曾被任何已声明依赖传递带入（此前 CI 只装本文件，Mypy 与 Pytest 首次运行都会红）。
 # httpx **必须显式声明**（旧注释说"openai 会带入"，已失效）：
