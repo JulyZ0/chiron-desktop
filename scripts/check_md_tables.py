@@ -28,7 +28,8 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 BASELINE = REPO / "scripts" / "md_tables_baseline.txt"
-SKIP_PREFIXES = ("vendor/", "node_modules/", "frontend-vue/dist/")
+SKIP_PREFIXES = ("vendor/", "node_modules/", "frontend-vue/dist/", "bundled/")
+# `bundled/` 是第三方插件包的只读副本，表格结构由上游维护。
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 
 

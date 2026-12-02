@@ -37,6 +37,7 @@ const {
   net,
   screen,
   nativeTheme,
+  protocol,
 } = require('electron')
 const fs = require('node:fs')
 const crypto = require('node:crypto')
@@ -58,6 +59,15 @@ const {
 } = require('./config.cjs')
 const shared = require('./shared.cjs')
 const captchaCsp = require('./captcha-csp.cjs')
+const pluginHost = require('./plugin-host.cjs')
+// 插件 UI 的自定义 scheme 必须在 app ready 之前登记；否则 renderer 里的
+// chiron-plugin:// iframe 会被当成未知 scheme 直接拒绝。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: pluginHost.SCHEME,
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false },
+  },
+])
 const engineEnvSettings = require('./engine-env.cjs')
 const dataDirAcl = require('./data-dir-acl.cjs')
 const { createSensitiveStoreGate } = require('./sensitive-store-gate.cjs')
@@ -1477,6 +1487,10 @@ function configureSession(partition) {
   const winSession = session.fromPartition(partition)
   if (configuredSessions.has(winSession)) return winSession
   configuredSessions.add(winSession)
+
+  // 插件 UI 只读协议：chiron-plugin://<plugin>/<asset>。
+  // 注册在窗口实际使用的 session 上（不是 defaultSession），分区之间互不串。
+  pluginHost.registerProtocol(winSession)
 
   // 桌面壳从 file:// 访问 API：浏览器把 Origin 序列化成 null，后端 CORS 白名单
   // 不会为 null 返回 Access-Control-Allow-Origin，带 Authorization 的预检会被

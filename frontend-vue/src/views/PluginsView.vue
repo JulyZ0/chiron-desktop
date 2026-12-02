@@ -13,8 +13,10 @@ import { api, listAgents } from '../api'
 import PageSkeleton from '../components/common/PageSkeleton.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import AttachToAgentDialog from '../components/common/AttachToAgentDialog.vue'
+import PluginSurface from '../components/plugins/PluginSurface.vue'
 import { bindingUsageOf, collectBindingUsage, type BindingUsage } from '../utils/kbUsage'
 import { getPluginAllowlist, updatePluginAllowlist } from '../api/admin'
+import { listZcodePlugins, type ZcodePluginPackage } from '../api/zcodePlugins'
 
 import { useI18n } from 'vue-i18n'
 import { serverErrorMessage, serverErrorDetail, errorDetail } from '../utils/apiError'
@@ -41,6 +43,44 @@ const plugins = ref<Plugin[]>([])
 const searchQuery = ref('')
 const expanded = ref<Set<string>>(new Set())
 const activeTab = ref('plugins')
+
+// ── 内置 ZCode 插件包（只读清单 + 许可证门禁结果） ──
+const zcodeLoading = ref(false)
+const zcodeError = ref(false)
+const zcodePackages = ref<ZcodePluginPackage[]>([])
+const zcodeSurfaceOpen = ref(false)
+const zcodeSurfacePlugin = ref('')
+const zcodeSurfaceEntry = ref('index.html')
+const zcodeSurfaceTitle = ref('')
+
+async function loadZcodePackages() {
+  zcodeLoading.value = true
+  zcodeError.value = false
+  try {
+    zcodePackages.value = await listZcodePlugins()
+  } catch {
+    zcodeError.value = true
+    zcodePackages.value = []
+  } finally {
+    zcodeLoading.value = false
+  }
+}
+
+function zcodeEntryOf(pkg: ZcodePluginPackage): string {
+  const ui = pkg.ui_meta
+  if (ui?.entry) return ui.entry
+  const surface = ui?.surfaces?.[0]
+  if (surface?.entry) return surface.entry
+  if (surface?.resourceUri) return surface.resourceUri.split('/').pop() || 'index.html'
+  return 'index.html'
+}
+
+function openZcodeSurface(pkg: ZcodePluginPackage) {
+  zcodeSurfacePlugin.value = pkg.name
+  zcodeSurfaceEntry.value = zcodeEntryOf(pkg)
+  zcodeSurfaceTitle.value = `${pkg.name} ${pkg.version}`
+  zcodeSurfaceOpen.value = true
+}
 
 // ── 反向引用：这些插件被哪些 Agent 装配（agents.plugins）──
 // 与知识库用同一套实现（utils/kbUsage 的 collectBindingUsage）；拉失败只让这一项为空，
@@ -122,6 +162,7 @@ onMounted(() => {
   loadPlugins()
   loadPluginUsage()
   loadAuthorization()
+  loadZcodePackages()
 })
 
 
@@ -611,6 +652,81 @@ async function testPlugin(p: Plugin) {
           </div>
         </div>
       </TabPane>
+      <TabPane
+        key="zcode"
+        tab="ZCode"
+      >
+        <PageSkeleton
+          v-if="zcodeLoading"
+          variant="cards"
+          :columns="3"
+          :rows="3"
+          :header="false"
+        />
+        <EmptyState
+          v-else-if="zcodeError"
+          size="page"
+          :icon="markRaw(ApiOutlined)"
+          :description="$t('errors.failed_to_load')"
+        >
+          <Button
+            type="primary"
+            @click="loadZcodePackages"
+          >
+            {{ $t('common.retry') }}
+          </Button>
+        </EmptyState>
+        <div
+          v-else
+          class="plugin-grid stagger-in"
+        >
+          <div
+            v-for="pkg in zcodePackages"
+            :key="pkg.name"
+            class="plugin-card"
+          >
+            <div>
+              <span class="plugin-name">{{ pkg.name }}</span>
+              <span class="plugin-desc">{{ pkg.version }} · {{ pkg.license }} · {{ pkg.tier }}</span>
+            </div>
+            <div class="card-meta">
+              <Tag :color="pkg.loadable ? 'green' : 'red'">
+                {{ pkg.license_status }}
+              </Tag>
+              <Tag v-if="pkg.skills">
+                skills
+              </Tag>
+              <Tag v-if="pkg.mcp">
+                MCP
+              </Tag>
+              <Tag v-if="pkg.ui">
+                UI
+              </Tag>
+            </div>
+            <div
+              v-if="pkg.blocked_reason"
+              class="plugin-desc"
+            >
+              {{ pkg.blocked_reason }}
+            </div>
+            <div
+              v-if="pkg.load_error"
+              class="test-result"
+            >
+              {{ pkg.load_error }}
+            </div>
+            <div class="card-actions">
+              <Button
+                v-if="pkg.ui && pkg.loadable"
+                size="small"
+                @click="openZcodeSurface(pkg)"
+              >
+                {{ $t('common.preview') }}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </TabPane>
     </Tabs>
 
     <!-- 编辑 Modal（新建入口已撤下，只保留编辑） -->
@@ -683,6 +799,22 @@ async function testPlugin(p: Plugin) {
       :value="attachPlugin"
       :label="attachPlugin"
     />
+
+    <!-- 插件 UI：chiron-plugin:// 只读协议 + 沙箱 iframe；blocked 包不会出现按钮 -->
+    <Modal
+      v-model:open="zcodeSurfaceOpen"
+      :title="zcodeSurfaceTitle"
+      :footer="null"
+      width="min(1100px, 92vw)"
+      destroy-on-close
+    >
+      <PluginSurface
+        :plugin="zcodeSurfacePlugin"
+        :entry="zcodeSurfaceEntry"
+        :title="zcodeSurfaceTitle"
+        style="height: 70vh"
+      />
+    </Modal>
   </div>
 </template>
 

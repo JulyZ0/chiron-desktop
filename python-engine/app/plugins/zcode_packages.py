@@ -73,6 +73,7 @@ class ZcodePackage:
             "commands": self.commands,
             "mcp": self.mcp is not None,
             "ui": self.ui is not None,
+            "ui_meta": self.ui,
             "sha256": self.sha256,
             "loadable": self.loadable,
             "blocked_reason": self.blocked_reason,
@@ -106,13 +107,20 @@ def bundled_plugins_root() -> Path | None:
 def tree_hash(package_dir: Path) -> str:
     """目录树哈希：相对路径 + 文件字节，排序后 SHA256。
 
+    文本文件先归一化 CRLF → LF：仓库开了 `core.autocrlf` 时，checkout 会把
+    vendored 文本改成 CRLF；不归一化的话“文件没变”也会被判成哈希不符。
+    二进制文件（含 NUL）保持原始字节。
+
     只用于发现“文件被换过”，不是签名；签名/来源校验在发布流程做。
     """
     digest = hashlib.sha256()
     for file in sorted(p for p in package_dir.rglob("*") if p.is_file()):
         digest.update(file.relative_to(package_dir).as_posix().encode("utf-8"))
         digest.update(b"\0")
-        digest.update(file.read_bytes())
+        data = file.read_bytes()
+        if b"\0" not in data:
+            data = data.replace(b"\r\n", b"\n")
+        digest.update(data)
         digest.update(b"\0")
     return digest.hexdigest()
 

@@ -299,6 +299,8 @@ func NewGatewayRouter(
 
 	// Plugins (MCP server config management)
 	pluginHandler := NewPluginHandler(cfg, authenticator)
+	// 内置 ZCode 插件包清单（只读，真相在 Python 引擎）
+	zcodePluginsHandler := NewZcodePluginsHandler(pythonClient)
 
 	// Search (auth + rate limited)
 	searchHandler := NewSearchHandler()
@@ -401,6 +403,7 @@ func NewGatewayRouter(
 	registerConversationRoutes(mux, conversationHandler, shareHandler, authMW, rlMW)
 	registerMediaRoutes(mux, mediaHandler, authMW, rlMW, cfg.StorageRoot)
 	registerPluginRoutes(mux, pluginHandler, authMW, rlMW)
+	zcodePluginsHandler.RegisterRoutes(mux, authMW, rlMW)
 	// 新用户引导（P0-3）：用户级自助，身份取自 token。
 	onboardingHandler.RegisterRoutes(mux, authMW, rlMW)
 	// 用户级 API Key 自助（P1-3）：普通用户路由，越权靠 SQL 的 user_id 条件挡住。

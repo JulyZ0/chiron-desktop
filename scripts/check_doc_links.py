@@ -28,7 +28,9 @@ DOC_REF = re.compile(r"(?<![\w./-])docs/([A-Za-z0-9_./-]+\.md)")
 REL_LINK = re.compile(r"\]\(\s*([^)\s]+?)\s*(?:\"[^\"]*\"|'[^']*')?\s*\)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 TEMPLATE_FIELD = re.compile(r"^\s*[A-Z][A-Z0-9_]{2,}\s*:")
-SKIP_PREFIXES = ("vendor/", "node_modules/", "frontend-vue/dist/", "python-engine/data/")
+SKIP_PREFIXES = ("vendor/", "node_modules/", "frontend-vue/dist/", "python-engine/data/", "bundled/")
+# `bundled/` 是第三方 ZCode 插件包的只读副本：文档里的相对链接属于上游布局，
+# 不按本仓的文档树校验；来源/许可证由 bundled/zcode-plugins/manifest.json 记录。
 SKIP_PARTS = ("/tests/", "/__tests__/", "/evals/", "/testdata/")
 SYNTHETIC_REFS = {"docs/a.md", "docs/b.md", "docs/1.md", "docs/2.md", "docs/3.md"}
 #: 上游对标项目自己仓库里的文档名。它们出现在 `docs/archive/reasonix-*.md` 的逐文件枚举里，

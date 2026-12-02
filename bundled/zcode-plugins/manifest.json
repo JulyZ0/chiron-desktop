@@ -15,7 +15,7 @@
       "commands": null,
       "mcp": null,
       "ui": null,
-      "sha256": "6c523de966da3cfcb6653e79a03475ec87241cf743c70e0de347758798679880"
+      "sha256": "0e6a963bf1a08411a4ebe99d8f9719cca296b990ffc0297fe1a58e95f3912458"
     },
     {
       "name": "design",
@@ -29,7 +29,7 @@
       "commands": null,
       "mcp": null,
       "ui": null,
-      "sha256": "25da89e0721c020826267a89ef2bfd1bf30b349126920901fb8fe95f6a7096c6"
+      "sha256": "0907958089ae5113d7b0a4d850ec929ab865a8e55f0faed62a4f7ab412a23070"
     },
     {
       "name": "skill-creator",
@@ -43,7 +43,7 @@
       "commands": null,
       "mcp": null,
       "ui": null,
-      "sha256": "10e266453830369d4d99bc26ff6206a081d1c97abb49b675fdaaa227dbde1604"
+      "sha256": "5e6f95ed89373902dc8c75d2a4256a8f7023fa5b76e7b7243adfd2cec6ffd948"
     },
     {
       "name": "pdf",

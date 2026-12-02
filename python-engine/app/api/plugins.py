@@ -32,6 +32,7 @@ except ImportError:
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app.api.internal_auth import verify_gateway_key
 from app.config import settings
 from app.tools.sandbox import sandboxed_env
 
@@ -75,6 +76,18 @@ async def plugin_reload(request: Request) -> dict[str, Any]:
         return {"ok": False, "enabled": False, "reason": _POOL_DISABLED_REASON}
     await pool.reconcile()
     return {"ok": True, **pool.status()}
+
+
+@router.get("/v1/plugins/zcode")
+async def zcode_plugin_packages(request: Request) -> dict[str, Any]:
+    """内置 ZCode 插件包清单（含 blocked 条目，供插件页展示门禁原因）。
+
+    只读；身份由网关代理注入的内部 token 校验，浏览器不直连引擎。
+    """
+    verify_gateway_key(request)
+    from app.plugins.zcode_packages import package_descriptors
+
+    return {"packages": package_descriptors()}
 
 
 # ── 插件沙箱配置 ──────────────────────────────────────────────────────
