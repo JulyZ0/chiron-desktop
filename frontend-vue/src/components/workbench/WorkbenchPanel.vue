@@ -64,6 +64,8 @@ import CheckpointTimeline from './CheckpointTimeline.vue'
 import ProjectTimeline from './ProjectTimeline.vue'
 import ShadowBar from './ShadowBar.vue'
 import ProjectIsolationMenu from './ProjectIsolationMenu.vue'
+// 检查点设置的项目级入口：与「还原点」页签内的折叠块共用同一份 API。
+import CheckpointSettingsMenu from './CheckpointSettingsMenu.vue'
 import { pathKey, projectRelative } from './paths'
 import { describeApiError } from '../../utils/apiError'
 import { notify } from '../../utils/notify'
@@ -1580,6 +1582,10 @@ async function openWithSystem(entry: ProjectFileEntry) {
         v-if="projectId"
         :project-id="projectId"
         :project-name="projectName"
+      />
+      <CheckpointSettingsMenu
+        v-if="projectId"
+        :project-id="projectId"
       />
       <label
         class="wb-toggle"

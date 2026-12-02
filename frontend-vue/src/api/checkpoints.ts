@@ -192,6 +192,16 @@ export interface RestoreResult {
   unsupported: string[]
   /** 目标里有、但位于 sparse-checkout cone 之外而没有写回的路径 */
   sparse_skipped?: string[]
+  /**
+   * 元数据写回失败的路径（ACL / ADS / 硬链接 / mtime）。
+   *
+   * 文件**内容**已经恢复成功，但文件系统属性没能恢复 —— 例如目标卷不支持 ACL、
+   * 硬链接跨卷、mtime 被权限拒绝。不逐条列出来，用户会以为"回滚完成"等于
+   * "和那一刻完全一样"。老网关不返回该字段，缺省按空处理。
+   */
+  metadata_failed?: Array<{ path: string; error: string }>
+  /** 快照里记录的空目录（git 不跟踪），回滚时已重建 */
+  metadata_dirs?: string[]
   /** 项目未信任、因此未执行的自定义 filter driver */
   filters_neutralized?: string[]
   /** 本机缺失、通过 `git lfs fetch` 懒加载后恢复的路径 */
@@ -552,6 +562,7 @@ export async function restoreCheckpoint(
   )
   const p = data?.data ?? {}
   const rawFailed: unknown[] = Array.isArray(p.failed) ? p.failed : []
+  const rawMetaFailed: unknown[] = Array.isArray(p.metadata_failed) ? p.metadata_failed : []
   return {
     ok: !!p.ok,
     written: strList(p.written),
@@ -569,6 +580,14 @@ export async function restoreCheckpoint(
     protected_removed: strList(p.protected_removed),
     unsupported: strList(p.unsupported),
     sparse_skipped: strList(p.sparse_skipped),
+    metadata_failed: rawMetaFailed
+      .map((f: unknown) => {
+        const o = (f ?? {}) as Record<string, unknown>
+        const path = str(o.path)
+        return path ? { path, error: str(o.error) } : null
+      })
+      .filter((f): f is { path: string; error: string } => f !== null),
+    metadata_dirs: strList(p.metadata_dirs),
     filters_neutralized: strList(p.filters_neutralized),
     lfs_fetched: strList(p.lfs_fetched),
     index_stale: strList(p.index_stale),

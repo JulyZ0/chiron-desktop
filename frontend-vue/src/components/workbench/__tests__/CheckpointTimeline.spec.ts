@@ -31,6 +31,7 @@ const net = vi.hoisted(() => ({
   indexCalls: [] as Array<{ id: string; mode: string; paths: string[] }>,
   indexResult: {} as Record<string, unknown>,
   settings: {} as Record<string, unknown>,
+  settingsSaveCalls: [] as Array<{ id: string; settings: Record<string, unknown> }>,
 }))
 
 vi.mock('../../../api/checkpoints', () => ({
@@ -68,7 +69,10 @@ vi.mock('../../../api/checkpoints', () => ({
   },
   downloadCheckpointIndexPatch: async () => '',
   getCheckpointSettings: async () => net.settings,
-  saveCheckpointSettings: async (_id: string, next: Record<string, unknown>) => next,
+  saveCheckpointSettings: async (_id: string, next: Record<string, unknown>) => {
+    net.settingsSaveCalls.push({ id: _id, settings: next })
+    return next
+  },
 }))
 
 /** antd Modal.confirm 在 jsdom 里不会真渲染，拦下来后直接放行 onOk 即可 */
@@ -142,6 +146,7 @@ beforeEach(() => {
   net.gcResult = {}
   net.indexCalls.length = 0
   net.indexResult = { ok: true, mode: 'stage', done: [], failed: [], patch_bytes: 0, patch_truncated: false, patch_text: '' }
+  net.settingsSaveCalls.length = 0
   net.settings = { index_mode: 'ask', trust_filters: false, extra_blacklist: [], metadata_tier: 1 }
 })
 
@@ -219,6 +224,96 @@ describe('还原点时间线', () => {
 
     expect(wrapper.text()).toContain('保护名单')
     expect(wrapper.text()).toContain('符号链接')
+  })
+
+  it('元数据写回失败逐条列出路径与原因', async () => {
+    net.restoreResult = okResult({
+      metadata_failed: [
+        { path: 'src/a.ts', error: 'ACL is not supported on this volume' },
+        { path: 'docs/b.md', error: 'utime: permission denied' },
+      ],
+    })
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({ checkpoints: [cp()], stats: null })
+    await flush()
+
+    await wrapper.find('.cp-btn-primary').trigger('click')
+    await flush()
+    await nextTick()
+
+    // 文件内容已经恢复，但"和那一刻完全一样"不成立 —— 必须能看到具体哪一条失败。
+    expect(wrapper.text()).toContain('元数据')
+    const lines = wrapper.findAll('.cp-result-metadata li')
+    expect(lines).toHaveLength(2)
+    expect(lines[0].text()).toContain('src/a.ts')
+    expect(lines[0].text()).toContain('ACL is not supported on this volume')
+    expect(lines[1].text()).toContain('docs/b.md')
+    expect(lines[1].text()).toContain('permission denied')
+  })
+
+  it('metadata_tier 未采满时提示降级，tier=3 不提示', async () => {
+    net.settings = { index_mode: 'ask', trust_filters: false, extra_blacklist: [], metadata_tier: 1 }
+    const low = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({ checkpoints: [cp()], stats: null })
+    await flush()
+    await flush()
+
+    await low.find('.cp-btn-primary').trigger('click')
+    await flush()
+    await nextTick()
+
+    const notice = low.find('[data-testid="cp-metadata-degraded"]')
+    expect(notice.exists()).toBe(true)
+    expect(notice.text()).toContain('1')
+    expect(notice.text()).toContain('未采集')
+
+    net.settings = { index_mode: 'ask', trust_filters: false, extra_blacklist: [], metadata_tier: 3 }
+    const full = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    // 上一次回滚成功后会自动刷新时间线，所以这里不能写死索引。
+    net.listCalls[net.listCalls.length - 1].resolve({ checkpoints: [cp()], stats: null })
+    await flush()
+    await flush()
+
+    await full.find('.cp-btn-primary').trigger('click')
+    await flush()
+    await nextTick()
+
+    // tier=3 已采集全部属性：再提示"降级"就是制造焦虑，且与事实不符。
+    expect(full.find('[data-testid="cp-metadata-degraded"]').exists()).toBe(false)
+  })
+
+  it('时间线保存偏好包含额外排除与元数据层级', async () => {
+    const wrapper = mount(CheckpointTimeline, { props: { projectId: 'p1' } })
+    await flush()
+    net.listCalls[0].resolve({ checkpoints: [cp()], stats: null })
+    await flush()
+    await flush()
+
+    const details = wrapper.find('.cp-settings')
+    expect(details.exists()).toBe(true)
+    const selects = details.findAll('select')
+    // 第一个 select 是 index_mode，第二个才是 metadata_tier
+    await selects[1].setValue('3')
+    await details.find('textarea').setValue('.env\n\n  secrets/**  \n')
+    const save = details.findAll('.cp-btn').find(b => b.text().includes('保存'))
+    expect(save).toBeTruthy()
+    await save!.trigger('click')
+    await flush()
+
+    expect(net.settingsSaveCalls).toHaveLength(1)
+    expect(net.settingsSaveCalls[0]).toEqual({
+      id: 'p1',
+      settings: {
+        index_mode: 'ask',
+        trust_filters: false,
+        metadata_tier: 3,
+        // 空行与首尾空白被裁掉，否则会写进一个永远不会命中的黑名单项
+        extra_blacklist: ['.env', 'secrets/**'],
+      },
+    })
   })
 
   it('删除新增文件时只把 skipped_removed 作为 paths 发出去', async () => {

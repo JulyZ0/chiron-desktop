@@ -60,6 +60,9 @@ vi.mock('../../../api/checkpoints', () => ({
     Promise.resolve({ tracked_blacklisted: [], count: 0, can_checkpoint: true }),
   getCheckpointSettings: () =>
     Promise.resolve({ index_mode: 'ask', trust_filters: true, extra_blacklist: [], metadata_tier: 0 }),
+  // 标题栏的检查点设置入口会在有项目时挂载并读设置；保存路径本文件不触发，
+  // 但 mock 必须导出同名符号，否则模块链接阶段会报 "No export is defined"。
+  saveCheckpointSettings: async (_id: string, next: Record<string, unknown>) => next,
 }))
 
 vi.mock('../../../api/projectVcs', () => ({
@@ -232,6 +235,17 @@ describe('分栏手柄侧向', () => {
     expect(handle.attributes('role')).toBe('separator')
     expect(handle.attributes('aria-orientation')).toBe('vertical')
     expect(handle.attributes('tabindex')).toBe('0')
+  })
+
+  it('有项目时标题栏提供检查点设置入口（时间线之外的第二个入口）', async () => {
+    const wrapper = mountPanel({ projectId: 'p1' })
+    await flush()
+    expect(wrapper.find('.wb-head .cp-set-trigger').exists()).toBe(true)
+  })
+
+  it('没有项目时不显示检查点设置入口', () => {
+    const wrapper = mountPanel()
+    expect(wrapper.find('.cp-set-trigger').exists()).toBe(false)
   })
 })
 

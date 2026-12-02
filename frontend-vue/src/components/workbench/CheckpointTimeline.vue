@@ -101,9 +101,11 @@ const indexApplying = ref('')
 const lastIndexPatch = ref('')
 /** 服务端留存的补丁摘要（内联内容超限时用它下载） */
 const lastIndexPatchSha = ref('')
-/** 项目级偏好（index_mode / trust_filters）；读不到时保持 null，不显示设置块 */
+/** 项目级偏好（index_mode / trust_filters / metadata_tier / extra_blacklist）；读不到时保持 null，不显示设置块 */
 const settings = ref<CheckpointSettings | null>(null)
 const settingsSaving = ref(false)
+/** `extra_blacklist` 的多行文本形式：每行一个 glob，保存时再拆回数组 */
+const extraBlacklistText = ref('')
 /** 游标分页：还有更早的节点时显示"加载更早" */
 const hasMore = ref(false)
 const nextCursor = ref('')
@@ -191,7 +193,10 @@ async function load() {
   // 偏好最先落地：它决定回滚后是否自动改索引，而 vcs 状态只是一条可选提示。
   // 串在慢的 git 探测后面会让"回滚完成"时 settings 还是 null，自动动作被静默跳过。
   const pref = await settingsPromise
-  if (gen === generation) settings.value = pref
+  if (gen === generation) {
+    settings.value = pref
+    extraBlacklistText.value = pref ? pref.extra_blacklist.join('\n') : ''
+  }
   const hstate = await healthPromise
   if (gen === generation) health.value = hstate
   const state = await vcsPromise
@@ -251,6 +256,7 @@ watch(
     enabling.value = false
     // 偏好同样是项目级的：留着上一个项目的 trust_filters 会让人以为新项目也信任。
     settings.value = null
+    extraBlacklistText.value = ''
     settingsSaving.value = false
     error.value = ''
     loading.value = false
@@ -352,6 +358,26 @@ function fmtBytes(n: number): string {
 
 /** 预览里单栏最多列出的路径数：再多也是给人看的，全量塞进 DOM 只会卡。 */
 const PREVIEW_PATH_LIMIT = 200
+
+/**
+ * 元数据降级提示：当前项目的 `metadata_tier` 决定**建点时采集哪些**文件系统属性。
+ *
+ * - 1：只记录空目录；
+ * - 2：再加 mtime；
+ * - 3：再加 ACL / ADS / 硬链接。
+ *
+ * 这与 `metadata_failed` 是两件事：那边是"采集过、但回滚时写回失败"，这里是
+ * "这一层级根本没采集"。项目设置读不到（`settings === null`）时不提示 ——
+ * 猜一个层级会让用户以为某些属性"已经恢复"。
+ */
+const metadataDegraded = computed<{ tier: number; missing: string } | null>(() => {
+  const tier = settings.value?.metadata_tier
+  if (!tier || tier >= 3) return null
+  if (tier <= 1) {
+    return { tier, missing: tr('chat.checkpoint_metadata_missing_basic') }
+  }
+  return { tier, missing: tr('chat.checkpoint_metadata_missing_extended') }
+})
 
 interface PreviewSection {
   key: string
@@ -793,7 +819,14 @@ async function doIndexAction(mode: 'stage' | 'reset') {
   }
 }
 
-/** 保存项目级偏好（index_mode / trust_filters）。 */
+/** 保存项目级偏好（index_mode / trust_filters / metadata_tier / extra_blacklist）。 */
+function parseBlacklist(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+}
+
 async function saveSettings() {
   const current = settings.value
   const projectId = props.projectId
@@ -801,7 +834,12 @@ async function saveSettings() {
   settingsSaving.value = true
   try {
     // 用服务端返回值覆盖：PUT 可能规整/裁剪了字段，界面必须以落库结果为准。
-    settings.value = await saveCheckpointSettings(projectId, current)
+    const next = await saveCheckpointSettings(projectId, {
+      ...current,
+      extra_blacklist: parseBlacklist(extraBlacklistText.value),
+    })
+    settings.value = next
+    extraBlacklistText.value = next.extra_blacklist.join('\n')
     notify.success(tr('chat.checkpoint_settings_saved'))
   } catch (e) {
     notify.error(describeApiError(e))
@@ -959,6 +997,28 @@ async function downloadIndexPatch() {
           type="checkbox"
         >
         <span>{{ tr('chat.checkpoint_settings_trust') }}</span>
+      </label>
+      <label class="cp-setting-row">
+        <span>{{ tr('chat.checkpoint_settings_tier') }}</span>
+        <select v-model.number="settings.metadata_tier">
+          <option :value="1">
+            {{ tr('chat.checkpoint_settings_tier_1') }}
+          </option>
+          <option :value="2">
+            {{ tr('chat.checkpoint_settings_tier_2') }}
+          </option>
+          <option :value="3">
+            {{ tr('chat.checkpoint_settings_tier_3') }}
+          </option>
+        </select>
+      </label>
+      <label class="cp-setting-col">
+        <span>{{ tr('chat.checkpoint_settings_extra_blacklist') }}</span>
+        <textarea
+          v-model="extraBlacklistText"
+          rows="2"
+          :placeholder="tr('chat.checkpoint_settings_extra_blacklist_placeholder')"
+        />
       </label>
       <button
         type="button"
@@ -1230,6 +1290,32 @@ async function downloadIndexPatch() {
         v-if="lastResult.unsupported.length"
         class="cp-result-line"
       >{{ tr('chat.checkpoint_result_unsupported', { n: lastResult.unsupported.length }) }}</div>
+      <!-- 元数据（ACL / ADS / 硬链接 / mtime）写回失败：文件内容已经恢复，
+           但"和那一刻完全一样"这句话不成立 —— 必须逐条列出来。 -->
+      <div
+        v-if="lastResult.metadata_failed?.length"
+        class="cp-result-line cp-result-warn"
+      >{{ tr('chat.checkpoint_result_metadata_failed', { n: lastResult.metadata_failed.length }) }}</div>
+      <ul
+        v-if="lastResult.metadata_failed?.length"
+        class="cp-result-failed cp-result-metadata"
+      >
+        <li
+          v-for="(f, i) in lastResult.metadata_failed"
+          :key="i"
+        >{{ f.path }}: {{ f.error || '-' }}</li>
+      </ul>
+      <!-- 采集层级不足：这些属性**没采集过**，不是写回失败。与上面那条分开说。 -->
+      <div
+        v-if="metadataDegraded && lastResult.ok"
+        class="cp-result-line cp-result-warn"
+        data-testid="cp-metadata-degraded"
+      >
+        {{ tr('chat.checkpoint_result_metadata_degraded', {
+          tier: metadataDegraded.tier,
+          missing: metadataDegraded.missing,
+        }) }}
+      </div>
       <!-- 回滚不更新暂存区：这些路径直接提交会提交回滚前的旧内容 -->
       <div
         v-if="lastResult.index_stale?.length"
@@ -1494,6 +1580,14 @@ async function downloadIndexPatch() {
 }
 .cp-setting-check { justify-content: flex-start; }
 .cp-setting-row select { max-width: 60%; }
+.cp-setting-col { display: flex; flex-direction: column; gap: 4px; margin-block-start: 6px; }
+.cp-setting-col textarea {
+  width: 100%; box-sizing: border-box; resize: vertical;
+  padding: 4px 6px;
+  border: 1px solid var(--border); border-radius: 4px;
+  background: var(--bg-input, var(--bg-card)); color: var(--text-primary);
+  font-family: var(--font-mono, monospace); font-size: var(--fs-xs);
+}
 .cp-result-failed { margin: 4px 0 0; padding-inline-start: 18px; }
 /* 头部指标：一行小字，不与时间线争注意力 */
 .cp-stats {
