@@ -15,6 +15,7 @@ import (
 	"github.com/athenavi/chiron/internal/auth"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ── 替身 ──
@@ -51,6 +52,10 @@ func (r *apiKeyRows) FieldDescriptions() []pgconn.FieldDescription { return nil 
 func (r *apiKeyRows) Values() ([]any, error)                       { return nil, nil }
 func (r *apiKeyRows) RawValues() [][]byte                          { return nil }
 func (r *apiKeyRows) Conn() *pgx.Conn                              { return nil }
+
+// TypeMap 是 pgx v5.13 给 Rows 新增的方法。假实现不模拟类型映射；
+// 被测代码不调用它，返回 nil 即可满足接口。
+func (r *apiKeyRows) TypeMap() *pgtype.Map { return nil }
 
 func (r *apiKeyRows) Next() bool {
 	if r.idx >= len(r.rows) {

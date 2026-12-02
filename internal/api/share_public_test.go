@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // ── `GET /v1/share/{id}`（匿名分享读取）的**状态码契约** ──
@@ -85,6 +86,9 @@ func (r *shareFakeRows) FieldDescriptions() []pgconn.FieldDescription { return n
 func (r *shareFakeRows) Values() ([]any, error)                       { return nil, nil }
 func (r *shareFakeRows) RawValues() [][]byte                          { return nil }
 func (r *shareFakeRows) Conn() *pgx.Conn                              { return nil }
+
+// TypeMap 是 pgx v5.13 给 Rows 新增的方法；替身不模拟类型映射。
+func (r *shareFakeRows) TypeMap() *pgtype.Map { return nil }
 
 func (r *shareFakeRows) Next() bool {
 	if r.idx >= len(r.rows) {
