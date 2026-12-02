@@ -178,6 +178,12 @@ def materialize_all(real_root: Path, project_id: str) -> dict[str, Any]:
         credential_policy=CredentialPolicy(str(meta.get("credential_policy") or "standard")),
         entries=entries,
     )
+    # 复制时字节已经流过一遍，顺手拿到的 sha256 必须落盘：否则懒模式留下的
+    # "未哈希"基线在转 full 后会让 `diff()` 把每个文件都报成 modified。
+    # 同时剔掉影子里没有落地的条目（符号链接 / 不可读文件 / 已被删除）：full 模式
+    # 没有 fallback，留着它们会永久显示成"已删除"。
+    entries = {rel: entry for rel, entry in entries.items() if (worktree / rel).is_file()}
+    mf.save_manifest(shadow_manifest_path(project_id), mf.Manifest(files=entries))
     meta["mode"] = lazy.MODE_FULL
     meta["materialized_at"] = time.time()
     _save_meta(project_id, meta)
@@ -231,25 +237,30 @@ def dir_bytes(path: Path) -> int:
     return total
 
 
-def estimate_bytes(real_root: Path) -> int:
+def estimate_bytes(real_root: Path, *, tracked_content: bool = True) -> int:
     """创建前的体积预估：`git ls-tree` 的 blob 大小 + untracked 字节。
 
     为什么不用扫盘：实测影子内容 ≈ tracked 字节 × 1.01，而 `git ls-tree -r -l` 由 git
     直接给出 blob 尺寸（0.2 秒），比遍历整个项目快两个数量级。
+
+    ``tracked_content=False`` 给**懒拷贝**用：懒模式不复制 tracked 内容，按它估配额
+    会高估两个数量级，而且 `git ls-tree -r -l` 在 2410 文件上实测 ~0.47s —— 正好把
+    "创建 ≤1s" 吃掉。此时只统计真正会落盘的 untracked 字节。
     """
     total = 0
-    try:
-        proc = wt._git(real_root, "ls-tree", "-r", "-l", "HEAD", check=False)  # noqa: SLF001
-        if proc.returncode == 0:
-            for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
-                parts = line.split("\t", 1)
-                if len(parts) != 2:
-                    continue
-                fields = parts[0].split()
-                if len(fields) >= 4 and fields[3].isdigit():
-                    total += int(fields[3])
-    except Exception as exc:  # noqa: BLE001 — 预估失败不阻断创建（退化成"只查剩余空间"）
-        logger.warning("shadow estimate failed: %s", exc)
+    if tracked_content:
+        try:
+            proc = wt._git(real_root, "ls-tree", "-r", "-l", "HEAD", check=False)  # noqa: SLF001
+            if proc.returncode == 0:
+                for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+                    parts = line.split("\t", 1)
+                    if len(parts) != 2:
+                        continue
+                    fields = parts[0].split()
+                    if len(fields) >= 4 and fields[3].isdigit():
+                        total += int(fields[3])
+        except Exception as exc:  # noqa: BLE001 — 预估失败不阻断创建（退化成"只查剩余空间"）
+            logger.warning("shadow estimate failed: %s", exc)
     try:
         for rel in wt.untracked_paths(real_root):
             if mf.is_noise(rel) or mf.is_ignored_config_name(rel):
@@ -263,13 +274,20 @@ def estimate_bytes(real_root: Path) -> int:
     return total
 
 
-def check_create_space(real_root: Path, project_id: str) -> str | None:
+def check_create_space(
+    real_root: Path, project_id: str, *, lazy: bool | None = None
+) -> str | None:
     """创建前的硬校验；返回错误文本（`None` = 通过）。
 
     三道：① 单项目配额 ② 全局配额（先清 TTL 过期项）③ 剩余磁盘空间。
     数字都写进错误文本 —— "空间不足"这种话对用户没有可操作性。
+
+    ``lazy`` 为 ``None`` 时按当前配置判断（`CHIRON_SHADOW_LAZY`）：懒模式不复制
+    tracked 内容，配额估算也只算会落盘的 untracked 字节。
     """
-    estimate = estimate_bytes(real_root)
+    if lazy is None:
+        lazy = lazy_enabled()
+    estimate = estimate_bytes(real_root, tracked_content=not lazy)
     quota = quota_bytes()
     if quota and estimate > quota:
         return (
@@ -388,7 +406,14 @@ def list_shadows() -> dict[str, Any]:
                 # -1 = "读不到"，与 0（确实没有改动）区分开：列表里不能把未知显示成干净。
                 change_count = -1
             else:
-                current = mf.scan(worktree, tracked, previous=base)
+                # 懒模式同样要 fallback，否则列表里每个影子都显示几千条"已删除"。
+                current = mf.scan(
+                    worktree,
+                    tracked,
+                    previous=base,
+                    fallback_root=lazy.fallback_for(meta),
+                    lazy=lazy.is_lazy(meta),
+                )
                 change_count = len(mf.diff(base, current))
         except Exception:  # noqa: BLE001 — 单个影子读失败不影响列表
             change_count = -1
@@ -553,7 +578,16 @@ def _dirty_secret_paths(project_id: str, real_root: Path, worktree: Path) -> lis
     tracked = _tracked(real_root)
     if tracked is None:
         return []
-    current = mf.scan(worktree, tracked, previous=base)
+    meta = load_meta(project_id)
+    # 懒模式：不给 fallback 会把所有未物化的 tracked 文件报成"已删除"，其中密钥路径
+    # 会被误判成 Agent 改动，从而无谓地拒绝切换凭证策略。
+    current = mf.scan(
+        worktree,
+        tracked,
+        previous=base,
+        fallback_root=lazy.fallback_for(meta),
+        lazy=lazy.is_lazy(meta),
+    )
     return [change.path for change in mf.diff(base, current) if change.sensitive]
 
 
@@ -572,10 +606,11 @@ def _conflicts(real_root: Path, base: mf.Manifest, changes: list[mf.Change]) -> 
             if target.exists():
                 conflicts.append(change.path)
         elif change.kind == "modified" and old is not None:
-            if real_hash != old.sha256:
+            # base 可能是懒拷贝的**未哈希**条目：此时按 (size, mtime_ns) 判等。
+            if not mf.entry_matches_target(old, target, digest=real_hash):
                 conflicts.append(change.path)
         elif change.kind == "deleted" and old is not None:
-            if target.exists() and real_hash != old.sha256:
+            if target.exists() and not mf.entry_matches_target(old, target, digest=real_hash):
                 conflicts.append(change.path)
     return conflicts
 
@@ -648,6 +683,8 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         previous=base,
         # 懒拷贝：未物化的路径按真实仓库读（内容 == base，语义不变）。
         fallback_root=lazy.fallback_for(meta),
+        # 未物化条目保持"未哈希"：轮询不再为整树算 sha256，只比 (size, mtime_ns)。
+        lazy=lazy.is_lazy(meta),
     )
     changes = mf.diff(base, current)
     conflicts = _conflicts(real_root, base, changes)
@@ -754,7 +791,13 @@ def _reconcile_credentials_locked(
         tracked=tracked,
     )
     base = mf.load_manifest(shadow_manifest_path(project_id))
-    scanned = mf.scan(worktree, tracked, previous=base)
+    scanned = mf.scan(
+        worktree,
+        tracked,
+        previous=base,
+        fallback_root=lazy.fallback_for(meta),
+        lazy=lazy.is_lazy(meta),
+    )
     # 密钥文件的“基线”跟着当前策略走：切换策略本身不应被当成 Agent 改动。
     for rel in list(base.files) + list(scanned.files):
         if is_secret_path(rel):
@@ -1021,6 +1064,9 @@ async def apply_shadow(
             credential_policy=credential_policy,
             allow_delete=allow_delete,
             only_paths=only_paths,
+            # 懒模式必须给 fallback：否则未物化的 tracked 文件全被 diff 当成"已删除"。
+            fallback_root=lazy.fallback_for(meta),
+            lazy=lazy.is_lazy(meta),
         )
         # **必须重新读盘**：`apply_changes` 自己会更新 meta 里的 base_commit，
         # 若拿手上这份旧 dict 回写（下方 `_save_meta`），新 base_commit 会被旧值覆盖，
@@ -1302,7 +1348,13 @@ async def migrate_commits(
             tracked = _tracked(real_root)
             if tracked is None:
                 raise wt.ShadowError("tracked file list unavailable after migration")
-            current = mf.scan(worktree, tracked, previous=base)
+            current = mf.scan(
+                worktree,
+                tracked,
+                previous=base,
+                fallback_root=lazy.fallback_for(meta),
+                lazy=lazy.is_lazy(meta),
+            )
             for rel in touched:
                 entry = current.files.get(rel)
                 if entry is None:
@@ -1398,6 +1450,11 @@ def diff_file(real_root: Path, project_id: str, rel: str) -> dict[str, Any]:
     if not normalized or normalized.startswith("../"):
         return {"error": "unsafe path"}
     current_path = worktree / normalized
+    if not current_path.is_file() and lazy.is_lazy(meta):
+        # 懒模式未物化：影子目录里没有这个文件，但"当前内容"就是真实仓库那份。
+        real = lazy.real_of(meta)
+        if real is not None and (real / normalized).is_file():
+            current_path = real / normalized
     base_text = ""
     base_commit = str(meta.get("base_commit") or "")
     if base_commit:

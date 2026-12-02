@@ -86,6 +86,9 @@ _INI_SECRET_LINE = re.compile(
 
 @dataclass(frozen=True)
 class FileEntry:
+    #: ``""`` = **未哈希**（懒拷贝里未物化的条目）。此时只知道 `(size, mtime_ns)`，
+    #: 内容判等退化为指纹判等 —— 见 `entry_matches_target` / `_content_equal`。
+    #: 物化、写入、或 diff 真正需要内容判断时会补上真实 digest。
     sha256: str
     size: int
     mode: int
@@ -97,6 +100,11 @@ class FileEntry:
     #: 为什么必须有：`status()` 每 8 秒一次（前端轮询），没有指纹时每次要把整个影子
     #: 重新哈希一遍。实测 2410 文件 / 89MB 的仓库单次 7.5 秒 —— 轮询几乎占满一个核。
     mtime_ns: int = 0
+
+    @property
+    def hashed(self) -> bool:
+        """是否已经知道内容 fingerprint（sha256）。懒模式下未物化条目为 False。"""
+        return bool(self.sha256)
 
 
 @dataclass
@@ -165,12 +173,45 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def fingerprint_matches(entry: FileEntry, st: os.stat_result) -> bool:
+    """``(size, mtime_ns)`` 是否与 entry 记录的一致（mtime 未知 ⇒ 永远不命中）。"""
+    return (
+        entry.mtime_ns != 0
+        and entry.size == st.st_size
+        and entry.mtime_ns == st.st_mtime_ns
+    )
+
+
+def entry_matches_target(entry: FileEntry, target: Path, *, digest: str | None = None) -> bool:
+    """目标文件当前内容是否等于 entry 记录的内容（冲突检测用）。
+
+    * 有 sha256：按内容判等；``digest`` 是调用方已经算好的结果，避免重复读文件。
+    * 没有 sha256（懒拷贝未哈希）：只能按 ``(size, mtime_ns)`` 指纹判等。指纹不一致
+      时返回 ``False`` —— 调用方按冲突中止，**绝不静默覆盖**真实仓库里的新内容。
+    """
+    try:
+        st = target.stat()
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode):
+        return False
+    if entry.sha256:
+        if digest is None:
+            try:
+                digest = _sha256(target)
+            except OSError:
+                return False
+        return digest == entry.sha256
+    return fingerprint_matches(entry, st)
+
+
 def scan(
     root: Path,
     tracked: Iterable[str],
     previous: Manifest | None = None,
     *,
     fallback_root: Path | None = None,
+    lazy: bool = False,
 ) -> Manifest:
     """扫描影子工作区，返回可应用文件清单。
 
@@ -184,6 +225,12 @@ def scan(
     ``fallback_root`` 只给**懒拷贝**用：未物化的路径在 ``root`` 里根本不存在，但它的
     内容与真实仓库里那份逐字节相同，于是按真实仓库读。没有它，懒模式下整树都会被报成
     "已删除"（这正是 `_tracked()` 返回 None 之外的另一条"假清单"来路）。
+
+    ``lazy``：**未物化条目只记 `(size, mtime_ns)`，不读内容**。懒拷贝创建时全部
+    tracked 文件都走 fallback，于是创建成本从"哈希 2410 文件/88MB（~3.6s）"降到
+    "逐文件 stat"。之后如果真实文件指纹变了，`diff()` 用指纹把差异报成改动（不静默）；
+    apply 侧再做内容级冲突判定。代价是"内容变了但 size+mtime 完全不变"无法察觉 ——
+    这是懒拷贝明确的取舍，见 `lazy.py` 模块头。
     """
     root = Path(root)
     fallback = Path(fallback_root) if fallback_root is not None else None
@@ -198,8 +245,13 @@ def scan(
     files: dict[str, FileEntry] = {}
     seen: set[str] = set()
 
-    def _absorb(target: Path, rel: str, *, is_tracked: bool) -> None:
-        """把一个已存在的文件收进清单（复用 `previous` 的 sha256）。"""
+    def _absorb(target: Path, rel: str, *, is_tracked: bool, allow_unhashed: bool) -> None:
+        """把一个已存在的文件收进清单（能复用 `previous` 的 sha256 就复用）。
+
+        ``allow_unhashed`` 只对**懒拷贝的未物化条目**为 True：此时宁可把 sha256 留空
+        （只记指纹）也不读内容。影子目录里真实存在的文件（Agent 物化/改过）永远补哈希 ——
+        diff/apply 要看的就是它们的内容。
+        """
         try:
             st = target.stat()
         except OSError:
@@ -207,15 +259,20 @@ def scan(
         if not stat.S_ISREG(st.st_mode):
             return
         old = previous.files.get(rel) if previous is not None else None
-        if (
-            old is not None
-            and old.sha256
-            and old.size == st.st_size
-            and old.mtime_ns
-            and old.mtime_ns == st.st_mtime_ns
-        ):
+        if old is not None and fingerprint_matches(old, st):
+            # 指纹没变：有 digest 直接复用；懒模式下保持"未哈希"（创建/轮询的零哈希路径）。
             digest = old.sha256
+            if not digest and not allow_unhashed:
+                try:
+                    digest = _sha256(target)
+                except OSError:
+                    return
+        elif allow_unhashed and (old is None or not old.sha256):
+            # 还没有可信的基线 digest：不哈希，交给 `diff()` 用指纹判定。
+            digest = ""
         else:
+            # 基线有 digest 但指纹变了：必须在这次 stat 之后读一遍内容，否则无法判断
+            # "只是 touch 了一下"还是"真的改了"。
             try:
                 digest = _sha256(target)
             except OSError:
@@ -256,7 +313,7 @@ def scan(
             if not is_tracked and is_noise(rel):
                 continue
             seen.add(rel)
-            _absorb(root / rel, rel, is_tracked=is_tracked)
+            _absorb(root / rel, rel, is_tracked=is_tracked, allow_unhashed=False)
 
     # 懒拷贝：未物化的 tracked 文件按真实仓库读（内容 == base，语义不变）。
     if fallback is not None:
@@ -264,9 +321,15 @@ def scan(
             if rel in seen:
                 continue
             candidate = fallback / rel
-            if not candidate.is_file():
+            try:
+                # 符号链接 / submodule 在 v1 不物化（`_copy_tracked` 同样跳过）：
+                # 把它们写进清单只会让「物化全部」之后凭空多出 N 条"已删除"。
+                # 非普通文件由 `_absorb` 的 S_ISREG 判定兜住，这里不重复 stat。
+                if candidate.is_symlink():
+                    continue
+            except OSError:
                 continue
-            _absorb(candidate, rel, is_tracked=True)
+            _absorb(candidate, rel, is_tracked=True, allow_unhashed=lazy)
     return Manifest(files=files)
 
 
@@ -279,6 +342,20 @@ class Change:
     size: int = 0
 
 
+def _content_equal(old: FileEntry, new: FileEntry) -> bool:
+    """两条 entry 是否代表同一份内容（允许未哈希条目）。
+
+    * 双方都有 sha256：内容判等。
+    * 只有一侧有：无法证明相同 ⇒ 按"不同"处理（保守：宁可报改动，也不能静默吞掉）。
+    * 双方都没有（懒拷贝创建 / 未改动）：用 ``(size, mtime_ns)`` 指纹判等。
+    """
+    if old.sha256 and new.sha256:
+        return old.sha256 == new.sha256
+    if old.sha256 or new.sha256:
+        return False
+    return old.size == new.size and old.mtime_ns != 0 and old.mtime_ns == new.mtime_ns
+
+
 def diff(base: Manifest, current: Manifest) -> list[Change]:
     changes: list[Change] = []
     for rel, entry in current.files.items():
@@ -287,7 +364,7 @@ def diff(base: Manifest, current: Manifest) -> list[Change]:
             changes.append(
                 Change(rel, "added", entry.tracked, entry.sensitive, entry.size)
             )
-        elif old.sha256 != entry.sha256:
+        elif not _content_equal(old, entry):
             changes.append(
                 Change(rel, "modified", entry.tracked, entry.sensitive, entry.size)
             )

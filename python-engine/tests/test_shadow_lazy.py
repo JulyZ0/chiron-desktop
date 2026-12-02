@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
 from app.isolation_policy import CredentialPolicy
 from app.shadow import lazy, manager
+from app.shadow import manifest as mf
+from app.shadow.paths import shadow_manifest_path
 
 
 def _git(cwd: Path, *args: str) -> None:
@@ -44,6 +47,139 @@ def _create(project: Path) -> Path:
     return asyncio.run(
         manager.ensure_shadow(project, "lz", credential_policy=CredentialPolicy.STANDARD)
     )
+
+
+def _manifest(project_id: str = "lz") -> mf.Manifest:
+    return mf.load_manifest(shadow_manifest_path(project_id))
+
+
+def test_lazy_creation_skips_content_hashing(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """SH-1：创建时未物化的 tracked 条目只记 (size, mtime_ns)，一次内容读取都不做。"""
+    calls: list[str] = []
+    real_sha = mf._sha256
+
+    def spy(path: Path) -> str:
+        calls.append(str(path))
+        return real_sha(path)
+
+    monkeypatch.setattr(mf, "_sha256", spy)
+    _create(project)
+    assert calls == [], f"lazy creation hashed {len(calls)} files: {calls[:3]}"
+    manifest = _manifest()
+    for rel in ("src/app.py", "README.md"):
+        entry = manifest.files[rel]
+        assert entry.sha256 == ""  # 未哈希
+        assert entry.size > 0
+        assert entry.mtime_ns != 0
+    # 影子目录里确实没有它们（省掉的是复制 + 哈希两件事）。
+    assert not (manager.shadow_worktree("lz") / "src" / "app.py").exists()
+
+
+def test_read_only_does_not_count_as_modified(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """只读未改不是修改：读文件不能改变 (size, mtime_ns) 指纹。"""
+    _create(project)
+    calls: list[str] = []
+    real_sha = mf._sha256
+
+    def spy(path: Path) -> str:
+        calls.append(str(path))
+        return real_sha(path)
+
+    monkeypatch.setattr(mf, "_sha256", spy)
+    (project / "src" / "app.py").read_text(encoding="utf-8")
+    (project / "README.md").read_bytes()
+    for _ in range(2):  # 前端 8s 轮询：连续两次都不能产生哈希 I/O
+        status = asyncio.run(manager.status(project, "lz"))
+        assert status["changes"]["modified"] == 0
+        assert status["changes"]["deleted"] == 0
+    assert calls == []
+
+
+def test_real_repo_change_after_lazy_create_is_reported_not_ignored(project: Path) -> None:
+    """未物化路径的真实内容同期被改：必须报出来，且 apply 按冲突中止而不是覆盖。"""
+    worktree = _create(project)
+    (project / "src" / "app.py").write_text("print('user changed')\n", encoding="utf-8")
+    status = asyncio.run(manager.status(project, "lz"))
+    assert status["changes"]["modified"] == 1
+    assert [item["path"] for item in status["change_list"]] == ["src/app.py"]
+    result = asyncio.run(manager.apply_shadow(project, "lz", skip_checkpoint=True))
+    assert result["ok"] is False
+    assert "src/app.py" in result["conflicts"]
+    # 用户的新内容没有被影子里的旧内容覆盖
+    assert (project / "src" / "app.py").read_text(encoding="utf-8") == "print('user changed')\n"
+    assert not (worktree / "src" / "app.py").exists()
+
+
+def test_unmaterialized_diff_matches_full_mode(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """同一仓库、同一改动：懒模式与 full 模式的 diff 结论必须一致。"""
+    lazy_wt = _create(project)
+    monkeypatch.setenv("CHIRON_SHADOW_LAZY", "0")
+    full_wt = asyncio.run(
+        manager.ensure_shadow(project, "full", credential_policy=CredentialPolicy.STANDARD)
+    )
+    lazy_status = asyncio.run(manager.status(project, "lz"))
+    full_status = asyncio.run(manager.status(project, "full"))
+    assert lazy_status["changes"] == full_status["changes"]
+    assert lazy_status["changes"] == {"modified": 0, "added": 0, "deleted": 0, "sensitive": 0}
+
+    for worktree in (lazy_wt, full_wt):
+        (worktree / "src").mkdir(parents=True, exist_ok=True)
+        (worktree / "src" / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    lazy_status = asyncio.run(manager.status(project, "lz"))
+    full_status = asyncio.run(manager.status(project, "full"))
+    assert lazy_status["changes"] == full_status["changes"]
+    assert lazy_status["changes"]["modified"] == 1
+
+
+def test_lazy_creation_subsecond_on_large_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2410 文件规模：创建 ≤1s（此前哈希 88MB 约 3.6s）。
+
+    测试里文件内容很小（哈希本来就快），所以这条主要约束**创建路径的固定开销**
+    （git worktree + read-tree + 2410 次 stat + base commit 判定）；"一次内容哈希
+    都不做"由 `test_lazy_creation_skips_content_hashing` 单独保证。
+    """
+    root = tmp_path / "big"
+    (root / "src").mkdir(parents=True)
+    for index in range(2410):
+        path = root / "src" / f"m{index // 100}" / f"f{index}.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"VALUE_{index} = {index}\n", encoding="utf-8")
+    _git(root, "init", "-q")
+    _git(root, "config", "user.name", "T")
+    _git(root, "config", "user.email", "t@example.com")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "init")
+    monkeypatch.setenv("CHIRON_SHADOW_ROOT", str(tmp_path / "shadows"))
+    monkeypatch.setenv("CHIRON_SHADOW_LAZY", "1")
+    try:
+        started = time.perf_counter()
+        asyncio.run(
+            manager.ensure_shadow(root, "big", credential_policy=CredentialPolicy.STANDARD)
+        )
+        elapsed = time.perf_counter() - started
+    finally:
+        manager._turn_owner.clear()
+    manifest = _manifest("big")
+    assert len(manifest.files) == 2410
+    assert all(entry.sha256 == "" for entry in manifest.files.values())
+    assert elapsed < 1.0, f"lazy creation took {elapsed:.3f}s (target <= 1s)"
+
+
+def test_lazy_creation_with_dirty_real_file_keeps_base_content(project: Path) -> None:
+    """创建时真实工作区已有未提交改动：影子要从真实仓库读它，base commit 不能把它删掉。"""
+    (project / "src" / "app.py").write_text("print('dirty')\n", encoding="utf-8")
+    _create(project)
+    status = asyncio.run(manager.status(project, "lz"))
+    assert status["changes"]["modified"] == 0
+    # diff_file 的基线来自 base commit：若创建时把它从 base 树里 force-remove 了，
+    # 这里会显示成"整文件新增"。
+    assert manager.diff_file(project, "lz", "src/app.py")["diff"] == ""
 
 
 def test_lazy_creation_does_not_copy_tracked(project: Path) -> None:
@@ -89,6 +225,10 @@ def test_materialize_all_flips_mode_and_copies(project: Path) -> None:
     assert (worktree / "src" / "app.py").exists()
     assert (worktree / "README.md").exists()
     assert manager.load_meta("lz")["mode"] == lazy.MODE_FULL
+    # 转 full 后不能把每个文件都报成 modified（未哈希基线必须已被真实 sha256 替换）。
+    status = asyncio.run(manager.status(project, "lz"))
+    assert status["changes"]["modified"] == 0
+    assert status["changes"]["deleted"] == 0
 
 
 def test_shell_denied_while_lazy(project: Path) -> None:

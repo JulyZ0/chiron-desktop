@@ -166,10 +166,20 @@ def apply_changes(
     credential_policy: CredentialPolicy,
     allow_delete: bool = False,
     only_paths: Iterable[str] | None = None,
+    fallback_root: Path | None = None,
+    lazy: bool = False,
 ) -> ApplyResult:
     real_root = Path(real_root).resolve()
     worktree = Path(worktree).resolve()
-    current = mf.scan(worktree, _tracked_paths(real_root), previous=base)
+    # 懒模式：未物化路径按真实仓库读，否则它们会被报成"已删除"（与 status 口径不一致）。
+    # `lazy=True` 同时让未哈希条目继续保持未哈希 —— apply 只需要给真正改动的路径算内容。
+    current = mf.scan(
+        worktree,
+        _tracked_paths(real_root),
+        previous=base,
+        fallback_root=fallback_root,
+        lazy=lazy,
+    )
     changes = mf.diff(base, current)
     wanted = {_norm(rel) for rel in only_paths} if only_paths else None
     if wanted is not None:
@@ -185,17 +195,23 @@ def apply_changes(
             result.skipped_delete.append(change.path)
             continue
         target = _target(real_root, change.path)
-        real_hash = _hash(target)
+        # 只有 modified/deleted 需要内容判等；base 条目可能是**未哈希**的懒拷贝条目，
+        # 此时 `entry_matches_target` 退化为 (size, mtime_ns) 指纹判等。指纹也不一致
+        # ⇒ 冲突（真实仓库同期被改），而不是静默用影子内容覆盖。
+        old = base.files.get(change.path)
+        real_hash = _hash(target) if change.kind != "added" else None
         if change.kind == "added":
             if target.exists():
                 result.conflicts.append(change.path)
                 continue
         elif change.kind == "modified":
-            if real_hash is None or real_hash != base.files[change.path].sha256:
+            if old is None or not mf.entry_matches_target(old, target, digest=real_hash):
                 result.conflicts.append(change.path)
                 continue
         else:  # deleted
-            if target.exists() and real_hash != base.files[change.path].sha256:
+            if target.exists() and (
+                old is None or not mf.entry_matches_target(old, target, digest=real_hash)
+            ):
                 result.conflicts.append(change.path)
                 continue
         actionable.append(change)

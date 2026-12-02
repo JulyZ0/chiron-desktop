@@ -340,14 +340,19 @@ def _copy_ignored_configs(
     *,
     credential_policy: CredentialPolicy,
     entries: dict[str, mf.FileEntry],
+    tracked: Iterable[str] | None = None,
 ) -> tuple[int, int]:
     """复制小型 ignored 配置（.env 等），跳过所有噪声目录。
 
     不调用 ``git ls-files --ignored``：node_modules 可能有几十万条，列一遍就把
     创建时间吃掉了。直接 walk，噪声目录整棵剪掉。
+
+    ``tracked`` 可传已算好的 tracked 集合：`git ls-files` 在 2410 文件上实测 ~0.1s，
+    创建路径上没必要问两遍。
     """
     copied = skipped = 0
-    tracked = {rel.replace("\\", "/") for rel in tracked_paths(real_root)}
+    known = tracked if tracked is not None else tracked_paths(real_root)
+    tracked_set = {rel.replace("\\", "/") for rel in known}
     for dirpath, dirnames, filenames in os.walk(real_root):
         current = Path(dirpath)
         try:
@@ -359,7 +364,7 @@ def _copy_ignored_configs(
         for name in filenames:
             rel = f"{rel_dir}/{name}" if rel_dir else name
             rel = rel.replace("\\", "/")
-            if rel in tracked:
+            if rel in tracked_set:
                 continue
             if not mf.is_ignored_config_name(rel):
                 continue
@@ -382,9 +387,16 @@ def _copy_ignored_configs(
 
 
 def _base_commit(
-    real_root: Path, worktree: Path, *, paths: Iterable[str] | None = None
+    real_root: Path,
+    worktree: Path,
+    *,
+    paths: Iterable[str] | None = None,
+    source_root: Path | None = None,
 ) -> str:
     """把 tracked 的当前状态提交成影子 base commit。
+
+    ``source_root``：内容从哪里读。懒拷贝创建时脏文件**不在影子目录里**（懒模式不复制
+    未物化文件），只能从真实仓库取；不传就按影子目录读（apply 之后都是这种情况）。
 
     ``paths`` 非空时**只提交这些路径**（apply 之后用）：此前一次性提交全部 tracked
     变化，会把被 ``allow_delete=false`` 拦下的删除也吃进 HEAD —— 于是下一次 diff 的
@@ -399,7 +411,7 @@ def _base_commit(
     """
     limited = [_norm(rel) for rel in (paths or ()) if rel]
     if limited:
-        return _base_commit_targeted(worktree, limited)
+        return _base_commit_targeted(worktree, limited, source_root=source_root)
     add = _git(
         worktree,
         "add",
@@ -418,18 +430,27 @@ def _base_commit(
     return _commit_tree(worktree)
 
 
-def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
-    """只把 ``paths`` 的当前状态写进索引并提交（不做全量 refresh）。"""
+def _base_commit_targeted(
+    worktree: Path, paths: list[str], *, source_root: Path | None = None
+) -> str:
+    """只把 ``paths`` 的当前状态写进索引并提交（不做全量 refresh）。
+
+    ``source_root`` 非空时从那里读文件内容（懒拷贝创建：脏文件只在真实仓库里）。
+    """
+    source = Path(source_root) if source_root is not None else worktree
     existing: list[str] = []
     removed: list[str] = []
     for rel in paths:
         if is_secret_path(rel):
             # 密钥永不进对象库：`_SECRET_EXCLUDES` 的等价保护，在这里也必须成立。
             continue
-        target = worktree / rel
-        if target.is_file():
+        if source_root is not None and (source / rel).is_symlink():
+            # 懒模式从真实仓库读内容：符号链接要提交的是链接本身，`hash-object` 会
+            # 读成目标的字节。v1 不物化符号链接，这里直接维持 `read-tree` 的条目。
+            continue
+        if (source / rel).is_file():
             existing.append(rel)
-        elif not target.exists():
+        elif not (worktree / rel).exists():
             removed.append(rel)
     if removed:
         drop = _git(worktree, "update-index", "--force-remove", "--", *removed, check=False)
@@ -440,10 +461,10 @@ def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
             )
     if existing:
         hashed = subprocess.run(
-            ["git", "-C", str(worktree), "hash-object", "-w", "--stdin-paths"],
+            ["git", "-C", str(source), "hash-object", "-w", "--stdin-paths"],
             input="\n".join(existing).encode("utf-8"),
             capture_output=True,
-            cwd=str(worktree),
+            cwd=str(source),
             env=_git_env(),
             timeout=120,
         )
@@ -459,7 +480,7 @@ def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
         singles: list[tuple[str, str, str]] = []
         for rel, sha in zip(existing, shas, strict=False):
             try:
-                mode = "100755" if (worktree / rel).stat().st_mode & 0o111 else "100644"
+                mode = "100755" if (source / rel).stat().st_mode & 0o111 else "100644"
             except OSError:
                 mode = "100644"
             # 路径里带逗号时逗号形态会被切错，只能走三参数形态（每条一次调用）。
@@ -472,7 +493,9 @@ def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
             if staged.returncode != 0:
                 detail = staged.stderr.decode("utf-8", errors="replace").strip()
                 logger.warning("shadow base: cacheinfo failed, falling back to add -u: %s", detail)
-                return _fallback_add_u(worktree, existing + removed, detail)
+                return _fallback_add_u(
+                    worktree, existing + removed, detail, source_root=source_root
+                )
         for mode, sha, rel in singles:
             single = _git(
                 worktree, "update-index", "--add", "--cacheinfo", mode, sha, rel, check=False
@@ -480,12 +503,22 @@ def _base_commit_targeted(worktree: Path, paths: list[str]) -> str:
             if single.returncode != 0:
                 detail = single.stderr.decode("utf-8", errors="replace").strip()
                 logger.warning("shadow base: cacheinfo failed, falling back to add -u: %s", detail)
-                return _fallback_add_u(worktree, existing + removed, detail)
+                return _fallback_add_u(
+                    worktree, existing + removed, detail, source_root=source_root
+                )
     return _commit_tree(worktree)
 
 
-def _fallback_add_u(worktree: Path, paths: list[str], detail: str) -> str:
-    """快路径失败时的兜底：`add -u` + 提交（慢，但不会让 base 与磁盘不一致）。"""
+def _fallback_add_u(
+    worktree: Path, paths: list[str], detail: str, *, source_root: Path | None = None
+) -> str:
+    """快路径失败时的兜底：`add -u` + 提交（慢，但不会让 base 与磁盘不一致）。
+
+    ``source_root`` 非空时**不能**在源仓库上跑 `add -u`（会改用户的索引）：直接失败，
+    交给调用方回滚/报错。
+    """
+    if source_root is not None:
+        raise ShadowError(f"git index update for shadow base failed: {detail}")
     add = _git(
         worktree,
         "add",
@@ -594,18 +627,23 @@ def create_worktree(
         raise ShadowError(f"git read-tree failed: {detail}")
 
     entries: dict[str, mf.FileEntry] = {}
+    # `git ls-files` 只问一次：下面 scan / ignored-config 两处都要它（2410 文件 ~0.1s）。
+    tracked_list = tracked_paths(real_root)
     if lazy:
-        # 懒拷贝：**不复制** tracked 文件，只为它们建立清单（读真实仓库算指纹）。
+        # 懒拷贝：**不复制** tracked 文件，只为它们建立清单（只 stat，不读内容）。
         # 未物化的路径在影子里不存在，`manifest.scan(..., fallback_root=real)` 会把它们
         # 按真实仓库读 —— 于是"未物化"与"未修改"在语义上完全等价。
         #
         # untracked / ignored 配置仍然**复制**：它们很小（本仓库 85 个文件 + 十几个配置，
         # 合计几 MB），但工具链（tsconfig/.editorconfig/.npmrc）缺了就会误判。
+        # `lazy=True`：只 stat 真实文件记 (size, mtime_ns)，**不读内容算 sha256**
+        # —— 2410 文件 / 88MB 的哈希是创建的最大单项成本（实测 ~3.6s）。
         tracked_entries = mf.scan(
             worktree,
-            tracked_paths(real_root),
+            tracked_list,
             previous=None,
             fallback_root=real_root,
+            lazy=True,
         )
         entries.update(tracked_entries.files)
         tracked_copied, tracked_skipped = len(tracked_entries.files), 0
@@ -622,7 +660,11 @@ def create_worktree(
         real_root, worktree, credential_policy=credential_policy, entries=entries
     )
     ignored_copied, ignored_skipped = _copy_ignored_configs(
-        real_root, worktree, credential_policy=credential_policy, entries=entries
+        real_root,
+        worktree,
+        credential_policy=credential_policy,
+        entries=entries,
+        tracked=tracked_list,
     )
     if cancelled is not None and cancelled():
         raise ShadowError("cancelled")
@@ -632,7 +674,13 @@ def create_worktree(
     # 内容指纹了 —— 先问真实仓库"哪些 tracked 文件与 HEAD 不同"（它的索引是热的，0.2 秒）。
     progress("commit", 0, 0)
     dirty = dirty_tracked_paths(real_root)
-    base_commit = _base_commit(real_root, worktree, paths=dirty) if dirty else original_head
+    # 懒模式下脏文件没有复制进影子，base commit 的内容必须从真实仓库读；
+    # 否则 `git index --force-remove` 会把它们从 base 树里删掉（diff_file/migrate 就错了）。
+    base_commit = (
+        _base_commit(real_root, worktree, paths=dirty, source_root=real_root if lazy else None)
+        if dirty
+        else original_head
+    )
 
     # 清单直接来自复制结果（复制时就顺手哈希了），不再 `scan(worktree)` ——
     # 那一步实测 8.7 秒，且与复制读的是同一批字节。
