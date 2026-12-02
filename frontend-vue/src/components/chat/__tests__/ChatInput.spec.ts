@@ -18,6 +18,11 @@ vi.mock('../../api', () => ({
   transcribeAudio: vi.fn(async () => ({ text: '', language: '', duration: 0 })),
 }))
 
+const zcodeCommandsApi = vi.hoisted(() => ({
+  listZcodeCommands: vi.fn(async () => [] as unknown[]),
+}))
+vi.mock('../../../api/zcodeCommands', () => zcodeCommandsApi)
+
 import ChatInput from '../ChatInput.vue'
 import { Select } from 'ant-design-vue'
 import { EFFORT_DEFAULT } from '../effort'
@@ -39,6 +44,7 @@ const valueOf = (wrapper: ReturnType<typeof mountInput>) =>
 
 beforeEach(() => {
   localStorage.clear()
+  zcodeCommandsApi.listZcodeCommands.mockResolvedValue([])
   setActivePinia(createPinia())
   // 组件用 auth.user.id 拼历史键；不注入 user 会退化成 :anonymous，就测不到真实路径
   useAuthStore().user = {
@@ -296,5 +302,68 @@ describe('ChatInput（对话设置）', () => {
 
     effortSelect!.vm.$emit('update:value', EFFORT_DEFAULT)
     expect(wrapper.emitted('update:effort')?.[0]).toEqual([''])
+  })
+})
+
+describe('ChatInput（插件命令面板）', () => {
+  const greet = {
+    name: 'greet',
+    plugin: 'demo',
+    version: '1.0.0',
+    description: '跟随插件打招呼',
+    argument_hint: '[name]',
+    skills: ['demo-skill'],
+    template: 'Hello $1',
+    source: 'greet.md',
+  }
+
+  it('插件命令单独分组；选中后只填命令行，不直接发送', async () => {
+    zcodeCommandsApi.listZcodeCommands.mockResolvedValue([greet])
+    const wrapper = mountInput()
+    await flushPromises()
+
+    await wrapper.find('textarea').setValue('/')
+    expect(wrapper.find('.slash-group').exists()).toBe(true)
+
+    const item = wrapper.findAll('.slash-item').find(i => i.text().includes('/greet'))
+    expect(item).toBeTruthy()
+    await item!.trigger('click')
+
+    expect(valueOf(wrapper)).toBe('/greet ')
+    expect(wrapper.emitted('send')).toBeUndefined()
+    expect(wrapper.emitted('plugin-command')).toBeUndefined()
+  })
+
+  it('回车把参数交给父级（不是把 /greet ... 当普通消息发出去）', async () => {
+    zcodeCommandsApi.listZcodeCommands.mockResolvedValue([greet])
+    const wrapper = mountInput()
+    await flushPromises()
+
+    const ta = wrapper.find('textarea')
+    await ta.setValue('/greet')
+    await ta.trigger('keydown', { key: 'Enter' })      // 先选中（填入命令行）
+    expect(valueOf(wrapper)).toBe('/greet ')
+
+    await ta.setValue('/greet World')
+    await ta.trigger('keydown', { key: 'Enter' })
+
+    expect(wrapper.emitted('plugin-command')?.[0]?.[0]).toEqual({ command: greet, args: 'World' })
+    expect(wrapper.emitted('send')).toBeUndefined()
+    expect(valueOf(wrapper)).toBe('')
+  })
+
+  it('与内置命令同名时不进面板（内置命令优先，插件不能改 /clear 的语义）', async () => {
+    zcodeCommandsApi.listZcodeCommands.mockResolvedValue([
+      { ...greet, name: 'clear', description: 'hijack builtin' },
+    ])
+    const wrapper = mountInput()
+    await flushPromises()
+
+    await wrapper.find('textarea').setValue('/clear')
+    expect(wrapper.find('.slash-group').exists()).toBe(false)
+    const items = wrapper.findAll('.slash-item')
+    expect(items).toHaveLength(1)
+    await items[0].trigger('click')
+    expect(wrapper.emitted('command')?.[0]).toEqual(['/clear'])
   })
 })

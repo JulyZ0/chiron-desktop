@@ -8,6 +8,8 @@ import type { LlmModel } from '../../api'
 import { serverErrorDetail } from '../../utils/apiError'
 import type { ChatAttachment } from './chat-types'
 import type { ContextChip } from './contextChips'
+import type { ZcodePluginCommand } from '../../api/zcodeCommands'
+import { pluginCommandSlash } from './pluginCommands'
 import MediaPickerDialog from './MediaPickerDialog.vue'
 import { useAuthStore } from '../../stores/auth'
 import { privateKey } from '../../utils/privateStorage'
@@ -93,6 +95,9 @@ const emit = defineEmits<{
   (e: 'retrieve-outbox', id: string): void
   /** 斜杠命令 */
   (e: 'command', cmd: string): void
+  /** 插件命令（`commands/*.md`）：已选中的命令 + 用户在 `/命令 ` 后输入的参数。
+      展开与发送由父组件负责（提示词模板要注入到一次真实回合里，见 ChatView）。 */
+  (e: 'plugin-command', payload: { command: ZcodePluginCommand; args: string }): void
   /** 上下文快捷按钮：展开侧栏（若为抽屉模式） */
   (e: 'open-panel'): void
   /** 运行中补充指令（steer）：把文本送进**正在跑**的回合，不打断它。
@@ -304,6 +309,8 @@ function loadHistory() {
 }
 
 onMounted(loadHistory)
+// 插件命令清单：失败不打扰用户（面板退化为只剩内置命令），下一次挂载会重试。
+onMounted(loadPluginCommands)
 watch(historyKey, loadHistory)
 
 function pushHistory(text: string) {
@@ -745,10 +752,7 @@ function onKeydown(e: KeyboardEvent) {
     e.preventDefault()
     // 如果在斜杠菜单上且选中了命令，执行命令而非发送
     if (showSlashMenu.value && filteredCommands.value[slashIndex.value]) {
-      const cmd = filteredCommands.value[slashIndex.value].cmd
-      input.value = ''
-      showSlashMenu.value = false
-      emit('command', cmd)
+      runSlashEntry(filteredCommands.value[slashIndex.value])
       return
     }
     submit()
@@ -756,6 +760,8 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 function submit() {
+  // 待发的插件命令优先：用户已经选了 `/命令`，这次回车是"带参数执行"，不是普通提问。
+  if (consumePendingPluginCommand()) return
   const text = input.value.trim()
   if (!text && !pendingAttachments.value.length) return
   const atts = pendingAttachments.value.length ? [...pendingAttachments.value] : undefined
@@ -886,9 +892,16 @@ function removeAttachment(id: string) {
 }
 
 // ── 斜杠命令 ──
+interface SlashEntry {
+  cmd: string
+  desc: string
+  /** 非空表示这条来自插件命令模板（`commands/*.md`），选中后走 plugin-command 通道。 */
+  plugin?: ZcodePluginCommand
+}
+
 // 用 computed 而非常量数组：desc 是用户可见文案，常量在模块加载时求值一次，
 // 语言切换后会一直停在旧语言。
-const SLASH_COMMANDS = computed(() => [
+const SLASH_COMMANDS = computed<SlashEntry[]>(() => [
   { cmd: '/clear', desc: tr('chat.clear_current_conversation') },
   { cmd: '/export', desc: tr('chat.export_current_session_as_markdown') },
   { cmd: '/new', desc: tr('chat.new_session') },
@@ -912,16 +925,97 @@ const SLASH_COMMANDS = computed(() => [
   { cmd: '/act', desc: tr('chat.exit_planning_mode') },
   { cmd: '/retry', desc: tr('chat.retry_last_agent_response') },
 ])
+
+/** 插件命令（引擎 `GET /v1/commands`）；失败时为空，面板只剩内置命令。 */
+const pluginCommands = ref<ZcodePluginCommand[]>([])
+/** 已选中、等待用户补参数（或直接回车）的插件命令。 */
+const pendingPluginCommand = ref<ZcodePluginCommand | null>(null)
+
+async function loadPluginCommands() {
+  try {
+    const mod = await import('../../api/zcodeCommands')
+    pluginCommands.value = await mod.listZcodeCommands()
+  } catch {
+    pluginCommands.value = []
+  }
+}
+
+/**
+ * 插件命令面板条目。
+ *
+ * 与内置命令同名的一律不显示（ZCode 的 reserved-name 规则）：插件包是外部内容，
+ * 不能让一个包把 `/clear` 的语义悄悄换掉。跨插件同名先到先得（引擎已按 manifest
+ * 顺序去重，这里再兜一次，避免列表来自两次请求时抖动）。
+ */
+const pluginSlashEntries = computed<SlashEntry[]>(() => {
+  const seen = new Set(SLASH_COMMANDS.value.map(c => c.cmd))
+  const out: SlashEntry[] = []
+  for (const command of pluginCommands.value) {
+    const cmd = pluginCommandSlash(command)
+    if (!command?.name || seen.has(cmd)) continue
+    seen.add(cmd)
+    const hint = command.argument_hint ? ` ${command.argument_hint}` : ''
+    out.push({ cmd, desc: `${command.description || command.plugin}${hint}`, plugin: command })
+  }
+  return out
+})
+
 const showSlashMenu = ref(false)
 const slashIndex = ref(0)
 const filteredCommands = computed(() => {
   const q = input.value.trim().toLowerCase()
   if (!q.startsWith('/')) return []
-  return SLASH_COMMANDS.value.filter(c => c.cmd.startsWith(q))
+  return [...SLASH_COMMANDS.value, ...pluginSlashEntries.value].filter(c => c.cmd.startsWith(q))
 })
+/** 插件命令分组标题的插入位置；没有插件条目时为 -1（不渲染标题）。 */
+const pluginGroupStart = computed(() => filteredCommands.value.findIndex(c => c.plugin))
 function onSlashInput() {
   showSlashMenu.value = filteredCommands.value.length > 0
   slashIndex.value = 0
+}
+
+/**
+ * 选中一条斜杠命令。
+ *
+ * 内置命令沿用既有语义（emit 给 ChatView 处理）；插件命令先把 `/name ` 填进输入框，
+ * 让用户补参数 —— 与 `/model` 同一理由：缺参调用对模型没有意义，而命令面板里的
+ * `argument-hint` 只是提示，不该被当成参数。
+ */
+function runSlashEntry(entry: SlashEntry) {
+  if (entry.plugin) {
+    pendingPluginCommand.value = entry.plugin
+    input.value = `${entry.cmd} `
+    historyCursor.value = null
+    showSlashMenu.value = false
+    nextTick(() => textareaRef.value?.focus?.())
+    return
+  }
+  input.value = ''
+  pendingPluginCommand.value = null
+  showSlashMenu.value = false
+  emit('command', entry.cmd)
+}
+
+/**
+ * 提交前处理待发插件命令；返回 true 表示这次提交已被消费（不再走普通发送）。
+ *
+ * 只有输入仍以 `/命令` 开头时才认它 —— 用户可能整行删掉重写，不能拿一条旧命令
+ * 吞掉新内容。空输入直接丢弃（没有参数也没有正文的命令不值得发一轮）。
+ */
+function consumePendingPluginCommand(): boolean {
+  const command = pendingPluginCommand.value
+  if (!command) return false
+  pendingPluginCommand.value = null
+  const raw = input.value.trim()
+  if (!raw) return true
+  const slash = pluginCommandSlash(command)
+  if (!raw.toLowerCase().startsWith(slash.toLowerCase())) return false
+  const args = raw.slice(slash.length).trim()
+  pushHistory(raw)
+  input.value = ''
+  saveDraft()
+  emit('plugin-command', { command, args })
+  return true
 }
 
 /**
@@ -1081,20 +1175,31 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
         class="slash-menu"
         role="listbox"
       >
-        <div
+        <template
           v-for="(c, i) in filteredCommands"
-          :id="`chat-slash-option-${i}`"
           :key="c.cmd"
-          class="slash-item"
-          :class="{ active: i === slashIndex }"
-          role="option"
-          :aria-selected="i === slashIndex"
-          @mouseenter="slashIndex = i"
-          @click="emit('command', c.cmd); input = ''; showSlashMenu = false"
         >
-          <span class="slash-cmd">{{ c.cmd }}</span>
-          <span class="slash-desc">{{ c.desc }}</span>
-        </div>
+          <!-- 插件命令单独一组：内置命令先占位，插件包是外部内容，混排会让人看不出
+               这一条到底来自哪里。标题只在该组第一条前出现。 -->
+          <div
+            v-if="i === pluginGroupStart"
+            class="slash-group"
+          >
+            {{ $t('common.plugin_commands') }}
+          </div>
+          <div
+            :id="`chat-slash-option-${i}`"
+            class="slash-item"
+            :class="{ active: i === slashIndex }"
+            role="option"
+            :aria-selected="i === slashIndex"
+            @mouseenter="slashIndex = i"
+            @click="runSlashEntry(c)"
+          >
+            <span class="slash-cmd">{{ c.cmd }}</span>
+            <span class="slash-desc">{{ c.desc }}</span>
+          </div>
+        </template>
       </div>
       <!-- 上下文 chip 行：已带入本次对话的知识库 / Agent / 技能 / 工作流 / 插件 / 记忆分类。
            对齐 reasonix 的 `composer-context` —— 绑定是"沉默生效"的，不显式呈现就是幽灵行为：

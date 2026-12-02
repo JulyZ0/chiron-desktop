@@ -90,6 +90,20 @@ async def zcode_plugin_packages(request: Request) -> dict[str, Any]:
     return {"packages": package_descriptors()}
 
 
+@router.get("/v1/commands")
+async def zcode_plugin_commands(request: Request) -> dict[str, Any]:
+    """内置 ZCode 插件命令（`commands/*.md`）清单。
+
+    只返回**可加载包**里的命令（许可证/哈希门禁与技能同一套，见
+    `app/plugins/zcode_commands.py`）。`template` 是未展开的正文：`$ARGUMENTS` 的替换
+    发生在客户端 —— 提示词要立刻进输入框，不能再等一次往返。
+    """
+    verify_gateway_key(request)
+    from app.plugins.zcode_commands import command_descriptors
+
+    return {"commands": command_descriptors()}
+
+
 # ── 插件沙箱配置 ──────────────────────────────────────────────────────
 @dataclass
 class PluginSandboxConfig:

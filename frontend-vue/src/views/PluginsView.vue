@@ -14,6 +14,7 @@ import PageSkeleton from '../components/common/PageSkeleton.vue'
 import EmptyState from '../components/common/EmptyState.vue'
 import AttachToAgentDialog from '../components/common/AttachToAgentDialog.vue'
 import PluginSurface from '../components/plugins/PluginSurface.vue'
+import { pluginUiEntry } from '../components/plugins/pluginEntry'
 import { bindingUsageOf, collectBindingUsage, type BindingUsage } from '../utils/kbUsage'
 import { getPluginAllowlist, updatePluginAllowlist } from '../api/admin'
 import { listZcodePlugins, type ZcodePluginPackage } from '../api/zcodePlugins'
@@ -67,12 +68,9 @@ async function loadZcodePackages() {
 }
 
 function zcodeEntryOf(pkg: ZcodePluginPackage): string {
-  const ui = pkg.ui_meta
-  if (ui?.entry) return ui.entry
-  const surface = ui?.surfaces?.[0]
-  if (surface?.entry) return surface.entry
-  if (surface?.resourceUri) return surface.resourceUri.split('/').pop() || 'index.html'
-  return 'index.html'
+  // 入口解析与聊天侧栏共用一份（components/plugins/pluginEntry.ts）：
+  // 同一个包在两处打开时不能落到不同的入口文件。
+  return pluginUiEntry(pkg.ui_meta)
 }
 
 function openZcodeSurface(pkg: ZcodePluginPackage) {

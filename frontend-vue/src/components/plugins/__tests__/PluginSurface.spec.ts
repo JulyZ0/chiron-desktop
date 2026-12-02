@@ -27,4 +27,18 @@ describe('PluginSurface', () => {
     const wrapper = mount(PluginSurface, { props: { plugin: 'demo' } })
     expect(wrapper.get('iframe').attributes('src')).toBe('chiron-plugin://demo/index.html')
   })
+
+  it('只接受来自本 iframe 的 postMessage（别的窗口伪造的插件消息被丢弃）', async () => {
+    const wrapper = mount(PluginSurface, { props: { plugin: 'demo' } })
+
+    // 别的窗口（这里用宿主 window 冒充）：source 不等于 iframe.contentWindow。
+    // jsdom 不为自定义协议提供 contentWindow（正例只能靠真机），所以这里锁的是
+    // **拒绝**这一半 —— 恰恰是安全边界所在的那一半。
+    window.dispatchEvent(new MessageEvent('message', {
+      data: { type: 'chiron:reference-selection', text: '伪造' },
+      source: window,
+    }))
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('message')).toBeUndefined()
+  })
 })

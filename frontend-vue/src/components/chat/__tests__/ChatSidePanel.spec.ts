@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import ChatSidePanel from '../ChatSidePanel.vue'
+import PluginSurface from '../../plugins/PluginSurface.vue'
 
 const api = vi.hoisted(() => ({
   api: { get: vi.fn() },
@@ -45,8 +46,9 @@ beforeEach(() => {
 /** open: false —— 活动轮询会直接返回，测试只关心「可用工具」区块 */
 function mountPanel(
   sessions: any[] = [],
-  view: 'trajectory' | 'sessions' = 'trajectory',
+  view: 'trajectory' | 'sessions' | 'jobs' | 'plugin' = 'trajectory',
   contextChips: Array<{ type: 'kb' | 'agent' | 'skill' | 'plugin' | 'memory'; label: string; value: string; weight?: number }> = [],
+  pluginSurfaces: Array<{ name: string; version: string; entry: string; title: string }> = [],
 ) {
   return mount(ChatSidePanel, {
     props: {
@@ -57,6 +59,7 @@ function mountPanel(
       sessions,
       activeSessionId: '',
       contextChips,
+      pluginSurfaces,
     },
     // 底部主题 / 用户入口的两个子组件各自依赖 pinia（themeStore / authStore）。
     // 本测试只关心「可用工具」区块，故 stub 掉它们 —— 保持测试不引入 pinia，
@@ -66,6 +69,42 @@ function mountPanel(
     },
   })
 }
+
+describe('ChatSidePanel · 插件面板（chiron-plugin://）', () => {
+  const surfaces = [{ name: 'demo', version: '1.0.0', entry: 'ui/index.html', title: 'demo 1.0.0' }]
+
+  it('view=plugin 时用包名与入口渲染 iframe', () => {
+    const wrapper = mountPanel([], 'plugin', [], surfaces)
+    const surface = wrapper.findComponent(PluginSurface)
+    expect(surface.exists()).toBe(true)
+    expect(surface.props('plugin')).toBe('demo')
+    expect(surface.props('entry')).toBe('ui/index.html')
+    expect(wrapper.get('iframe').attributes('src')).toBe('chiron-plugin://demo/ui/index.html')
+  })
+
+  it('把「引用选中文本」消息转成 plugin-reference（文本原样交给父级）', async () => {
+    const wrapper = mountPanel([], 'plugin', [], surfaces)
+    wrapper.findComponent(PluginSurface).vm.$emit('message', {
+      type: 'chiron:reference-selection',
+      text: '  被选中的一段文字  ',
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('plugin-reference')?.[0]).toEqual(['被选中的一段文字'])
+  })
+
+  it('未知消息类型被丢弃（插件不能塞任意形状进宿主）', async () => {
+    const wrapper = mountPanel([], 'plugin', [], surfaces)
+    wrapper.findComponent(PluginSurface).vm.$emit('message', { type: 'chiron:open-file', path: '/etc/passwd' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.emitted('plugin-reference')).toBeUndefined()
+  })
+
+  it('没有可打开的包时不渲染 iframe（入口由父级隐藏，视图本身也不空转）', () => {
+    const wrapper = mountPanel([], 'plugin', [], [])
+    expect(wrapper.findComponent(PluginSurface).exists()).toBe(false)
+    expect(wrapper.html()).toContain('list-empty')
+  })
+})
 
 describe('ChatSidePanel · 分支会话标记（P0：让"分支"在会话列表里可辨）', () => {
   const branchSession = {

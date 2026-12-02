@@ -5,7 +5,7 @@ import { Button, Input, Modal, Checkbox, Alert, Dropdown, Menu, MenuItem, MenuDi
 import { MenuOutlined, CopyOutlined, LinkOutlined, CloseOutlined, PushpinOutlined } from '@ant-design/icons-vue'
 import {
   PanelLeftClose, PanelLeftOpen, Clock, Columns2, FolderOpen, History,
-  Map as MapIcon, Search, Ellipsis,
+  Map as MapIcon, Search, Ellipsis, LayoutGrid,
 } from '@lucide/vue'
 import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
@@ -51,6 +51,10 @@ import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
 import ChatSidePanel from '../components/chat/ChatSidePanel.vue'
+import type { ZcodePluginCommand } from '../api/zcodeCommands'
+import { expandPluginCommand, pluginSkillLabel } from '../components/chat/pluginCommands'
+import { listZcodePlugins } from '../api/zcodePlugins'
+import { pluginUiEntry, type PluginSurfaceInfo } from '../components/plugins/pluginEntry'
 import type { SubagentEvent } from '../api/subagent'
 import MessageList from '../components/chat/MessageList.vue'
 import MessageItem from '../components/chat/MessageItem.vue'
@@ -2083,11 +2087,11 @@ const { open: panelOpen } = usePanelCollapse({
   narrowQuery: '(max-width: 1024px)',
 })
 const PANEL_VIEW_KEY = 'chiron:chat-panel-view:v1'
-type PanelView = 'trajectory' | 'sessions' | 'jobs'
+type PanelView = 'trajectory' | 'sessions' | 'jobs' | 'plugin'
 function readPanelView(): PanelView {
   try {
     const raw = globalThis.localStorage?.getItem(PANEL_VIEW_KEY)
-    return raw === 'sessions' || raw === 'jobs' ? raw : 'trajectory'
+    return raw === 'sessions' || raw === 'jobs' || raw === 'plugin' ? raw : 'trajectory'
   } catch {
     return 'trajectory'
   }
@@ -2100,6 +2104,32 @@ watch(panelView, (view) => {
     /* 存不下不影响使用 */
   }
 })
+
+// ── 插件 UI 面板（`chiron-plugin://`） ──
+// 只收「已内置 + loadable + 声明了 ui」的包。列表为空时入口不出现 —— 一个永远打不开
+// 的按钮比没有按钮更糟；记住的视图是 plugin、但包被下架/许可证被挡时回落到轨迹视图。
+const pluginSurfaces = ref<PluginSurfaceInfo[]>([])
+
+async function loadPluginSurfaces() {
+  try {
+    const packages = await listZcodePlugins()
+    pluginSurfaces.value = packages
+      .filter(pkg => pkg.loadable && pkg.ui && pkg.ui_meta)
+      .map(pkg => ({
+        name: pkg.name,
+        version: pkg.version,
+        entry: pluginUiEntry(pkg.ui_meta),
+        title: `${pkg.name} ${pkg.version}`,
+      }))
+  } catch {
+    // 引擎/网关不可达：插件面板入口隐藏，不影响对话主链路。
+    pluginSurfaces.value = []
+  }
+  if (!pluginSurfaces.value.length && panelView.value === 'plugin') {
+    panelView.value = 'trajectory'
+  }
+}
+onMounted(loadPluginSurfaces)
 
 // 后台任务：进入会话先拉一次（刷新后恢复列表），之后由 job.* SSE 事件增量更新。
 const backgroundJobs = useBackgroundJobs()
@@ -2651,6 +2681,51 @@ function exportMarkdown() {
   document.body.removeChild(a)
   URL.revokeObjectURL(url)
   notify.success(t('common.markdown_exported'))
+}
+
+// ── 插件命令（`commands/*.md`）──
+//
+/**
+ * 把命令声明的技能放进本次对话的上下文。
+ *
+ * 为什么不用 `/skill <name>`：引擎的 `_skill` 只写 `ctx.metadata["active_skill"]`，
+ * 全仓没有任何读取点；真正让技能正文进入 system 段的是
+ * `task.workbench_context.skill_names`（见 runtime.py 的 skill_catalog 调用）。
+ * 而 `skill_names` 正是由上下文芯片组装的，所以这里走芯片这条路。
+ */
+function activatePluginSkills(names: readonly string[]) {
+  const existing = new Set(
+    contextChips.value.filter(c => c.type === 'skill').map(c => c.value),
+  )
+  const missing = Array.from(new Set(names.filter(name => name && !existing.has(name))))
+  if (!missing.length) return
+  // 先同步内存：sendMessage 的 buildContext() 读的是 contextChips，晚一步就赶不上这一轮。
+  contextChips.value = [
+    ...contextChips.value,
+    ...missing.map(name => ({ type: 'skill' as const, value: name, label: pluginSkillLabel(name) })),
+  ]
+  // 再补 URL：刷新 / 分享链接后技能不能凭空消失（与手动选技能保持同一条约定）。
+  const q: LocationQuery = { ...route.query }
+  const prev = Array.isArray(q.skill) ? q.skill.map(String) : q.skill ? [String(q.skill)] : []
+  const next = Array.from(new Set([...prev, ...missing]))
+  q.skill = next.length === 1 ? next[0] : next
+  void router.replace({ path: '/chat', query: q })
+  appliedQueryKey = JSON.stringify(q)
+}
+
+/**
+ * 插件命令落地：展开模板 → 激活关联技能 → 作为本轮消息注入。
+ *
+ * 模板展开在本地完成（`components/chat/pluginCommands.ts`）：命令面板的点选到文本
+ * 出现之间不应再有一次网络往返；引擎只提供 `template` 这份真相，渲染规则由测试锁定。
+ */
+async function onPluginCommand(payload: { command: ZcodePluginCommand; args: string }) {
+  const command = payload?.command
+  if (!command || typeof command.template !== 'string') return
+  const prompt = expandPluginCommand(command.template, payload.args)
+  if (!prompt) return
+  if (command.skills?.length) activatePluginSkills(command.skills)
+  await sendMessage(prompt)
 }
 
 // 斜杠命令处理
@@ -3733,6 +3808,24 @@ function continueGeneration() {
                 <Clock />
               </template>
             </Button>
+            <!-- 插件 UI 面板：没有「内置 + loadable + ui」的包时整颗按钮不渲染 ——
+                 入口不该比它打开的内容更永久。 -->
+            <Button
+              v-if="pluginSurfaces.length"
+              type="text"
+              size="small"
+              class="toolbar-btn"
+              :class="{ active: panelOpen && panelView === 'plugin' }"
+              :title="panelOpen && panelView === 'plugin' ? $t('common.collapse_panel') : $t('common.plugin')"
+              :aria-label="$t('common.plugin')"
+              :aria-expanded="panelOpen && panelView === 'plugin'"
+              aria-controls="chat-side-panel"
+              @click="openPanel('plugin')"
+            >
+              <template #icon>
+                <LayoutGrid />
+              </template>
+            </Button>
             <Button
               type="text"
               size="small"
@@ -4054,6 +4147,7 @@ function continueGeneration() {
         @model-change="onModelChange"
         @persona-change="onPersonaChange"
         @command="onSlashCommand"
+        @plugin-command="onPluginCommand"
         @open-panel="openContextPanel"
         @mention-add="onMentionAdd"
         @update:outputStyle="onOutputStyleChange"
@@ -4187,7 +4281,8 @@ function continueGeneration() {
       :active-session-id="activeSessionId"
       :context-chips="contextChips"
       :running-session-ids="sidebarRunningIds"
-      @update:view="(v: 'trajectory' | 'sessions' | 'jobs') => (panelView = v)"
+      :plugin-surfaces="pluginSurfaces"
+      @update:view="(v: 'trajectory' | 'sessions' | 'jobs' | 'plugin') => (panelView = v)"
       @open-map="synapseMapOpen = true"
       @focus="onTrajectoryFocus"
       @close="panelOpen = false"
@@ -4202,6 +4297,7 @@ function continueGeneration() {
       @kb-weight="setKbWeight"
       @clear-context="clearContext"
       @binding-changed="refreshActiveProject"
+      @plugin-reference="onQuoteText"
     />
 
     <!-- 会话地图：同一 SPA 内的一个视图（不再是 public/sessionmap/ 的 iframe）。

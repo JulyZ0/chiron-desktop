@@ -15,6 +15,9 @@ import { mergeTagOptions, normalizeTag, TAG_MAX_LEN } from './sessionTags'
 import SessionStatsPanel from './SessionStatsPanel.vue'
 import BackgroundJobsPanel from './BackgroundJobsPanel.vue'
 import ProjectSidebar from '../../views/sessionmap/ProjectSidebar.vue'
+import PluginSurface from '../plugins/PluginSurface.vue'
+import { parsePluginMessage } from '../plugins/pluginBridge'
+import type { PluginSurfaceInfo } from '../plugins/pluginEntry'
 
 import { useI18n } from 'vue-i18n'
 const { t: tr } = useI18n()
@@ -23,23 +26,26 @@ const props = withDefaults(defineProps<{
   items: ChatItem[]
   selectedIndex: number | null
   open: boolean
-  /** 面板视图：trajectory（主）/ sessions（会话历史）/ jobs（后台任务）/ stats（会话统计）。 */
-  view: 'trajectory' | 'sessions' | 'jobs'
+  /** 面板视图：trajectory（主）/ sessions（会话历史）/ jobs（后台任务）/ plugin（插件 UI）。 */
+  view: 'trajectory' | 'sessions' | 'jobs' | 'plugin'
   sessions: ChatSession[]
   activeSessionId: string
   /** 当前会话上下文芯片（知识库/Agent/技能/工作流，可移除） */
   contextChips?: ContextChip[]
   /** 正在流式运行的会话 id 集合：在侧栏会话行上显示呼吸心跳点 */
   runningSessionIds?: Set<string>
+  /** 已内置且 `loadable + ui` 的插件包；为空时插件视图不出现（入口由父级隐藏）。 */
+  pluginSurfaces?: PluginSurfaceInfo[]
 }>(), {
   contextChips: () => [],
   runningSessionIds: () => new Set<string>(),
+  pluginSurfaces: () => [],
 })
 
 const emit = defineEmits<{
   (e: 'focus', index: number): void
   (e: 'close'): void
-  (e: 'update:view', view: 'trajectory' | 'sessions' | 'jobs'): void
+  (e: 'update:view', view: 'trajectory' | 'sessions' | 'jobs' | 'plugin'): void
   /** 打开会话地图（整屏大窗格；由 ChatView 渲染，不在侧栏内嵌） */
   (e: 'open-map'): void
   (e: 'create', projectId?: string): void
@@ -58,6 +64,8 @@ const emit = defineEmits<{
   (e: 'clear-context'): void
   /** 项目归属发生变化（侧边栏绑定 / 移出 / 移动），父级需重查当前会话的项目 */
   (e: 'binding-changed'): void
+  /** 插件 iframe 请求把选中文本引用回对话（来源已由 PluginSurface 校验） */
+  (e: 'plugin-reference', text: string): void
 }>()
 
 const trajectoryQuery = ref('')
@@ -65,6 +73,33 @@ const sessionQuery = ref('')
 const hoveredIndex = ref<number | null>(null)
 // 当前展开菜单的会话行 id：菜单打开时行保持 hover 态
 const menuSessionId = ref<string | null>(null)
+
+// ── 插件 UI 面板：多个包时用顶部标签切换 ──
+// 选中项只在「列表里还有它」时保留：插件包被下架 / 许可证被挡后，旧名字不能
+// 继续指着一个不存在的 iframe（表现会是永远白屏）。
+const activePluginName = ref('')
+watch(
+  () => props.pluginSurfaces,
+  (list) => {
+    if (!list.length) return
+    if (!list.some(s => s.name === activePluginName.value)) activePluginName.value = list[0].name
+  },
+  { immediate: true },
+)
+const activePluginSurface = computed(
+  () => props.pluginSurfaces.find(s => s.name === activePluginName.value) || props.pluginSurfaces[0] || null,
+)
+
+/**
+ * iframe 消息的**第二道**校验：PluginSurface 只放行 `event.source === iframe`，
+ * 这里再把形状收窄成宿主认识的消息（见 components/plugins/pluginBridge.ts）。
+ * 消息不认识就丢弃 —— 插件是外部内容，不能让它的对象直接进入宿主状态。
+ */
+function onPluginMessage(data: unknown) {
+  const message = parsePluginMessage(data)
+  if (!message) return
+  emit('plugin-reference', message.text)
+}
 
 // ── 抽屉模式判定（≤1024px）：触摸手势仅在抽屉模式下生效，桌面常驻面板不受影响 ──
 const drawerMq = window.matchMedia('(max-width: 1024px)')
@@ -784,6 +819,49 @@ function onPanelKeydown(e: KeyboardEvent) {
         :active="open"
       />
     </template>
+
+    <!-- 插件 UI：只渲染已内置且 loadable+ui 的包（过滤在父级，入口也由父级控制显隐）。
+         iframe 用 `chiron-plugin://` 只读协议 + sandbox=allow-scripts，插件拿不到宿主
+         cookie/DOM；`plugin-reference` 是把选中文本送回对话的桥（见 pluginBridge.ts）。 -->
+    <template v-else-if="view === 'plugin'">
+      <div
+        v-if="activePluginSurface"
+        class="plugin-panel"
+      >
+        <div
+          v-if="pluginSurfaces.length > 1"
+          class="plugin-tabs"
+          role="tablist"
+        >
+          <button
+            v-for="surface in pluginSurfaces"
+            :key="surface.name"
+            type="button"
+            class="plugin-tab"
+            :class="{ active: surface.name === activePluginSurface.name }"
+            role="tab"
+            :aria-selected="surface.name === activePluginSurface.name"
+            @click="activePluginName = surface.name"
+          >
+            {{ surface.name }}
+          </button>
+        </div>
+        <PluginSurface
+          :key="activePluginSurface.name"
+          class="plugin-panel-frame"
+          :plugin="activePluginSurface.name"
+          :entry="activePluginSurface.entry"
+          :title="activePluginSurface.title"
+          @message="onPluginMessage"
+        />
+      </div>
+      <div
+        v-else
+        class="list-empty"
+      >
+        {{ $t('common.empty') }}
+      </div>
+    </template>
   </div>
 </template>
 
@@ -1017,4 +1095,21 @@ function onPanelKeydown(e: KeyboardEvent) {
 .session-menu :deep(.ant-dropdown-menu-item) { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); border-radius: var(--session-menu-inner-r, var(--sig-radius-button)); }
 .menu-icon { font-size: var(--fs-base); }
 
+/* ── 插件 UI 面板：iframe 吃掉剩余高度（面板本身是 flex 列） ── */
+.plugin-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.plugin-tabs {
+  flex: none; display: flex; gap: 4px; padding: 8px 12px 0;
+  overflow-x: auto; scrollbar-width: none;
+}
+.plugin-tabs::-webkit-scrollbar { display: none; }
+.plugin-tab {
+  flex: none; padding: 2px 10px; border: none; cursor: pointer;
+  border-radius: var(--sig-radius-button);
+  background: transparent; color: var(--text-tertiary); font-size: var(--fs-xs);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--border);
+  transition: color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.plugin-tab:hover { color: var(--text-primary); }
+.plugin-tab.active { color: var(--primary); box-shadow: inset 0 0 0 var(--hairline-width) var(--primary); }
+.plugin-panel-frame { flex: 1; min-height: 0; margin-top: 8px; }
 </style>
