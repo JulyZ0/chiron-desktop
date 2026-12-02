@@ -41,6 +41,7 @@ export default {
     loading: '加载中…',
     empty: '暂无数据',
     retry: '重试',
+    plugin_commands: '插件命令',
     share_display_theme: '主题',
     share_display_auto: '自动',
     share_display_light: '浅色',

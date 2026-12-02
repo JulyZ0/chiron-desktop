@@ -35,6 +35,7 @@ export default {
     loading: 'جارٍ التحميل…',
     empty: 'لا توجد بيانات',
     retry: 'إعادة المحاولة',
+    plugin_commands: 'أوامر الإضافة',
     share_display_theme: 'المظهر',
     share_display_auto: 'تلقائي',
     share_display_light: 'فاتح',

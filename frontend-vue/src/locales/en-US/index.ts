@@ -33,6 +33,7 @@ export default {
     loading: 'Loading…',
     empty: 'No data',
     retry: 'Retry',
+    plugin_commands: 'Plugin commands',
     share_display_theme: 'Theme',
     share_display_auto: 'Auto',
     share_display_light: 'Light',
