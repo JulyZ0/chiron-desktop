@@ -35,6 +35,7 @@ import {
   listProjectChanges,
   commitProjectGit,
   discardProjectPaths,
+  generateCommitMessage,
   listProjectBranches,
   projectBranchAction,
   readCommitDiff,
@@ -513,6 +514,45 @@ const stageableCount = computed(() => changeRows.value.filter(r => !r.agentOnly)
 // ── N5 P2：commit ────────────────────────────────────────────────────────
 const commitMessage = ref('')
 const commitBusy = ref(false)
+const commitMessageBusy = ref(false)
+
+/**
+ * 生成提交信息草稿（只回填，不提交）。
+ *
+ * 输入框已有内容时先确认覆盖：用户手写的说明可能比模型生成的好，
+ * 生成按钮不该无提示地覆盖它。
+ */
+async function generateCommitMessageDraft() {
+  if (!props.projectId || commitMessageBusy.value || !stagedCount.value) return
+  const run = async () => {
+    commitMessageBusy.value = true
+    try {
+      const generated = await generateCommitMessage(props.projectId as string)
+      const text = [generated.subject, generated.body].filter((x) => x && x.trim()).join('\n\n')
+      if (!text) {
+        notify.warning(tr('chat.workbench_commit_message_empty'))
+        return
+      }
+      commitMessage.value = text
+      notify.success(tr('chat.workbench_commit_message_generated'))
+    } catch (e) {
+      notify.error(describeApiError(e))
+    } finally {
+      commitMessageBusy.value = false
+    }
+  }
+  if (commitMessage.value.trim()) {
+    Modal.confirm({
+      title: tr('chat.workbench_commit_message_overwrite_title'),
+      content: tr('chat.workbench_commit_message_overwrite_body'),
+      okText: tr('common.confirm'),
+      cancelText: tr('common.cancel'),
+      onOk: () => { void run() },
+    })
+    return
+  }
+  await run()
+}
 
 /**
  * 提交信息的首行长度（git 惯例 subject ≤ 72）。
@@ -542,6 +582,15 @@ const deliveryPRStatus = ref('')
 const deliveryPRChecks = ref('')
 
 const selectedRemote = computed(() => deliveryRemotes.value.find(r => r.name === deliveryRemote.value) || null)
+
+// 推送入口不再只藏在「时间线 → 提交」里：改动页签（用户刚 commit 的地方）也给它
+// 一个按钮，点开同一个轻量弹窗。这里复用现有 delivery* 状态，不复制一套推送逻辑。
+const pushModalOpen = ref(false)
+async function openPushDialog() {
+  if (!props.projectId) return
+  pushModalOpen.value = true
+  if (!deliveryRemotes.value.length) await loadDelivery()
+}
 
 async function loadDelivery() {
   if (!props.projectId) return
@@ -600,6 +649,7 @@ async function pushCurrentBranch() {
       credential_id: deliveryCredentialId.value,
     })
     notify.success(tr('chat.workbench_delivery_pushed', { branch: result.branch || '—' }))
+    pushModalOpen.value = false
     await loadHistory()
     await loadChanges()
     await loadDeliveryPR()
@@ -1913,6 +1963,20 @@ async function openWithSystem(entry: ProjectFileEntry) {
               class="wb-index-busy"
             >{{ tr('common.loading') }}</span>
           </div>
+          <!-- 提交后最自然的下一步就是推送：入口放在用户操作发生的地方。
+               独立一行而不是塞进 stage 按钮组 —— 工作区没有可暂存改动时，
+               上面那行整体不渲染，但"已提交、待推送"恰恰是它最该出现的时刻。 -->
+          <div
+            v-if="changesData?.repo"
+            class="wb-index-actions"
+          >
+            <button
+              type="button"
+              class="wb-btn"
+              :disabled="deliveryBusy"
+              @click="openPushDialog"
+            >{{ tr('chat.workbench_delivery_push') }}</button>
+          </div>
           <!-- N5 P2：提交只收已暂存内容；验证失败/未验证时给出提示但不阻止。 -->
           <div
             v-if="changesData?.repo && stagedCount"
@@ -1938,6 +2002,14 @@ async function openWithSystem(entry: ProjectFileEntry) {
                 v-if="verificationBadge && verificationBadge.tone === 'warn'"
                 class="wb-commit-warn"
               >{{ verificationBadge.text }}</span>
+              <button
+                type="button"
+                class="wb-btn"
+                :disabled="commitMessageBusy || commitBusy"
+                @click="generateCommitMessageDraft"
+              >{{ commitMessageBusy
+                ? tr('common.loading')
+                : tr('chat.workbench_commit_message_generate') }}</button>
               <button
                 type="button"
                 class="wb-btn wb-btn-primary"
@@ -2396,7 +2468,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
           <div
             v-for="commit in historyData.commits"
             :key="commit.sha"
-            class="wb-row wb-commit"
+            class="wb-row wb-commit-row"
             :class="{ active: selectedCommit?.sha === commit.sha }"
             role="treeitem"
             tabindex="0"
@@ -2588,6 +2660,84 @@ async function openWithSystem(entry: ProjectFileEntry) {
         </div>
       </div>
     </template>
+
+    <!-- 快速推送：改动页签的「推送」按钮打开；与时间线里的交付区共用同一份状态。 -->
+    <Modal
+      v-model:open="pushModalOpen"
+      :title="tr('chat.workbench_delivery_title')"
+      :footer="null"
+      :destroy-on-close="true"
+    >
+      <div class="wb-delivery">
+        <div class="wb-delivery-head">
+          <span>{{ tr('chat.workbench_delivery_hint') }}</span>
+        </div>
+        <div
+          v-if="!deliveryRemotes.length"
+          class="wb-empty"
+        >
+          {{ tr('chat.workbench_delivery_no_remote') }}
+        </div>
+        <template v-else>
+          <div class="wb-delivery-row">
+            <label class="wb-delivery-field">
+              <span>{{ tr('chat.workbench_delivery_remote') }}</span>
+              <select
+                v-model="deliveryRemote"
+                :disabled="deliveryBusy"
+                @change="onDeliveryRemoteChange"
+              >
+                <option
+                  v-for="r in deliveryRemotes"
+                  :key="r.name"
+                  :value="r.name"
+                >{{ r.name }} · {{ r.host }}</option>
+              </select>
+            </label>
+            <label class="wb-delivery-field">
+              <span>{{ tr('chat.workbench_delivery_credential') }}</span>
+              <select
+                v-model="deliveryCredentialId"
+                :disabled="deliveryBusy"
+              >
+                <option value="">
+                  {{ tr('chat.workbench_delivery_no_credential') }}
+                </option>
+                <option
+                  v-for="c in deliveryCredentials"
+                  :key="c.id"
+                  :value="c.id"
+                >{{ c.label }} · {{ c.host }}</option>
+              </select>
+            </label>
+          </div>
+          <p
+            v-if="!deliveryCredentials.length"
+            class="wb-delivery-hint"
+          >
+            {{ tr('chat.workbench_delivery_no_credential') }}
+          </p>
+          <div
+            v-if="deliveryError"
+            class="wb-error"
+          >{{ deliveryError }}</div>
+          <div class="wb-delivery-row">
+            <button
+              type="button"
+              class="wb-btn wb-btn-primary"
+              :disabled="deliveryBusy || !deliveryCredentialId"
+              @click="pushCurrentBranch"
+            >{{ tr('chat.workbench_delivery_push') }}</button>
+            <button
+              type="button"
+              class="wb-btn"
+              :disabled="deliveryBusy"
+              @click="pushModalOpen = false"
+            >{{ tr('common.close') }}</button>
+          </div>
+        </template>
+      </div>
+    </Modal>
   </aside>
 </template>
 
@@ -2605,9 +2755,12 @@ async function openWithSystem(entry: ProjectFileEntry) {
   border-inline-start: var(--hairline-width) solid var(--border-subtle);
 }
 .wb-head {
-  flex: none; display: flex; align-items: center; gap: 6px;
+  flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
   padding: 6px 10px; border-bottom: var(--hairline-width) solid var(--border-subtle);
 }
+/* 历史提交行：必须保持单行（sha / subject / author）。此前复用了提交表单的
+   `.wb-commit`（纵向卡片），同特异性下后者胜出，历史行被挤成竖排。 */
+.wb-commit-row { gap: 8px; padding: 6px 10px; }
 .wb-title {
   flex: 1; min-width: 0; font-size: var(--fs-sm); font-weight: var(--fw-semibold);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

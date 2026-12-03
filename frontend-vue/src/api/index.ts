@@ -1890,6 +1890,20 @@ export interface ShadowStatus {
   network_policy?: NetworkPolicy
 }
 
+export interface ShadowSyncResult {
+  ok: boolean
+  mode?: 'follow' | 'rebase'
+  error?: string
+  hint?: string
+  conflicts?: string[]
+  detail?: string
+  noop?: boolean
+  replayed_commits?: number
+  carried_changes?: number
+  from?: { head?: string; branch?: string }
+  to?: { head?: string; branch?: string }
+}
+
 export interface ShadowApplyResult {
   ok: boolean
   error?: string
@@ -2061,6 +2075,23 @@ export async function applyShadow(
     body,
   )
   return unwrapData<ShadowApplyResult>(resp.data)
+}
+
+/**
+ * 把影子基线移动到真实仓库当前 HEAD。
+ *
+ * `follow` 只更新基线（影子必须干净）；`rebase`（默认）把 agent 改动/提交一起
+ * 重放到新 HEAD。冲突时后端整段回滚，影子保持同步前状态。
+ */
+export async function syncShadow(
+  projectId: string,
+  body: { mode?: 'follow' | 'rebase' } = {},
+): Promise<ShadowSyncResult> {
+  const resp = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/sync`,
+    body,
+  )
+  return unwrapData<ShadowSyncResult>(resp.data)
 }
 
 /** 把懒拷贝影子物化全部（之后 shell 恢复可用）。 */

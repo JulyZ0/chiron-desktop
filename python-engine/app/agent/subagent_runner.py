@@ -1939,7 +1939,7 @@ class SubAgentRunner:
         因为 ``AgentRuntime._convert_tools`` 按该形态解析。插件类工具沿用既有
         ``_restrict_tools_to_plugins`` 通道，这里不重复处理。
         """
-        from app.agent.modes import CORE_TOOL_NAMES, MINIMAL_TOOL_NAMES
+        from app.agent.modes import CORE_TOOL_NAMES
         from app.tools.registry import registry
 
         allowed = set(spec.allowed_tools) if spec else set()
@@ -1965,8 +1965,7 @@ class SubAgentRunner:
             # 显式白名单：允许 Profile 指定核心集之外的只读工具
             names = base & allowed
         else:
-            core = MINIMAL_TOOL_NAMES if mode == "minimal" else CORE_TOOL_NAMES
-            names = base & set(core)
+            names = base & set(CORE_TOOL_NAMES)
         names -= disallowed
         # A4：per-call **收窄** —— 取交集，**只减不增**。
         #

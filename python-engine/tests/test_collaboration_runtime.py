@@ -77,12 +77,12 @@ def test_make_agent_task_injects_mode_and_model():
         description="研究",
         system_prompt="sys",
         model="test-model-x",
-        mode="minimal",
+        mode="normal",
     )
     task = _hub()._make_agent_task(
         spec=spec, task_id="t", content="c", tenant_id="tn",
     )
-    assert task.llm_config["mode"] == "minimal"
+    assert task.llm_config["mode"] == "normal"
     assert task.llm_config["model"] == "test-model-x"
 
 

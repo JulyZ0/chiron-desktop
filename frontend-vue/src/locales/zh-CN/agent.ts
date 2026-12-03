@@ -59,7 +59,7 @@ export default {
   parameter: "参数",
   parameter_json: "参数 JSON",
   pluggable_skill_marketplace_load_and_unload_on_demand: "插件化技能市场，按需装载与卸载",
-  normal_minimal_ptc_creative_modes_tool_calls_are_fully_visualized: "常规 / 极简两种模式，工具调用全程可视化",
+  normal_code_modes_tool_calls_are_fully_visualized: "常规 / 编码两种模式，工具调用全程可视化",
   create_a_dedicated_agent_define_its_prompt_and_tools_and_dispatch_it_to_actually_run_with_one_click: "创建专属 Agent，定义提示词与工具，一键派发真实执行",
   pick_from_the_engine_s_available_tools_including_plugin_provided_ones: "从引擎可用工具中挑选（含插件提供的）",
   save_as_agent: "存为 Agent",

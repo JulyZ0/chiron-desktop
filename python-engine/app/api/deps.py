@@ -1035,8 +1035,24 @@ async def _run_install_job(
 
     job.status = "running"
     job.progress = 5
-    job.message = "creating pre-install snapshot"
+    job.message = "checking dependency conflicts"
     try:
+        # 前置检放进 job：它最长 30s，放在 POST 里会让“浏览器断开/路由切换取消请求”
+        # 有机会在 job 创建前掐断安装。现在 POST 立即返回 job，冲突作为 job 失败
+        # 结果呈现（output 原样给出，用户仍能照着修）。
+        conflicts = await check_dependency_conflicts()
+        if not conflicts.ok:
+            job.status = "failed"
+            job.progress = 100
+            job.message = "dependency conflicts detected; run pip check and resolve them first"
+            job.output = conflicts.output
+            return
+        if conflicts.timed_out:
+            _append_job_output(job, "dependency pre-check timed out; continuing with install")
+        elif conflicts.skipped and conflicts.note:
+            _append_job_output(job, f"dependency pre-check skipped: {conflicts.note}")
+        job.message = "creating pre-install snapshot"
+        job.progress = 10
         # 快照必须在 install 之前：装完再拍就拍到了坏状态。
         await _snapshot_before_mutation(job, f"install:{spec}", tenant_id=tenant_id, user_id=user_id)
         job.progress = 10
@@ -1937,6 +1953,11 @@ async def install_package(payload: InstallRequest, request: Request) -> dict[str
         raise tool_unavailable_exception(tool, "install")
 
     if _running_job_id is not None:
+        running = _jobs.get(_running_job_id)
+        # 同一个 spec 重复提交（用户切走页面回来又点了一次）：直接把现有 job 交回去，
+        # 前端重新挂轮询即可。不同 spec 才拒绝 —— 静默替换会让人不知道装的是哪个。
+        if running is not None and running.target == spec and running.finished_at is None:
+            return {"job": running.to_dict(), "restart_required": False, "reused": True}
         raise HTTPException(
             status_code=409,
             detail={
@@ -1945,30 +1966,18 @@ async def install_package(payload: InstallRequest, request: Request) -> dict[str
             },
         )
 
-    # 先占闸再跑前置检：``pip check`` 是一个 await 窗口，不占闸的话两个并发安装会
-    # 双双通过检查、双双建任务（两道 `_running_job_id is None` 都在同一个空窗口里）。
+    # 不再在请求里跑 `pip check`：job 立即创建并返回，前置检在 `_run_install_job`
+    # 开头执行。这样浏览器断开、路由守卫取消在途请求都不会让安装“还没开始就失败”。
     tenant_id, user_id = resolve_identity(request)
-    marker = f"install-{uuid.uuid4().hex[:8]}"
-    _running_job_id = marker
-    try:
-        conflicts = await check_dependency_conflicts()
-        if not conflicts.ok:
-            raise conflict_http_exception(conflicts)
-
-        _prune_jobs()
-        job = DepJob(id=uuid.uuid4().hex[:12], kind="install", target=spec, message="queued")
-        _jobs[job.id] = job
-        _running_job_id = job.id
-        task = asyncio.create_task(
-            _run_install_job(job, spec, tenant_id=tenant_id, user_id=user_id)
-        )
-        _job_tasks.add(task)
-        task.add_done_callback(_job_tasks.discard)
-    except BaseException:
-        # 前置检失败 / 建任务失败：闸必须还回去，否则之后的每一次安装都会 409。
-        if _running_job_id == marker:
-            _running_job_id = None
-        raise
+    _prune_jobs()
+    job = DepJob(id=uuid.uuid4().hex[:12], kind="install", target=spec, message="queued")
+    _jobs[job.id] = job
+    _running_job_id = job.id
+    task = asyncio.create_task(
+        _run_install_job(job, spec, tenant_id=tenant_id, user_id=user_id)
+    )
+    _job_tasks.add(task)
+    task.add_done_callback(_job_tasks.discard)
 
     logger.info("deps install job queued: %s", spec, extra={"job_id": job.id})
     return {"job": job.to_dict(), "restart_required": False}
@@ -2039,6 +2048,24 @@ async def uninstall_package(payload: UninstallRequest, request: Request) -> dict
         "output": result.output[-2000:],
         "tool": run.tool.kind,
         "restart_required": True,
+    }
+
+
+@router.get("/jobs", dependencies=[Depends(require_internal_token)])
+async def list_jobs(active: int = 0) -> dict[str, Any]:
+    """列出最近任务；``active=1`` 只回未终态任务（页面重进时恢复轮询）。
+
+    任务只存在内存里（引擎重启即清空，依赖变更后本来也要求重启）。因此这里
+    只承诺“同一引擎进程内可恢复”；查不到时前端回退到“没有在跑的任务”。
+    """
+    _prune_jobs()
+    jobs = list(_jobs.values())
+    if active:
+        jobs = [job for job in jobs if job.finished_at is None]
+    jobs.sort(key=lambda job: job.created_at, reverse=True)
+    return {
+        "jobs": [job.to_dict() for job in jobs[:MAX_JOBS]],
+        "active": _running_job_id or "",
     }
 
 

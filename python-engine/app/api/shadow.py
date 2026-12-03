@@ -105,6 +105,23 @@ async def shadow_apply(request: Request) -> dict[str, Any]:
         )
 
 
+@router.post("/sync")
+async def shadow_sync(request: Request) -> dict[str, Any]:
+    """把影子基线移动到真实仓库当前 HEAD（可带着 agent 改动一起 rebase）。
+
+    `mode="follow"` 只允许影子干净时使用；`mode="rebase"`（默认）在冲突时整段回滚，
+    影子保持同步前状态。
+    """
+    body = await _body(request)
+    root, project_id = _root(body.get("root")), _project(body.get("project_id"))
+    with shadow_paths.shadow_root_scope(_scope(body)):
+        return await manager.sync_shadow(
+            root,
+            project_id,
+            mode=str(body.get("mode") or "rebase"),
+        )
+
+
 @router.post("/discard")
 async def shadow_discard(request: Request) -> dict[str, Any]:
     body = await _body(request)

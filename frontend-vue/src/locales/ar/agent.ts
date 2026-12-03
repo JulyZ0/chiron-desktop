@@ -59,7 +59,7 @@ export default {
   parameter: "معامل",
   parameter_json: "معامل JSON",
   pluggable_skill_marketplace_load_and_unload_on_demand: "سوق مهارات قابلة للتوصيل، تُحمَّل وتُزال عند الطلب",
-  normal_minimal_ptc_creative_modes_tool_calls_are_fully_visualized: "وضعان: عادي / بسيط؛ استدعاءات الأدوات مرئية بالكامل",
+  normal_code_modes_tool_calls_are_fully_visualized: "وضعان: عادي / برمجة؛ استدعاءات الأدوات مرئية بالكامل",
   create_a_dedicated_agent_define_its_prompt_and_tools_and_dispatch_it_to_actually_run_with_one_click: "أنشئ وكيلًا مخصصًا، حدّد تعليماته وأدواته، وأرسله للتنفيذ الفعلي بنقرة واحدة",
   pick_from_the_engine_s_available_tools_including_plugin_provided_ones: "اختر من الأدوات المتاحة في المحرك (بما فيها المقدمة من الإضافات)",
   save_as_agent: "حفظ كوكيل",

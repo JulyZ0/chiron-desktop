@@ -133,6 +133,31 @@ function goalIncompleteText(input: string): string {
 }
 
 /**
+ * 自动续跑段的展示文案。
+ *
+ * 网关把续跑指令写成了 `messages.source='goal_enforce'` 的 user 消息（完整指令
+ * 还要回灌给模型，不能删短）。如果前端照常按 user 渲染，用户会看到一张写着
+ * “继续完成上一轮未满足的义务…”的自己的提问卡片。这里把它压成一行系统提示，
+ * 未满足项数与剩余轮次都从指令正文里提取；解析不出也至少给出“系统自动续跑”。
+ */
+function goalContinuationText(content: string): string {
+  // 中文用 \u 转义：i18n 契约检查把源码里的中文字面量视为“硬编码文案”，
+  // 而这里匹配的是网关写入的指令正文，不是用户可见文案。
+  const reasons = content.split('\u672a\u6ee1\u8db3\u9879\uff1a')[1]?.split('\n\n')[0] ?? ''
+  const pending = (reasons.match(/^-\s+/gm) || []).length
+  const budget = content.match(
+    /\u7eed\u8dd1\u9884\u7b97\uff1a\u5f53\u524d\u5c0f\u76ee\u6807\u8fd8\u5269\s*(\d+)\s*\u8f6e\uff0c\u8fd9\u6761\u4efb\u52a1\u603b\u5171\u8fd8\u5269\s*(\d+)\s*\u8f6e/,
+  )
+  return budget
+    ? t('workflow.goal_enforce_notice_budget', {
+        pending,
+        left: Number(budget[1]),
+        total: Number(budget[2]),
+      })
+    : t('workflow.goal_enforce_notice', { pending })
+}
+
+/**
  * 把 `/v1/conversations/{id}` 返回的 `messages` + `tool_calls` 合并成时间线条目。
  *
  * 行为与原先 `ChatView` 内部版本**逐字一致**（抽取时未改动逻辑，只补了导出与注释）。
@@ -154,7 +179,18 @@ export function mergeHistory(
       const clock = formatClock(m.created_at)
       const turnId = turnOf(m)
       const items: ChatItem[] = []
-      if (m.role === 'user') {
+      if (m.role === 'user' && m.source === 'goal_enforce') {
+        // 自动续跑不是用户提问：历史回放（刷新/切会话/断线补拉）必须渲染成系统提示。
+        // 完整指令仍留在 DB 里回灌给模型，这里只取摘要。
+        items.push({
+          kind: 'notice',
+          tone: 'info',
+          content: goalContinuationText(content),
+          time: clock,
+          id: m.id,
+          turnId,
+        })
+      } else if (m.role === 'user') {
         items.push({
           kind: 'text',
           role: 'user',

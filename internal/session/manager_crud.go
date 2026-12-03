@@ -380,3 +380,30 @@ func (m *Manager) UpdateSession(ctx context.Context, id string, upd SessionUpdat
 	m.evictCache(ctx, id)
 	return m.GetSession(ctx, id)
 }
+
+// CompareAndSetTitle 仅在标题仍等于 oldTitle 时写入新标题。
+//
+// 自动命名是异步的：生成期间用户可能已经手动改名。带 CAS 的 UPDATE 把
+// “生成时的旧标题”作为乐观锁 —— 不相等就什么都不改，绝不会把用户刚改的名字
+// 覆盖回模型生成的标题。返回 true 表示确实写入了。
+func (m *Manager) CompareAndSetTitle(ctx context.Context, id, userID, oldTitle, newTitle string) (bool, error) {
+	newTitle = strings.TrimSpace(newTitle)
+	if id == "" || newTitle == "" {
+		return false, nil
+	}
+	if m.pool == nil {
+		return false, fmt.Errorf("database not available")
+	}
+	tag, err := m.pool.Exec(ctx,
+		`UPDATE sessions SET title = $1, updated_at = NOW()
+		  WHERE id = $2 AND user_id = $3 AND COALESCE(title, '') = $4`,
+		newTitle, id, userID, oldTitle)
+	if err != nil {
+		return false, fmt.Errorf("compare-and-set session title: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	m.evictCache(ctx, id)
+	return true, nil
+}

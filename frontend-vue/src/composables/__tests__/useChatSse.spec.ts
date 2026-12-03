@@ -153,6 +153,31 @@ describe('createSseDispatcher：事件 → 生命周期', () => {
     expect(calls.flushGap).toHaveBeenCalledWith('s1')
   })
 
+  it('output_redacted 只插 info notice，不关流、不打断 loading', () => {
+    const { ports, items, calls } = makePorts()
+    const onSSE = createSseDispatcher(ports)
+    onSSE({ type: 'output_redacted', data: { content: '已隐藏 2 处本机路径' } }, 's1')
+    expect(items.value[0]).toMatchObject({
+      kind: 'notice',
+      tone: 'info',
+      content: '已隐藏 2 处本机路径',
+    })
+    expect(calls.close).not.toHaveBeenCalled()
+    expect(calls.stopTimer).not.toHaveBeenCalled()
+    expect(ports.loading.value).toBe(true)
+  })
+
+  it('goal_continuation 插 info notice，明确不是用户的新提问', () => {
+    const { ports, items, calls } = makePorts()
+    const onSSE = createSseDispatcher(ports)
+    onSSE({ type: 'goal_continuation', data: { round: 1, pending: 2, budget_axis: 'turns' } }, 's1')
+    expect(items.value[0]).toMatchObject({ kind: 'notice', tone: 'info' })
+    // 测试里的 t() 只回 key（不做插值），能证明走了 i18n 分支即可。
+    expect(String((items.value[0] as any).content)).toBe('workflow.goal_enforce_notice')
+    expect(calls.close).not.toHaveBeenCalled()
+    expect(ports.loading.value).toBe(true)
+  })
+
   it('approval 冻结 sessionId 与 runGen，并启动计时器', () => {
     const { ports, calls } = makePorts()
     const onSSE = createSseDispatcher(ports)

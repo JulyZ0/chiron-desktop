@@ -406,6 +406,7 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 	// 附件只随**用户那条消息**走（首轮）。续跑轮是系统指令（goalEnforcePrompt），
 	// 再带一次附件只会让模型以为用户又发了一遍同样的文件。
 	atts := attachments
+	firstSegment := true
 	for {
 		// 把**已有清单**带进这一轮：续跑轮通常不再重写清单（清单已经在往来历史里），
 		// 若每轮只从当轮事件读，判定层从第二轮起就看不见未完成项。
@@ -416,6 +417,12 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 			// 引擎不可达 / 去重命中：目标**不推进**（否则会把"没跑起来"误判成"没完成"，
 			// 白烧一轮续跑）。原样结束。
 			return
+		}
+		if firstSegment {
+			firstSegment = false
+			// 首轮结束：异步生成主题标题。不阻塞续跑链；失败静默保留原标题。
+			model, _ := llmConfig["model"].(string)
+			go h.maybeGenerateTitle(ctx, sessionID, userID, content, model)
 		}
 		// 小目标边界：本轮清单推进到了新的一项，就把单小目标的轮数归零 ——
 		// 20 轮拦的是"这一件事卡住"，不是整条任务（见 agentgoal.DefaultGoalRounds）。
@@ -438,6 +445,18 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 			Round:      goal.TotalRounds,
 			BudgetAxis: res.Report.BudgetAxis,
 			Pending:    len(res.Report.Pending),
+		})
+		// 实时链路也要能看见"这一段是系统续跑"：否则用户先看到助手继续输出，
+		// 直到刷新历史才冒出一张续跑卡片，像是凭空多出来的一轮。
+		// 事件只带摘要（不把完整指令下发给前端），历史回放仍以 messages.source 为准。
+		h.eventHub.Publish(broadcast.Event{
+			Type:      "goal_continuation",
+			SessionID: sessionID,
+			Data: map[string]interface{}{
+				"round":       goal.TotalRounds,
+				"pending":     len(res.Report.Pending),
+				"budget_axis": res.Report.BudgetAxis,
+			},
 		})
 	}
 }

@@ -58,7 +58,7 @@ type ProjectGitDeliveryHandler struct {
 
 func NewProjectGitDeliveryHandler(creds *GitCredentialHandler, python *engine.PythonClient) *ProjectGitDeliveryHandler {
 	return &ProjectGitDeliveryHandler{
-		SessionMapHandler: NewSessionMapHandler(),
+		SessionMapHandler: NewSessionMapHandler(python),
 		creds:             creds,
 		python:            python,
 	}

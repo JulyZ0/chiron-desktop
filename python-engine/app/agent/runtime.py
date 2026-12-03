@@ -91,7 +91,7 @@ from app.agent.compaction import (
     _truncate_tool_result as _truncate_tool_result,
 )
 from app.agent.data_plane import mark_external_result, render_data_plane_policy
-from app.agent.modes import CORE_TOOL_NAMES, AgentMode, ModeConfig, get_mode_config
+from app.agent.modes import ModeConfig, get_mode_config
 
 #: system 段的分段装配已搬到 `app.agent.prompt_parts`（P2-1 拆分）；保留 `_build_system_sections`
 #: 这个名字，是因为 `_apply_system_prefix` 与两份测试都按它引用。
@@ -2466,6 +2466,21 @@ class AgentRuntime:
         )
         return injection.as_event()
 
+    def _output_redaction_notice(self) -> AgentEvent | None:
+        """本机路径被展示脱敏时的**非终态**提示（一次 run 只发一次）。
+
+        路径脱敏只是"别把 `C:\\Users\\...` 原样贴出来"，不是安全事件；前端收到它
+        应当插一条 notice 并**继续收流**，不能像 `guardrail_blocked` 那样关流。
+        """
+        guard = self._output_guard
+        if guard.path_masked <= 0 or guard.path_notice_sent:
+            return None
+        guard.path_notice_sent = True
+        return AgentEvent(
+            type="output_redacted",
+            content=f"已隐藏 {guard.path_masked} 处本机路径",
+        )
+
     def _blocked_terminal(self, reason: str, trace_id: str) -> AgentEvent:
         """构造"本轮被策略拦下"的终态事件（G1）。
 
@@ -2492,6 +2507,10 @@ class AgentRuntime:
 
         # M7：交互闸门的簿记是实例级的，而实例是**每会话**复用的 ⇒ 每轮开头清一次。
         self._reset_interaction_state()
+
+        # 输出栅栏的计数也是实例级的，而实例会被同一会话的后续 run 复用 ——
+        # 必须在 run 起点清掉，否则上一轮累计的 secret 命中会让这一轮一开口就被截断。
+        self._output_guard.reset()
 
         # 工具上下文必须先于回合起点检查点：钩子读 contextvar 的 `project_root` /
         # `session_id`，任一为空即返回 None；而完整的 `set_tool_context(...)` 在下面
@@ -2745,7 +2764,8 @@ class AgentRuntime:
             # ── 0. 解析运行模式（persona/工具集/上下文/压缩策略） ──
             mode_cfg: ModeConfig = get_mode_config((task.llm_config or {}).get("mode"))
             if mode_cfg.persona:
-                # 固定完整 persona（minimal）：覆盖外部传入的 system_prompt
+                # 模式声明了完整 persona（当前是 code）：覆盖外部传入的 system_prompt。
+                # normal 的 persona 为 None，继续沿用调用方/默认提示词。
                 task.system_prompt = mode_cfg.persona
 
             # ── 0.5 设置工具执行上下文（持久终端/子 agent 等需要 session 与网关） ──
@@ -3338,6 +3358,10 @@ class AgentRuntime:
             verification_nudged = False
 
             for turn in range(start_turn, task.max_turns):
+                # 输出栅栏的 secret 计数按**轮**重置：旧实现整轮 run 累计，第 1 轮
+                # 出现 3 个 URL/路径后，后面每一轮一开口就被判"重复泄露"而截断。
+                # 路径提示状态不重置 —— 一次 run 只提示一次，避免每个 chunk 刷屏。
+                self._output_guard.reset_for_turn()
                 # 差距C：本轮在**执行图**里的节点 id（llm / tool 调用都挂在它下面）。
                 turn_span_id = f"{trace_id}:turn:{turn + 1}"
                 # 差距C：把"当前正在跑的是哪一轮"同步进工具上下文 —— 委派（子 Agent）
@@ -3659,6 +3683,9 @@ class AgentRuntime:
                                     type="thinking",
                                     content=safe_thinking,
                                 )
+                                redaction_notice = self._output_redaction_notice()
+                                if redaction_notice is not None:
+                                    yield redaction_notice
                             _thinking_last_flushed = new_len
 
                     # 文本片段
@@ -3673,14 +3700,17 @@ class AgentRuntime:
                             type="text",
                             content=safe,
                         )
+                        redaction_notice = self._output_redaction_notice()
+                        if redaction_notice is not None:
+                            yield redaction_notice
                         if self._output_guard.blocked:
                             logger.warning(
-                                "Output guard blocked (task=%s): repeated host-path/secret leak",
+                                "Output guard blocked (task=%s): repeated secret leak",
                                 task.id,
                             )
                             yield AgentEvent(
                                 type="guardrail_blocked",
-                                content="输出包含敏感路径，已截断",
+                                content="检测到疑似密钥，本轮输出已终止",
                             )
                             break
 
@@ -4954,7 +4984,7 @@ class AgentRuntime:
     ) -> list[dict[str, Any]] | None:
         """按模式过滤返回工具列表（Token Economy：只暴露模式允许的工具）。
 
-        mode_cfg 省略时用 NORMAL；过滤后为空（如极简模式注册不全）回退全量核心工具。
+        mode_cfg 省略时用 NORMAL；过滤后为空则返回 None（调用方按“不限制”处理）。
         """
         from app.tools.registry import registry as local_tool_registry
 
@@ -4969,8 +4999,8 @@ class AgentRuntime:
         # 里"只暴露这些给 LLM，其余按需激活"那句注释的落地。
         # tool_search 自身必须**始终可见**，否则模型根本不知道还能搜索更多工具。
         # `ask_user` 同理，而且更硬：它不靠模式表达，而是**交互能力的唯一入口**。
-        # 曾经它注册了却不在任何模式的白名单里（normal 20 / code 14 / minimal 3 个工具
-        # 全都没有它），于是模型看不见、从不提问 —— 表现是"agent 从不主动要用户做选择"。
+        # 曾经它注册了却不在任何模式的白名单里，于是模型看不见、从不提问 ——
+        # 表现是"agent 从不主动要用户做选择"。
         # 这与 `todo_write`、`media_create` 是同一个坑：注册 ≠ 可见。
         # 它零常驻成本（只在模型主动调用时才消耗一次往返），没有理由按模式裁剪。
         allowed = allowed | get_activated_tools() | {"tool_search", "ask_user"}
@@ -4984,12 +5014,6 @@ class AgentRuntime:
             allowed = allowed - EXECUTION_TOOL_NAMES
 
         core = [t for t in all_tools if t.get("function", {}).get("name") in allowed]
-        if not core and mode_cfg.mode is AgentMode.MINIMAL:
-            core = [
-                t
-                for t in all_tools
-                if t.get("function", {}).get("name") in CORE_TOOL_NAMES
-            ]
         logger.info(
             "Core tools (%s mode): %d (total registered: %d)",
             mode_cfg.mode.value,

@@ -194,4 +194,25 @@ describe('mergeHistory —— 主区域与分屏共用的历史管线', () => {
     expect(notices[0]?.content.length).toBeGreaterThan(0)
     expect(notices[1]?.content.length).toBeGreaterThan(0)
   })
+  it('★ 自动续跑（source=goal_enforce）→ info notice，而不是用户提问气泡', () => {
+    const content = [
+      '继续完成上一轮未满足的义务 —— 这是系统自动续跑，不是用户的新提问。',
+      '未满足项：',
+      '- verified-changes: 1 change(s) were not followed by a successful verification',
+      '',
+      '续跑预算：当前小目标还剩 16 轮，这条任务总共还剩 196 轮。',
+    ].join('\n')
+    const items = mergeHistory(
+      [{ id: 'cont_1', role: 'user', content, source: 'goal_enforce', created_at: T }],
+      [],
+    )
+    expect(items.some(i => i.kind === 'text' && i.role === 'user')).toBe(false)
+    const notice = items.find(i => i.kind === 'notice') as any
+    expect(notice?.tone).toBe('info')
+    expect(notice?.content).toContain('1')
+    expect(notice?.content).toContain('16')
+    expect(notice?.content).toContain('196')
+    expect(notice?.content).not.toContain('继续完成上一轮未满足的义务')
+  })
+
 })

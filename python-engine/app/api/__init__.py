@@ -15,6 +15,7 @@ from app.api.internal_diagnostics import router as internal_diagnostics_router
 from app.api.internal_git import router as internal_git_router
 from app.api.internal_knowledge import router as internal_knowledge_router
 from app.api.internal_market import router as internal_market_router
+from app.api.internal_session import router as internal_session_router
 from app.api.internal_subagent import router as internal_subagent_router
 from app.api.jobs import router as jobs_router
 from app.api.knowledge import public_router as knowledge_public_router
@@ -41,6 +42,8 @@ api_router.include_router(internal_knowledge_router)
 api_router.include_router(internal_diagnostics_router)
 # 受控 Git 外呼：创建 PR / MR（内部 token 鉴权，见 app/api/internal_git.py）
 api_router.include_router(internal_git_router)
+# 会话自动命名：首轮结束后由网关调用（内部 token 鉴权，见 app/api/internal_session.py）
+api_router.include_router(internal_session_router)
 # 检查点维护：回滚差异预览（只读）与未跟踪 CAS 回收（P1-3，内部 token 鉴权）
 api_router.include_router(internal_checkpoints_router)
 api_router.include_router(interactions_router)

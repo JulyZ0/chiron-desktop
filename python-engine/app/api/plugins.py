@@ -78,6 +78,35 @@ async def plugin_reload(request: Request) -> dict[str, Any]:
     return {"ok": True, **pool.status()}
 
 
+@router.get("/v1/plugins/builtin")
+async def builtin_plugin_list(request: Request) -> dict[str, Any]:
+    """内置 MCP 插件清单（**包含不可用项**）。
+
+    插件页此前只读用户 `plugins.json`，于是 xerj 这种“随应用分发、无需安装”的
+    内置插件在界面上完全不存在。这里返回完整清单与可用性/安装提示，让前端能展示
+    “缺什么、怎么修”，而不是静默消失。
+    """
+    verify_gateway_key(request)
+    from app.plugins.builtin import available_builtin_plugins, builtin_plugins
+
+    available = {p.name for p in available_builtin_plugins()}
+    items = []
+    for plugin in builtin_plugins():
+        items.append(
+            {
+                "name": plugin.name,
+                "command": plugin.command,
+                "args": list(plugin.args),
+                "description": plugin.description,
+                "version": plugin.version,
+                "read_only": plugin.read_only,
+                "available": plugin.name in available,
+                "install_hint": plugin.install_hint,
+            }
+        )
+    return {"plugins": items}
+
+
 @router.get("/v1/plugins/zcode")
 async def zcode_plugin_packages(request: Request) -> dict[str, Any]:
     """内置 ZCode 插件包清单（含 blocked 条目，供插件页展示门禁原因）。

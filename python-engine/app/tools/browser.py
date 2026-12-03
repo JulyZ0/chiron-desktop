@@ -20,6 +20,7 @@ import base64
 import logging
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from app.tools.context import get_tenant_id_int, get_user_id
@@ -58,6 +59,55 @@ def _detect_system_browser() -> str | None:
         if found:
             return found
     return None
+
+
+def browser_runtime_status() -> dict[str, object]:
+    """浏览器运行时的可观测状态（不启动浏览器，只做能力探测）。
+
+    安装包内置 Chromium 后，用户仍可能因为 PATH/权限/系统策略落到系统浏览器或
+    直接不可用。状态接口把“当前会用哪一层、缺什么”说清楚，避免只报一句
+    `browser launch failed`。
+    """
+    try:
+        import playwright  # noqa: F401
+
+        playwright_installed = True
+    except ImportError:
+        playwright_installed = False
+    bundled = (os.getenv("PLAYWRIGHT_BROWSERS_PATH") or "").strip()
+    bundled_ok = False
+    if bundled:
+        root = Path(bundled)
+        bundled_ok = root.is_dir() and any(root.glob("chromium-*"))
+    explicit = (os.getenv("CHIRON_BROWSER_EXECUTABLE") or "").strip()
+    cdp = (os.getenv("CHIRON_BROWSER_CDP_URL") or "").strip()
+    system = _detect_system_browser()
+    if cdp:
+        source = "cdp"
+    elif explicit:
+        source = "explicit"
+    elif bundled_ok:
+        source = "bundled"
+    elif system:
+        source = "system"
+    else:
+        source = "unavailable"
+    return {
+        "playwright_installed": playwright_installed,
+        "source": source,
+        "bundled_path": bundled,
+        "bundled_available": bundled_ok,
+        "system_browser": system or "",
+        "explicit_executable": explicit,
+        "cdp_url": cdp,
+        "available": playwright_installed and source != "unavailable",
+        "hint": ""
+        if playwright_installed and source != "unavailable"
+        else (
+            "Playwright 未安装或没有可用浏览器：请重装安装包（内置 Chromium），"
+            "或安装系统 Chrome/Edge，或设置 CHIRON_BROWSER_EXECUTABLE/CDP_URL"
+        ),
+    }
 
 
 @dataclass

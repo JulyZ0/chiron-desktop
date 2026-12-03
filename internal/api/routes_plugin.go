@@ -12,6 +12,8 @@ import (
 func registerPluginRoutes(mux *http.ServeMux, pluginHandler *PluginHandler, authMW, rlMW routeMiddleware) {
 	// Plugins (auth + rate limited)
 	mux.Handle("GET /v1/plugins", authMW(rlMW(http.HandlerFunc(pluginHandler.List))))
+	// 内置插件清单（含不可用项）：插件页据此展示 xerj 等“随应用分发”的插件与修复提示。
+	mux.Handle("GET /v1/plugins/builtin", authMW(rlMW(http.HandlerFunc(pluginHandler.Builtin))))
 	// 用户级授权：总开关（authorization）+ 每插件一次性授权（approve）。
 	mux.Handle("GET /v1/plugins/authorization", authMW(rlMW(http.HandlerFunc(pluginHandler.GetAuthorization))))
 	mux.Handle("PUT /v1/plugins/authorization", authMW(rlMW(http.HandlerFunc(pluginHandler.SetAuthorization))))

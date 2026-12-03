@@ -288,6 +288,8 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	mux.Handle("GET /v1/session-map/projects/{id}/shadow", authMW(rlMW(http.HandlerFunc(h.ShadowStatus))))
 	mux.Handle("GET /v1/session-map/projects/{id}/shadow/diff", authMW(rlMW(http.HandlerFunc(h.ShadowDiff))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/apply", authMW(rlMW(http.HandlerFunc(h.ShadowApply))))
+	// 本地提交/切分支后把影子基线移到新 HEAD；可带着 agent 改动 rebase。
+	mux.Handle("POST /v1/session-map/projects/{id}/shadow/sync", authMW(rlMW(http.HandlerFunc(h.ShadowSync))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/discard", authMW(rlMW(http.HandlerFunc(h.ShadowDiscard))))
 	mux.Handle("POST /v1/session-map/projects/{id}/shadow/rebuild", authMW(rlMW(http.HandlerFunc(h.ShadowRebuild))))
 	// B3：影子内提交的导出（apply 已导出 patch）与可选迁移。
@@ -801,6 +803,40 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 	}
 	auditShadow(r, "isolation.shadow.apply", loc.ID,
 		fmt.Sprintf("ok=%v applied=%d conflicts=%d", out["ok"], lenStringSlice(out["applied"]), lenStringSlice(out["conflicts"])))
+	OK(w, out)
+}
+
+// ShadowSync 把影子基线移动到真实仓库当前 HEAD。
+//
+// mode=follow 只更新基线（要求影子干净）；mode=rebase（默认）把 agent 改动/提交
+// 重放到新 HEAD 上，冲突时由引擎整段回滚。这里只做转发与审计 —— 真实的 git 操作
+// 全部在引擎侧，因为只有它看得见影子 worktree 与对象库。
+func (h *IsolationHandler) ShadowSync(w http.ResponseWriter, r *http.Request) {
+	loc, ok := h.shadowProject(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Mode string `json:"mode"`
+	}
+	_ = DecodeJSON(w, r, &body)
+	mode := strings.TrimSpace(body.Mode)
+	if mode == "" {
+		mode = "rebase"
+	}
+	payload := map[string]interface{}{
+		"root":        loc.RootPath,
+		"project_id":  loc.ID,
+		"shadow_root": shadowRootForRequest(r.Context()),
+		"mode":        mode,
+	}
+	var out map[string]interface{}
+	if !h.shadowCall(w, r, "/v1/internal/shadow/sync", payload, &out) {
+		return
+	}
+	auditShadow(r, "isolation.shadow.sync", loc.ID,
+		fmt.Sprintf("mode=%s ok=%v replayed=%v conflicts=%d",
+			mode, out["ok"], out["replayed_commits"], lenStringSlice(out["conflicts"])))
 	OK(w, out)
 }
 

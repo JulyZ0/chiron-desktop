@@ -5,12 +5,12 @@
 （不是链路没传值，而是模式本身没有可感知差异）。
 
 本测试锁死：现存模式在 (工具集, persona) 上必须可区分，并且每个模式的**定位**要体现在
-配置里（极简要真极简）。PTC / creative 已移除，旧值必须回退到 normal。
+配置里。minimal 已移除，旧值必须回退到 normal。
 """
 
 from app.agent.modes import get_mode_config
 
-MODES = ("normal", "minimal")
+MODES = ("normal", "code")
 
 
 def _fingerprint(mode: str) -> dict:
@@ -35,16 +35,9 @@ def test_every_mode_is_distinguishable():
         seen[key] = mode
 
 
-def test_minimal_is_actually_minimal():
-    """极简 = 只读/改/跑，不注入上下文，不做压缩。"""
-    cfg = get_mode_config("minimal")
-    assert (cfg.include_tools | cfg.extra_tools) == {
-        "read_file",
-        "edit_file",
-        "shell_exec",
-    }
-    assert cfg.include_context is False
-    assert cfg.enable_compaction is False
+def test_legacy_minimal_maps_to_normal():
+    """minimal 已移除：旧值必须逐字等价于 normal，而不是报错或拿到意外配置。"""
+    assert _fingerprint("minimal") == _fingerprint("normal")
 
 
 def test_ptc_and_creative_fall_back_to_normal():

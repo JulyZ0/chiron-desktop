@@ -110,6 +110,21 @@ extraResources:
     to: uv
     filter:
       - "**/*"
+  # Playwright Chromium：安装包内置的浏览器运行时（`prepare:browsers` 就位）。
+  # 运行时由 local-stack 注入 PLAYWRIGHT_BROWSERS_PATH；系统 Chrome/Edge 仍是回退。
+  - from: assets/playwright-browsers
+    to: playwright-browsers
+    filter:
+      - "**/*"
+  # Xerj 只读检索节点（`prepare:xerj` 就位）。缺失时构建脚本直接失败，
+  # 避免发布一个“插件页写着内置、实际没有二进制”的包。
+  - from: assets/xerj
+    to: xerj
+    filter:
+      - "**/*"
+  # Xerj 端口配置：必须与引擎 `xerj_mcp_url` 的 9200 一致，且避开 8080/8081。
+  - from: ../xerj.toml
+    to: xerj.toml
   # 本地 core 源码（不放进 asar：Python 子进程需要真实文件路径）。
   # `desktop-local/app/config.py` 的 REPO_ROOT = resources/，所以 migrations/
   # 必须放在 resources/migrations，否则启动时找不到迁移目录。

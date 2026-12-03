@@ -533,7 +533,7 @@ describe('ChatView 交互级：提交 → SSE 帧 → transcript', () => {
 })
 
 /**
- * 模式选择器的接线（`normal` / `minimal` / `code`）。
+ * 模式选择器的接线（`normal` / `code`）。
  *
  * 存在的理由：`code` 模式曾在两处漏接过 —— ① 后端 `_BASE_MODES` 没有条目时，
  * `get_mode_config` 会**静默回退 normal**；② 前端 `MODE_PRESETS` 漏条目时，

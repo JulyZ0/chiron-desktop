@@ -14,6 +14,14 @@ router = APIRouter(prefix="/v1/system", tags=["system"])
 VALID_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 
 
+@router.get("/browser-status")
+async def browser_status() -> dict[str, Any]:
+    """浏览器运行时状态：当前会用内置 Chromium / 系统浏览器 / CDP 哪一层。"""
+    from app.tools.browser import browser_runtime_status
+
+    return browser_runtime_status()
+
+
 class LogLevelUpdate(BaseModel):
     """日志级别更新请求"""
     level: str

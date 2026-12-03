@@ -77,6 +77,8 @@ export interface ChatSsePorts {
   scheduleGapResync: (sid: string) => void
   flushGapResync: (sid: string) => void
   refreshSessionCost: () => void
+  /** `session_renamed`：首轮后自动命名完成，侧栏/列表按新标题刷新。 */
+  onSessionRenamed?: (sid: string, title: string) => void
   // ── 交互票据 ──
   interactionScope: {
     addApproval: (ticket: Obj) => void
@@ -136,6 +138,19 @@ export function createSseDispatcher(ports: ChatSsePorts) {
       projectUsage(ports.items.value, ports.streamState(), d, evt, ports.mergeStats, ports.genItemId)
     } else if (type === 'steer') {
       projectSteerNotice(ports.items.value, d.content ?? evt.content, ports.t('common.steer_applied'))
+    } else if (type === 'session_renamed') {
+      ports.onSessionRenamed?.(sid, String(d.title ?? ''))
+    } else if (type === 'goal_continuation') {
+      // 系统自动续跑段开始：插一条 info notice，明确这不是用户的新提问。
+      const pending = Number(d.pending ?? 0) || 0
+      ports.items.value.push({
+        kind: 'notice',
+        tone: 'info',
+        content: pending
+          ? ports.t('workflow.goal_enforce_notice', { pending })
+          : ports.t('workflow.goal_enforce_title'),
+        id: `goal-${String(d.round ?? 0)}-${ports.genItemId()}`,
+      })
     } else if (type === 'knowledge_retrieval') {
       projectKnowledgeRetrieval(ports.items.value, d, evt)
     } else if (type === 'compaction') {
@@ -217,6 +232,18 @@ export function createSseDispatcher(ports: ChatSsePorts) {
       ports.ensureAskTimer()
     } else if (type === 'stream_gap') {
       ports.scheduleGapResync(sid)
+    } else if (type === 'output_redacted') {
+      // 本机路径只做**展示脱敏**，不是终态：插一条 info notice，继续收流。
+      // 不能复用 guardrail_blocked 的分支 —— 那会关流并把整轮回答截断。
+      const note = typeof d.content === 'string' && d.content
+        ? d.content
+        : ports.t('common.output_redacted')
+      ports.items.value.push({
+        kind: 'notice',
+        tone: 'info',
+        content: note,
+        id: `redact-${String(d.id ?? Date.now())}`,
+      })
     } else if (type === 'guardrail_blocked') {
       ports.flushStreamingFlags()
       ports.loading.value = false

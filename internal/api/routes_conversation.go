@@ -42,7 +42,7 @@ func registerConversationRoutes(
 	mux.Handle("DELETE /v1/conversations/{id}/share", authMW(rlMW(http.HandlerFunc(shareHandler.Revoke))))
 
 	// 会话地图布局：Redis 热层 + 异步落 PG（见 internal/api/sessionmap.go）
-	smHandler := NewSessionMapHandler()
+	smHandler := NewSessionMapHandler(conversationHandler.pythonClient)
 	mux.Handle("GET /v1/session-map/workspaces", authMW(rlMW(http.HandlerFunc(smHandler.ListWorkspaces))))
 	mux.Handle("POST /v1/session-map/workspaces", authMW(rlMW(http.HandlerFunc(smHandler.CreateWorkspace))))
 	mux.Handle("GET /v1/session-map/workspaces/{id}", authMW(rlMW(http.HandlerFunc(smHandler.GetWorkspace))))
@@ -86,6 +86,8 @@ func registerConversationRoutes(
 	mux.Handle("POST /v1/session-map/projects/{id}/git/unstage", authMW(rlMW(http.HandlerFunc(smHandler.UnstageProjectGit))))
 	// commit（N5 P2）：只提交已暂存内容，不做隐式 add；message 必填。
 	mux.Handle("POST /v1/session-map/projects/{id}/git/commit", authMW(rlMW(http.HandlerFunc(smHandler.CommitProjectGit))))
+	// 提交信息生成（只读）：读 `git diff --cached`，只回填输入框，不自动提交。
+	mux.Handle("POST /v1/session-map/projects/{id}/git/commit-message", authMW(rlMW(http.HandlerFunc(smHandler.GenerateCommitMessage))))
 	// discard（N5 P3）：先 stash 再回退工作区，只处理未暂存的已跟踪文件。
 	mux.Handle("POST /v1/session-map/projects/{id}/git/discard", authMW(rlMW(http.HandlerFunc(smHandler.DiscardProjectGit))))
 	// 分支（N5 P3）：只列本地分支、创建与切换；不做 merge/rebase/push。

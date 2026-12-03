@@ -403,3 +403,98 @@ def _log(repo: Path) -> str:
         ["git", "-C", str(repo), "log", "--format=%s", "-5"],
         check=True, capture_output=True, text=True,
     ).stdout
+
+
+# ── 影子同步（本地提交/切分支后把基线移到新 HEAD）───────────────────────
+
+
+async def test_sync_follows_head_without_changes(repo: Path) -> None:
+    """影子干净时，sync 只把 detached HEAD/工作区移到新 HEAD。"""
+    await manager.ensure_shadow(repo, "p20", credential_policy=CredentialPolicy.STANDARD)
+    # 先把创建时的 dirty a.txt 提交掉，真实仓库 tracked 变干净。
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-qm", "user commit")
+
+    result = await manager.sync_shadow(repo, "p20", mode="rebase")
+    assert result["ok"], result
+    assert result["mode"] == "follow"
+    status = await manager.status(repo, "p20")
+    assert status["repo_drift"] == {}
+    assert status["state"] == "ready"
+
+
+async def test_sync_rebases_agent_change_onto_new_head(repo: Path) -> None:
+    """影子有 agent 改动、真实仓库前进时，改动被 rebase 到新 HEAD 且仍显示为改动。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p21", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "a.txt").write_text("agent\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-qm", "user commit")
+
+    result = await manager.sync_shadow(repo, "p21", mode="rebase")
+    assert result["ok"], result
+    assert result["mode"] == "rebase"
+    assert (shadow / "a.txt").read_text(encoding="utf-8") == "agent\n"
+    status = await manager.status(repo, "p21")
+    assert status["repo_drift"] == {}
+    assert status["changes"]["modified"] >= 1
+
+
+async def test_sync_rebases_onto_switched_branch(repo: Path) -> None:
+    """切到另一分支后 sync：只把 agent 对未变文件的改动带过去。"""
+    _git(repo, "branch", "release")
+    shadow = await manager.ensure_shadow(
+        repo, "p22", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "sub" / "b.txt").write_text("agent-b\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-qm", "user commit")
+    _git(repo, "checkout", "-q", "release")
+
+    result = await manager.sync_shadow(repo, "p22", mode="rebase")
+    assert result["ok"], result
+    assert (shadow / "sub" / "b.txt").read_text(encoding="utf-8") == "agent-b\n"
+    status = await manager.status(repo, "p22")
+    assert status["repo_drift"] == {}
+    assert status["changes"]["modified"] >= 1
+
+
+async def test_sync_conflict_rolls_back_shadow(repo: Path) -> None:
+    """rebase 冲突时影子必须保持同步前状态，并返回冲突文件列表。"""
+    shadow = await manager.ensure_shadow(
+        repo, "p23", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "a.txt").write_text("agent\n", encoding="utf-8")
+    # 真实仓库把同一文件提交成另一个内容：agent 的改动无法自动重放。
+    (repo / "a.txt").write_text("user\n", encoding="utf-8")
+    _git(repo, "add", "a.txt")
+    _git(repo, "commit", "-qm", "user commit")
+
+    result = await manager.sync_shadow(repo, "p23", mode="rebase")
+    assert result["ok"] is False
+    assert result["error"] == "shadow_sync_conflict"
+    assert "a.txt" in result["conflicts"]
+    assert (shadow / "a.txt").read_text(encoding="utf-8") == "agent\n"
+
+
+async def test_sync_refuses_dirty_real_repo(repo: Path) -> None:
+    """真实仓库有未提交 tracked 改动时拒绝同步：基线会歧义。"""
+    await manager.ensure_shadow(repo, "p24", credential_policy=CredentialPolicy.STANDARD)
+    # 先让 HEAD 前进（否则 sync 走 noop，根本不判断脏），同时保留 a.txt 未提交。
+    (repo / "other.txt").write_text("x\n", encoding="utf-8")
+    _git(repo, "add", "other.txt")
+    _git(repo, "commit", "-qm", "user commit")
+
+    result = await manager.sync_shadow(repo, "p24", mode="rebase")
+    assert result["ok"] is False
+    assert result["error"] == "repo_dirty"
+
+
+async def test_sync_refuses_lazy_shadow(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """懒拷贝影子未物化时 rebase 会把 tracked 文件当成全部删除 ⇒ 先拒绝。"""
+    monkeypatch.setenv("CHIRON_SHADOW_LAZY", "1")
+    await manager.ensure_shadow(repo, "p25", credential_policy=CredentialPolicy.STANDARD)
+    result = await manager.sync_shadow(repo, "p25", mode="rebase")
+    assert result["ok"] is False
+    assert result["error"] == "shadow_lazy_requires_materialize"

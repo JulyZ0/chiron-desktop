@@ -132,6 +132,11 @@ func validateProfile(p *im.Profile) string {
 	}
 	switch p.Mode {
 	case "normal", "minimal", "code":
+		// minimal 已从产品移除，但旧 Profile 仍可能带着它：接受并归一化到 normal，
+		// 而不是让用户“保存一个没改过的旧配置”时突然收到 invalid mode。
+		if p.Mode == "minimal" {
+			p.Mode = "normal"
+		}
 	default:
 		return "invalid mode"
 	}

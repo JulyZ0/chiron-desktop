@@ -22,8 +22,8 @@ def test_both_capabilities_renders_all_three_rules():
     assert "not finished while the list still has" in out
 
 
-def test_minimal_mode_without_either_capability_is_byte_identical():
-    """极简模式两样都没有 ⇒ 空串。调用点据此保持 prompt 逐字不变。"""
+def test_no_capabilities_renders_empty():
+    """两样能力都没有 ⇒ 空串。调用点据此保持 prompt 逐字不变。"""
     assert render_planning_guidance(has_todo=False, has_subagent=False) == ""
 
 

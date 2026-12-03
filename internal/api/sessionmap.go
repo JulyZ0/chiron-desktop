@@ -35,6 +35,7 @@ import (
 
 	"github.com/athenavi/chiron/internal/auth"
 	"github.com/athenavi/chiron/internal/db"
+	"github.com/athenavi/chiron/internal/engine"
 	"github.com/athenavi/chiron/internal/id"
 	"github.com/jackc/pgx/v5"
 )
@@ -95,9 +96,19 @@ type SessionMapWorkspace struct {
 	UserID   string `json:"user_id,omitempty"`
 }
 
-type SessionMapHandler struct{}
+type SessionMapHandler struct {
+	// python 只给“生成提交信息”这类需要一次 LLM 调用的只读辅助操作用；
+	// 项目管理本身的读写都不经过引擎。
+	python *engine.PythonClient
+}
 
-func NewSessionMapHandler() *SessionMapHandler { return &SessionMapHandler{} }
+func NewSessionMapHandler(python ...*engine.PythonClient) *SessionMapHandler {
+	h := &SessionMapHandler{}
+	if len(python) > 0 {
+		h.python = python[0]
+	}
+	return h
+}
 
 // ── key 工具（与引擎侧的 rkey 前缀语义一致）──
 

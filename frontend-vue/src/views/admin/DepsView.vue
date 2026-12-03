@@ -549,8 +549,10 @@ import { useI18n } from 'vue-i18n'
 import {
   createDepSnapshot,
   depConflictOf,
+  depRunningJobOf,
   getDepJob,
   installDep,
+  listDepJobs,
   isNewerVersion,
   isTerminalJob,
   listDepSnapshots,
@@ -642,6 +644,37 @@ function acknowledgeRestart() {
   }
   void reload()
   void loadSnapshots()
+}
+
+// ── 在跑任务的恢复 ──
+//
+// 安装/卸载是后台 job，但页面离开后组件里 `job` 引用就没了：回来时 `busy=false`，
+// 用户会再点一次（撞 409），或者以为“安装失败了”。job id 用 sessionStorage 持久，
+// 重新挂载时优先按 id 续接；id 丢了再问后端要当前活动任务。
+const ACTIVE_JOB_KEY = 'chiron:deps:active-job'
+
+function readActiveJobID(): string {
+  try {
+    return sessionStorage.getItem(ACTIVE_JOB_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+function rememberActiveJob(id: string) {
+  try {
+    sessionStorage.setItem(ACTIVE_JOB_KEY, id)
+  } catch {
+    // 存不下只是失去跨页恢复，当前页面仍按内存状态工作。
+  }
+}
+
+function forgetActiveJob() {
+  try {
+    sessionStorage.removeItem(ACTIVE_JOB_KEY)
+  } catch {
+    // ignore
+  }
 }
 
 /**
@@ -917,15 +950,75 @@ async function startInstall(spec: string) {
   conflictText.value = ''
   try {
     job.value = await installDep(spec.trim())
+    rememberActiveJob(job.value.id)
     pollAttempts = 0
     schedulePoll()
   } catch (err) {
-    // 引擎在动手前跑过 pip check：冲突时是 409 + 冲突文本，不是"随便失败一次"。
+    // 同一个 spec 已在跑（用户切页回来又点）：直接挂到那个任务上，不显示成失败。
+    const running = depRunningJobOf(err)
+    if (running) {
+      await attachRunningJob(running.jobId)
+      return
+    }
+    // 环境已有依赖冲突时仍是 409 + 冲突文本，不是"随便失败一次"。
     if (!showConflict(err)) {
       message.error(serverErrorDetail(err, t('admin.deps_action_failed')))
     }
   } finally {
     installSubmitting.value = false
+  }
+}
+
+/** 把页面挂到一个已在跑的任务上（从 409 的 job_id 或恢复入口进入）。 */
+async function attachRunningJob(id: string) {
+  try {
+    const running = await getDepJob(id)
+    job.value = running
+    rememberActiveJob(running.id)
+    pollAttempts = 0
+    if (isTerminalJob(running.status)) {
+      forgetActiveJob()
+      return
+    }
+    schedulePoll()
+  } catch {
+    forgetActiveJob()
+    message.warning(t('admin.deps_job_poll_stopped'))
+  }
+}
+
+/**
+ * 重新挂载时恢复在跑任务：先按 sessionStorage 里的 id 续接；
+ * id 丢了（换标签页/被清理）再问后端当前活动任务。
+ */
+async function restoreActiveJob() {
+  const remembered = readActiveJobID()
+  if (remembered) {
+    try {
+      const current = await getDepJob(remembered)
+      job.value = current
+      if (isTerminalJob(current.status)) {
+        forgetActiveJob()
+        return
+      }
+      pollAttempts = 0
+      schedulePoll()
+      return
+    } catch {
+      // 404 = 任务已被清理/引擎重启；清掉后走活动任务查询。
+      forgetActiveJob()
+    }
+  }
+  try {
+    const { jobs } = await listDepJobs(true)
+    const active = jobs[0]
+    if (!active) return
+    job.value = active
+    rememberActiveJob(active.id)
+    pollAttempts = 0
+    schedulePoll()
+  } catch {
+    // 读不到活动任务不影响页面其余部分；用户手动操作时还会再试。
   }
 }
 
@@ -957,6 +1050,7 @@ async function pollJob() {
     const updated = await getDepJob(current.id)
     job.value = updated
     if (isTerminalJob(updated.status)) {
+      forgetActiveJob()
       if (updated.status === 'succeeded') {
         message.success(t('admin.deps_job_succeeded_msg', { target: updated.target }))
         // 引擎说"要重启"才提示：安装/恢复成功后才会有这个字段。
@@ -1005,6 +1099,8 @@ async function uninstall(name: string) {
 onMounted(() => {
   void reload()
   void loadSnapshots()
+  // 安装中离开页面再回来：把仍在跑的任务重新挂上（否则 busy=false，用户会重试撞 409）。
+  void restoreActiveJob()
 })
 onUnmounted(stopPolling)
 </script>

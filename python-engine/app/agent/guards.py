@@ -221,11 +221,20 @@ class ToolGuard:
 
 # ═══════════════════════════════ 输出栅栏 ═══════════════════════════════
 
-# 宿主路径/敏感信息模式（出现即替换）
-HOST_PATH_PATTERNS: list[str] = [
-    r"[A-Za-z]:[\\/](?:[^\\/\"'\s<>]+[\\/])*",  # Windows 绝对路径（C:\a\b\...）
-    r"python-engine[\\/]",
-]
+# 宿主路径模式（**只做展示脱敏，永不参与阻断**）。
+#
+# 旧正则 `[A-Za-z]:[\\/]...` 会把 `https://` 里的 `s:/` 当成盘符路径：一个带三个
+# 链接的回答就会打满命中阈值，表现为"输出包含敏感路径，已截断"。这里用负向断言
+# 排除 URL：
+#   * 盘符前不能是字母/数字/下划线/冒号/斜杠（`https://` 的 `s:/` 前面是 `p`）；
+#   * `:` 后不能紧跟另一个斜杠（排除 `a://` 这种 scheme）。
+# 同时删掉 `python-engine[\\/]`：那是仓库内相对路径，不是宿主路径，替换后会把
+# `python-engine/app/main.py` 打成 `[host-path]app/main.py`，直接破坏可读性。
+_WIN_DRIVE_PATH = (
+    r"(?<![A-Za-z0-9_:/])[A-Za-z]:[\\/](?![\\/])"
+    r"(?:[^\\/\"'<>\s]+[\\/])*[^\\/\"'<>\s]*"
+)
+HOST_PATH_PATTERNS: list[str] = [_WIN_DRIVE_PATH]
 _HOST_PATH_RES: list[re.Pattern[str]] = [re.compile(p) for p in HOST_PATH_PATTERNS]
 
 OUT_SECRET_PATTERNS: list[str] = [
@@ -240,16 +249,31 @@ SECRET_PLACEHOLDER = "[redacted]"
 
 
 class OutputGuard:
-    """输出栅栏：流式逐 chunk 脱敏 + 计数阈值。
+    """输出栅栏：流式逐 chunk 脱敏。
 
-    - 宿主绝对路径 → `[host-path]`
-    - secret → `[redacted]`
-    - 替换命中次数超过 ``max_hits`` 后 ``blocked`` 置位（调用方应截断输出）。
+    两类命中**语义不同**，不能共用同一个阈值：
+
+    - **secret**：真风险。按"含 secret 的 chunk 数"计数，达到 ``max_hits`` 才置
+      ``blocked``（调用方据此终止本轮）。
+    - **宿主路径**：只做展示脱敏，**永不参与阻断**。本地桌面端路径泄露对象是用户
+      自己；把路径当阻断条件会出现"回答里出现三个链接/路径就截断"——旧正则甚至把
+      ``https://`` 误判成盘符路径。
+
+    计数口径也改了：一次 chunk 里出现多个 secret 只算一次事件，而不是按占位符个数
+    累计。旧口径下"一段里列了三条路径"就等于"三次泄露"，阈值 3 一碰就封顶。
     """
 
-    def __init__(self, max_hits: int = 10):
+    def __init__(self, max_hits: int = 3):
+        # 参数名保留 `max_hits` 兼容既有调用（含 compaction 的 max_hits=1000）；
+        # 语义是"含 secret 的 chunk 上限"。
         self.max_hits = max_hits
-        self.hits: list[str] = []  # 记录命中原因
+        #: 命中原因（仅 secret）。保留这个列表是因为既有测试/排查脚本会读它。
+        self.hits: list[str] = []
+        self.secret_events = 0
+        self.path_events = 0
+        self.path_masked = 0
+        #: 一次 run 内是否已经下发过"已隐藏本机路径"提示（避免每个 chunk 刷一条）。
+        self.path_notice_sent = False
         self._blocked = False
 
     @property
@@ -257,15 +281,21 @@ class OutputGuard:
         return self._blocked
 
     def sanitize(self, text: str) -> str:
-        """对文本做脱敏替换；命中计数超过阈值后置 blocked。
-
-        用于**下发给用户**的文本：宿主路径与 secret 都要抹掉。
-        """
+        """对**下发给用户**的文本脱敏；只有 secret 会触发 blocked。"""
         if not text:
             return text
-        for pat in _HOST_PATH_RES:
-            text = pat.sub(HOST_PATH_PLACEHOLDER, text)
-        return self._sanitize_secrets(text)
+        text, path_count = self._mask_paths(text)
+        text, secret_count = self._redact_secrets(text)
+        if path_count:
+            self.path_events += 1
+            self.path_masked += path_count
+        if secret_count:
+            # 一次 chunk 只算一次事件：同一段里出现多个 secret 不重复计数。
+            self.secret_events += 1
+            self.hits.append("secret")
+            if self.secret_events >= self.max_hits:
+                self._blocked = True
+        return text
 
     def sanitize_for_context(self, text: str) -> str:
         """进入**模型上下文**的文本：只脱敏 secret，**保留真实宿主路径**。
@@ -276,25 +306,40 @@ class OutputGuard:
         `file not found` —— 表现为"代码 agent 什么都读不到"，而日志里看不出任何异常。
         路径泄露的对象是**用户自己**（本地桌面应用，这是他自己的机器），
         而 secret 泄露给模型服务商是真风险，所以这一路仍然要抹。
+
+        这里**不计数**：上下文里的 secret 是"已经在模型手里的内容"，拿它去累计
+        输出阻断阈值会让工具结果误伤下一段回答。
         """
         if not text:
             return text
-        return self._sanitize_secrets(text)
+        return self._redact_secrets(text)[0]
 
-    def _sanitize_secrets(self, text: str) -> str:
+    def _mask_paths(self, text: str) -> tuple[str, int]:
+        total = 0
+        for pat in _HOST_PATH_RES:
+            text, count = pat.subn(HOST_PATH_PLACEHOLDER, text)
+            total += count
+        return text, total
+
+    def _redact_secrets(self, text: str) -> tuple[str, int]:
+        total = 0
         for pat in _OUT_SECRET_RES:
-            text = pat.sub(SECRET_PLACEHOLDER, text)
-        # 计数阈值（近似：出现占位符即算一次命中）
-        for _ in range(
-            text.count(HOST_PATH_PLACEHOLDER) + text.count(SECRET_PLACEHOLDER)
-        ):
-            self.hits.append("leak")
-        if len(self.hits) >= self.max_hits:
-            self._blocked = True
-        return text
+            text, count = pat.subn(SECRET_PLACEHOLDER, text)
+            total += count
+        return text, total
 
     def reset(self) -> None:
+        """整轮 run 重置（含路径提示状态）。"""
         self.hits.clear()
+        self.secret_events = 0
+        self.path_events = 0
+        self.path_masked = 0
+        self.path_notice_sent = False
+        self._blocked = False
+
+    def reset_for_turn(self) -> None:
+        """每轮重置 secret 计数与阻断位；路径提示在一次 run 内只发一次。"""
+        self.secret_events = 0
         self._blocked = False
 
 

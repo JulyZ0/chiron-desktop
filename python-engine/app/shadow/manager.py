@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 from typing import Any
@@ -567,6 +568,109 @@ def repo_drift(real_root: Path, meta: dict[str, Any]) -> dict[str, str]:
     return drift
 
 
+def _git_lines_utf8(cwd: Path, *args: str) -> list[str]:
+    """按 UTF-8 解码的 `git` 行输出（分支名/文件名可能是非 ASCII）。
+
+    `_git_lines()` 走的是 ascii + errors=replace，用来读 sha/分支名够用；冲突路径
+    要原样回给前端，必须用 UTF-8，否则中文路径会变成一串 `?`。
+    """
+    proc = wt._git(cwd, *args, check=False)  # noqa: SLF001
+    if proc.returncode != 0:
+        return []
+    return [
+        line
+        for line in proc.stdout.decode("utf-8", errors="replace").splitlines()
+        if line.strip()
+    ]
+
+
+def _checkout_overrides(real_root: Path) -> tuple[tuple[str, str], ...]:
+    """读取真实仓库的 checkout EOL 配置，供影子 sync 复用。
+
+    影子的工作区是真实工作区的**字节副本**。sync 时如果换一套 EOL 配置 checkout，
+    `a.txt` 会从 CRLF 变成 LF（或反之），manifest 会把整棵树误报成"已修改"。
+    这里只 `git config --get`，不执行任何写操作；读不到就不加覆盖（沿用 git 默认）。
+    """
+    env = wt._git_env()  # noqa: SLF001 — 与影子所有 git 命令同一套最小环境
+    # 临时放开 global/system 配置：真实工作区就是按用户这套配置 checkout 的。
+    env.pop("GIT_CONFIG_GLOBAL", None)
+    env.pop("GIT_CONFIG_NOSYSTEM", None)
+    overrides: list[tuple[str, str]] = []
+    for key in ("core.autocrlf", "core.eol"):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(real_root), "config", "--get", key],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except OSError:
+            continue
+        value = proc.stdout.strip()
+        if proc.returncode == 0 and value:
+            overrides.append((key, value))
+    return tuple(overrides)
+
+
+def _is_ancestor(cwd: Path, ancestor: str, descendant: str) -> bool:
+    """`ancestor` 是否 `descendant` 的祖先（判断影子历史有没有分叉）。"""
+    if not ancestor or not descendant:
+        return False
+    proc = wt._git(cwd, "merge-base", "--is-ancestor", ancestor, descendant, check=False)  # noqa: SLF001
+    return proc.returncode == 0
+
+
+def _conflicted_paths(worktree: Path) -> list[str]:
+    """rebase 冲突文件列表（在 `rebase --abort` 之前采集）。"""
+    return _git_lines_utf8(worktree, "diff", "--name-only", "--diff-filter=U")[:100]
+
+
+def _rewrite_sync_baseline(
+    real_root: Path,
+    project_id: str,
+    meta: dict[str, Any],
+    *,
+    head: str,
+    branch: str,
+    previous: mf.Manifest,
+    tracked: list[str] | None = None,
+) -> bool:
+    """把基线改写到真实仓库当前 HEAD；返回是否成功。
+
+    基线分两部分：
+
+    * **tracked**：以真实仓库当前工作区为准（sync 前已要求 tracked 干净）。
+      只收 `entry.tracked`，避免把真实仓库新出现的 untracked 文件当成基线 ——
+      它们在影子里不存在，收进来会让 diff 报一堆假删除。
+    * **untracked / ignored**：保留创建时的旧基线条目。它们是**从真实仓库复制进来
+      的配置**，不是 agent 改动；保留在基线里，apply 就不会把它们写回真实项目。
+
+    这样 sync 之后 diff 仍然只显示"agent 相对新基线做了什么"，不会把分支差异或
+    旧分支配置误报成改动。
+    """
+    if tracked is None:
+        tracked = _tracked(real_root)
+    if tracked is None:
+        return False
+    scanned = mf.scan(real_root, tracked, previous=previous, lazy=False)
+    entries = {rel: entry for rel, entry in scanned.files.items() if entry.tracked}
+    for rel, entry in previous.files.items():
+        if not entry.tracked and rel not in entries:
+            # 旧基线里的 untracked/ignored 配置：保留，避免被当成 agent 改动写回。
+            # `rel not in entries` 表示它在新 HEAD 里仍未被跟踪；若已转为 tracked，
+            # 上面扫描到的新条目才是权威。
+            entries[rel] = entry
+    mf.save_manifest(shadow_manifest_path(project_id), mf.Manifest(files=entries))
+    meta["base_head"] = head
+    meta["base_branch"] = branch
+    # `apply` / `diff_file` 都以 base_commit 为对照：sync 后它就是新 HEAD。
+    meta["base_commit"] = head
+    meta.pop("stale", None)
+    _save_meta(project_id, meta)
+    return True
+
+
 def _dirty_secret_paths(project_id: str, real_root: Path, worktree: Path) -> list[str]:
     """影子里有 Agent 改动（相对 base manifest）的密钥路径。
 
@@ -1103,6 +1207,238 @@ async def apply_shadow(
             fresh.pop("stale", None)
             _save_meta(project_id, fresh)
         return payload
+
+
+async def sync_shadow(
+    real_root: Path,
+    project_id: str,
+    *,
+    mode: str = "rebase",
+) -> dict[str, Any]:
+    """把影子基线移动到真实仓库当前 HEAD，并可把 agent 改动一并重放过去。
+
+    ## 为什么需要它
+
+    `apply` 在检测到漂移时默认中止，`rebuild` 会丢掉 agent 改动 —— 用户本地提交或
+    切分支后没有任何"继续用"的出口。sync 补的就是这一步：
+
+    * ``mode="follow"``：只更新基线。影子里**没有**改动/提交时才允许；有改动会拒绝，
+      避免"以为跟随了、其实改动被留在了旧上下文"。
+    * ``mode="rebase"``：把影子里的提交/工作区改动 rebase 到新 HEAD 上。冲突时整段
+      回滚，影子保持 sync 前的状态。
+
+    ## 安全边界
+
+    * 只读真实仓库的 HEAD/对象库，**不写真实工作区、不动真实 ref**。
+    * 真实仓库有未提交的 tracked 改动时拒绝（基线会歧义）；要求先提交/stash。
+    * 懒拷贝影子要求先物化：未物化的 tracked 文件不在磁盘上，rebase 会把它们当成
+      "全部删除"。
+    * 快照提交排除密钥路径，且成功后会被 `reset --mixed` 还原成工作区改动，不会在
+      影子历史里留下一个含敏感内容的提交。
+    """
+    real_root = Path(real_root).resolve()
+    mode = "follow" if str(mode or "").strip().lower() == "follow" else "rebase"
+    async with _lock(project_id):
+        meta = load_meta(project_id)
+        worktree = _worktree_of(project_id, meta)
+        if not meta or not worktree.is_dir():
+            return {"ok": False, "error": "shadow_not_ready"}
+        if turn_active(project_id):
+            return {"ok": False, "error": "shadow_busy"}
+        if _norm_root(str(meta.get("real_root") or "")) != _norm_root(real_root):
+            return {"ok": False, "error": "shadow_root_mismatch"}
+        if lazy.is_lazy(meta):
+            return {
+                "ok": False,
+                "error": "shadow_lazy_requires_materialize",
+                "hint": "懒拷贝影子需要先「物化全部文件」，否则 rebase 会把未物化的 tracked 文件当成已删除",
+            }
+
+        head, branch = wt.repo_state(real_root)
+        if not head:
+            return {"ok": False, "error": "repo_unreadable"}
+        base_head = str(meta.get("base_head") or "")
+        base_branch = str(meta.get("base_branch") or "")
+        if head == base_head and branch == base_branch:
+            return {"ok": True, "mode": mode, "noop": True, "replayed_commits": 0}
+        # 影子工作区是真实工作区的字节副本：checkout 必须沿用同一套 EOL 配置，
+        # 否则 CRLF/LF 差异会让整棵树看起来"被改过"。
+        eol = _checkout_overrides(real_root)
+        # 真实工作区的未提交改动会进入"新基线"的歧义：到底算用户的改动还是分支内容？
+        # 明确要求先提交/stash，比事后把责任推给冲突列表清楚。
+        # 传 eol 覆盖：`_git_env` 屏蔽了 global config，不带覆盖会把 CRLF 误判成改动。
+        if wt.dirty_tracked_paths(real_root, extra_config=eol):
+            return {
+                "ok": False,
+                "error": "repo_dirty",
+                "hint": "真实仓库有未提交的 tracked 改动；请先提交或 stash，再同步影子",
+            }
+
+        tracked = _tracked(real_root)
+        if tracked is None:
+            return {"ok": False, "error": "tracked_unavailable"}
+        base = mf.load_manifest(shadow_manifest_path(project_id))
+        current = mf.scan(worktree, tracked, previous=base, lazy=False)
+        changes = mf.diff(base, current)
+        base_commit = str(meta.get("base_commit") or "")
+        shadow_head = _git_out(worktree, "rev-parse", "HEAD")
+        if not shadow_head:
+            return {"ok": False, "error": "shadow_head_unreadable"}
+        has_commits = bool(base_commit) and shadow_head != base_commit
+
+        # 纯跟随：影子里没有内容要搬，直接把 detached HEAD/工作区移到新 HEAD。
+        if not changes and not has_commits:
+            wt._git(  # noqa: SLF001
+                worktree, "reset", "--hard", head, check=False, extra_config=eol
+            )
+            ok = _rewrite_sync_baseline(
+                real_root,
+                project_id,
+                meta,
+                head=head,
+                branch=branch,
+                previous=base,
+                tracked=tracked,
+            )
+            if not ok:
+                return {"ok": False, "error": "tracked_unavailable"}
+            return {
+                "ok": True,
+                "mode": "follow",
+                "from": {"head": base_head, "branch": base_branch},
+                "to": {"head": head, "branch": branch},
+                "replayed_commits": 0,
+            }
+
+        if mode == "follow":
+            return {
+                "ok": False,
+                "error": "shadow_has_changes",
+                "hint": "影子里有未处理改动/提交；请用「同步并保留改动」或先 apply/discard",
+                "changes": len(changes),
+                "commits": _git_count(worktree, f"{base_commit}..{shadow_head}")
+                if base_commit
+                else 0,
+            }
+
+        if not base_commit:
+            return {"ok": False, "error": "no_base_commit"}
+        if not _is_ancestor(worktree, base_commit, shadow_head):
+            return {
+                "ok": False,
+                "error": "shadow_history_diverged",
+                "hint": "影子 HEAD 不是基线的后代（曾被 reset/checkout 改写）；请 apply 或 discard 后重建",
+            }
+
+        orig_head = shadow_head
+        snapshot = ""
+        if changes:
+            # 只暂存 tracked 改动；密钥路径排除，避免快照提交里出现真实密钥。
+            staged = wt._git(  # noqa: SLF001
+                worktree,
+                "add",
+                "-u",
+                "--",
+                ".",
+                *(wt._SECRET_EXCLUDES),  # noqa: SLF001
+                check=False,
+                extra_config=eol,
+            )
+            if staged.returncode != 0:
+                return {
+                    "ok": False,
+                    "error": "shadow_sync_stage_failed",
+                    "detail": staged.stderr.decode("utf-8", errors="replace").strip(),
+                }
+            has_staged = wt._git(worktree, "diff", "--cached", "--quiet", check=False)  # noqa: SLF001
+            if has_staged.returncode != 0:
+                committed = wt._git(  # noqa: SLF001
+                    worktree,
+                    "commit",
+                    "-m",
+                    "chiron: shadow sync snapshot",
+                    "--no-verify",
+                    check=False,
+                    extra_config=(
+                        *eol,
+                        ("user.name", "Chiron"),
+                        ("user.email", "chiron@localhost"),
+                    ),
+                )
+                if committed.returncode != 0:
+                    # 快照失败时把索引恢复原状：`add -u` 已经把改动暂存了，
+                    # 留着会让后续 diff/status 看到一份不是用户/agent 造成的索引态。
+                    wt._git(  # noqa: SLF001
+                        worktree,
+                        "reset",
+                        "--mixed",
+                        orig_head,
+                        check=False,
+                        extra_config=eol,
+                    )
+                    return {
+                        "ok": False,
+                        "error": "shadow_sync_snapshot_failed",
+                        "detail": committed.stderr.decode("utf-8", errors="replace").strip(),
+                    }
+                snapshot = _git_out(worktree, "rev-parse", "HEAD")
+
+        rebased = wt._git(  # noqa: SLF001
+            worktree,
+            "rebase",
+            "--onto",
+            head,
+            base_commit,
+            check=False,
+            # 影子的 base/快照 blob 可能是 CRLF（字节副本），真实提交通常是 LF。
+            # `merge.renormalize` 让 3-way 合并先按索引规范化再比较，避免"内容一样
+            # 但换行符不同"被误判成冲突。
+            extra_config=(*eol, ("merge.renormalize", "true")),
+        )
+        if rebased.returncode != 0:
+            conflicts = _conflicted_paths(worktree)
+            detail = rebased.stderr.decode("utf-8", errors="replace").strip()
+            # 整段回滚：先 abort rebase，再把快照提交还原成工作区改动。
+            wt._git(  # noqa: SLF001
+                worktree, "rebase", "--abort", check=False, extra_config=eol
+            )
+            wt._git(  # noqa: SLF001
+                worktree, "reset", "--mixed", orig_head, check=False, extra_config=eol
+            )
+            return {
+                "ok": False,
+                "error": "shadow_sync_conflict",
+                "conflicts": conflicts,
+                "detail": detail,
+                "hint": "冲突已中止，影子保持同步前状态。请手动处理冲突，或 apply/discard 后重建",
+            }
+
+        if snapshot:
+            # 快照只是"把工作区改动带过 rebase"的载体；成功后还原成未暂存改动，
+            # 不把 `chiron: shadow sync snapshot` 留在影子历史里。
+            wt._git(  # noqa: SLF001
+                worktree, "reset", "--mixed", "HEAD^", check=False, extra_config=eol
+            )
+
+        ok = _rewrite_sync_baseline(
+            real_root,
+            project_id,
+            meta,
+            head=head,
+            branch=branch,
+            previous=base,
+            tracked=tracked,
+        )
+        if not ok:
+            return {"ok": False, "error": "tracked_unavailable"}
+        return {
+            "ok": True,
+            "mode": "rebase",
+            "from": {"head": base_head, "branch": base_branch},
+            "to": {"head": head, "branch": branch},
+            "replayed_commits": _git_count(worktree, f"{head}..HEAD"),
+            "carried_changes": len(changes),
+        }
 
 
 async def discard_shadow(real_root: Path, project_id: str) -> dict[str, Any]:

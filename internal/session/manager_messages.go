@@ -108,7 +108,11 @@ func (m *Manager) ensureSessionOwnedWithTitle(ctx context.Context, sessionID, us
 		 ON CONFLICT (id) DO UPDATE SET
 		     updated_at = NOW(),
 		     title = CASE
-		         WHEN sessions.title = '' OR sessions.title IS NULL THEN LEFT($4, 255)
+		         -- 默认标题（前端建会话时写入）不能挡住首条消息标题：
+		         -- 旧实现只认 '' / NULL，于是所有 UI 创建的会话永远停在“新对话”。
+		         WHEN sessions.title IS NULL OR sessions.title = ''
+		              OR sessions.title IN ('新对话', 'New Chat', 'New conversation', 'New chat')
+		             THEN LEFT($4, 255)
 		         ELSE sessions.title
 		     END
 		  WHERE sessions.user_id = EXCLUDED.user_id

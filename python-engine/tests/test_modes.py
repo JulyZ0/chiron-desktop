@@ -33,14 +33,13 @@ class TestGetModeConfig:
         assert cfg.extra_tools == frozenset()
         assert cfg.enable_compaction is True
 
-    def test_minimal_mode(self):
+    def test_minimal_mode_maps_to_normal(self):
+        # 极简模式已移除：旧客户端/旧会话传 "minimal" 必须安全降级到 normal，
+        # 而不是报错或拿到一份意外配置。
         cfg = get_mode_config("minimal")
-        assert cfg.persona == "You are a helpful software engineer assistant."
-        assert cfg.include_context is False
-        assert cfg.enable_compaction is False
-        # 极简：仅 3 个工具，无 extra
-        assert cfg.include_tools == frozenset({"read_file", "edit_file", "shell_exec"})
-        assert cfg.extra_tools == frozenset()
+        normal = get_mode_config("normal")
+        assert cfg.mode is AgentMode.NORMAL
+        assert cfg == normal
 
     def test_ptc_mode_is_gone(self):
         # PTC 已移除：旧客户端仍可能传 "ptc"，必须安静回退到 normal 而不是报错。
@@ -54,28 +53,28 @@ class TestGetModeConfig:
 
     def test_overrides_are_applied(self, tmp_path, monkeypatch):
         overrides = {
-            "minimal": {
-                "include_tools": ["read_file", "edit_file", "shell_exec", "grep_files"],
-                "enable_compaction": True,
+            "normal": {
+                "include_tools": ["read_file", "edit_file", "grep_files"],
+                "enable_compaction": False,
             }
         }
         p = tmp_path / "mode_overrides.json"
         p.write_text(json.dumps(overrides), encoding="utf-8")
         monkeypatch.setattr("app.agent.modes._overrides_path", lambda: p)
 
-        cfg = get_mode_config("minimal")
-        assert "grep_files" in cfg.include_tools
-        assert cfg.enable_compaction is True
+        cfg = get_mode_config("normal")
+        assert cfg.include_tools == frozenset({"read_file", "edit_file", "grep_files"})
+        assert cfg.enable_compaction is False
         # 未覆盖字段保持基值
-        assert cfg.persona == "You are a helpful software engineer assistant."
+        assert cfg.persona is None
 
     def test_broken_overrides_ignore(self, tmp_path, monkeypatch):
         p = tmp_path / "mode_overrides.json"
         p.write_text("{invalid json", encoding="utf-8")
         monkeypatch.setattr("app.agent.modes._overrides_path", lambda: p)
 
-        cfg = get_mode_config("minimal")
-        assert cfg.enable_compaction is False  # 回退基值
+        cfg = get_mode_config("normal")
+        assert cfg.enable_compaction is True  # 回退基值
 
     def test_configs_are_frozen(self):
         cfg = get_mode_config("normal")
@@ -99,7 +98,7 @@ class TestCodeMode:
         cfg = get_mode_config("code")
         # 定位 → 读 → 改 → 跑 → 看差异，缺任何一环都退化成"盲改"
         for name in (
-            "grep_files",  # 按内容定位（minimal 缺这个，改多文件只能全量重读）
+            "grep_files",  # 按内容定位（缺这个，改多文件只能全量重读）
             "glob_files",  # 按文件名定位
             "read_file",
             "edit_file",
@@ -131,14 +130,12 @@ class TestCodeMode:
         # persona 要真的指导行为，不是占位符
         assert "edit_file" in cfg.persona or "sandbox" in cfg.persona.lower()
 
-    def test_differs_from_other_modes(self):
-        """三种模式两两不同 —— 否则"切了看不出区别"。"""
+    def test_differs_from_normal(self):
+        """normal 与 code 必须有可感知差异 —— 否则"切了看不出区别"。"""
         normal = get_mode_config("normal")
-        minimal = get_mode_config("minimal")
         code = get_mode_config("code")
         assert code.include_tools != normal.include_tools
-        assert code.include_tools != minimal.include_tools
-        assert code.persona != minimal.persona
+        assert code.persona != normal.persona
 
 
 class TestPlanningToolsAreVisible:

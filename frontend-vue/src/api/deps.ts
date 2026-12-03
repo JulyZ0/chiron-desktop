@@ -226,22 +226,47 @@ export async function searchPypi(q: string): Promise<DepSearchResult> {
   }
 }
 
-/** 创建安装任务；返回的 job 需要轮询 `getDepJob` 看结果。 */
+/**
+ * 创建安装任务；返回的 job 需要轮询 `getDepJob` 看结果。
+ *
+ * `__retainAcrossNavigation`：路由守卫会在切页时取消所有在途请求。安装 POST 一旦
+ * 被取消，用户看到的是“操作失败”，而后台可能已经开始装 —— 必须把它排除在取消之外。
+ */
 export async function installDep(spec: string): Promise<DepJob> {
-  const resp = await api.post('/v1/admin/deps/install', { spec })
+  const resp = await api.post(
+    '/v1/admin/deps/install',
+    { spec },
+    { __retainAcrossNavigation: true },
+  )
   const data = unwrap<{ job?: DepJob }>(resp.data)
   if (!data?.job) throw new Error('install job missing in response')
   return data.job
 }
 
 export async function uninstallDep(name: string): Promise<DepUninstallResult> {
-  const resp = await api.post('/v1/admin/deps/uninstall', { name })
+  const resp = await api.post(
+    '/v1/admin/deps/uninstall',
+    { name },
+    { __retainAcrossNavigation: true },
+  )
   return unwrap<DepUninstallResult>(resp.data)
 }
 
 export async function getDepJob(id: string): Promise<DepJob> {
   const resp = await api.get(`/v1/admin/deps/jobs/${encodeURIComponent(id)}`)
   return unwrap<DepJob>(resp.data)
+}
+
+/** 列出最近任务；`active=true` 只回未终态任务（页面重进时恢复轮询）。 */
+export async function listDepJobs(active = false): Promise<{ jobs: DepJob[]; active: string }> {
+  const resp = await api.get('/v1/admin/deps/jobs', {
+    params: active ? { active: 1 } : undefined,
+  })
+  const data = unwrap<{ jobs?: DepJob[]; active?: string }>(resp.data)
+  return {
+    jobs: Array.isArray(data?.jobs) ? data.jobs : [],
+    active: typeof data?.active === 'string' ? data.active : '',
+  }
 }
 
 /** 任务是否已结束（用于停止轮询）。 */
@@ -270,6 +295,22 @@ export function depConflictOf(error: unknown): { conflicts: string } | null {
   const conflicts = resp.data?.params?.conflicts
   if (typeof conflicts !== 'string' || !conflicts.trim()) return null
   return { conflicts: conflicts.trim() }
+}
+
+/**
+ * 取"已有任务在跑"的 job id；不是这种 409 时返回 null。
+ *
+ * 它和 `depConflictOf` 是同一个 409 的两个分支：有 `conflicts` = 环境坏了；
+ * 有 `job_id` = 任务还在跑。后者不该显示成失败，页面应直接挂上那个任务的轮询。
+ */
+export function depRunningJobOf(error: unknown): { jobId: string } | null {
+  const resp = (error as {
+    response?: { status?: number; data?: { params?: { job_id?: unknown } } }
+  } | null | undefined)?.response
+  if (!resp || resp.status !== 409) return null
+  const jobId = resp.data?.params?.job_id
+  if (typeof jobId !== 'string' || !jobId.trim()) return null
+  return { jobId: jobId.trim() }
 }
 
 // ── 快照 ────────────────────────────────────────────────────────────────

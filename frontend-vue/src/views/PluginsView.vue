@@ -18,6 +18,7 @@ import { pluginUiEntry } from '../components/plugins/pluginEntry'
 import { bindingUsageOf, collectBindingUsage, type BindingUsage } from '../utils/kbUsage'
 import { getPluginAllowlist, updatePluginAllowlist } from '../api/admin'
 import { listZcodePlugins, type ZcodePluginPackage } from '../api/zcodePlugins'
+import { listBuiltinPlugins, type BuiltinPlugin } from '../api/plugins'
 
 import { useI18n } from 'vue-i18n'
 import { serverErrorMessage, serverErrorDetail, errorDetail } from '../utils/apiError'
@@ -44,6 +45,17 @@ const plugins = ref<Plugin[]>([])
 const searchQuery = ref('')
 const expanded = ref<Set<string>>(new Set())
 const activeTab = ref('plugins')
+
+// ── 内置 MCP 插件（xerj 等）：随应用分发，只读展示可用性 ──
+const builtinPlugins = ref<BuiltinPlugin[]>([])
+
+async function loadBuiltinPlugins() {
+  try {
+    builtinPlugins.value = await listBuiltinPlugins()
+  } catch {
+    builtinPlugins.value = []
+  }
+}
 
 // ── 内置 ZCode 插件包（只读清单 + 许可证门禁结果） ──
 const zcodeLoading = ref(false)
@@ -161,6 +173,7 @@ onMounted(() => {
   loadPluginUsage()
   loadAuthorization()
   loadZcodePackages()
+  loadBuiltinPlugins()
 })
 
 
@@ -417,6 +430,42 @@ async function testPlugin(p: Plugin) {
               <SearchOutlined />
             </template>
           </Input>
+        </div>
+
+        <!-- 内置插件：xerj 等随应用分发，不提供安装/卸载；缺二进制时给出修复提示。 -->
+        <div
+          v-if="builtinPlugins.length"
+          class="builtin-plugins"
+        >
+          <div class="builtin-head">
+            <span>{{ $t('common.builtin_plugins') }}</span>
+            <span class="builtin-hint">{{ $t('common.builtin_plugins_hint') }}</span>
+          </div>
+          <div class="plugin-grid">
+            <div
+              v-for="p in builtinPlugins"
+              :key="`builtin-${p.name}`"
+              class="plugin-card"
+              :class="{ inactive: !p.available }"
+            >
+              <div class="card-top">
+                <span class="card-icon-tile"><ApiOutlined /></span>
+                <div class="card-titles">
+                  <span class="plugin-name">{{ p.name }}</span>
+                  <span class="plugin-desc">{{ p.description }}</span>
+                </div>
+                <Tag :color="p.available ? 'green' : 'default'">
+                  {{ p.available ? $t('common.available') : $t('common.not_installed') }}
+                </Tag>
+              </div>
+              <div
+                v-if="!p.available && p.install_hint"
+                class="builtin-install-hint"
+              >
+                {{ p.install_hint }}
+              </div>
+            </div>
+          </div>
         </div>
 
         <PageSkeleton
@@ -825,6 +874,17 @@ async function testPlugin(p: Plugin) {
 .list-toolbar { margin-bottom: 16px; }
 .page-empty { padding: 60px 0; }
 .plugin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.builtin-plugins { margin-bottom: 16px; }
+.builtin-head {
+  display: flex; align-items: baseline; gap: 10px;
+  margin-bottom: 8px; font-size: var(--fs-sm); color: var(--text-primary);
+}
+.builtin-hint { font-size: var(--fs-xs); color: var(--text-tertiary); }
+.builtin-install-hint {
+  margin-top: 8px; padding: 6px 10px; border-radius: var(--sig-radius-button);
+  font-size: var(--fs-xs); color: var(--warning, var(--text-secondary));
+  background: var(--warning-bg, var(--bg-secondary));
+}
 .plugin-card {
   display: flex; flex-direction: column; gap: 10px;
   padding: 16px;

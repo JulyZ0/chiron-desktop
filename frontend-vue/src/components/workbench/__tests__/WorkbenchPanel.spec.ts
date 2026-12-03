@@ -709,7 +709,7 @@ describe('工作台的提交历史（F5）', () => {
     expect(wrapper.find('.wb-branch').text()).toBe('main')
     expect(wrapper.find('.wb-sync').text()).toContain('↑2')
     expect(wrapper.find('.wb-sync').text()).toContain('↓1')
-    const commits = wrapper.findAll('.wb-commit')
+    const commits = wrapper.findAll('.wb-commit-row')
     expect(commits).toHaveLength(2)
     expect(commits[0].text()).toContain('feat: one')
 

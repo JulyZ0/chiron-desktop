@@ -159,6 +159,13 @@ export interface NoticeItem extends ChatItemBase {
   /** `warning` = 被拦下/中断；`info` = 中性提示（如压缩进行中） */
   tone: 'warning' | 'info'
   content: string
+  /**
+   * 机器生成的提示优先走 i18n key（content 为空时由 `MessageItem` 渲染 `$t(key, params)`）。
+   * 典型：`source=goal_enforce` 的自动续跑段 —— 历史投影时要把长指令压成一句摘要，
+   * 而投影层没有 i18n 实例，只能把 key 带到渲染层。
+   */
+  noticeKey?: string
+  noticeParams?: Record<string, unknown>
 }
 
 /**

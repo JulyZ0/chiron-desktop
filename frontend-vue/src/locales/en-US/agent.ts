@@ -59,7 +59,7 @@ export default {
   parameter: "Parameter",
   parameter_json: "Parameter JSON",
   pluggable_skill_marketplace_load_and_unload_on_demand: "Pluggable skill marketplace, load and unload on demand",
-  normal_minimal_ptc_creative_modes_tool_calls_are_fully_visualized: "Normal / Minimal modes; tool calls are fully visualized",
+  normal_code_modes_tool_calls_are_fully_visualized: "Normal / Code modes; tool calls are fully visualized",
   create_a_dedicated_agent_define_its_prompt_and_tools_and_dispatch_it_to_actually_run_with_one_click: "Create a dedicated Agent, define its prompt and tools, and dispatch it to actually run with one click",
   pick_from_the_engine_s_available_tools_including_plugin_provided_ones: "Pick from the engine’s available tools (including plugin-provided ones)",
   save_as_agent: "Save as Agent",

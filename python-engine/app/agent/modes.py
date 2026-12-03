@@ -1,6 +1,6 @@
 """Agent 运行模式 — 声明式配置表（基于 deepseek-harness agent-presets 语义）
 
-两种模式对应官方 preset：standard(常规) / minimal(极简)。
+两种模式：normal(常规) / code(编码)。
 模式 = ModeConfig（persona 策略 + 工具集 + 特殊能力 + 上下文/压缩开关），
 新增模式只需在 _BASE_MODES 加一条条目。mode_overrides.json（运维手工维护）在加载时叠加覆盖。
 
@@ -8,8 +8,11 @@
 
 | 模式 | 一句话定位 | 工具集 | 注入记忆/技能/RAG | 压缩 | 输出参数 |
 | --- | --- | --- | --- | --- | --- |
-| normal 常规 | 通用助手：日常问答 + 轻任务 | 核心 17 个 | 是 | 开 | temp 0.6 / max_tokens 按模型 |
-| minimal 极简 | 最短路径：只读、改、跑 | 3 个（read_file / edit_file / shell_exec） | 否 | 关 | temp 0.2 / max_tokens 按模型 |
+| normal 常规 | 通用助手：日常问答 + 轻任务 | 核心工具全量 | 是 | 开 | temp 0.6 / max_tokens 按模型 |
+| code 编码 | 编码闭环：定位→读→改→验证→看 diff | 编码工具 + 检索/委派 | 是 | 开 | temp 0.1 / max_tokens 按模型 |
+
+历史：minimal（极简）已移除。旧客户端/旧会话传 `minimal` 会显式映射到 `normal`
+（见 `get_mode_config`），不会因为枚举消失而报错。PTC 与 creative 两种模式更早移除。
 
 差异必须**可感知**：切换模式后，模型看到的工具清单、persona、注入的上下文与压缩策略
 都应随之改变（见 runtime.py 的 _get_core_tools / persona 覆盖 / include_context /
@@ -97,15 +100,13 @@ CORE_TOOL_NAMES = frozenset(
     }
 )
 
-# 极简模式：仅信息读取 + 编辑 + shell（deepseek minimal 的 persistent-bash + str_replace_editor 语义）
-MINIMAL_TOOL_NAMES = frozenset({"read_file", "edit_file", "shell_exec"})
-
-# 编码模式：改代码 + 跑验证的最小闭环，外加检索与版本控制。
+# 编码模式：改代码 + 跑验证的闭环，外加检索、委派与版本控制。
 #
-# 与 minimal 的差别不是"工具更多"，而是**能形成闭环**：定位（grep/glob/ls）→ 读
+# 与 normal 的差别不是"工具更多"，而是**能形成闭环**：定位（grep/glob/ls）→ 读
 # （read_file）→ 改（edit_file/write_file）→ 跑（shell_exec/persistent_shell）→
-# 看差异（git_diff/git_status）。minimal 缺定位类工具，改多文件时会退化成
-# 反复 read_file 全量重读，token 成本反而更高。
+# 看差异（git_diff/git_status）。同时保留 `use_capability`（Xerj/MCP 检索入口）、
+# `subagent`（委派规则按工具存在性渲染）与技能执行，避免"编码 agent 反而不能
+# 用项目里的技能/检索"这种能力倒挂。
 #
 # 刻意**不含** `delete_file`：删除不可逆，编码模式里模型最容易在"清理"的
 # 名义下误删；需要删除时用户切到 normal 并走人工确认。
@@ -129,6 +130,15 @@ CODE_TOOL_NAMES = frozenset(
         "run_code",  # 程序化批量操作（沙箱内执行）
         "git_status",  # 看工作区状态
         "git_diff",  # 看改动内容
+        # Xerj/MCP 是 hidden source：只有经 `use_capability` 代理才可见。
+        # 编码模式缺了它，Xerj 即使连着也永远调不到（这是"预置了却从未工作"的硬原因）。
+        "use_capability",
+        # 委派：planning_guidance 按"工具是否存在"渲染委派规则；缺了它，
+        # 编码模式的长任务只能单线程做，且提示词里的委派规范不会出现。
+        "subagent",
+        # 技能：项目里的 TDD/debug/迁移技能是编码闭环的一部分，不能只在 normal 可见。
+        "skill_list",
+        "skill_run",
         # 编码任务最容易撑爆上下文（读一堆文件 → 改 → 跑测试）。允许模型在"定位结束、
         # 准备动手"这个自然的阶段边界主动整理，比等阈值触发被动裁剪更可控。
         "compact_conversation",
@@ -141,7 +151,6 @@ CODE_TOOL_NAMES = frozenset(
 
 class AgentMode(StrEnum):
     NORMAL = "normal"
-    MINIMAL = "minimal"
     CODE = "code"
 
 
@@ -162,13 +171,6 @@ class ModeConfig:
 
 _BASE_MODES: dict[AgentMode, ModeConfig] = {
     AgentMode.NORMAL: ModeConfig(mode=AgentMode.NORMAL),
-    AgentMode.MINIMAL: ModeConfig(
-        mode=AgentMode.MINIMAL,
-        persona="You are a helpful software engineer assistant.",
-        include_context=False,
-        include_tools=frozenset(MINIMAL_TOOL_NAMES),
-        enable_compaction=False,
-    ),
     AgentMode.CODE: ModeConfig(
         mode=AgentMode.CODE,
         persona=(
@@ -183,7 +185,7 @@ _BASE_MODES: dict[AgentMode, ModeConfig] = {
             "the root cause rather than the symptom."
         ),
         # 保留上下文注入：编码任务必须知道项目约定、既有决策与历史教训，
-        # 否则会在同一个坑里反复踩（这正是 minimal 不适合编码任务的原因之一）。
+        # 否则会在同一个坑里反复踩。
         include_context=True,
         include_tools=frozenset(CODE_TOOL_NAMES),
         enable_compaction=True,
@@ -219,9 +221,17 @@ def _apply_overrides(cfg: ModeConfig, overrides: dict[str, Any]) -> ModeConfig:
 
 
 def get_mode_config(mode: str | None) -> ModeConfig:
-    """未知/空模式回退 NORMAL；叠加 mode_overrides.json。"""
+    """未知/空模式回退 NORMAL；叠加 mode_overrides.json。
+
+    兼容：已发布的会话/子 Agent 可能在 `llm_config.mode` 里留着 `"minimal"`。
+    它现在不是一个合法枚举，但**不能**因此报错或让调用方拿到一份意外配置 ——
+    显式映射到 normal，行为与"极简模式被移除后回落到常规"一致。
+    """
+    raw = (mode or "normal").strip().lower()
+    if raw == "minimal":
+        raw = "normal"
     try:
-        base = _BASE_MODES[AgentMode(mode or "normal")]
+        base = _BASE_MODES[AgentMode(raw)]
     except (ValueError, KeyError):
         base = _BASE_MODES[AgentMode.NORMAL]
     try:

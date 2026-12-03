@@ -16,6 +16,7 @@ import {
   materializeShadow,
   migrateShadowCommits,
   rebuildShadow,
+  syncShadow,
   type ShadowChange,
   type ShadowStatus,
 } from '../../api'
@@ -113,6 +114,8 @@ const volumeWarnings = computed(() => {
 // 提前在 bar 上提示，而不是等用户点完"应用"才收到一条错误。
 const drift = computed(() => status.value?.repo_drift ?? {})
 const hasDrift = computed(() => Object.keys(drift.value).length > 0)
+// 给确认框用的可读描述：`main -> feature` / `abc123 -> def456`。
+const driftDetail = computed(() => Object.values(drift.value).join(' · '))
 
 async function load() {
   if (!props.projectId) {
@@ -289,6 +292,52 @@ async function discard() {
   }
 }
 
+/**
+ * 本地提交/切分支后，把影子基线移到真实仓库当前 HEAD。
+ *
+ * 默认 `rebase`：影子干净时等价于 follow；有改动时把改动一起重放到新 HEAD。
+ * 冲突由后端整段回滚，这里只负责把"哪几个文件冲突"如实展示出来。
+ */
+async function sync() {
+  if (busy.value || !props.projectId) return
+  if (!(await confirm(
+    t('settings.shadow_sync'),
+    t('settings.shadow_sync_confirm', { detail: driftDetail.value || '—' }),
+  ))) return
+  busy.value = true
+  try {
+    const result = await syncShadow(props.projectId, { mode: 'rebase' })
+    if (!result.ok) {
+      if (result.error === 'shadow_sync_conflict') {
+        const paths = (result.conflicts ?? []).join('\n')
+        Modal.error({
+          title: t('settings.shadow_sync_conflict_title'),
+          content: t('settings.shadow_sync_conflict_body', { paths: paths || '—' }),
+        })
+      } else if (result.error === 'repo_dirty') {
+        message.error(t('settings.shadow_sync_repo_dirty'))
+      } else if (result.error === 'shadow_lazy_requires_materialize') {
+        message.error(t('settings.shadow_sync_lazy'))
+      } else if (result.error === 'shadow_has_changes') {
+        message.error(t('settings.shadow_sync_has_changes'))
+      } else if (result.error === 'shadow_history_diverged') {
+        message.error(t('settings.shadow_sync_diverged'))
+      } else {
+        message.error(result.hint || result.detail || result.error || t('settings.shadow_sync_failed'))
+      }
+    } else if (result.noop) {
+      message.info(t('settings.shadow_sync_noop'))
+    } else {
+      message.success(t('settings.shadow_sync_done', { n: result.replayed_commits ?? 0 }))
+    }
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('settings.shadow_sync_failed')))
+  } finally {
+    busy.value = false
+  }
+}
+
 async function rebuild() {
   if (busy.value || !props.projectId) return
   busy.value = true
@@ -374,6 +423,16 @@ watch(() => props.projectId, () => {
         @click="rebuild"
       >
         {{ t('settings.shadow_rebuild') }}
+      </button>
+      <button
+        v-if="hasDrift"
+        type="button"
+        class="secondary"
+        :disabled="busy"
+        :title="t('settings.shadow_sync_title')"
+        @click="sync"
+      >
+        {{ t('settings.shadow_sync') }}
       </button>
       <button
         v-if="status?.state === 'dirty'"
@@ -483,6 +542,7 @@ watch(() => props.projectId, () => {
 }
 .link,
 .primary,
+.secondary,
 .danger {
   border: 0;
   background: transparent;
@@ -493,6 +553,11 @@ watch(() => props.projectId, () => {
 .primary {
   color: var(--text-inverse);
   background: var(--color-primary, #2563eb);
+  border-radius: 4px;
+}
+.secondary {
+  color: var(--color-primary, #2563eb);
+  border: 1px solid var(--color-primary, #2563eb);
   border-radius: 4px;
 }
 .danger {

@@ -20,6 +20,7 @@
 const childProcess = require('node:child_process')
 const crypto = require('node:crypto')
 const fs = require('node:fs')
+const net = require('node:net')
 const path = require('node:path')
 const components = require('./components.cjs')
 const runtimeState = require('./runtime-state.cjs')
@@ -296,6 +297,8 @@ const state = {
   stopping: false,
   /** 知识库检索服务（pageindex-service）进程记录；可为空（组件未装） */
   knowledge: null,
+  /** Xerj 只读检索节点；可为空（未随包/未装） */
+  xerj: null,
   /** Go 网关进程记录 */
   gateway: null,
   /**
@@ -1164,6 +1167,17 @@ function buildEngineEnv(info, options = {}) {
   // 因为它的语义是"接受稍弱"，不是"接受没有"。
   if ((options.env || {}).SANDBOX_ISOLATION_ALLOW_DOWNGRADE === undefined) {
     env.SANDBOX_ISOLATION_ALLOW_DOWNGRADE = 'true'
+  }
+
+  // 安装包内置的 Playwright Chromium：路径必须与 electron-builder 的
+  // extraResources（assets/playwright-browsers → resources/playwright-browsers）一致。
+  // 开发态没有该目录时**不注入**，让 Playwright 走默认缓存/系统浏览器回退。
+  if ((options.env || {}).PLAYWRIGHT_BROWSERS_PATH === undefined) {
+    const resourcesPath = String(process.resourcesPath || '')
+    if (resourcesPath) {
+      const bundledBrowsers = path.join(resourcesPath, 'playwright-browsers')
+      if (fs.existsSync(bundledBrowsers)) env.PLAYWRIGHT_BROWSERS_PATH = bundledBrowsers
+    }
   }
 
   // 引擎的全部落盘路径：**必须给绝对路径**，理由见 `LOCAL_DATA_SUBDIRS` 上方那段。
@@ -2242,6 +2256,12 @@ async function startLocalStack(options = {}) {
 
   const launcherResult = await startLauncher(options)
   try {
+    // Xerj 必须在引擎之前：引擎启动时就会尝试连接内置插件（`xerj mcp` 连 9200），
+    // 晚起只会让首次连接失败且不会自动重试。失败不阻断整栈。
+    const xerjResult = await startXerj({ ...options, dataDir })
+    if (!xerjResult.ok && xerjResult.reason !== 'disabled') {
+      log(`Xerj 未启动（${xerjResult.reason}）：编码检索降级，其余功能不受影响`)
+    }
     // 引擎先于网关：网关启动时会读 PYTHON_ENGINE_ADDRESS 建客户端，地址得在它起来前就定好。
     // 没有引擎启动信息时不必挑端口（挑端口会真的 listen 一次）。
     const enginePort = options.engine ? options.enginePort || (await components.pickFreePort()) : 0
@@ -2405,6 +2425,115 @@ ${tail}` : ''}`,
   }
 }
 
+// ── Xerj 只读检索节点 ──────────────────────────────────────────────────────
+//
+// 它是编码模式的**检索增强**，不是主链前提：起不来只降级（插件页显示不可用），
+// 绝不能阻断引擎/网关。端口固定沿用 xerj.toml 的 9200（ES-compat），与
+// python-engine 的 `xerj_mcp_url` 默认值一致。
+
+function xerjPlatformKey() {
+  if (process.platform === 'win32') return 'win32-x64'
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64'
+  return 'linux-x64'
+}
+
+function resolveXerjExe(options = {}) {
+  const resources = resolveResourcesDir(options)
+  if (!resources) return ''
+  const exe = process.platform === 'win32' ? 'xerj.exe' : 'xerj'
+  const bundled = path.join(resources, 'xerj', xerjPlatformKey(), exe)
+  return fs.existsSync(bundled) ? bundled : ''
+}
+
+function resolveXerjConfig(options = {}) {
+  const resources = resolveResourcesDir(options)
+  if (resources) {
+    const bundled = path.join(resources, 'xerj.toml')
+    if (fs.existsSync(bundled)) return bundled
+  }
+  const dev = path.resolve(__dirname, '..', '..', 'xerj.toml')
+  return fs.existsSync(dev) ? dev : ''
+}
+
+function waitForTcp(port, host, timeoutMs) {
+  return new Promise(resolve => {
+    const deadline = Date.now() + timeoutMs
+    const attempt = () => {
+      const socket = net.connect({ port, host })
+      const finish = ok => {
+        socket.removeAllListeners()
+        socket.destroy()
+        if (ok) resolve(true)
+        else if (Date.now() >= deadline) resolve(false)
+        else setTimeout(attempt, 250)
+      }
+      socket.once('connect', () => finish(true))
+      socket.once('error', () => finish(false))
+      socket.setTimeout(1000, () => finish(false))
+    }
+    attempt()
+  })
+}
+
+async function startXerj(options = {}) {
+  if (options.xerj === false) return { ok: false, reason: 'disabled' }
+  const exe = resolveXerjExe(options)
+  if (!exe) return { ok: false, reason: 'not-installed' }
+  const dataDir = path.join(String(options.dataDir || ''), 'xerj')
+  try {
+    fs.mkdirSync(dataDir, { recursive: true })
+  } catch (err) {
+    return { ok: false, reason: 'data-dir', message: err && err.message }
+  }
+  const args = ['--insecure', '--bind', '127.0.0.1', '--data-dir', dataDir]
+  const config = resolveXerjConfig(options)
+  if (config) args.push('--config', config)
+  let child
+  try {
+    child = childProcess.spawn(exe, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: { ...process.env },
+    })
+  } catch (err) {
+    return { ok: false, reason: 'spawn-failed', message: (err && err.message) || 'spawn 出错' }
+  }
+  const record = { child, exe, args, dataDir, stdoutTail: '', stderrTail: '', exited: false }
+  const append = (key, chunk) => {
+    record[key] = (record[key] + chunk.toString()).slice(-4000)
+  }
+  if (child.stdout) child.stdout.on('data', chunk => append('stdoutTail', chunk))
+  if (child.stderr) child.stderr.on('data', chunk => append('stderrTail', chunk))
+  child.once('error', err => {
+    record.exited = true
+    record.error = err && err.message
+  })
+  child.once('exit', code => {
+    record.exited = true
+    record.exitCode = code
+  })
+  state.xerj = record
+  const up = await waitForTcp(9200, '127.0.0.1', 8000)
+  if (!up) {
+    log(`Xerj 未在 8s 内监听 9200（${exe}）：编码检索会降级；插件页会显示不可用`)
+  } else {
+    log(`Xerj 已就绪：http://127.0.0.1:9200`)
+  }
+  return { ok: true, port: 9200, up, pid: child.pid }
+}
+
+async function stopXerj() {
+  const record = state.xerj
+  state.xerj = null
+  if (!record || !record.child || record.exited) return false
+  try {
+    record.child.kill()
+  } catch {
+    return false
+  }
+  return true
+}
+
 async function stopLocalStack() {
   // 接管来的栈不属于本进程：停掉会让那个正在用它实例崩掉。
   // 这里只放松手，并把状态文件留着——还在跑的实例仍然需要它。
@@ -2426,6 +2555,7 @@ async function stopLocalStack() {
   const gatewayStopped = await stopGateway()
   const engineStopped = await stopEngine()
   const knowledgeStopped = await stopKnowledgeService()
+  await stopXerj()
   const launcherStopped = await stopLauncher()
   // 自己拉起的栈已经停了，状态文件必须删掉：留着会让下一个实例去连一堆死端口，
   // 白白多等一轮探测超时。

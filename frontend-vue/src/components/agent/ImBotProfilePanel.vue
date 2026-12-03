@@ -39,7 +39,6 @@ const personaOptions = ref<{ value: string; label: string }[]>([])
 
 const modeOptions = computed(() => [
   { value: 'normal', label: t('common.normal') },
-  { value: 'minimal', label: t('common.minimal_2') },
   { value: 'code', label: t('common.code_mode') },
 ])
 const styleOptions = computed(() => [

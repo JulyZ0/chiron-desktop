@@ -17,6 +17,7 @@ import (
 
 	"github.com/athenavi/chiron/config"
 	"github.com/athenavi/chiron/internal/auth"
+	"github.com/athenavi/chiron/internal/engine"
 )
 
 // PluginHandler manages per-user MCP plugin configurations.
@@ -27,6 +28,8 @@ type PluginHandler struct {
 	authenticator *auth.Authenticator
 	dataDir       string
 	mu            sync.Mutex
+	// python 只用于只读的内置插件清单（真相在引擎的 builtin.py）。
+	python *engine.PythonClient
 }
 
 // MCPPlugin represents an MCP server configuration entry.
@@ -71,12 +74,16 @@ type pluginsFile struct {
 	CommandsEnabled bool `json:"commands_enabled,omitempty"`
 }
 
-func NewPluginHandler(cfg *config.Config, authenticator *auth.Authenticator) *PluginHandler {
+func NewPluginHandler(cfg *config.Config, authenticator *auth.Authenticator, python ...*engine.PythonClient) *PluginHandler {
 	dir := cfg.PluginDataDir
 	if dir == "" {
 		dir = filepath.Join(".", "data", "plugins")
 	}
-	return &PluginHandler{cfg: cfg, authenticator: authenticator, dataDir: dir}
+	h := &PluginHandler{cfg: cfg, authenticator: authenticator, dataDir: dir}
+	if len(python) > 0 {
+		h.python = python[0]
+	}
+	return h
 }
 
 // userPluginPath 返回当前用户的插件配置文件路径。
@@ -96,6 +103,25 @@ func (h *PluginHandler) resolveUser(r *http.Request) string {
 		return claims.UserID
 	}
 	return ""
+}
+
+// ── Builtin ──
+
+// Builtin 返回内置 MCP 插件清单（含不可用项与安装提示）。
+// 只读代理引擎：内置插件的命令/可用性判断在 `python-engine/app/plugins/builtin.py`。
+func (h *PluginHandler) Builtin(w http.ResponseWriter, r *http.Request) {
+	if h.python == nil {
+		JSONWithCode(w, http.StatusServiceUnavailable, CodeServiceUnavailable, nil,
+			"python engine unavailable")
+		return
+	}
+	var resp map[string]interface{}
+	if err := h.python.GetJSON(r.Context(), "/v1/plugins/builtin", &resp); err != nil {
+		JSONWithCode(w, http.StatusBadGateway, CodeServiceUnavailable, nil,
+			"failed to read builtin plugins: "+err.Error())
+		return
+	}
+	OK(w, resp)
 }
 
 // ── List ──

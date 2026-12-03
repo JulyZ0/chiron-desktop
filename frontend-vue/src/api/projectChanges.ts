@@ -121,6 +121,36 @@ export async function commitProjectGit(
   }
 }
 
+export interface GeneratedCommitMessage {
+  subject: string
+  body: string
+  model?: string
+  files: string[]
+}
+
+/**
+ * 根据**已暂存** diff 生成提交信息（只读，不自动提交）。
+ *
+ * 后端自己跑 `git diff --cached`，前端不传 diff —— 避免把未暂存内容混进来，
+ * 也避免大请求体与密钥明文经过浏览器。
+ */
+export async function generateCommitMessage(
+  projectId: string,
+  body: { model?: string } = {},
+): Promise<GeneratedCommitMessage> {
+  const { data } = await api.post(
+    `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/commit-message`,
+    body,
+  )
+  const p = data?.data ?? {}
+  return {
+    subject: typeof p.subject === 'string' ? p.subject : '',
+    body: typeof p.body === 'string' ? p.body : '',
+    model: typeof p.model === 'string' ? p.model : undefined,
+    files: Array.isArray(p.files) ? p.files.filter((x: unknown): x is string => typeof x === 'string') : [],
+  }
+}
+
 /**
  * 丢弃未暂存的已跟踪改动（N5 P3）。
  *

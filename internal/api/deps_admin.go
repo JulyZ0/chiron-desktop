@@ -21,6 +21,7 @@ package api
 // （用 `OK()` 包一层 `data`），前端按 `data.*` 取用。
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -129,6 +130,24 @@ func depsEngineConflicts(body string) string {
 	return strings.TrimSpace(conflicts)
 }
 
+// depsEngineJobID 取引擎 409 里的 `detail.job_id`（“已有任务在跑”的可恢复句柄）。
+//
+// 不取它时前端只能看到一句英文错误，于是把"已有任务在跑"当成"安装失败"；
+// 用户重试又撞同一个 409。带上 job_id 后，页面可以直接跳去轮询那个任务。
+func depsEngineJobID(body string) string {
+	body = strings.TrimSpace(body)
+	var payload map[string]interface{}
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		return ""
+	}
+	detail, ok := payload["detail"].(map[string]interface{})
+	if !ok {
+		return ""
+	}
+	jobID, _ := detail["job_id"].(string)
+	return strings.TrimSpace(jobID)
+}
+
 // depsEngineFailure 把上游错误映射成合适的网关响应。
 //
 // 判据顺序（**必须先分类再取文案**）：
@@ -211,8 +230,15 @@ func depsUpstreamFailure(w http.ResponseWriter, err error, up *engine.UpstreamEr
 		// 后者带着多行冲突文本，必须原样透传：前端要把它摆给用户去修，而不是只说
 		// "冲突了"。其余 409/400/404 没有 conflicts，params 留空不影响既有契约。
 		resp := APIResponse{Success: false, Error: msg}
+		params := map[string]interface{}{}
 		if conflicts := depsEngineConflicts(body); conflicts != "" {
-			resp.Params = map[string]interface{}{"conflicts": conflicts}
+			params["conflicts"] = conflicts
+		}
+		if jobID := depsEngineJobID(body); jobID != "" {
+			params["job_id"] = jobID
+		}
+		if len(params) > 0 {
+			resp.Params = params
 		}
 		JSON(w, up.Status, resp)
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -393,8 +419,12 @@ func (h *DepsHandler) Install(w http.ResponseWriter, r *http.Request) {
 	defer atomic.StoreInt32(&h.busy, 0)
 
 	var resp map[string]interface{}
+	// 安装接口只负责**创建 job**，不跟随浏览器请求生命周期：用户点完安装切走页面、
+	// 或前端路由守卫取消在途请求，都不该把 job 创建/前置检一起取消。
+	// `WithoutCancel` 保留 claims/tenant 等 values，只去掉取消信号；超时仍由 opts 管。
 	err := h.pythonClient.PostJSON(
-		r.Context(), "/internal/deps/install", map[string]string{"spec": spec}, &resp, h.opts()...,
+		context.WithoutCancel(r.Context()), "/internal/deps/install",
+		map[string]string{"spec": spec}, &resp, h.opts()...,
 	)
 	if err != nil {
 		auditDeps(r, "deps.install", "pip:"+spec, "install rejected or failed: "+err.Error(), false)
@@ -433,8 +463,11 @@ func (h *DepsHandler) Uninstall(w http.ResponseWriter, r *http.Request) {
 	defer atomic.StoreInt32(&h.busy, 0)
 
 	var resp map[string]interface{}
+	// 卸载是同步的（最长 120s），同样不能跟随浏览器断开取消：否则环境可能改到一半，
+	// 前端却只看到“操作失败”。
 	err := h.pythonClient.PostJSON(
-		r.Context(), "/internal/deps/uninstall", map[string]string{"name": name}, &resp, h.opts()...,
+		context.WithoutCancel(r.Context()), "/internal/deps/uninstall",
+		map[string]string{"name": name}, &resp, h.opts()...,
 	)
 	if err != nil {
 		auditDeps(r, "deps.uninstall", "pip:"+name, "uninstall failed: "+err.Error(), false)
@@ -442,6 +475,27 @@ func (h *DepsHandler) Uninstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	auditDeps(r, "deps.uninstall", "pip:"+name, "uninstalled", true)
+	OK(w, resp)
+}
+
+// Jobs GET /v1/admin/deps/jobs?active=1
+//
+// 任务恢复入口：用户安装中离开页面再回来时，前端可能已经丢了 job id。
+// `active=1` 只返回未终态任务，页面据此重新挂上轮询，而不是把“任务仍在跑”
+// 误判成“安装失败”再点一次。
+func (h *DepsHandler) Jobs(w http.ResponseWriter, r *http.Request) {
+	if !h.requireEngine(w) {
+		return
+	}
+	path := "/internal/deps/jobs"
+	if strings.TrimSpace(r.URL.Query().Get("active")) != "" {
+		path += "?active=1"
+	}
+	var resp map[string]interface{}
+	if err := h.pythonClient.GetJSON(r.Context(), path, &resp, h.opts()...); err != nil {
+		depsEngineFailure(w, err)
+		return
+	}
 	OK(w, resp)
 }
 
@@ -589,6 +643,7 @@ func registerDepsRoutes(
 
 	mux.Handle("GET /v1/admin/deps/list", authMW(rlMW(readMW(http.HandlerFunc(h.List)))))
 	mux.Handle("GET /v1/admin/deps/search", authMW(rlMW(readMW(http.HandlerFunc(h.Search)))))
+	mux.Handle("GET /v1/admin/deps/jobs", authMW(rlMW(readMW(http.HandlerFunc(h.Jobs)))))
 	mux.Handle("GET /v1/admin/deps/jobs/{id}", authMW(rlMW(readMW(http.HandlerFunc(h.Job)))))
 	mux.Handle("GET /v1/admin/deps/snapshots", authMW(rlMW(readMW(http.HandlerFunc(h.ListSnapshots)))))
 	mux.Handle("POST /v1/admin/deps/install", authMW(rlMW(writeMW(http.HandlerFunc(h.Install)))))

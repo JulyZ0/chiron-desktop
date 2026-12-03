@@ -297,7 +297,7 @@ func NewGatewayRouter(
 	submitHandler := NewSubmitHandler(pythonClient, sessionMgr, eventHub, cfg)
 
 	// Plugins (MCP server config management)
-	pluginHandler := NewPluginHandler(cfg, authenticator)
+	pluginHandler := NewPluginHandler(cfg, authenticator, pythonClient)
 	// 内置 ZCode 插件包清单（只读，真相在 Python 引擎）
 	zcodePluginsHandler := NewZcodePluginsHandler(pythonClient)
 

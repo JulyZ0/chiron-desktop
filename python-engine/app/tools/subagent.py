@@ -657,7 +657,7 @@ registry.register(
             },
             "mode": {
                 "type": "string",
-                "enum": ["normal", "minimal"],
+                "enum": ["normal", "code"],
                 "default": "normal",
             },
             "max_turns": {

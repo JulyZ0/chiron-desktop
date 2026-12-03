@@ -932,6 +932,15 @@ watch(
         >
           {{ $t('workflow.watchdog_nudge_prompt') }}
         </div>
+        <!-- 自动续跑（messages.source = 'goal_enforce'）：历史管线已把它映射成 notice；
+             这里兜住任何仍以 text 形式到达的旧数据/旁路，至少不要把系统指令伪装成
+             用户自己的提问。 -->
+        <div
+          v-if="item.kind === 'text' && item.role === 'user' && (item as TextItem).source === 'goal_enforce'"
+          class="takeover-badge"
+        >
+          {{ $t('workflow.goal_enforce_title') }}
+        </div>
         <!-- 反向定位：来源工作台 chips（kb_id / workflow_id / agent_id，metadata 驱动） -->
         <div
           v-if="item.role === 'assistant' && sourceChips.length"
@@ -1175,7 +1184,7 @@ watch(
     role="status"
   >
     <span class="notice-icon" aria-hidden="true">{{ item.tone === 'warning' ? '⚠' : 'ℹ' }}</span>
-    <span class="notice-text">{{ item.content }}</span>
+    <span class="notice-text">{{ item.noticeKey ? $t(item.noticeKey, item.noticeParams || {}) : item.content }}</span>
   </div>
 </template>
 

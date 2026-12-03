@@ -1475,7 +1475,6 @@ const llmModel = ref('')
 // 常量盖掉"换模型就换上限" —— 那正是本次要修的问题。
 const MODE_PRESETS = computed<Record<string, { temperature: number; note?: string; desc: string }>>(() => ({
   normal: { temperature: 0.6, desc: t('agent.general_assistant_12_core_tools_injects_memory_skill_knowledge_base_context') },
-  minimal: { temperature: 0.2, note: t('chat.brief_reply'), desc: t('common.minimal_only_read_file_edit_file_shell_exec_no_context_injection_no_compression') },
   code: { temperature: 0.1, desc: t('common.code_mode_desc') },
 }))
 
@@ -1488,7 +1487,6 @@ const MODE_PRESETS = computed<Record<string, { temperature: number; note?: strin
 const modeOptions = computed(() =>
   [
     { label: t('common.normal'), value: 'normal' },
-    { label: t('common.minimal_2'), value: 'minimal' },
     { label: t('common.code_mode'), value: 'code' },
   ].map(o => ({ ...o, desc: MODE_PRESETS.value[o.value]?.desc || '' })),
 )
@@ -1689,7 +1687,9 @@ function onModelChange(m: string) {
  * 模式是请求级参数，随下一条消息经 llm_config.mode 下发，"仅影响后续消息"因此是天然
  * 语义；刷新页面则回落默认 normal（不缓存）。
  */
-function onModeChange(m: string) {
+function onModeChange(raw: string) {
+  // 兼容旧值：minimal 已移除，任何残留的 UI/缓存都不该把会话切到一个不存在的模式。
+  const m = raw === 'minimal' ? 'normal' : raw
   if (m === mode.value) return
   mode.value = m
   const opt = modeOptions.value.find(o => o.value === m)
@@ -3075,6 +3075,8 @@ const onSSEMessage = createSseDispatcher({
   scheduleGapResync,
   flushGapResync,
   refreshSessionCost: () => { void refreshSessionCost() },
+  // 首轮后自动命名是网关异步完成的：收到事件就重拉会话列表，侧栏/标签页即时更新。
+  onSessionRenamed: () => { void loadSessions() },
   interactionScope: {
     addApproval: ticket => interactionScope.addApproval(ticket as never),
     addQuestion: ticket => interactionScope.addQuestion(ticket as never),

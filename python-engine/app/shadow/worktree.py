@@ -177,14 +177,30 @@ def _is_plain_relative(rel: str) -> bool:
     return ".." not in normalized.split("/")
 
 
-def dirty_tracked_paths(real_root: Path) -> list[str]:
+def dirty_tracked_paths(
+    real_root: Path,
+    *,
+    extra_config: tuple[tuple[str, str], ...] = (),
+) -> list[str]:
     """真实工作区里**与 HEAD 不同**的 tracked 路径（modified + index 变更 + 已删除）。
 
     用真实仓库来回答"哪些文件脏"，而不是让影子自己 `add -u -- .`：真实仓库的索引
     带着 stat 缓存（热的），实测 0.2 秒；影子刚 `read-tree`，索引没有 stat 信息，
     git 必须把所有文件重新 hash 一遍（实测 12.6 秒）。
+
+    ``extra_config``：调用方（sync）必须传入真实仓库的 EOL 配置。`_git_env()` 会
+    屏蔽 global/system 配置，而真实工作区可能正是按 `core.autocrlf=true` checkout 的；
+    不带覆盖时 CRLF 文件会被误判成"已修改"，sync 直接拒绝。
     """
-    proc = _git(real_root, "status", "--porcelain", "-z", "--untracked-files=no", check=False)
+    proc = _git(
+        real_root,
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=no",
+        check=False,
+        extra_config=extra_config,
+    )
     if proc.returncode != 0:
         return []
     out: list[str] = []

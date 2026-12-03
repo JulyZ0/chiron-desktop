@@ -7,7 +7,7 @@
    都没被跳过，`ask` 于是被悄悄降级成 `auto`。用户选了"询问"，界面却一次都不问。
 
 2. **模型从不主动向用户提问**。`ask_user` 早已注册，却不在任何模式的工具白名单里
-   （`normal` 20 个 / `code` 14 个 / `minimal` 3 个，全都没有它），`_get_core_tools`
+   （normal / code 都没有它），`_get_core_tools`
    把它过滤掉了 —— 模型看不见这个工具，自然永远不会调用。
 """
 
@@ -45,7 +45,7 @@ def _write_call() -> dict[str, object]:
 class TestAskUserIsAlwaysVisible:
     """`ask_user` 必须进每一个模式的工具面。"""
 
-    @pytest.mark.parametrize("mode", ["normal", "code", "minimal"])
+    @pytest.mark.parametrize("mode", ["normal", "code"])
     def test_ask_user_visible_in_every_mode(self, mode: str):
         runtime = AgentRuntime(gateway=None)
         tools = runtime._get_core_tools(None) if mode == "normal" else None

@@ -345,24 +345,19 @@ class TestRuntimeModes:
         assert events[-1].type == "done"
 
     @pytest.mark.asyncio
-    async def test_minimal_mode_exposes_only_its_core_tools(self):
+    async def test_legacy_minimal_mode_maps_to_normal(self):
+        # minimal 已移除：旧会话/旧客户端传 "minimal" 时按 normal 执行，
+        # 不应因为枚举消失而少工具或替换掉外部 system_prompt。
         calls, events = await self._run_and_capture("minimal", system_prompt="外部默认提示词")
         names = {t["function"]["name"] for t in calls[0]["tools"]}
-        # 极简模式只给"读 / 改 / 跑"三个，**外加两个始终可见的入口**：
-        # `tool_search` 是按需激活的入口，`ask_user` 是向用户提问的唯一渠道 ——
-        # 两者都必须始终可见，否则模型根本不知道还有这两种能力
-        # （见 runtime._get_core_tools）。
-        assert names == {
-            "read_file",
-            "edit_file",
-            "shell_exec",
-            "tool_search",
-            "ask_user",
-        }
-        # persona 覆盖：system 消息是固定 persona，而非外部传入的默认提示词
+        assert "read_file" in names and "shell_exec" in names
+        assert "delete_file" in names  # normal 的核心工具齐全
+        # normal 没有固定 persona：外部 system_prompt 原样保留
         system_msgs = [m for m in calls[0]["messages"] if m.role == "system"]
         assert len(system_msgs) == 1
-        assert system_msgs[0].content == "You are a helpful software engineer assistant."
+        # normal 会注入技能目录等上下文，但**不以固定 persona 覆盖**外部提示词。
+        assert system_msgs[0].content.startswith("外部默认提示词")
+        assert "You are a helpful software engineer assistant." not in system_msgs[0].content
 
     @pytest.mark.asyncio
     async def test_legacy_ptc_and_creative_modes_fall_back_to_normal(self):
