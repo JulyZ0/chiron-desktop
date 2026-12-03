@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     # 发布 tag 也要跑一遍：`release-preflight`（文件末尾）只在 tag / dispatch 下生效，
     # 而分支过滤会把 tag 推送整个挡掉。大小写都要 —— 本仓历史 tag 是**大写**
     # V0.1.<YYMMDD>.<NN>，与 desktop.yml 的触发条件保持同一口径。
