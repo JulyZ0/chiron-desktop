@@ -118,7 +118,7 @@ def _extract(asset: Path, ext: str, exe_name: str, dest_dir: Path) -> Path:
             with tarfile.open(asset, "r:gz") as tf:
                 for member in tf.getmembers():
                     name = Path(member.name)
-                    if name.is_absolute() or ".." in name.parts or member.issym():
+                    if name.is_absolute() or ".." in name.parts or member.issym() or member.islnk():
                         raise SystemExit(f"unsafe entry in xerj tarball: {member.name}")
                 tf.extractall(root)
         hits = [p for p in root.rglob(exe_name) if p.is_file()]
