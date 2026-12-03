@@ -33,7 +33,12 @@ import { useDeviceStore } from '../../stores/device'
 import type { MountDepName, MountDepsStatus } from '../../stores/device'
 import { useAuthStore } from '../../stores/auth'
 import { api, API_URL } from '../../api'
-import { isComponentUp, type ComponentsHealth } from '../../api/systemHealth'
+import {
+  fetchBrowserRuntimeStatus,
+  isComponentUp,
+  type BrowserRuntimeStatus,
+  type ComponentsHealth,
+} from '../../api/systemHealth'
 import { serverErrorMessage } from '../../utils/apiError'
 
 const { t } = useI18n()
@@ -122,6 +127,22 @@ const statusLatencyMs = ref<number | null>(null)
 const statusError = ref('')
 const statusCheckedAt = ref<Date | null>(null)
 const components = ref<ComponentsHealth | null>(null)
+const browserStatus = ref<BrowserRuntimeStatus | null>(null)
+
+const browserSourceLabel = computed(() => {
+  const source = browserStatus.value?.source || ''
+  switch (source) {
+    case 'bundled': return t('settings.browser_source_bundled')
+    case 'system': return t('settings.browser_source_system')
+    case 'explicit': return t('settings.browser_source_explicit')
+    case 'cdp': return t('settings.browser_source_cdp')
+    default: return t('settings.browser_source_unavailable')
+  }
+})
+
+async function loadBrowserStatus() {
+  browserStatus.value = await fetchBrowserRuntimeStatus()
+}
 const modelCount = ref<number | null>(null)
 
 // ── 团队挂载依赖（rclone/WinFsp，仅服务端主机按需安装）──
@@ -334,6 +355,7 @@ async function submit() {
 onMounted(() => {
   void device.ensureReady()
   void refreshStatus()
+  void loadBrowserStatus()
   if (device.isDesktop) {
     void loadMountDeps()
     window.addEventListener('focus', refreshDepsOnFocus)
@@ -415,6 +437,27 @@ onUnmounted(() => {
           <span class="status-dot" aria-hidden />{{ c.label }}
         </span>
       </div>
+
+      <!-- 浏览器组件：内置 Chromium / 系统浏览器 / CDP。不可用时给出修复提示，
+           而不是等 browser_navigate 才报一句 launch failed。 -->
+      <div
+        v-if="browserStatus"
+        class="status-components"
+      >
+        <span
+          class="status-component"
+          :class="browserStatus.available ? 'is-up' : 'is-down'"
+          :title="browserStatus.bundled_path || browserStatus.system_browser || browserStatus.cdp_url || ''"
+        >
+          <span class="status-dot" aria-hidden />{{ $t('settings.browser_status_title') }} · {{ browserSourceLabel }}
+        </span>
+      </div>
+      <p
+        v-if="browserStatus && !browserStatus.available"
+        class="mode-hint mode-hint-block"
+      >
+        {{ browserStatus.hint || $t('settings.browser_status_unavailable') }}
+      </p>
 
       <dl class="status-list">
         <div v-for="row in execRows" :key="row.label" class="status-item">

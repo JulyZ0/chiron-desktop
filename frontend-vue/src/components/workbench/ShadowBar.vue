@@ -23,6 +23,7 @@ import {
 import { serverErrorMessage } from '../../utils/apiError'
 
 const props = defineProps<{ projectId: string }>()
+const emit = defineEmits<{ status: [status: ShadowStatus | null] }>()
 const { t } = useI18n()
 
 const loading = ref(false)
@@ -120,13 +121,16 @@ const driftDetail = computed(() => Object.values(drift.value).join(' · '))
 async function load() {
   if (!props.projectId) {
     status.value = null
+    emit('status', null)
     return
   }
   loading.value = true
   try {
     status.value = await getShadowStatus(props.projectId)
+    emit('status', status.value)
   } catch {
     status.value = null
+    emit('status', null)
   } finally {
     loading.value = false
   }

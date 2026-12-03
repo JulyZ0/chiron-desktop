@@ -31,6 +31,25 @@ func NewSystemHandlerWithEngine(pyClient *engine.PythonClient) *SystemHandler {
 	return &SystemHandler{pythonClient: pyClient}
 }
 
+// BrowserStatus GET /v1/system/browser-status
+//
+// 浏览器能力是用户可见的工具前提：把“当前走内置 Chromium / 系统 Chrome/Edge /
+// CDP 哪一层、缺什么”如实回给设置页，而不是等调用 `browser_navigate` 才报一句
+// `browser launch failed`。
+func (h *SystemHandler) BrowserStatus(w http.ResponseWriter, r *http.Request) {
+	if h.pythonClient == nil {
+		ServiceUnavailable(w, "python engine not available")
+		return
+	}
+	var resp map[string]interface{}
+	if err := h.pythonClient.GetJSON(r.Context(), "/v1/system/browser-status", &resp); err != nil {
+		JSONWithCode(w, http.StatusBadGateway, CodeServiceUnavailable, nil,
+			"failed to read browser status: "+err.Error())
+		return
+	}
+	OK(w, resp)
+}
+
 // HealthScores returns calculated health scores based on live metrics.
 func (h *SystemHandler) HealthScores(w http.ResponseWriter, r *http.Request) {
 	m := monitor.Snapshot()

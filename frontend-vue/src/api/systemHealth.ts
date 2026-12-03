@@ -65,3 +65,28 @@ export async function fetchComponentsHealth(): Promise<ComponentsHealth | null> 
     return null
   }
 }
+
+/** 浏览器运行时状态（内置 Chromium / 系统 Chrome/Edge / CDP）。 */
+export interface BrowserRuntimeStatus {
+  playwright_installed: boolean
+  source: 'bundled' | 'system' | 'explicit' | 'cdp' | 'unavailable' | string
+  bundled_path: string
+  bundled_available: boolean
+  system_browser: string
+  explicit_executable: string
+  cdp_url: string
+  available: boolean
+  hint: string
+}
+
+/** 拉取浏览器运行时状态；失败返回 null（调用方不要把 null 显示成可用）。 */
+export async function fetchBrowserRuntimeStatus(): Promise<BrowserRuntimeStatus | null> {
+  try {
+    const res = await api.get('/v1/system/browser-status', { timeout: 6000 })
+    const data = res?.data?.data ?? res?.data
+    if (!data || typeof data !== 'object') return null
+    return data as BrowserRuntimeStatus
+  } catch {
+    return null
+  }
+}

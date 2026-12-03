@@ -31,6 +31,8 @@ import {
 // 不另写一份：同一仓里两套高亮必然在语言映射与转义上漂移。
 import { highlightCodeBlocks } from '../chat/codeHighlighter'
 import { langOf, truncatePreview } from './previewCode'
+import WorkbenchActionBar from './WorkbenchActionBar.vue'
+import DeliveryDialog from './DeliveryDialog.vue'
 import {
   listProjectChanges,
   commitProjectGit,
@@ -63,7 +65,7 @@ import { getShadowStatus } from '../../api'
 import CheckpointTimeline from './CheckpointTimeline.vue'
 // 合并视图独立成组件：它只读、也不碰回滚逻辑，塞进这个面板会让两边都难改。
 import ProjectTimeline from './ProjectTimeline.vue'
-import ShadowBar from './ShadowBar.vue'
+import ShadowPopover from './ShadowPopover.vue'
 import ProjectIsolationMenu from './ProjectIsolationMenu.vue'
 // 检查点设置的项目级入口：与「还原点」页签内的折叠块共用同一份 API。
 import CheckpointSettingsMenu from './CheckpointSettingsMenu.vue'
@@ -1672,7 +1674,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
       >×</button>
     </header>
 
-    <ShadowBar :project-id="projectId || ''" />
+    <ShadowPopover :project-id="projectId || ''" />
 
     <!-- 只读横幅：常驻而不是首次提示。用户随时可能忘了这件事，
          而"改了没生效"的下一步动作是怀疑软件坏了。 -->
@@ -1941,83 +1943,25 @@ async function openWithSystem(entry: ProjectFileEntry) {
             v-if="changesData?.head"
             class="wb-changes-head"
           >{{ tr('chat.workbench_changes_head', { head: changesData.head }) }}</div>
-          <!-- N5 P1：索引操作。只改暂存区，不动工作区文件。 -->
-          <div
-            v-if="changesData?.repo && stageableCount"
-            class="wb-index-actions"
-          >
-            <button
-              type="button"
-              class="wb-btn"
-              :disabled="indexBusy"
-              @click="stageAllChanges(true)"
-            >{{ tr('chat.workbench_stage_all') }}</button>
-            <button
-              type="button"
-              class="wb-btn"
-              :disabled="indexBusy || !stagedCount"
-              @click="stageAllChanges(false)"
-            >{{ tr('chat.workbench_unstage_all') }}</button>
-            <span
-              v-if="indexBusy"
-              class="wb-index-busy"
-            >{{ tr('common.loading') }}</span>
-          </div>
-          <!-- 提交后最自然的下一步就是推送：入口放在用户操作发生的地方。
-               独立一行而不是塞进 stage 按钮组 —— 工作区没有可暂存改动时，
-               上面那行整体不渲染，但"已提交、待推送"恰恰是它最该出现的时刻。 -->
-          <div
-            v-if="changesData?.repo"
-            class="wb-index-actions"
-          >
-            <button
-              type="button"
-              class="wb-btn"
-              :disabled="deliveryBusy"
-              @click="openPushDialog"
-            >{{ tr('chat.workbench_delivery_push') }}</button>
-          </div>
-          <!-- N5 P2：提交只收已暂存内容；验证失败/未验证时给出提示但不阻止。 -->
-          <div
-            v-if="changesData?.repo && stagedCount"
-            class="wb-commit"
-          >
-            <textarea
-              v-model="commitMessage"
-              rows="2"
-              :placeholder="tr('chat.workbench_commit_placeholder')"
-              @keydown.ctrl.enter.prevent="commitStagedChanges"
-              @keydown.meta.enter.prevent="commitStagedChanges"
-            />
-            <div class="wb-commit-actions">
-              <span class="wb-commit-hint">{{ tr('chat.workbench_commit_staged', { n: stagedCount }) }}</span>
-              <!-- 首行超长的提醒放在提交前：git 的 subject 惯例是 72 字符，
-                   超了之后 `git log --oneline` 会被截断，事后没人会回来改。
-                   只提示不阻止 —— 它不改变内容正确性。 -->
-              <span
-                v-if="commitSubjectTooLong"
-                class="wb-commit-warn"
-              >{{ tr('chat.workbench_commit_subject_long', { n: commitSubjectLength }) }}</span>
-              <span
-                v-if="verificationBadge && verificationBadge.tone === 'warn'"
-                class="wb-commit-warn"
-              >{{ verificationBadge.text }}</span>
-              <button
-                type="button"
-                class="wb-btn"
-                :disabled="commitMessageBusy || commitBusy"
-                @click="generateCommitMessageDraft"
-              >{{ commitMessageBusy
-                ? tr('common.loading')
-                : tr('chat.workbench_commit_message_generate') }}</button>
-              <button
-                type="button"
-                class="wb-btn wb-btn-primary"
-                :disabled="!commitMessage.trim() || commitBusy"
-                @click="commitStagedChanges"
-              >{{ tr('chat.workbench_commit_action_n', { n: stagedCount }) }}</button>
-            </div>
-          </div>
+          <!-- N5 P1/P2：索引、提交与推送收敛到一条操作栏。
+               三个忙碌态（index/commit/generate）在组件内统一 disabled。 -->
+          <WorkbenchActionBar
+            v-model="commitMessage"
+            :repo="!!changesData?.repo"
+            :stageable-count="stageableCount"
+            :staged-count="stagedCount"
+            :index-busy="indexBusy"
+            :commit-busy="commitBusy"
+            :generate-busy="commitMessageBusy"
+            :subject-too-long="commitSubjectTooLong"
+            :subject-length="commitSubjectLength"
+            :verification-warn="verificationBadge?.tone === 'warn' ? verificationBadge.text : ''"
+            :push-disabled="deliveryBusy"
+            @stage-all="stageAllChanges"
+            @commit="commitStagedChanges"
+            @generate="generateCommitMessageDraft"
+            @push="openPushDialog"
+          />
           <!-- F4：本回合改动（会话级实时数据，不依赖 git 是否记录） -->
           <div
             v-if="turnRows.length"
@@ -2662,82 +2606,17 @@ async function openWithSystem(entry: ProjectFileEntry) {
     </template>
 
     <!-- 快速推送：改动页签的「推送」按钮打开；与时间线里的交付区共用同一份状态。 -->
-    <Modal
+    <DeliveryDialog
       v-model:open="pushModalOpen"
-      :title="tr('chat.workbench_delivery_title')"
-      :footer="null"
-      :destroy-on-close="true"
-    >
-      <div class="wb-delivery">
-        <div class="wb-delivery-head">
-          <span>{{ tr('chat.workbench_delivery_hint') }}</span>
-        </div>
-        <div
-          v-if="!deliveryRemotes.length"
-          class="wb-empty"
-        >
-          {{ tr('chat.workbench_delivery_no_remote') }}
-        </div>
-        <template v-else>
-          <div class="wb-delivery-row">
-            <label class="wb-delivery-field">
-              <span>{{ tr('chat.workbench_delivery_remote') }}</span>
-              <select
-                v-model="deliveryRemote"
-                :disabled="deliveryBusy"
-                @change="onDeliveryRemoteChange"
-              >
-                <option
-                  v-for="r in deliveryRemotes"
-                  :key="r.name"
-                  :value="r.name"
-                >{{ r.name }} · {{ r.host }}</option>
-              </select>
-            </label>
-            <label class="wb-delivery-field">
-              <span>{{ tr('chat.workbench_delivery_credential') }}</span>
-              <select
-                v-model="deliveryCredentialId"
-                :disabled="deliveryBusy"
-              >
-                <option value="">
-                  {{ tr('chat.workbench_delivery_no_credential') }}
-                </option>
-                <option
-                  v-for="c in deliveryCredentials"
-                  :key="c.id"
-                  :value="c.id"
-                >{{ c.label }} · {{ c.host }}</option>
-              </select>
-            </label>
-          </div>
-          <p
-            v-if="!deliveryCredentials.length"
-            class="wb-delivery-hint"
-          >
-            {{ tr('chat.workbench_delivery_no_credential') }}
-          </p>
-          <div
-            v-if="deliveryError"
-            class="wb-error"
-          >{{ deliveryError }}</div>
-          <div class="wb-delivery-row">
-            <button
-              type="button"
-              class="wb-btn wb-btn-primary"
-              :disabled="deliveryBusy || !deliveryCredentialId"
-              @click="pushCurrentBranch"
-            >{{ tr('chat.workbench_delivery_push') }}</button>
-            <button
-              type="button"
-              class="wb-btn"
-              :disabled="deliveryBusy"
-              @click="pushModalOpen = false"
-            >{{ tr('common.close') }}</button>
-          </div>
-        </template>
-      </div>
-    </Modal>
+      v-model:remote="deliveryRemote"
+      v-model:credential="deliveryCredentialId"
+      :remotes="deliveryRemotes"
+      :credentials="deliveryCredentials"
+      :busy="deliveryBusy"
+      :error="deliveryError"
+      @remote-change="onDeliveryRemoteChange"
+      @push="pushCurrentBranch"
+    />
   </aside>
 </template>
 
