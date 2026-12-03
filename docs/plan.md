@@ -4,6 +4,9 @@
 > 仓库根 [README](../README.md)，部署/运维见 [ops-runbook.md](ops-runbook.md)。
 >
 > 状态：`待开始` · `进行中` · `待环境` · `待决策`。P0 按“无外部环境也能推进”排序。
+>
+> 路线图讨论在 GitHub Discussions 的「想法」分类；本文件只记录**已收敛**的开发项，
+> 不代替社区提案。想改方向请先开 Discussion/Issue，收敛后再落到这里。
 
 ## P0：下一版必须完成
 

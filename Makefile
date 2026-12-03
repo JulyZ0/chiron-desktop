@@ -33,22 +33,21 @@ dev:
 	@echo "  See .env.example for reference"
 	$(MAKE) run
 
-# ── 开发环境（容器）──
-# 前置：cp .env.example .env 并填写必填项；首次需先对目标库跑迁移：
-#   python -m alembic -c alembic.ini upgrade head
+# ── 开发环境 ──
+# 仓库没有独立的 dev compose；只起本地 PG/Redis 可复用集成测试带的这两个服务。
+# 完整步骤（venv、APP_SECRET、迁移、前端）见 README「快速开始（源码开发）」。
 dev-up:
-	@echo "仓库没有 docker-compose.yml（只有 docker-compose.integration.yml，用于集成测试）。"
-	@echo "本版本只支持 Windows 桌面部署，见 docs/team-domain-deployment.md §10。"
-	@echo "本地开发请用: python run.py start"
-	@exit 2
+	@echo "本地开发依赖：README「快速开始（源码开发）」"
+	@echo "只起 PG/Redis: docker compose -f docker-compose.integration.yml up -d postgres redis"
+	@echo "  PostgreSQL: postgresql://chiron:chiron@127.0.0.1:15432/chiron"
+	@echo "  Redis:      127.0.0.1:16379"
 
 # 多副本形态：验证跨实例语义时用（会话锁 / SSE 重放 / run 归属）
 dev-up-scale:
-	@echo "无生产/多副本 compose（本版本只支持 Windows 单机桌面部署）。"
-	@exit 2
+	@echo "本版本只支持 Windows 单机桌面部署；多副本验证见 scripts/integration。"
 
 dev-down:
-	docker compose down
+	docker compose -f docker-compose.integration.yml down
 
 # ── 提交前自查 ──
 # `hooks`：安装仓库自带的 git hooks（.githooks/pre-commit = 编码门禁，

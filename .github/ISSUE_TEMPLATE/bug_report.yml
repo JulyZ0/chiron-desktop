@@ -13,7 +13,7 @@ body:
     id: what-happened
     attributes:
       label: 发生了什么
-      description: 期望行为 vs 实际行为。如果涉及并发/多副本，请说明有几个副本。
+      description: 期望行为 vs 实际行为。涉及长任务/并发的，请说明当时在同时跑什么。
     validations:
       required: true
 
@@ -31,18 +31,18 @@ body:
     id: version
     attributes:
       label: 版本或 commit
-      placeholder: v0.1.261022.01 / commit sha
+      placeholder: V0.1.261129.09 / commit sha
     validations:
       required: true
 
   - type: dropdown
     id: deployment
     attributes:
-      label: 部署形态
+      label: 运行形态
       options:
-        - docker compose（多副本）
-        - docker compose（单副本）
-        - 本地非容器
+        - Windows 桌面安装包
+        - Windows 源码启动（run.py）
+        - 团队 Web（浏览器 + 反代）
         - 其他（在补充信息里说明）
     validations:
       required: true

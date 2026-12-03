@@ -62,7 +62,8 @@ POSTGRES_DSN='postgresql://…' CHIRON_DATA_DIR=/data \
    checkpoint/租约恢复口径）→ `audit log drain complete` 与 `sessionmap final flush complete`
    （各 2s / 3s）。总停机上界约 25s；任一段超时都会留下 `did NOT drain` / `incomplete`
    级别的 warn，照原样记录即可（不要用强杀"跳过"它）；
-4. 跑迁移：`alembic upgrade head`（应用**不会**自动迁移；版本不匹配会拒绝启动并只开诊断端口）；
+4. 跑迁移：`DATABASE_DSN="$POSTGRES_DSN" alembic upgrade head`（alembic 只读
+   `DATABASE_DSN`；应用**不会**自动迁移，版本不匹配会拒绝启动并只开诊断端口）；
 5. 启动新版本 → `GET /ready` 200 → 跑 `team_smoke --sse`；
 6. 失败回滚：停新版本 → 恢复上一版镜像/安装包 → 用备份恢复 DB 与卷（迁移不可逆时这是唯一路径）。
 

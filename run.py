@@ -44,6 +44,8 @@ SERVICES = {
         "cmd": [str(BASE_DIR / ("chiron.exe" if platform.system() == "Windows" else "chiron"))],
         "env": {
             "PORT": "8080",
+            # 源码开发默认只监听回环；需要局域网/反代访问时显式设置 BIND_HOST。
+            "BIND_HOST": os.environ.get("BIND_HOST", "127.0.0.1"),
             "STORAGE_BACKEND": "local",
             "STORAGE_ROOT": str(WORKSPACE_DIR),
         },
