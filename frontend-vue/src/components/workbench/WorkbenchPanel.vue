@@ -2287,43 +2287,19 @@ async function openWithSystem(entry: ProjectFileEntry) {
               {{ tr('chat.workbench_delivery_no_remote') }}
             </div>
             <template v-else>
+              <!-- 远端/凭据/推送统一进 DeliveryDialog：历史页只留一个入口，
+                   避免与改动页的两套表单出现文案与校验漂移。 -->
               <div class="wb-delivery-row">
-                <label class="wb-delivery-field">
-                  <span>{{ tr('chat.workbench_delivery_remote') }}</span>
-                  <select
-                    v-model="deliveryRemote"
-                    :disabled="deliveryBusy"
-                    @change="onDeliveryRemoteChange"
-                  >
-                    <option
-                      v-for="r in deliveryRemotes"
-                      :key="r.name"
-                      :value="r.name"
-                    >{{ r.name }} · {{ r.host }}</option>
-                  </select>
-                </label>
-                <label class="wb-delivery-field">
-                  <span>{{ tr('chat.workbench_delivery_credential') }}</span>
-                  <select
-                    v-model="deliveryCredentialId"
-                    :disabled="deliveryBusy"
-                  >
-                    <option value="">
-                      {{ tr('chat.workbench_delivery_no_credential') }}
-                    </option>
-                    <option
-                      v-for="c in deliveryCredentials"
-                      :key="c.id"
-                      :value="c.id"
-                    >{{ c.label }} · {{ c.host }}</option>
-                  </select>
-                </label>
                 <button
                   type="button"
                   class="wb-btn wb-btn-primary"
-                  :disabled="deliveryBusy || !deliveryCredentialId"
-                  @click="pushCurrentBranch"
+                  :disabled="deliveryBusy"
+                  @click="openPushDialog"
                 >{{ tr('chat.workbench_delivery_push') }}</button>
+                <span
+                  v-if="selectedRemote"
+                  class="wb-delivery-hint"
+                >{{ selectedRemote.name }} · {{ selectedRemote.host }}</span>
               </div>
               <p
                 v-if="!deliveryCredentials.length"
