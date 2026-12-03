@@ -36,6 +36,7 @@ vi.mock('../../../api/deps', async importOriginal => {
     isTerminalJob: actual.isTerminalJob,
     // 冲突详情解析也是真实实现：它决定"409 是冲突还是任务在跑"，糊掉就没意义了。
     depConflictOf: actual.depConflictOf,
+    depRunningJobOf: actual.depRunningJobOf,
     MAX_SPEC_LEN: actual.MAX_SPEC_LEN,
     MAX_RESTORE_INSTALLS: actual.MAX_RESTORE_INSTALLS,
     PIP_SPEC_RE: actual.PIP_SPEC_RE,

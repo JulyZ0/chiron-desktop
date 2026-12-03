@@ -187,7 +187,12 @@ describe('HTTP 包装解析', () => {
       data: { success: true, data: { ok: true, name: 'requests', output: '' } },
     } as never)
     expect((await uninstallDep('requests')).ok).toBe(true)
-    expect(post).toHaveBeenCalledWith('/v1/admin/deps/uninstall', { name: 'requests' })
+    // 第三个参数必须留在途豁免：切页的 cancelAll 不能把卸载请求取消掉。
+    expect(post).toHaveBeenCalledWith(
+      '/v1/admin/deps/uninstall',
+      { name: 'requests' },
+      { __retainAcrossNavigation: true },
+    )
 
     const get = vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: { id: 'j1', status: 'succeeded' } },
