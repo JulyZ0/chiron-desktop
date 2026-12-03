@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"github.com/redis/go-redis/v9"
 )
 

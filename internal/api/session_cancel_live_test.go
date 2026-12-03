@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 )

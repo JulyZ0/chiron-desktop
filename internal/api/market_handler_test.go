@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // newTestMarketHandler 构造一个只吃内置目录的 handler。
@@ -154,7 +154,7 @@ func TestMarketItemFound(t *testing.T) {
 	h.Item(rec, req)
 
 	var got struct {
-		Item     market.Item     `json:"item"`
+		Item     market.Item      `json:"item"`
 		Warnings []market.Warning `json:"warnings"`
 	}
 	decodeOK(t, rec, &got)

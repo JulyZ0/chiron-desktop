@@ -9,10 +9,10 @@ import (
 	"os"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
 // AgentHandler 管理自定义 Agent（DB agents 表）+ 运行会话（agent_sessions）。
@@ -700,22 +700,4 @@ func (h *AgentHandler) resolveOwnerTenantID(ctx context.Context) (string, error)
 
 // ── 通用小工具（字符串/数值拼接与 llm_config 取值） ──
 
-
-
-
-
 // ── 工作台互通：Agent 配置 → 引擎 context ──
-
-
-
-
-
-
-
-
-
-
-
-
-
-

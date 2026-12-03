@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"log/slog"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/settings"
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // settingsCategoryStorage —— 后台「存储」配置所在的 system_settings 分组。

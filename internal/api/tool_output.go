@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // tool_output.go —— 工具调用 output 的按需分段读取。

@@ -44,8 +44,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // usageExportDefaultDays 是省略 days 时的窗口（与页面默认 30d 不同：导出通常

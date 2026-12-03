@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/gorilla/websocket"
 )
 
@@ -494,7 +494,6 @@ func TestMirrorWriteBackFailureIsVisible(t *testing.T) {
 		t.Fatalf("其它文件应正常回写: %q", files["b.txt"])
 	}
 }
-
 
 // ── 设备镜像元数据协议 ──
 

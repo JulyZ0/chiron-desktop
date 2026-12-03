@@ -29,7 +29,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // providerCacheTTL 是归属查询的缓存时长。

@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // decodeOptionalJSON 解析代理请求里**可选**的 JSON 请求体。

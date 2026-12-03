@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // MediaHandler manages media assets stored in object storage (S3/MinIO).
@@ -726,7 +726,7 @@ func (h *MediaHandler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 
 // getChildren returns the child asset IDs for a given parent folder.
 //
-// `COALESCE(parent_id, '')` 与列表、重名检查、建链四处保持**同一个口径**。
+// `COALESCE(parent_id, ”)` 与列表、重名检查、建链四处保持**同一个口径**。
 // 传具体 id 时 NULL 本来就不会误匹配，但"根目录下有哪些孩子"（parentID 为空）
 // 这种调用一旦出现，等值比较会静默返回空 —— 递归删除于是漏删整棵根级子树。
 // 一处口径不齐，就等一个不容易复现的现象。

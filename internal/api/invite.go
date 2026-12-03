@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -91,11 +91,11 @@ func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) 
 	db.AuditLog(r.Context(), claims.UserID, tenantID, "invite_created",
 		"/v1/admin/users/"+target.ID+"/invite", "email="+maskEmail(target.Email), r.RemoteAddr, nil)
 	OK(w, map[string]interface{}{
-		"invite_url":  inviteURL,
-		"token":       raw,
-		"expires_at":  expiresAt.UTC().Format(time.RFC3339),
-		"email_sent":  emailSent,
-		"email_note":  emailNote,
+		"invite_url": inviteURL,
+		"token":      raw,
+		"expires_at": expiresAt.UTC().Format(time.RFC3339),
+		"email_sent": emailSent,
+		"email_note": emailNote,
 	})
 }
 

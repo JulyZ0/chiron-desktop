@@ -145,6 +145,21 @@ test('buildGatewayEnv 把 DSN / 端口 / 密钥 / Redis 地址写成网关认的
   assert.equal(env.REDIS_ADDR, '127.0.0.1:50404')
 })
 
+test('buildGatewayEnv 默认只监听回环，避免桌面网关暴露到局域网', () => {
+  const env = stack.buildGatewayEnv(
+    { pgDsn: 'postgresql://x', redisAddr: '' },
+    { appSecret: VALID_SECRET, port: 9100, env: {} },
+  )
+  assert.equal(env.BIND_HOST, '127.0.0.1')
+
+  // 显式设置时尊重调用方（团队/局域网场景）。
+  const explicit = stack.buildGatewayEnv(
+    { pgDsn: 'postgresql://x', redisAddr: '' },
+    { appSecret: VALID_SECRET, port: 9100, env: { BIND_HOST: '0.0.0.0' } },
+  )
+  assert.equal(explicit.BIND_HOST, '0.0.0.0')
+})
+
 test('buildGatewayEnv 无 Redis 地址时不写 REDIS_ADDR（交给网关自己的默认与报错）', () => {
   const env = stack.buildGatewayEnv(
     { pgDsn: 'postgresql://x', redisAddr: '' },

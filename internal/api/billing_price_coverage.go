@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"sort"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // 价格覆盖率：GET /v1/admin/billing/price-coverage

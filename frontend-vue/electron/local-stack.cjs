@@ -443,6 +443,12 @@ function buildGatewayEnv(info, options = {}) {
   env.POSTGRES_DSN = pgDsn
   env.PORT = String(port)
   env.APP_SECRET = appSecret
+  // 桌面模式默认只监听回环。网关自身的历史默认是空 BIND_HOST = 全部网卡，
+  // 不在这里收紧的话，同一局域网的其他机器可以直接访问登录页、分享页与 API，
+  // 而桌面用户对此没有任何感知。需要局域网/团队访问时必须显式设置 BIND_HOST。
+  if ((options.env || {}).BIND_HOST === undefined) {
+    env.BIND_HOST = '127.0.0.1'
+  }
   applyLocalModeSecrets(env, appSecret)
 
   // 网关的数据根：`CHIRON_DATA_DIR` 是它自己认的名字（`config/config.go:282`），

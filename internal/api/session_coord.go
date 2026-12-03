@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // ── Agent 跨实例协调 ─────────────────────────────────────────────

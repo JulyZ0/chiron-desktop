@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // STEP 引导漏斗（P0-3 的「完成率可查」验收）。
@@ -134,12 +134,12 @@ func (h *AdminHandler) GetOnboardingFunnel(w http.ResponseWriter, r *http.Reques
 
 	OK(w, map[string]interface{}{
 		// entered 是**唯一正确的分母**：进入过引导的人数。
-		"entered":              entered,
-		"finished":             finished,
-		"finished_rate":        finishedRate,
-		"steps":                steps,
-		"steps_order":          onboardingSteps,
-		"finished_definition":  "all steps completed or skipped",
-		"entered_definition":   "users having any row in user_onboarding",
+		"entered":             entered,
+		"finished":            finished,
+		"finished_rate":       finishedRate,
+		"steps":               steps,
+		"steps_order":         onboardingSteps,
+		"finished_definition": "all steps completed or skipped",
+		"entered_definition":  "users having any row in user_onboarding",
 	})
 }

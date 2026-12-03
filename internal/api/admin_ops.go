@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
 // ─────────────────────────────────────────────────────────────

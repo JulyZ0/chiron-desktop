@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // ── 索引修正端点的输入校验 ──

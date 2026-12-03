@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"golang.org/x/crypto/bcrypt"
 )
 

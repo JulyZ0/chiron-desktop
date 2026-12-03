@@ -130,6 +130,15 @@ LGPL-3.0 text is in `licenses/LGPL-3.0.txt`.
 | Playwright Chromium | Playwright 1.65.3 | Apache-2.0 (Playwright) + Chromium's BSD-style licenses | Bundled by `desktop-local/scripts/prepare_browsers.py`; browser tools fall back to system Chrome/Edge |
 | Xerj (node + MCP) | 1.0.0-RC.102 (pinned) | Apache-2.0 | Bundled by `desktop-local/scripts/prepare_xerj.py` from `github.com/xerj-org/xerj` releases (8 targets, SHA-256 verified). Redistribution is allowed under Apache-2.0; keep the upstream LICENSE/NOTICE files with the binary. |
 
+## Bundled WebAssembly assets
+
+| Component | Version/source | License | Status |
+|---|---|---|---|
+| LibreDWG WebAssembly (`frontend-vue/public/wasm/cad/`) | LibreDWG upstream | GPL-3.0-or-later (upstream project) | **Requires legal review before open-source distribution.** The repository currently ships the WASM build without a LICENSE/NOTICE or written source offer. Either add full GPL compliance (license text + corresponding source offer) or move DWG preview to an optional component. |
+| Typst WASM (`frontend-vue/public/wasm/typst/`) | `@myriaddreamin/typst.ts` / `typst-assets@0.13.1` | Apache-2.0 (Typst) + OFL fonts | Add the upstream license texts and font notices; `fonts/README.md` records the asset source but not the licenses. |
+| OCCT WASM (`frontend-vue/public/wasm/model/`) | OCCT / occt-import-js | LGPL-2.1 | `LICENSE.occt.txt` and `LICENSE.occt-import-js.txt` are present; summarize in this file. |
+| SQLite WASM (`frontend-vue/public/wasm/data/sql-wasm.wasm`) | sql.js / SQLite | SQLite public domain; sql.js MIT | Add a notice row with the upstream version. |
+
 ## Bundled ZCode plugins
 
 | Plugin | Version | License | Notes |

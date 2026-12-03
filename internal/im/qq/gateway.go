@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	bot "github.com/athenavi/chiron/internal/im"
+	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 
 	"golang.org/x/net/websocket"
 )

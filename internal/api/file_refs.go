@@ -47,8 +47,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 const (

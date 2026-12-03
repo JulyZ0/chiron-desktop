@@ -9,7 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
 
 // PoolMu guards Pool for concurrent access (e.g. hot-reload reconnection).

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // ── 测试脚手架：假 installer 注入 + 假目录 ──

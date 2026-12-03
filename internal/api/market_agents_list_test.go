@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // ── 「市场装完 → Agents 页能看到」的接线 ──

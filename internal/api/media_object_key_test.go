@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // ── H29：对象键由上传会话推导，客户端 file_url 只用于比对 ──

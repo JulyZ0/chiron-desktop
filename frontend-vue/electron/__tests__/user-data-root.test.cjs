@@ -30,7 +30,7 @@ test('默认根是可识别的固定名，不跟 package.json 的 name 走', () 
     shared.USER_DATA_DIR_NAME,
     'userData 根必须用 shared 里那个固定名',
   )
-  assert.equal(shared.USER_DATA_DIR_NAME, 'gh_Athenavi_chiron')
+  assert.equal(shared.USER_DATA_DIR_NAME, 'gh_JulyZ0_chiron')
   // 名字里不该出现 Electron 默认的那个包名：那正是本次要摆脱的东西
   assert.ok(!resolved.includes('frontend-vue'), `不该再落到 frontend-vue 目录：${resolved}`)
 })
@@ -38,6 +38,22 @@ test('默认根是可识别的固定名，不跟 package.json 的 name 走', () 
 test('落在 appData 之下，而不是另起一个绝对路径', () => {
   const appData = path.join(path.sep, 'tmp', 'roaming')
   assert.equal(shared.resolveUserDataDir({ appData }), path.join(appData, shared.USER_DATA_DIR_NAME))
+})
+
+test('目录名可配置；带路径分隔符/父目录的值回落默认名', () => {
+  const appData = path.join(path.sep, 'tmp', 'roaming')
+  assert.equal(
+    shared.resolveUserDataDir({ appData, dirName: 'chiron-portable' }),
+    path.join(appData, 'chiron-portable'),
+  )
+  for (const bad of ['../escape', 'a/b', 'a\\b', '.', '..', '']) {
+    assert.equal(
+      shared.resolveUserDataDir({ appData, dirName: bad }),
+      path.join(appData, shared.USER_DATA_DIR_NAME),
+      `非法目录名 ${JSON.stringify(bad)} 必须回落默认值`,
+    )
+  }
+  assert.equal(shared.LEGACY_USER_DATA_DIR_NAME, 'gh_Athenavi_chiron')
 })
 
 test('CHIRON_DESKTOP_USER_DATA 仍然完全覆盖（绝对路径）', () => {
@@ -68,7 +84,7 @@ test('拿不到 appData 时返回空串，让调用方保持 Electron 默认值'
 
 test('isPathInside：子路径成立，越界与兄弟目录不成立', () => {
   const base = path.join(path.sep, 'Users', 'alice', 'AppData', 'Roaming')
-  assert.equal(shared.isPathInside(base, path.join(base, 'gh_Athenavi_chiron')), true)
+  assert.equal(shared.isPathInside(base, path.join(base, 'gh_JulyZ0_chiron')), true)
   assert.equal(shared.isPathInside(base, base), true, '自身算在内部')
   assert.equal(shared.isPathInside(base, path.join(base, '..', '..', 'Public')), false)
   assert.equal(shared.isPathInside(base, path.join(path.sep, 'ProgramData', 'chiron')), false)
@@ -139,7 +155,7 @@ test('main.cjs 必须在单实例锁之前改写 userData', () => {
   // 改写必须走共享口径，别在 main.cjs 里另写一份目录名
   assert.match(source, /shared\.resolveUserDataDir\(/)
   assert.ok(
-    !/['"]gh_Athenavi_chiron['"]/.test(source),
+    !/['"]gh_JulyZ0_chiron['"]/.test(source),
     '目录名只留在 shared.cjs，main.cjs 里写死第二份就会两处漂移',
   )
 })

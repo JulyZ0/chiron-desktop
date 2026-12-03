@@ -30,9 +30,9 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // InteractionHandler 暴露"还等着人的介入"的读与答。

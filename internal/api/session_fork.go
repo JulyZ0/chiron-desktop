@@ -16,8 +16,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // ForkConversationHandler 从既有会话分叉出新会话。

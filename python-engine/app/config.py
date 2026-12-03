@@ -748,6 +748,8 @@ class Settings(BaseSettings):
             "change-me",
             "secret",
             "test-secret",
+            # 历史 .env.example 的占位值：长度满足要求，必须显式拒绝。
+            "change-me-to-32-plus-random-chars",
         }
         if not self.jwt_secret or self.jwt_secret in WEAK_SECRETS:
             raise ValueError(

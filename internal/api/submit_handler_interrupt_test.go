@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // newInterruptTestHandler 起一个假引擎（httptest），把转发到的路径与 body 逐键写进 seen。

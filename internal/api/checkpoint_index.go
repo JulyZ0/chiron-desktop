@@ -20,9 +20,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // checkpointIndexMaxPaths 与引擎的 MAX_RESTORE_PATHS 同口径：逐文件操作，

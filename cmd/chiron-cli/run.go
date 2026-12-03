@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/athenavi/chiron/internal/cli"
+	"github.com/JulyZ0/chiron-desktop/internal/cli"
 	"github.com/spf13/cobra"
 )
 

@@ -3,7 +3,7 @@ package qq
 import (
 	"strings"
 
-	bot "github.com/athenavi/chiron/internal/im"
+	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 )
 
 func qqKeyboardContent(keyboard *bot.InlineKeyboard, chatType bot.ChatType) map[string]any {

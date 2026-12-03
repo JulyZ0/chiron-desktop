@@ -22,7 +22,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/kms"
+	"github.com/JulyZ0/chiron-desktop/internal/kms"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -40,8 +40,8 @@ var (
 // Store 为 system_settings 表提供带加密的读写。
 type Store struct {
 	pool *pgxpool.Pool
-	aead cipher.AEAD    // v1 兼容解密（APP_SECRET 派生）；nil 表示无 v1 能力
-	env  *kms.Envelope  // v2 信封（新写入走这里）；nil 表示 KMS 未配置
+	aead cipher.AEAD   // v1 兼容解密（APP_SECRET 派生）；nil 表示无 v1 能力
+	env  *kms.Envelope // v2 信封（新写入走这里）；nil 表示 KMS 未配置
 }
 
 // New 创建 Store。appSecret 为空时返回一个仅支持非敏感存取的 Store（敏感键写入会报错）。

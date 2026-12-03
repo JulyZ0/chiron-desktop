@@ -9,7 +9,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 type usageBudgetView struct {

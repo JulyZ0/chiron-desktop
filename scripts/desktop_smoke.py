@@ -26,7 +26,11 @@ import urllib.request
 
 def default_runtime_state() -> str:
     appdata = os.environ.get("APPDATA", "")
-    return os.path.join(appdata, "gh_Athenavi_chiron", "local", "runtime-state.json")
+    dir_name = (
+        os.environ.get("CHIRON_DESKTOP_USER_DATA_DIR_NAME", "").strip()
+        or "gh_JulyZ0_chiron"
+    )
+    return os.path.join(appdata, dir_name, "local", "runtime-state.json")
 
 
 def gateway_port(runtime_state: str) -> int:

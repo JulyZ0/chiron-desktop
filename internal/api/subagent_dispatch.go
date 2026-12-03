@@ -12,7 +12,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 const subagentDispatchPath = "/v1/internal/subagent/dispatch"
@@ -107,4 +107,3 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 
 // authClaims 避免在多个 handler 里重复 auth.GetClaims 的 nil 处理。
 func authClaims(r *http.Request) *auth.Claims { return auth.GetClaims(r.Context()) }
-

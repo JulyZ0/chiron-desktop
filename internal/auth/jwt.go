@@ -6,7 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"github.com/golang-jwt/jwt/v5"
 )
 

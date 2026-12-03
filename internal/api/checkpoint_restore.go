@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // currentGitRef 返回当前分支与 HEAD；detached HEAD 的 branch 为空。

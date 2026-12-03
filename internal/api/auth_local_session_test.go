@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // auth_local_session_test.go —— 本地模式免口令会话引导的两道闸门。

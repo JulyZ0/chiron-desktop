@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // 长路径的**端到端**用例：驱动真实的 `InternalCreateAsset` handler，
@@ -13,7 +13,7 @@ import (
 //
 // 为什么必须端到端：中间函数各自通过、拼起来仍然会错。真实的失败模式恰恰是
 // "解析对了、建链对了、但 handler 仍然把 parent_id 写成空串"（这正是本次修复前
-// `InternalCreateAsset` 里硬编码 `''` 的样子）。只有把 HTTP 入口跑一遍才能钉住它。
+// `InternalCreateAsset` 里硬编码 `”` 的样子）。只有把 HTTP 入口跑一遍才能钉住它。
 //
 // 依赖：`CHIRON_TEST_POSTGRES_DSN`（未设置则 skip）。真实 PG + 真实 LocalStore。
 func TestInternalCreateAssetLongPathEndToEndLive(t *testing.T) {

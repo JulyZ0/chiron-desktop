@@ -17,7 +17,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // ── 引擎实例自动发现（批 E1）──

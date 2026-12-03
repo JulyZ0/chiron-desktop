@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // configForTest 返回一份"env 全开"的配置，用于验证 DB 覆盖/回落逻辑。

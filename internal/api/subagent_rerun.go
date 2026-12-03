@@ -25,7 +25,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // subagentRerunPath 是引擎侧内网端点的前缀（与 app/api/internal_subagent.py 逐字对应）。

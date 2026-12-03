@@ -10,13 +10,13 @@ package api
 import (
 	"encoding/json"
 	"io"
-	"net/url"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const subagentSteerPath = "/v1/internal/subagent/runs/%s/steer"
@@ -114,19 +114,19 @@ func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 	case http.StatusConflict:
 		JSON(w, http.StatusConflict, APIResponse{
 			Success: false, Error: engineDetailError(raw, "subagent run has finished"),
-			Code:    engineDetailCode(raw, "run_finished"),
+			Code: engineDetailCode(raw, "run_finished"),
 		})
 		return
 	case http.StatusTooManyRequests:
 		JSON(w, http.StatusTooManyRequests, APIResponse{
 			Success: false, Error: engineDetailError(raw, "steer queue is full"),
-			Code:    "steer_queue_full",
+			Code: "steer_queue_full",
 		})
 		return
 	case http.StatusBadRequest:
 		JSON(w, http.StatusBadRequest, APIResponse{
 			Success: false, Error: engineDetailError(raw, "invalid instruction"),
-			Code:    engineDetailCode(raw, "invalid_message"),
+			Code: engineDetailCode(raw, "invalid_message"),
 		})
 		return
 	}

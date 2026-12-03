@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // sharePathPrefix 是 SPA 里公开分享页的路由前缀。

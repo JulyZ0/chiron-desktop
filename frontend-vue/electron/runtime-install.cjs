@@ -798,17 +798,18 @@ function pipInstallArgs(vpython, sources, indexUrl, target = 'core', policy = nu
   const manifestPath = path.join(sources, resolveTarget(target).manifest)
   const lockPath = path.join(sources, resolveTarget(target).lock || 'requirements.lock')
   const effectivePolicy = policy || { ok: true, requireHashes: false }
-  const args = [
+  // 有可信哈希锁时**只装锁**：同时把 requirements.txt 与 requirements.lock 传给
+  // `uv pip install --require-hashes`，清单里的无 hash 条目会直接报错（清单本身
+  // 不带 hash，锁才是唯一可验证来源）。清单只在“无锁但显式放行”的路径下使用。
+  const useLock = effectivePolicy.requireHashes && fs.existsSync(lockPath)
+  const sourcePath = useLock ? lockPath : manifestPath
+  return [
     'pip',
     'install',
     '--python',
     vpython,
-    ...depLock.supplyChainArgs(effectivePolicy, manifestPath, indexUrl),
-    ...(effectivePolicy.requireHashes && fs.existsSync(lockPath)
-      ? ['-r', lockPath]
-      : []),
+    ...depLock.supplyChainArgs(effectivePolicy, sourcePath, indexUrl),
   ]
-  return args
 }
 
 /**

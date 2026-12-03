@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // 历史 provider 回填（P0-4）的规则用例。

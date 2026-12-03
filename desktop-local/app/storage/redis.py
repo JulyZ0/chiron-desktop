@@ -362,7 +362,7 @@ class RedisServer:
 
         # 自己拉起的实例：**先让 redis 自己退出**，再谈杀进程。
         # 为什么不能只 terminate()：安装包/scoop 提供的 redis-server.exe 往往只是个
-        # wrapper（本机实测 D:\scoop\shims\redis-server.exe 就是），杀掉 wrapper 会把
+        # wrapper（例如 scoop 提供的 shims\redis-server.exe），杀掉 wrapper 会把
         # 真正的 redis-server 留成孤儿进程 —— 端口继续监听（实测 stop 后 24637 仍在
         # LISTEN），下次启动就会撞端口，而且日志里看不出是谁占的。
         if client is not None and self._proc is not None:

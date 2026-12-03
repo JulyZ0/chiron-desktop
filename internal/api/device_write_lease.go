@@ -13,8 +13,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // deviceWriteTenantEnabled 是租户级总闸（部署层）：0/false/off 时任何项目都不能写回。

@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // 会话遥测的**实时层写入端**。
@@ -41,10 +41,10 @@ type SessionTurnMetrics struct {
 	CachedTokens int    `json:"cached_tokens"`
 	// CacheHit 只有 bool：`aggregateMetrics` 用 `t["cache_hit"] == true` 比较，
 	// 写成 "true" 字符串或 1 都会**静默**不计入命中率。
-	CacheHit  bool   `json:"cache_hit"`
-	CostCents int    `json:"cost_cents"`
-	DurationMs int64 `json:"duration_ms"`
-	CreatedAt string `json:"created_at"`
+	CacheHit   bool   `json:"cache_hit"`
+	CostCents  int    `json:"cost_cents"`
+	DurationMs int64  `json:"duration_ms"`
+	CreatedAt  string `json:"created_at"`
 }
 
 // RecordSessionMetrics 把一个回合的遥测写进会话实时层。

@@ -5,9 +5,9 @@ import (
 	"net/url"
 	"regexp"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // jobIDRe 与引擎侧 job_<10 hex> 的形状一致；这里只做路径卫生，避免把任意字符串
@@ -18,8 +18,8 @@ var jobIDRe = regexp.MustCompile(`^job_[a-f0-9]{6,32}$`)
 //
 // 不是"再包一层工具调用"：作业在引擎的 Redis 里有独立生命周期，即使发起它的
 // turn 已经结束、前端刷新过，列表与终止仍应可用。网关只做两件事：
-//   1. 用 claims 校验 session 归属（与 interactions / 取消同一口径）；
-//   2. 把请求按 session 亲和转发给引擎（job:meta / 队列都在那一侧）。
+//  1. 用 claims 校验 session 归属（与 interactions / 取消同一口径）；
+//  2. 把请求按 session 亲和转发给引擎（job:meta / 队列都在那一侧）。
 //
 // 不缓存、不改写响应：作业状态是引擎的事实，网关多存一份就多一处漂移。
 type JobsHandler struct {

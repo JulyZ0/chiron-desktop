@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 func proxyMuxWithClaims(t *testing.T, upstream string, userID string) *http.ServeMux {

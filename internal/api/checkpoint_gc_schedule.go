@@ -34,8 +34,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const (

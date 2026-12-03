@@ -14,11 +14,32 @@ const path = require('node:path')
  * 于是本地模式的全部数据落在 `%APPDATA%\frontend-vue\` —— 一个看不出是谁家的目录，
  * 用户清理 AppData 时既不敢删也找不到。这里钉死一个域名反写的可识别名字。
  *
- * 改名的代价是一次「看起来像丢了数据」：老目录不会被搬，本地模式从零开始
- * （两套 venv 重装、PG 重新 initdb）。契约 §1 明确不删 `userData/local/**`，
- * 所以老目录原样留在磁盘上，需要时可手工取回。
+ * 默认名可被 `CHIRON_DESKTOP_USER_DATA_DIR_NAME` 覆盖（只接受单段目录名）；
+ * `CHIRON_DESKTOP_USER_DATA` 仍可覆盖整个绝对路径（便携部署/多环境隔离）。
+ * 从旧默认名 `gh_Athenavi_chiron` 升级时，主进程会尝试一次性 rename；失败则继续
+ * 使用旧目录，不会让用户看到“数据丢了”。
  */
-const USER_DATA_DIR_NAME = 'gh_Athenavi_chiron'
+const USER_DATA_DIR_NAME = 'gh_JulyZ0_chiron'
+
+/**
+ * 旧版默认目录名。只用于一次性迁移：新目录不存在且旧目录存在时，主进程会尝试
+ * 整体 rename 过去；rename 失败则继续使用旧目录，绝不因为改名让用户“看起来丢了数据”。
+ */
+const LEGACY_USER_DATA_DIR_NAME = 'gh_Athenavi_chiron'
+
+/**
+ * 校验并归一化自定义目录名。
+ *
+ * 只接受**单段目录名**：绝对路径、分隔符、`.`/`..` 一律拒绝并回落默认值。
+ * 目录名来自环境变量（部署方/便携包），不放宽这一条就等于把“数据写到任意路径”
+ * 的能力藏在一个看似无害的配置项里。
+ */
+function normalizeUserDataDirName(raw) {
+  const value = typeof raw === 'string' ? raw.trim() : ''
+  if (!value || value === '.' || value === '..') return ''
+  if (value.includes('/') || value.includes('\\')) return ''
+  return value
+}
 
 /**
  * `child` 是否落在 `parent` 之内（含相等）。
@@ -60,7 +81,7 @@ function isPathInside(parent, child) {
  * 到本用户的 appData 根（不报错，因为便携部署是合法用法，只是不该在隔离模式下生效）。
  * 默认 false 保持既有语义，测试与脚本不受影响。
  *
- * @param {object} options `{ appData, override, enforceIsolation }`
+ * @param {object} options `{ appData, override, dirName, enforceIsolation }`
  * @returns {string} 绝对路径；两者都拿不到时返回空串（调用方保持 Electron 默认值）
  */
 function resolveUserDataDir(options = {}) {
@@ -72,7 +93,15 @@ function resolveUserDataDir(options = {}) {
     if (!enforceIsolation || (appData && isPathInside(appData, override))) return override
   }
   if (!appData) return ''
-  return path.join(appData, USER_DATA_DIR_NAME)
+  // 优先级：显式 options.dirName > CHIRON_DESKTOP_USER_DATA_DIR_NAME > 默认名。
+  // 显式值非法时直接回落默认名，不再看 env —— 否则测试/单进程内会出现
+  // “我传了非法值却被环境变量接管”的隐式行为。
+  const requested =
+    options.dirName !== undefined
+      ? options.dirName
+      : process.env.CHIRON_DESKTOP_USER_DATA_DIR_NAME
+  const dirName = normalizeUserDataDirName(requested) || USER_DATA_DIR_NAME
+  return path.join(appData, dirName)
 }
 
 const API_URL_ARG_PREFIX = '--chiron-api-url='
@@ -336,6 +365,7 @@ function shouldInjectHeaderCsp(details = {}) {
 
 module.exports = {
   USER_DATA_DIR_NAME,
+  LEGACY_USER_DATA_DIR_NAME,
   resolveUserDataDir,
   isPathInside,
   API_URL_ARG_PREFIX,

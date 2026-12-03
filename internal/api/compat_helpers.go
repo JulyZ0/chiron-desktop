@@ -12,7 +12,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 

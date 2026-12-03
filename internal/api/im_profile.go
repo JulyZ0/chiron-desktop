@@ -6,8 +6,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/im"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/im"
 )
 
 func (h *IMHandler) profileRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {

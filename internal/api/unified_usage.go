@@ -32,8 +32,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
 // unifiedUsageStoreTimeout 是回包写完之后单独计时的落库窗口。

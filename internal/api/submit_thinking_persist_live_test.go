@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/broadcast"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // A1 的**独立 `thinking` 事件必须落库** —— 否则"实时看得到、刷新就没了"。

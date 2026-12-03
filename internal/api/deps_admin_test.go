@@ -23,8 +23,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 func depsIdentityMW(next http.Handler) http.Handler { return next }

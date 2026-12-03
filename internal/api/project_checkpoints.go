@@ -32,8 +32,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // ProjectCheckpoint 是时间线上的一个节点，字段与 `project_checkpoints` 对齐。
@@ -364,16 +364,16 @@ type ingestCheckpointBody struct {
 	Exactness     string `json:"exactness"`
 	// GitConfig 是建点时刻影响工作区字节的 Git 配置（core.autocrlf / core.eol /
 	// core.safecrlf）。回滚时重放，避免用户之后改了设置导致还原字节漂移。
-	GitConfig map[string]string `json:"git_config"`
-	FileCount     int    `json:"file_count"`
-	SkippedCount  int    `json:"skipped_count"`
-	ByteSize      int64  `json:"byte_size"`
+	GitConfig    map[string]string `json:"git_config"`
+	FileCount    int               `json:"file_count"`
+	SkippedCount int               `json:"skipped_count"`
+	ByteSize     int64             `json:"byte_size"`
 	// State 是这次快照的结果：`ok`（默认，老引擎不带）或 `failed`。
 	// 失败态必须落库并展示——列表端刻意不过滤 state，用户要能看见"这一刻没保护成功"。
 	State string `json:"state"`
 	// Error 是给人看的失败原因；ErrorCode 是稳定错误码（git / io / unknown），供前端分类。
-	Error     string                 `json:"error"`
-	ErrorCode string                 `json:"error_code"`
+	Error      string                 `json:"error"`
+	ErrorCode  string                 `json:"error_code"`
 	Untracked  []ingestUntrackedEntry `json:"untracked"`
 	RawFiles   []ingestRawFile        `json:"raw_files"`
 	FsMetadata []ingestFsMeta         `json:"fs_metadata"`

@@ -8,10 +8,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/broadcast"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // M20 的端到端断言：后台默认值必须**出现在发给引擎的请求体里**。

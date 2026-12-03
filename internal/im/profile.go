@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
 // Profile 是机器人行为配置（落在 agents 行，kind='im_bot'）。

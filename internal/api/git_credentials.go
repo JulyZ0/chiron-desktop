@@ -36,10 +36,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/id"
-	"github.com/athenavi/chiron/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 	"golang.org/x/crypto/ssh"
 )
 

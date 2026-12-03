@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
 // 真实 Redis + PostgreSQL 用例：M52 启动回填的**镜像语义 + 失效通知**。

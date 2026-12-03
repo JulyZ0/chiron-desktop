@@ -25,8 +25,9 @@ type Config struct {
 	// 填 `0.0.0.0` 或留空则局域网/公网可达。后台「服务」页改的就是它（见
 	// internal/api/admin_service.go），但监听套接字绑在启动时，改完要重启网关。
 	//
-	// 注意：桌面壳（frontend-vue/electron/local-stack.cjs）只给网关设 `PORT`，
-	// **从不设 `BIND_HOST`** —— 本地模式默认同样是全部网卡，别指望壳会兜回环。
+	// 桌面壳（frontend-vue/electron/local-stack.cjs）会显式设 `BIND_HOST=127.0.0.1`：
+	// 本地模式只对本机开放。裸机/容器部署仍按这里的默认值（空 = 全部网卡），
+	// 需要公网/局域网访问时必须显式配置。
 	BindHost     string
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
@@ -470,6 +471,9 @@ func ValidateJWTSecret(secret string) bool {
 		"test-secret",
 		"change-me",
 		"changeme",
+		// 历史 .env.example 的占位值：长度满足 32 字符，曾经的校验会放行。
+		// 开源后必然有人直接复制示例，必须显式拒绝。
+		"change-me-to-32-plus-random-chars",
 	}
 	for _, ws := range weakSecrets {
 		if secret == ws {

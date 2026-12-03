@@ -12,7 +12,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 func TestZcodeCommandsProxyForwardsToEngine(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // LocalAPI 是 Bot Runtime 访问 Chiron 业务 API 的唯一入口。

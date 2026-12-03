@@ -22,8 +22,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // externalCatalogURL 是测试用的运维源地址（Catalog 里唯一的条目来源）。

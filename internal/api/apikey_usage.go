@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // apiKeyLastUsedMinGap 是同一把 key 两次写库之间的最小间隔。

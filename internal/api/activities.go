@@ -7,9 +7,9 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/model"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/model"
 )
 
 // Activity 聚合最近活动（跨工作台），供前端 WorkstationNav 使用。

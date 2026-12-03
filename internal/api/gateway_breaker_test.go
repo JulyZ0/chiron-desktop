@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // gateway_breaker_test.go —— `/v1/admin/gateway/breakers` 与 `reset-breaker`。

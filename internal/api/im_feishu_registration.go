@@ -24,10 +24,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/id"
-	"github.com/athenavi/chiron/internal/im"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/im"
 
 	"github.com/larksuite/oapi-sdk-go/v3/scene/registration"
 )

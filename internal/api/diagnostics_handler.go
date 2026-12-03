@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/diagnostics"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/diagnostics"
 )
 
 // diagnostics_handler.go —— "配了但不生效"的自诊断端点。
@@ -96,7 +96,7 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 	en := diagnostics.Dep{
 		ID:    "dep.engine",
 		Title: "Python 引擎",
-		Fix: "检查引擎进程与地址（静态清单 / 服务发现）。引擎未就绪时，提交会失败并留下 failed 的 turn。",
+		Fix:   "检查引擎进程与地址（静态清单 / 服务发现）。引擎未就绪时，提交会失败并留下 failed 的 turn。",
 	}
 	switch {
 	case h.pythonClient == nil:

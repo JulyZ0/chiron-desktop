@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // ── 验证码存储（Redis）──────────────────────────────────

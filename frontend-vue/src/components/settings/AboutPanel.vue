@@ -2,7 +2,7 @@
 /**
  * 设置页「关于」标签页。
  *
- * 只放**可以公开查看的事实**：产品定位、两个源码仓库的地址。
+ * 只放**可以公开查看的事实**：产品定位、源码仓库地址。
  * 不放版本号：构建期没有注入版本常量（`vite.config.ts` 没有 `define`），
  * 为了显示一个版本号去改构建配置不值得 —— 版本在安装包文件名与
  * 安装器里已经能查到。
@@ -17,10 +17,9 @@ import { useI18n } from 'vue-i18n'
 
 const { t } = useI18n()
 
-/** 两个仓库：主仓库 + 桌面端仓库 */
+/** 单一源码仓库（开源后不再拆主仓库/桌面端仓库）。 */
 const REPOS = [
-  { key: 'main', url: 'https://github.com/Athenavi/chiron' },
-  { key: 'desktop', url: 'https://github.com/JulyZ0/chiron-desktop' },
+  { key: 'main', url: 'https://github.com/JulyZ0/chiron-desktop' },
 ] as const
 </script>
 

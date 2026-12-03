@@ -18,7 +18,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // kbAccessStore 是知识库校验所需的窄接口（`db.DBManager` 天然满足），便于单测注入。

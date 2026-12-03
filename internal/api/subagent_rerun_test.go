@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // ── 子 Agent 重跑（P0-2）──────────────────────────────────────────────

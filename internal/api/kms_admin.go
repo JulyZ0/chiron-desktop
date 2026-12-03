@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/kms"
-	"github.com/athenavi/chiron/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/kms"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
 // H20：Provider 密钥的信封加密轮换（管理端）。
@@ -117,10 +117,10 @@ func (h *AdminHandler) RotateKMS(w http.ResponseWriter, r *http.Request) {
 	}
 
 	OK(w, map[string]interface{}{
-		"dry_run":         body.DryRun,
-		"active_key_id":   store.KMSKeyID(),
-		"system_settings": settingsRep,
-		"provider_keys":   keyRep,
+		"dry_run":          body.DryRun,
+		"active_key_id":    store.KMSKeyID(),
+		"system_settings":  settingsRep,
+		"provider_keys":    keyRep,
 		"keysets_resynced": resynced,
 	})
 }

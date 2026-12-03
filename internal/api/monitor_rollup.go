@@ -61,8 +61,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -647,18 +647,18 @@ type MonitorHistoryPoint struct {
 
 // MonitorHistory 是 GET /v1/admin/monitor/history 的响应。
 type MonitorHistory struct {
-	GeneratedAt time.Time             `json:"generated_at"`
-	From        time.Time             `json:"from"`
-	To          time.Time             `json:"to"`
-	Hours       int                   `json:"hours"`
-	StepSeconds int                   `json:"step_seconds"`
-	Status      string                `json:"status"`
-	Sources     []string              `json:"sources"`
+	GeneratedAt time.Time               `json:"generated_at"`
+	From        time.Time               `json:"from"`
+	To          time.Time               `json:"to"`
+	Hours       int                     `json:"hours"`
+	StepSeconds int                     `json:"step_seconds"`
+	Status      string                  `json:"status"`
+	Sources     []string                `json:"sources"`
 	Errors      []MonitorComponentError `json:"errors"`
-	Points      []MonitorHistoryPoint `json:"points"`
-	TotalCount  int64                 `json:"total_count"`
-	TotalErrors int64                 `json:"total_errors"`
-	Note        string                `json:"note,omitempty"`
+	Points      []MonitorHistoryPoint   `json:"points"`
+	TotalCount  int64                   `json:"total_count"`
+	TotalErrors int64                   `json:"total_errors"`
+	Note        string                  `json:"note,omitempty"`
 }
 
 // GetMonitorHistory GET /v1/admin/monitor/history?hours=24

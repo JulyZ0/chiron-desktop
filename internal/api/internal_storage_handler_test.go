@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // newStorageTestHandler 用真实 LocalStore（临时目录）构造 handler。

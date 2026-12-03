@@ -22,8 +22,8 @@
 - **后台任务**：长命令经 `run_in_background` 异步执行，`job_list` / `job_output` / `job_kill`
   查询与终止；聊天页顶栏的“后台任务”面板实时展示运行状态、输出预览与退出码。
 - **工作台**：文件树与只读预览、改动列表与单文件 diff、提交历史与 diff、项目搜索、本回合改动、
-  还原点回滚；diff 意见一键回发 Agent；Git 本地写闭环（暂存 / 提交 / 丢弃 / 分支切换，
-  **不含 push**）；多项目标签与现场恢复。
+  还原点回滚；diff 意见一键回发 Agent；Git 本地写闭环（暂存 / 提交 / 丢弃 / 分支切换）
+  与受控 push/PR（凭据只传 id，支持 HTTPS Token / Basic / SSH）；多项目标签与现场恢复。
 - **知识与记忆**：PageIndex 自托管或 Cloud；批量/文件夹导入、去重、页码深链；结构化记忆条目、
   冲突裁决、整理与摘要。
 - **扩展**：技能、Agent Profile、MCP 插件、资源市场（安装前展示权限声明）。
@@ -133,6 +133,7 @@ transcript 单写者、RTL 逻辑属性。
 | 本地模式契约（运行模式、preload、数据隔离、组件、推理代理） | [desktop-local/contracts.md](docs/desktop-local/contracts.md) |
 | 开发环境、配置、常用命令、注释约定 | [CONTRIBUTING.md](CONTRIBUTING.md) |
 | 团队 Web 部署 / 备份恢复 / 升级回滚 / 告警 / 故障处置 | [ops-runbook.md](docs/ops-runbook.md) |
+| 安全漏洞报告流程与范围 | [SECURITY.md](SECURITY.md) |
 
 前端主题 token、i18n/RTL 等约定以 `frontend-vue/src/style.css` 的分节注释、
 `src/i18n/languages.ts` 与 `pnpm run check:ui` 的守卫为准（不再单独维护说明文档）。

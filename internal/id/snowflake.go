@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 const (
@@ -100,6 +100,7 @@ const workerIDFile = "worker.id"
 //  2. 主机名末尾序号（StatefulSet 的 chiron-0/1/2 ⇒ 0/1/2）—— 零配置多副本
 //  3. data 目录下 worker.id 持久化文件（自动分配并固化，重启不变）
 //  4. 随机分配并写入 worker.id
+//
 // 修复前默认恒为 0：多实例同一毫秒各自递增 seq 会产出相同 ID（JWT jti 等碰撞）。
 func resolveWorkerID() int64 {
 	if v := os.Getenv("WORKER_ID"); v != "" {

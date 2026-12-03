@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // ── 分享链接的绝对 URL ──

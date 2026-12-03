@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // TraceSpan represents a single execution span from Redis Stream.
 type TraceSpan struct {
-	TraceID    string         `json:"trace_id"`
-	SpanName   string         `json:"span_name"`
-	DurationMs int            `json:"duration_ms"`
-	Timestamp  time.Time      `json:"timestamp"`
-	TenantID   string         `json:"tenant_id"`
+	TraceID    string    `json:"trace_id"`
+	SpanName   string    `json:"span_name"`
+	DurationMs int       `json:"duration_ms"`
+	Timestamp  time.Time `json:"timestamp"`
+	TenantID   string    `json:"tenant_id"`
 	// UserID 是 span 的发起用户（H27）。按 tenant 分 stream 只能隔离租户；
 	// 同租户内的普通用户此前可以按 trace_id 读到别人的完整调用链。
 	UserID   string         `json:"user_id,omitempty"`
@@ -183,6 +183,7 @@ func (h *TraceHandler) GetTraceGraph(w http.ResponseWriter, r *http.Request) {
 //   - ParentSpanID 为空 ⇒ 根节点；
 //   - ParentSpanID 非空但父不在本 trace 内 ⇒ 计入 OrphanCount 并提升为根
 //     （写入缺口 —— 例如批量路径漏写父指针 —— 排障时一眼可见）。
+//
 // 同层按时间排序，保证渲染稳定。
 func BuildTraceGraph(traceID, tenantID string, spans []TraceSpan) TraceGraph {
 	byID := make(map[string]int, len(spans))

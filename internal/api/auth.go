@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/id"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"golang.org/x/crypto/bcrypt"
 )
 

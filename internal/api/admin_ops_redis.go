@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // admin_ops_redis.go —— 管理后台的 **Redis 运维**端点。

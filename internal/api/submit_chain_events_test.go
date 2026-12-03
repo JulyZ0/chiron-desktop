@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/broadcast"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/session"
+	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 // TestSubmitEmitsTurnDoneOnceForTheWholeChain 固定住"`turn_done` 是**链级**收尾信号"。

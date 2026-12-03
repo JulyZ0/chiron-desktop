@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // admin_plugin_allowlist_test.go —— 后台白名单读写端点。

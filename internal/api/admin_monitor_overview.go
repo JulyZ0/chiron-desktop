@@ -22,8 +22,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
 
 // ── 响应结构 ──
@@ -84,9 +84,9 @@ func (m *MonitorSectionMeta) note(component, msg string) {
 // MonitorRequestStats 是「近 N 分钟」的请求统计。
 type MonitorRequestStats struct {
 	// HasSamples=false 时前端必须显示"无采样数据"，而不是 0。
-	HasSamples   bool `json:"has_samples"`
-	Samples      int64 `json:"samples"`
-	Success      int64 `json:"success"`
+	HasSamples bool  `json:"has_samples"`
+	Samples    int64 `json:"samples"`
+	Success    int64 `json:"success"`
 	// ClientErrors 是 4xx 数。**rollup 路径下为 null**：分钟聚合表只存 5xx
 	// （errors 列），4xx 只在 count 里"被计数"而无从单独还原。写 0 会让
 	// "错误请求数"看起来一切正常，所以这里用指针把"未知"如实表达出来。
@@ -170,12 +170,12 @@ type MonitorPerformance struct {
 // 网关看不到。所以 HasSamples=false 只代表「本副本没有 ack 采样」，
 // 不代表队列没在消费；必须如实标注，否则会把正常流转读成消费者挂了。
 type MonitorStreamConsumption struct {
-	HasSamples     bool    `json:"has_samples"`
-	XackPerMinute  float64 `json:"xack_per_minute"`
-	Samples        int64   `json:"samples"`
-	WindowSeconds  int     `json:"window_seconds"`
-	PerMinute      []int64 `json:"per_minute"`
-	Source         string  `json:"source"`
+	HasSamples    bool    `json:"has_samples"`
+	XackPerMinute float64 `json:"xack_per_minute"`
+	Samples       int64   `json:"samples"`
+	WindowSeconds int     `json:"window_seconds"`
+	PerMinute     []int64 `json:"per_minute"`
+	Source        string  `json:"source"`
 }
 
 // MonitorStreamStats 是一条 Redis Stream 队列的真实读数。
@@ -523,7 +523,7 @@ func fillLocalRequestStats(p *MonitorPerformance, snap monitor.WindowSnapshot, w
 // rollupReplicaLabel 把「参与落库的副本数」写成可直接嵌进 sources / note 的短语。
 //
 // Instances=0 有两种情况：窗口内的行是 0006 之前写的（没有 instance 列），
-// 或者全都是 default ''。两种都只能如实说"未知"，不能默认写成 1。
+// 或者全都是 default ”。两种都只能如实说"未知"，不能默认写成 1。
 func rollupReplicaLabel(agg rollupWindowAgg) string {
 	switch {
 	case agg.Instances <= 0:
@@ -605,7 +605,7 @@ func (h *AdminHandler) collectMonitorQueue(ctx context.Context) MonitorQueue {
 				Samples:       rate.Samples,
 				WindowSeconds: rate.WindowSeconds,
 				PerMinute:     monitor.XackStats.PerMinute(spec.key, 15),
-				Source: "本进程 XACK 采样（仅统计网关自己 ack 的流；引擎消费不在其中）",
+				Source:        "本进程 XACK 采样（仅统计网关自己 ack 的流；引擎消费不在其中）",
 			}
 			q.Streams = append(q.Streams, st)
 		}

@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/athenavi/chiron/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 )
 
 const (
@@ -54,9 +54,9 @@ func (h *SubmitHandler) maybeGenerateTitle(parent context.Context, sessionID, us
 	}
 
 	body := map[string]string{
-		"user_message":     truncateTitleRunes(firstUserMessage, autoTitleInputRunes),
+		"user_message":      truncateTitleRunes(firstUserMessage, autoTitleInputRunes),
 		"assistant_message": truncateTitleRunes(assistant, autoTitleInputRunes),
-		"model":            strings.TrimSpace(model),
+		"model":             strings.TrimSpace(model),
 	}
 	var resp struct {
 		Title string `json:"title"`

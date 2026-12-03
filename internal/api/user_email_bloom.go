@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/athenavi/chiron/internal/bloom"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/bloom"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // ── 注册邮箱判重的布隆过滤器（按租户分片）──

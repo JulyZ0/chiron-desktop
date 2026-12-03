@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // allowedPluginCommands 返回 PLUGIN_COMMAND_ALLOWLIST 环境变量配置的命令白名单
@@ -28,6 +28,7 @@ func allowedPluginCommands() map[string]bool {
 	}
 	return allowed
 }
+
 // pluginCommandPathAllowed 只接受**裸 basename**（走 PATH）或**绝对路径**：
 // 拒绝相对路径、`..` 段与 UNC。
 //
@@ -63,6 +64,7 @@ func pluginCommandPathAllowed(command string) bool {
 func isASCIILetter(b byte) bool {
 	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
+
 // validatePluginCommandShape 校验命令**形态**（与授权无关，始终生效）：
 // 只接受裸 basename（走 PATH）或绝对路径，拒绝相对路径、`..` 段与 UNC。
 func validatePluginCommandShape(command string) error {
@@ -75,6 +77,7 @@ func validatePluginCommandShape(command string) error {
 	}
 	return nil
 }
+
 // pluginAllowlistError 表示"命令合法，但不在放行名单里"。
 //
 // 单独成类型而不是普通 fmt.Errorf：调用方（/test）要据此返回**结构化**信息，
@@ -118,6 +121,7 @@ func checkOperatorAllowlist(command string, cfg *config.Config) error {
 	}
 	return nil
 }
+
 // checkPluginExecutionAllowed 是**执行**插件前的完整闸门（deny-by-default，四层）：
 //
 //  1. 命令形态合法（validatePluginCommandShape）；
@@ -143,6 +147,7 @@ func checkPluginExecutionAllowed(plugin MCPPlugin, commandsEnabled bool, cfg *co
 	}
 	return nil
 }
+
 // checkPluginArgsAllowed 对插件参数做与命令同口径的防御性校验。
 //
 // 真正的边界是 PLUGIN_COMMAND_ALLOWLIST（**默认禁用**执行，见 checkPluginCommandAllowed），
@@ -160,6 +165,7 @@ func checkPluginArgsAllowed(args []string) error {
 	}
 	return nil
 }
+
 // maskSensitiveEnv 对 MCPPlugin.Env 中疑似敏感字段做脱敏处理
 func maskSensitiveEnv(plugins []MCPPlugin) {
 	sensitiveKeys := []string{"key", "secret", "token", "password", "api_key", "apikey"}

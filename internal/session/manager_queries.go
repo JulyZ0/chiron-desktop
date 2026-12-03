@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/internal/model"
+	"github.com/JulyZ0/chiron-desktop/internal/model"
 )
 
 // ── Message query ─────────────────────────────────────────────────────────

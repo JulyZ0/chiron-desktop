@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 )
 
 // errWriteConn 模拟"客户端已经消失"的响应：Write 立刻报错。
@@ -27,8 +27,8 @@ func (w *errWriteConn) Header() http.Header {
 }
 
 func (w *errWriteConn) Write([]byte) (int, error) { return 0, errors.ErrUnsupported }
-func (w *errWriteConn) WriteHeader(int)          {}
-func (w *errWriteConn) Flush()                   {}
+func (w *errWriteConn) WriteHeader(int)           {}
+func (w *errWriteConn) Flush()                    {}
 
 // TestHandleSSEClosesOnWriteError 固定住一条资源边界：首帧写失败时连接必须立即收尾。
 //

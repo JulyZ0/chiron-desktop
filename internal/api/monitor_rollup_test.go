@@ -17,15 +17,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
 
 func TestMonitorRollupRowsShape(t *testing.T) {
 	minute := time.Date(2026, 11, 20, 10, 0, 0, 0, time.UTC)
 	rows := rollupRows(minute, map[string]monitor.IntervalStats{
 		"/v1/chat": {Count: 10, Errors: 2, P95Ms: 120.5, HasSamples: true},
-		"":         {Count: 3, Errors: 0, HasSamples: true},   // 空分类 → default
-		"/healthz": {Count: 0, P95Ms: 9, HasSamples: false},   // 无样本 → 不写行
+		"":         {Count: 3, Errors: 0, HasSamples: true}, // 空分类 → default
+		"/healthz": {Count: 0, P95Ms: 9, HasSamples: false}, // 无样本 → 不写行
 	})
 	if len(rows) != 2 {
 		t.Fatalf("无样本的分类不应写行，实际 %d 行: %#v", len(rows), rows)
@@ -107,7 +107,7 @@ func TestMonitorRouteClassOf(t *testing.T) {
 		"/":                    "root",
 		"/healthz":             "/healthz",
 		"//weird//":            "/weird",
-		"/v1/中文/x":            "/v1",
+		"/v1/中文/x":             "/v1",
 	}
 	for path, want := range cases {
 		if got := routeClassOf(path); got != want {

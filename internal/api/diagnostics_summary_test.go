@@ -22,9 +22,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -485,7 +485,7 @@ func TestDiagnosticsSummarySurfacesMissingTablesFromEngine(t *testing.T) {
 // 判定要求是 **unknown（200）而不是 500**，且 detail 必须给出**解析到的绝对路径**
 // 与"找过哪些地方"—— 只报 `read migrations dir migrations\versions` 时，运维
 // 连迁移该放哪都不知道。这里用真实的 db.CheckSchemaVersion 走一遍解析失败分支
-//（连接池是个从不连接的惰性 pool：解析在查询之前就失败了）。
+// （连接池是个从不连接的惰性 pool：解析在查询之前就失败了）。
 func TestDiagnosticsSchemaUnknownWhenMigrationsDirMissing(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "no-migrations-here")
 	t.Setenv("MIGRATIONS_DIR", missing)

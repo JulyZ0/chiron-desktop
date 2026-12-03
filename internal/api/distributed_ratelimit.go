@@ -2,17 +2,17 @@ package api
 
 import (
 	"context"
-	"net"
-	"strings"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // DistributedRateLimiter 基于 Redis 原子令牌桶的分布式限流器。

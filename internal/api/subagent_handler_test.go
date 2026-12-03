@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // 跨语言契约：Redis key 必须与引擎侧 app/subagent/runtime_cache.py 的 key 逐字一致，

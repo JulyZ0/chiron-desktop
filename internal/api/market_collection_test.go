@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // 市场「知识库」条目 = 文档合集。

@@ -28,7 +28,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"golang.org/x/net/webdav"
 )
 
@@ -368,7 +368,6 @@ func (w *deviceWebDAVDeferredWriter) commit(truncatedPath string) {
 		_, _ = w.target.Write(w.body.Bytes())
 	}
 }
-
 
 func (fs *deviceWebDAVFS) Mkdir(ctx context.Context, name string, _ os.FileMode) error {
 	abs, ok := fs.abs(name)

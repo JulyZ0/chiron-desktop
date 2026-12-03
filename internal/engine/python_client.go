@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"go.opentelemetry.io/otel/propagation"
 )
 
@@ -853,10 +853,10 @@ func (c *PythonClient) DeleteJSON(ctx context.Context, path string, out any, opt
 // 与 PostJSON 的区别：那里由本包把响应解成结构体，调用方只拿结果；这里把响应原样
 // 交出去。OpenAI 兼容层需要它，因为网关必须做到两件 PostJSON 做不到的事：
 //
-//	1. 响应体形状由**客户端契约**（OpenAI）决定，网关不能重新序列化 —— 包一层
-//	   `{success,data}` 会让任何 OpenAI SDK 都解不出来；
-//	2. 网关要在转发的同时读出 `usage` 落地 `usage_events`，而"读一份再写一份"
-//	   需要先拿到完整 body。
+//  1. 响应体形状由**客户端契约**（OpenAI）决定，网关不能重新序列化 —— 包一层
+//     `{success,data}` 会让任何 OpenAI SDK 都解不出来；
+//  2. 网关要在转发的同时读出 `usage` 落地 `usage_events`，而"读一份再写一份"
+//     需要先拿到完整 body。
 //
 // 上游 5xx/429 仍走 `do` 的重试与熔断（与本包其它端点同口径）；调用方拿到的是
 // 重试耗尽前的最后一次成功响应，因此必须自己判 StatusCode。

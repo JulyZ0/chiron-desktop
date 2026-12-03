@@ -1,4 +1,4 @@
-module github.com/athenavi/chiron
+module github.com/JulyZ0/chiron-desktop
 
 go 1.26.0
 

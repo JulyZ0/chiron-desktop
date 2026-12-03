@@ -3,9 +3,9 @@ package api
 import (
 	"net/http"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // routes_public.go —— 公开端点的路由注册。

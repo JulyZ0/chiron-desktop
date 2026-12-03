@@ -9,9 +9,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/settings"
-	"github.com/athenavi/chiron/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 // ── 系统设置变更跨副本广播（批 B-2′）──

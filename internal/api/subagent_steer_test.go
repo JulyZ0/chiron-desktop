@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
 // F1 父→子 steer 的网关闸门：归属、终态、空文本、引擎不可用。

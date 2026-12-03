@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // forwardQuery 是 C3「记忆按项目隔离」在网关层唯一的通路。

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // gitTestRepo 建一个临时仓库并配置提交身份。

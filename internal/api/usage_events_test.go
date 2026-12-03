@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // 用量明细（usage_events）的写入路径。

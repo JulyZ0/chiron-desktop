@@ -7,13 +7,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/id"
-	"github.com/athenavi/chiron/internal/im"
-	"github.com/athenavi/chiron/internal/im/dingtalk"
-	"github.com/athenavi/chiron/internal/im/weixin"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/im"
+	"github.com/JulyZ0/chiron-desktop/internal/im/dingtalk"
+	"github.com/JulyZ0/chiron-desktop/internal/im/weixin"
 )
 
 // IMHandler 管理个人 IM 机器人连接（N15，单用户）。

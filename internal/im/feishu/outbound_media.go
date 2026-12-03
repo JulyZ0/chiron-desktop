@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	bot "github.com/athenavi/chiron/internal/im"
+	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/athenavi/chiron/config"
+	"github.com/JulyZ0/chiron-desktop/config"
 )
 
 // testPluginConfig 返回一个**隔离**的插件配置（PluginDataDir → t.TempDir()）。

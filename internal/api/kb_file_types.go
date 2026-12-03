@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 // kb_file_types.go —— 知识库原文类型白名单在 **Go 侧**的副本。

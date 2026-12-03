@@ -34,8 +34,8 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
 // serviceModeEnabled 是团队服务模式的**运行态**开关（启动时由 env/DB 初始化，

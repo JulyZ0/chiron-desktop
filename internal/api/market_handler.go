@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/athenavi/chiron/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
 // MarketHandler 暴露资源市场（agents / skills / knowledge / mcp 四类）。

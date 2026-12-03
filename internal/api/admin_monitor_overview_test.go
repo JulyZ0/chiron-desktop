@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/athenavi/chiron/internal/auth"
-	"github.com/athenavi/chiron/internal/db"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
 
 // withoutBackends 在用例期间清空 PG/Redis 全局句柄（生产里它们由启动流程装配）。
@@ -277,8 +277,8 @@ func TestMonitoringMiddlewareRecordsRealStatus(t *testing.T) {
 }
 
 // TestMonitorOverviewRouteIsPlatformReadOnly 钉住门禁：
-//   1. 路由必须挂到外部 mux（否则前端 404，与"功能没做"长得一样）；
-//   2. 权限必须是**平台读**：租户 admin 持有 admin:read 也不能看全平台运行事实。
+//  1. 路由必须挂到外部 mux（否则前端 404，与"功能没做"长得一样）；
+//  2. 权限必须是**平台读**：租户 admin 持有 admin:read 也不能看全平台运行事实。
 func TestMonitorOverviewRouteIsPlatformReadOnly(t *testing.T) {
 	mux := http.NewServeMux()
 	probe := &middlewareProbe{}

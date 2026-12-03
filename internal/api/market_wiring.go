@@ -9,10 +9,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/athenavi/chiron/config"
-	"github.com/athenavi/chiron/internal/engine"
-	"github.com/athenavi/chiron/internal/market"
-	"github.com/athenavi/chiron/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
 // settingsCategoryMarket 是后台「资源市场」配置所在的 system_settings 分组。

@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	bot "github.com/athenavi/chiron/internal/im"
-	"github.com/athenavi/chiron/internal/im/config"
+	bot "github.com/JulyZ0/chiron-desktop/internal/im"
+	"github.com/JulyZ0/chiron-desktop/internal/im/config"
 )
 
 type keyboardSendRequest struct {

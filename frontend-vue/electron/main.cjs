@@ -2798,11 +2798,29 @@ async function startUpdateInstall() {
 const enforceUserDataIsolation = true
 
 try {
-  const resolvedUserData = shared.resolveUserDataDir({
+  let resolvedUserData = shared.resolveUserDataDir({
     appData: app.getPath('appData'),
     override: process.env.CHIRON_DESKTOP_USER_DATA,
     enforceIsolation: enforceUserDataIsolation,
   })
+  // 默认目录名从 gh_Athenavi_chiron 改为 gh_JulyZ0_chiron：全新安装直接用新目录；
+  // 老用户升级时把旧目录整体 rename 过去。rename 失败（占用/跨卷/权限）就继续用旧目录，
+  // 绝不因为改名让用户“看起来丢了数据”。
+  const usingDefaultName =
+    !String(process.env.CHIRON_DESKTOP_USER_DATA || '').trim() &&
+    !String(process.env.CHIRON_DESKTOP_USER_DATA_DIR_NAME || '').trim()
+  if (resolvedUserData && usingDefaultName) {
+    const legacyUserData = path.join(app.getPath('appData'), shared.LEGACY_USER_DATA_DIR_NAME)
+    if (!fs.existsSync(resolvedUserData) && fs.existsSync(legacyUserData)) {
+      try {
+        fs.renameSync(legacyUserData, resolvedUserData)
+        logMain('info', `userData 已从旧目录迁移：${legacyUserData} -> ${resolvedUserData}`)
+      } catch (err) {
+        logMain('warn', `userData 目录迁移失败，继续使用旧目录：${err?.message || err}`)
+        resolvedUserData = legacyUserData
+      }
+    }
+  }
   if (resolvedUserData) app.setPath('userData', resolvedUserData)
 } catch (err) {
   // 定目录失败不能让应用起不来：保持 Electron 默认值，后续安装/启动各自会报自己的错

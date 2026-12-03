@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/athenavi/chiron/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 // ── H73：破坏性操作必须绑定不可变计划（PRD 9.2）────────────────────────────
