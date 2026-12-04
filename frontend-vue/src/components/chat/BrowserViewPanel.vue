@@ -258,7 +258,7 @@ watch(
   min-height: 0;
   height: 100%;
   background: var(--surface, #fff);
-  border-left: 1px solid var(--border, rgba(0, 0, 0, 0.08));
+  border-inline-start: 1px solid var(--border, rgba(0, 0, 0, 0.08));
 }
 
 .bvp-bar {
@@ -267,7 +267,7 @@ watch(
   gap: 8px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border, rgba(0, 0, 0, 0.08));
-  font-size: 12px;
+  font-size: var(--fs-xs);
   min-height: 32px;
 }
 
@@ -310,7 +310,7 @@ watch(
   border: 0;
   background: transparent;
   color: var(--text-secondary, rgba(0, 0, 0, 0.65));
-  font-size: 16px;
+  font-size: var(--fs-lg);
   line-height: 1;
   cursor: pointer;
   padding: 2px 6px;
@@ -341,7 +341,7 @@ watch(
 .bvp-hint {
   max-width: 32ch;
   text-align: center;
-  font-size: 12px;
+  font-size: var(--fs-xs);
   line-height: 1.6;
   color: var(--text-tertiary, rgba(0, 0, 0, 0.45));
 }

@@ -465,7 +465,6 @@ def _mgr() -> Any:
     global _manager
     if _device_project:
         from app.config import settings
-
         from app.tools.browser_device import DeviceBrowserBackend
 
         base = str(getattr(settings, "gateway_internal_url", "") or "")

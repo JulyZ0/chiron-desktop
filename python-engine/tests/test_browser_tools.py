@@ -206,7 +206,7 @@ class _FakeBrowser:
 
 
 class _FakePlaywright:
-    class chromium:
+    class chromium:  # noqa: N801 — Playwright 的实例属性名就是 chromium，改成大写写就不是同一个入口了
         @staticmethod
         async def connect_over_cdp(url):
             raise AssertionError("测试里用注入的假实现")
@@ -283,7 +283,7 @@ async def test_cdp_failure_falls_back_to_headless_launch(monkeypatch):
     stopped: list[bool] = []
 
     class _PW:
-        class chromium:
+        class chromium:  # noqa: N801 — Playwright 的实例属性名就是 chromium，改成大写写就不是同一个入口了
             @staticmethod
             async def connect_over_cdp(url):
                 raise RuntimeError("connection refused")
@@ -359,7 +359,7 @@ async def test_external_executable_is_refused_not_silently_used(monkeypatch):
     launched: list[dict] = []
 
     class _PW:
-        class chromium:
+        class chromium:  # noqa: N801 — Playwright 的实例属性名就是 chromium，改成大写写就不是同一个入口了
             @staticmethod
             async def connect_over_cdp(url):  # pragma: no cover - 不该走到
                 raise AssertionError("不应尝试连接")
@@ -399,7 +399,7 @@ async def test_launch_has_no_system_browser_fallback(monkeypatch):
     launched: list[dict] = []
 
     class _PW:
-        class chromium:
+        class chromium:  # noqa: N801 — Playwright 的实例属性名就是 chromium，改成大写写就不是同一个入口了
             @staticmethod
             async def launch(**kwargs):
                 launched.append(kwargs)

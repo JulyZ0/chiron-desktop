@@ -8,12 +8,12 @@ from app.isolation_policy import (
     CredentialPolicy,
     GitNetworkPolicy,
     NetworkPolicy,
+    browser_url_denial,
     credential_tool_denial,
     credential_write_denial,
     git_network_denial,
     is_secret_path,
     network_tool_denial,
-    browser_url_denial,
     policy_from_context,
     set_policy_context,
 )
