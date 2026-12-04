@@ -79,8 +79,8 @@
     "@types/node": "^24.13.2",
     "@types/qrcode": "^1.5.6",
     "@types/three": "^0.187.0",
-    "@vitejs/plugin-vue": "^6.0.11",
-    "@vitejs/plugin-vue-jsx": "^5.1.6",
+    "@vitejs/plugin-vue": "^6.1.0",
+    "@vitejs/plugin-vue-jsx": "^5.1.7",
     "@vue/test-utils": "^2.6.0",
     "@vue/tsconfig": "^0.9.1",
     "electron": "^45.5.0",
@@ -97,7 +97,7 @@
     "vite": "^8.4.0",
     "vite-plugin-compression2": "^2.5.4",
     "vitest": "^4.1.11",
-    "vue-eslint-parser": "^10.4.2",
+    "vue-eslint-parser": "^10.5.1",
     "vue-tsc": "^3.3.14"
   }
 }
