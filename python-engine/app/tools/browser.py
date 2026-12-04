@@ -28,8 +28,14 @@ import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
+from app.isolation_policy import (
+    browser_url_denial,
+    fail_closed_browser_url_denial,
+    policy_from_context,
+    request_url_denial,
+)
 from app.tools.context import get_tenant_id_int, get_user_id
 from app.tools.registry import registry
 
@@ -146,6 +152,13 @@ class BrowserManager:
         #: 当前浏览器是否为 CDP 连上来的**别人的**浏览器。决定 close 的语义：
         #: 连上来的不能 close()，那会把用户桌面端的视图一起关掉。
         self._cdp_attached = False
+        #: 当前回合是否离线。**默认 True（fail-closed）**：拦截器在页面创建时就
+        #: 挂上，而第一轮同步发生在 `_current()` 里；若默认放行，从建页到首次同步
+        #: 之间会有一个"策略还没读到"的窗口，而页面加载恰好就发生在这个窗口里。
+        self._offline = True
+        #: 已挂过请求拦截的 context id。CDP 模式所有 owner 复用同一个 context，
+        #: 重复 `route()` 会让拦截器叠加执行。
+        self._routed: set[int] = set()
 
     async def _ensure_browser(self) -> Any:
         if self._browser is not None:
@@ -429,6 +442,53 @@ class BrowserManager:
                 self._pw = None
 
 
+class BrowserBackend(Protocol):
+    """浏览器后端的公开形状。
+
+    两个实现：服务端本地 Playwright（`BrowserManager`）与转给桌面客户端的
+    `DeviceBrowserBackend`。工具层只调这些方法，因此它们必须同形——
+    否则“换一个后端”会在运行时才暴露为 AttributeError。
+    用 Protocol 而不是抽象基类：两个实现不需要互相依赖，也不需要
+    改动继承关系，结构上一致即可。
+    """
+
+    async def navigate(
+        self, owner: str, url: str, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def click(
+        self, owner: str, selector: str, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def type_text(
+        self, owner: str, selector: str, text: str, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def read(
+        self, owner: str, selector: str, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def screenshot(
+        self, owner: str, *, full_page: bool = False, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def scroll(
+        self, owner: str, direction: str = "down", amount: int = 500, tab_id: int | None = None
+    ) -> dict[str, Any]: ...
+
+    async def state(self, owner: str, tab_id: int | None = None) -> dict[str, Any]: ...
+
+    async def tab_list(self, owner: str) -> dict[str, Any]: ...
+
+    async def tab_create(self, owner: str, url: str = "") -> dict[str, Any]: ...
+
+    async def tab_switch(self, owner: str, tab_id: int) -> dict[str, Any]: ...
+
+    async def tab_close(self, owner: str, tab_id: int) -> dict[str, Any]: ...
+
+    async def close(self) -> None: ...
+
+
 _manager: BrowserManager | None = None
 
 
@@ -448,7 +508,7 @@ def set_device_project(project_id: str) -> None:
     _device_project = str(project_id or "").strip()
 
 
-def _mgr() -> Any:
+def _mgr() -> BrowserBackend:
     """选择浏览器后端。
 
     两条路径的边界很清楚：
@@ -505,19 +565,54 @@ def bind_manager(manager: BrowserManager | None) -> None:
 # ── 工具实现（工具名/参数保持旧契约） ─────────────────────────
 
 
+def _redirect_denial(result: dict[str, Any], tool_name: str) -> dict[str, Any] | None:
+    """**操作后**复查页面落点；``None`` = 落点合规。
+
+    只守"入口 URL"是不够的：一次 ``browser_click`` 或页面里的脚本就能把标签带到外网，
+    而紧接着的 ``browser_read`` / ``browser_screenshot`` 会把那个页面的内容原样送回
+    模型。修前这些出口不做任何复查，于是 offline 下"内网页面上点一个外链"就是完整的
+    数据外泄路径 —— 入口闸门对此完全无感。
+
+    只判 http(s)：``about:`` / ``data:`` / ``file:`` 不产生网络出口，本地文件边界由
+    路径工具与 ``_validate_url`` 负责，不该在这里被误伤（新开空白标签就是 about:blank）。
+    """
+    url = result.get("url")
+    if not isinstance(url, str) or not url:
+        return None
+    scheme = url.split(":", 1)[0].strip().lower() if ":" in url else ""
+    if scheme not in ("http", "https"):
+        return None
+    denial = _url_denial(url, tool_name)
+    if not denial:
+        return None
+    # 关键：**不返回页面内容**。read/screenshot 的正文此刻已在内存里，
+    # 回给模型就等于外泄已经发生。
+    return {
+        "error": denial,
+        "error_code": "isolation_network_denied",
+        "tool": tool_name,
+        "url": url,
+        "navigated": True,
+        "hint": (
+            "the page navigated to a restricted address after this action; "
+            "its content was not returned"
+        ),
+    }
+
+
 def _url_denial(url: str, tool_name: str) -> str | None:
     """``network=offline`` 下的地址闸门；``None`` = 放行。
 
-    单独包一层是为了让策略层的导入失败**不阻断**工具（策略是加固，不是依赖）：
-    隔离模块自己出问题时，工具应按"没有额外限制"运行，而不是整块不可用。
+    **策略层故障一律按"只允许本机/内网"兜底**（fail-closed）。曾经这里在导入或判定
+    异常时返回 ``None`` 放行，理由是"策略是加固不是依赖"；但浏览器恰恰是把内网数据
+    送去外网的那个出口 —— 一次导入故障就等于把"禁网"整个关掉，而故障只留下一行
+    warning。导入已提到模块顶层：策略加载失败会在启动期暴露，而不是第一次点开网页时。
     """
     try:
-        from app.isolation_policy import browser_url_denial
-
         return browser_url_denial(url, tool_name=tool_name)
-    except Exception:  # noqa: BLE001 — 策略层异常不阻断普通工具
-        logger.warning("browser url policy gate failed for %s", tool_name, exc_info=True)
-        return None
+    except Exception:  # noqa: BLE001 — 判定期异常按最严口径兜底
+        logger.error("browser url policy gate crashed for %s", tool_name, exc_info=True)
+        return fail_closed_browser_url_denial(url, tool_name=tool_name)
 
 
 # ── 每步高亮的旁路上报（P4） ─────────────────────────────────
@@ -569,14 +664,17 @@ async def browser_navigate(url: str, tab_id: int | None = None) -> dict[str, Any
     if denial:
         return {"error": denial, "error_code": "isolation_network_denied", "tool": "browser_navigate"}
     await _notify_highlight("navigate", label=url)
-    return await _mgr().navigate(_owner(), url, tab_id)
+    result = await _mgr().navigate(_owner(), url, tab_id)
+    # 最终落点可能已被服务端重定向带偏，按"操作后地址"再判一次。
+    return _redirect_denial(result, "browser_navigate") or result
 
 
 async def browser_click(selector: str, tab_id: int | None = None) -> dict[str, Any]:
     if not selector:
         return {"error": "selector is required"}
     await _notify_highlight("click", selector=selector, label="点击")
-    return await _mgr().click(_owner(), selector, tab_id)
+    result = await _mgr().click(_owner(), selector, tab_id)
+    return _redirect_denial(result, "browser_click") or result
 
 
 async def browser_type(
@@ -585,30 +683,36 @@ async def browser_type(
     if not selector or not text:
         return {"error": "selector and text are required"}
     await _notify_highlight("type", selector=selector, label="输入")
-    return await _mgr().type_text(_owner(), selector, text, tab_id)
+    result = await _mgr().type_text(_owner(), selector, text, tab_id)
+    return _redirect_denial(result, "browser_type") or result
 
 
 async def browser_read(selector: str, tab_id: int | None = None) -> dict[str, Any]:
     if not selector:
         return {"error": "selector is required"}
-    return await _mgr().read(_owner(), selector, tab_id)
+    result = await _mgr().read(_owner(), selector, tab_id)
+    # 数据出口：页面若已在外网，正文不能在"读过之后"才拦。
+    return _redirect_denial(result, "browser_read") or result
 
 
 async def browser_screenshot(
     tab_id: int | None = None, full_page: bool = False
 ) -> dict[str, Any]:
-    return await _mgr().screenshot(_owner(), full_page=full_page, tab_id=tab_id)
+    result = await _mgr().screenshot(_owner(), full_page=full_page, tab_id=tab_id)
+    return _redirect_denial(result, "browser_screenshot") or result
 
 
 async def browser_scroll(
     direction: str = "down", amount: int = 500, tab_id: int | None = None
 ) -> dict[str, Any]:
     await _notify_highlight("scroll", label=f"滚动 {direction}")
-    return await _mgr().scroll(_owner(), direction, amount, tab_id)
+    result = await _mgr().scroll(_owner(), direction, amount, tab_id)
+    return _redirect_denial(result, "browser_scroll") or result
 
 
 async def browser_get_state(tab_id: int | None = None) -> dict[str, Any]:
-    return await _mgr().state(_owner(), tab_id)
+    result = await _mgr().state(_owner(), tab_id)
+    return _redirect_denial(result, "browser_get_state") or result
 
 
 async def browser_tab_list() -> dict[str, Any]:

@@ -28,6 +28,29 @@ const (
 	auditMaxPerPage     = 100
 )
 
+// 审计 CSV 导出的硬上限。
+//
+// 旧实现把 `LIMIT 50000` 写死在 SQL 里：超过 5 万行的租户拿到的是一份**看起来
+// 完整、实际少了后续记录**的 CSV，而响应头、文件名、日志里都没有任何提示 ——
+// 合规场景下这比直接报错危险得多（导出者会据此认为"这就是全部审计"）。
+//
+// 现在先做一次**有界**预检（`SELECT COUNT(*) FROM (... LIMIT 上限+1)`，见下方
+// 导出实现）：超限直接 413 并给出实际行数与上限，让调用方用 from/to 缩小时间窗
+// 分批导；只有确知在限内才开始写 CSV。
+const (
+	auditExportMaxRows = 50000
+	// auditExportFlushEvery 控制 CSV 缓冲落盘频率。rows 本身是流式的，但
+	// encoding/csv 的 Writer 内部有 bufio，长时间不 Flush 会让未写出的内容
+	// 堆在内存里，也看不到中途的连接失败。
+	auditExportFlushEvery = 500
+)
+
+// auditExportOversize 判断本次导出是否超限。抽成纯函数以便单测 —— 上限判断
+// 一旦写错（比如用 >= 而不是 >），边界租户就会被无声拒绝或无声截断。
+func auditExportOversize(total int64) bool {
+	return total > auditExportMaxRows
+}
+
 type auditLogRow struct {
 	ID           string          `json:"id"`
 	UserID       string          `json:"user_id,omitempty"`
@@ -179,13 +202,39 @@ func (h *AdminHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
 	filters := parseAuditFilters(r, claims.TenantID)
+
+	// 预检：总数在限内才写 CSV。检查在写任何响应头之前完成，因此超限可以
+	// 正常返回 413 而不是"200 + 残缺内容"。
+	//
+	// 用 `SELECT COUNT(*) FROM (... LIMIT max+1)` 而不是裸 COUNT：审计表按时间
+	// 只增不减，裸 COUNT 在百万行租户上就是一次全表扫，而这里只需要回答
+	// "是否超过 5 万行" —— 子查询跑到第 50001 行就停。
+	var total int64
+	if err := db.GlobalDBManager.QueryRow(ctx,
+		fmt.Sprintf("SELECT COUNT(*) FROM (SELECT 1 FROM audit_logs WHERE %s LIMIT %d) t",
+			filters.where, auditExportMaxRows+1), filters.args...,
+	).Scan(&total); err != nil {
+		slog.Warn("audit export: count failed", "tenant", claims.TenantID, "error", err)
+		InternalError(w, "audit query failed")
+		return
+	}
+	if auditExportOversize(total) {
+		slog.Warn("audit export refused: over limit",
+			"tenant", claims.TenantID, "rows", total, "max_rows", auditExportMaxRows)
+		JSONWithCode(w, http.StatusRequestEntityTooLarge, CodeInvalidRequest, map[string]interface{}{
+			"rows": total, "max_rows": auditExportMaxRows,
+		}, "audit export exceeds limits; narrow the window with from/to and export in batches")
+		return
+	}
+
 	query := "SELECT id, COALESCE(user_id, ''), COALESCE(action, ''), " +
 		"COALESCE(resource_type, ''), COALESCE(resource_id, ''), details, " +
 		"COALESCE(ip_address, ''), COALESCE(created_at, now()) FROM audit_logs WHERE " + filters.where +
-		" ORDER BY created_at DESC LIMIT 50000"
+		fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT %d", auditExportMaxRows)
 
-	rows, err := db.GlobalDBManager.Query(r.Context(), query, filters.args...)
+	rows, err := db.GlobalDBManager.Query(ctx, query, filters.args...)
 	if err != nil {
 		slog.Warn("audit export: query failed", "tenant", claims.TenantID, "error", err)
 		InternalError(w, "audit query failed")
@@ -205,6 +254,7 @@ func (h *AdminHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 	_ = writer.Write([]string{
 		"created_at", "user_id", "action", "resource_type", "resource_id", "ip_address", "details",
 	})
+	written := 0
 	for rows.Next() {
 		var (
 			id, userID, action, resourceType, resourceID, ip string
@@ -220,6 +270,15 @@ func (h *AdminHandler) ExportAuditLogs(w http.ResponseWriter, r *http.Request) {
 			createdAt.UTC().Format(time.RFC3339),
 			userID, action, resourceType, resourceID, ip, string(details),
 		})
+		written++
+		// 定期落盘：把已生成的行尽快交给客户端，同时尽早暴露连接中断。
+		if written%auditExportFlushEvery == 0 {
+			writer.Flush()
+			if err := writer.Error(); err != nil {
+				slog.Warn("audit export: client went away", "written", written, "error", err)
+				return
+			}
+		}
 	}
 	writer.Flush()
 	if err := writer.Error(); err != nil {

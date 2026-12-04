@@ -88,7 +88,9 @@ jobs:
       - uses: actions/setup-go@v7
         if: steps.secrets.outputs.ready == 'true'
         with:
-          go-version-file: go.mod
+          # 与 ci.yml / desktop.yml 统一读 .go-version：go.mod 的 `go` 行是最低
+          # 要求，不代表实际构建版本。
+          go-version-file: .go-version
           cache: true
 
       - uses: actions/setup-python@v7

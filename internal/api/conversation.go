@@ -29,6 +29,43 @@ func NewConversationHandler(a *auth.Authenticator, sm *session.Manager, pythonCl
 	return &ConversationHandler{authenticator: a, sessionMgr: sm, pythonClient: pythonClient}
 }
 
+// 会话列表的分页边界。两个参数都来自 query string，必须在这里收敛：
+//
+//   - perPage 不设上限时，一次请求可能要求把全部会话读进内存再序列化；
+//   - page 不设上限时，`OFFSET` 会被放大到任意值 —— PostgreSQL 的 OFFSET 是
+//     "先跳过再取"，跳过一百万行就要真的扫过一百万行，一个 `page=1000000`
+//     就足以把数据库连接占满。这是最容易被漏掉的一种"慢查询"，因为它不需要
+//     任何特殊权限，一个循环请求就能打出来。
+//
+// 上限按产品实际需要取值：桌面端列表一次最多显示一屏 + 预取，200 条足够；
+// 会话数按 1000 页算（20 万条）远超单用户真实规模，超出即视为异常请求。
+const (
+	conversationListDefaultPerPage = 100
+	conversationListMaxPerPage     = 200
+	conversationListMaxPage        = 1000
+)
+
+// clampConversationPaging 收敛分页参数（抽成纯函数以便单测）。
+//
+// 与 `ListSessions` 内部兜底的区别：那里是"兜底"，这里是"契约" —— 越界的值
+// 钳到边界而不是静默换成一个不相干的默认值。曾经 `perPage > 200` 会被**重置**
+// 为 100，于是前端传 500 只拿回 100 条却没有任何提示，分页游标就此错位。
+func clampConversationPaging(page, perPage int) (int, int) {
+	if page < 1 {
+		page = 1
+	}
+	if page > conversationListMaxPage {
+		page = conversationListMaxPage
+	}
+	if perPage < 1 {
+		perPage = conversationListDefaultPerPage
+	}
+	if perPage > conversationListMaxPerPage {
+		perPage = conversationListMaxPerPage
+	}
+	return page, perPage
+}
+
 // Conversation is a chat session returned to the frontend.
 type Conversation struct {
 	ID     string `json:"id"`
@@ -101,9 +138,10 @@ type ToolCall struct {
 func (h *ConversationHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 
-	// 分页参数
+	// 分页参数（解析失败按 0 处理，交给 clamp 归一）
 	page, _ := strconv.Atoi(r.URL.Query().Get("page"))
 	perPage, _ := strconv.Atoi(r.URL.Query().Get("per_page"))
+	page, perPage = clampConversationPaging(page, perPage)
 
 	sessions, err := h.sessionMgr.ListSessions(r.Context(), claims.UserID, page, perPage)
 	if err != nil {

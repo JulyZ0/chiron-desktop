@@ -11,6 +11,9 @@ from app.isolation_policy import (
     browser_url_denial,
     credential_tool_denial,
     credential_write_denial,
+    fail_closed_browser_url_denial,
+    fail_closed_credential_denial,
+    fail_closed_network_denial,
     git_network_denial,
     is_secret_path,
     network_tool_denial,
@@ -46,12 +49,36 @@ def test_offline_blocks_network_tools_but_not_file_tools() -> None:
     assert network_tool_denial("shell_exec") is None
 
 
-def test_offline_allows_browser_tools_but_gates_urls() -> None:
+def test_offline_allows_browser_tools_but_gates_urls(monkeypatch) -> None:
     """禁网 ≠ 禁用浏览器：工具放行，边界落在地址上。
 
     整块禁掉会顺手把"在内网查一下本地文档站"这类正当用途也砍掉，而用户要的是
     "别把数据送出去"。所以工具闸门放行，由 `browser_url_denial` 逐条判地址。
+
+    域名解析必须打桩：判定会真的调 getaddrinfo，而开发机的 hosts 可能把公网域名
+    指向回环（典型来源是代理软件写入的 `127.0.0.1 api.github.com`）。那样"公网
+    应被拦"的断言就变成在考验跑测试的机器，而不是被测逻辑。
     """
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *args, **kwargs):
+        table = {
+            "example.com": ["104.20.23.154"],
+            "api.github.com": ["140.82.121.6"],
+            "internal.corp": ["10.1.2.3"],
+            # DNS 同时返回一公一私：必须整条拦下，否则就是绕过口子。
+            "split.example.com": ["10.0.0.5", "8.8.8.8"],
+            "unresolvable.example": None,
+        }
+        ips = table.get(host, [])
+        if ips is None:
+            raise _socket.gaierror("name resolution failed")
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in ips]
+
+    # 直接替换 socket 模块上的函数：isolation_policy 里就是 `socket.getaddrinfo`，
+    # 换成字符串路径不行 —— `app.isolation_policy` 是模块而非包，pytest 无法解析。
+    monkeypatch.setattr(_socket, "getaddrinfo", _fake_getaddrinfo)
+
     set_policy_context({"network": "offline", "credentials": "standard"})
 
     # 工具本身可用
@@ -65,18 +92,32 @@ def test_offline_allows_browser_tools_but_gates_urls() -> None:
         "http://10.1.2.3/",
         "http://192.168.0.10/",
         "http://172.20.0.5/",
+        # 172.16/12 的上下边界都算私有：172.16.0.0 – 172.31.255.255
+        "http://172.16.0.1/",
+        "http://172.31.255.255/",
         "http://[::1]:9000/",
     ):
         assert browser_url_denial(url) is None, url
+
+    # 内网域名：解析到私有地址，放行
+    assert browser_url_denial("http://internal.corp/wiki") is None
 
     # 外网一律拦下
     for url in (
         "https://example.com/",
         "https://api.github.com/x",
         "http://8.8.8.8/",
+        # 172.32.x 已越过 172.16/12 上界（172.31.255.255），属于公网
         "http://172.32.0.1/",
+        "http://172.15.255.255/",
     ):
         assert browser_url_denial(url) is not None, url
+
+    # 解析出一公一私时必须拦（防止 DNS 返回混合结果绕过）
+    assert browser_url_denial("http://split.example.com/") is not None
+
+    # 解析失败按"不可判定"处理，安全侧拒绝
+    assert browser_url_denial("http://unresolvable.example/") is not None
 
     # 非 http(s) 也拦：与工具层 _validate_url 同一口径
     assert browser_url_denial("file:///C:/Windows/win.ini") is not None
@@ -233,3 +274,69 @@ def test_git_network_denial_cites_source() -> None:
     assert reason is not None
     assert "source=project" in reason
     assert "git fetch" in reason
+
+
+def test_fail_closed_network_denial_keeps_local_tools_alive() -> None:
+    """闸门崩溃时：联网类工具拒，本地工具放行。
+
+    一刀切禁掉全部工具会把"一次 import 抖动"放大成"Agent 变成砖头"，
+    而放行全部工具又等于隔离失效。这里锁的是两者之间那条线。
+    """
+    # 联网工具：拒
+    for name in ("web_fetch", "web_search", "use_capability", "skill_install"):
+        assert fail_closed_network_denial(name) is not None, name
+    assert fail_closed_network_denial("some_tool", source="mcp") is not None
+    assert fail_closed_network_denial("computer_click") is not None
+
+    # 本地工具：放行
+    for name in ("read_file", "edit_file", "shell_exec", "todo_write"):
+        assert fail_closed_network_denial(name) is None, name
+
+    # 浏览器：网络边界在 URL 上，工具本身不该被这里拦
+    assert fail_closed_network_denial("browser_navigate") is None
+
+
+def test_fail_closed_credential_denial_blocks_credential_carriers() -> None:
+    """凭证闸门崩溃时，可能携带用户凭据的入口一律拒。"""
+    assert fail_closed_credential_denial("browser_navigate") is not None
+    assert fail_closed_credential_denial("computer_screenshot") is not None
+    assert fail_closed_credential_denial("use_capability") is not None
+    assert fail_closed_credential_denial("mcp_tool", source="mcp") is not None
+
+    # 声明只读的 MCP 检索工具继续放行（与主路径同一口径）
+    assert fail_closed_credential_denial("mcp_read", source="mcp", read_only=True) is None
+    # 本地工具不受影响
+    assert fail_closed_credential_denial("read_file") is None
+
+
+def test_fail_closed_browser_url_denial_allows_only_local(monkeypatch) -> None:
+    """URL 闸门崩溃时的兜底：本机/内网放行，其余全拒。
+
+    判定只依赖标准库，所以这里不必打桩上下文策略 —— 这正是它能作为兜底的前提。
+    """
+    import socket as _socket
+
+    def _fake_getaddrinfo(host, *args, **kwargs):
+        table = {
+            "example.com": ["93.184.216.34"],
+            "internal.corp": ["10.1.2.3"],
+        }
+        ips = table.get(host)
+        if ips is None:
+            raise _socket.gaierror("name resolution failed")
+        return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", (ip, 0)) for ip in ips]
+
+    monkeypatch.setattr(_socket, "getaddrinfo", _fake_getaddrinfo)
+
+    # 本机与内网放行
+    for url in ("http://localhost:8080/", "http://127.0.0.1/", "http://10.1.2.3/",
+                "http://internal.corp/wiki"):
+        assert fail_closed_browser_url_denial(url) is None, url
+
+    # 外网、非 http(s)、解析失败一律拒
+    for url in ("https://example.com/", "file:///C:/Windows/win.ini",
+                "http://unresolvable.example/"):
+        assert fail_closed_browser_url_denial(url) is not None, url
+
+    # 没有地址可判（tab 操作）交给工具自己校验
+    assert fail_closed_browser_url_denial("") is None

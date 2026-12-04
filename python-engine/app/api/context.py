@@ -33,26 +33,40 @@ MAX_SOURCE_MESSAGES = 400
 # 最早的 400 条往往全是开场寒暄，最近的进展反而被丢掉 —— 摘要会退化成
 # "聊了很多但没有结论"，而上下文继承恰恰要的是最近在做什么、卡在哪。
 # 因此窗口取**分叉点往回数**的最近 N 条，而不是从会话开头数。
+#
+# 两处细节决定了这两条查询能不能走索引，别顺手"改简洁"：
+#
+# 1) 不用 `ROW_NUMBER() OVER (...)`。旧写法先给整个会话的每一行编号（窗口函数
+#    无法下推 LIMIT），再在子查询外过滤 `rn <= $2` —— 一条 5 万行的会话就要
+#    排序 5 万行才能取出 400 行。改用 `ORDER BY created_at, id` + `OFFSET/LIMIT`
+#    后，PG 可以沿 `ix_messages_session_created (session_id, created_at DESC, id DESC)`
+#    反向扫描，只碰实际需要的那些行。
+#
+#    行号与 OFFSET 的对应关系：rn <= $2 的前 $2 条，取其中最后 $3 条，等价于
+#    `LIMIT min($3, $2) OFFSET max($2 - $3, 0)`。$2 是 Go 侧给出的分叉点，
+#    恒等于源会话的实际行数，因此这里不会越界。
+#
+# 2) 不用 `session_id::text = $1`。左侧加了函数/转换后索引就失效了 —— 哪怕
+#    只是 varchar→text 这种二进制兼容的转换。写成 `session_id = $1::varchar`
+#    让比较发生在同一类型上，才能用上索引。
 SOURCE_HEAD_SQL = """
 SELECT role, content
-  FROM (SELECT role, content,
-               ROW_NUMBER() OVER (ORDER BY created_at, id) AS rn
+  FROM (SELECT role, content, created_at, id
           FROM messages
-         WHERE session_id::text = $1) g
- WHERE rn <= $2
- ORDER BY rn DESC
- LIMIT $3
+         WHERE session_id = $1::varchar
+         ORDER BY created_at, id
+         LIMIT LEAST($3, $2) OFFSET GREATEST($2 - $3, 0)) g
+ ORDER BY created_at DESC, id DESC
 """
 
 # 分叉点之后的前 N 条（只在 include_future 为真时读）。
+# 与上面同一套推理：`rn > $2` 就是跳过前 $2 行，直接 OFFSET。
 SOURCE_FUTURE_SQL = """
 SELECT role, content
-  FROM (SELECT role, content,
-               ROW_NUMBER() OVER (ORDER BY created_at, id) AS rn
-          FROM messages
-         WHERE session_id::text = $1) g
- WHERE rn > $2
- ORDER BY rn
+  FROM messages
+ WHERE session_id = $1::varchar
+ ORDER BY created_at, id
+ OFFSET $2
  LIMIT $3
 """
 

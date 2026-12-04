@@ -48,7 +48,18 @@ CORE_TOOL_NAMES = frozenset(
         "remember",  # 保存新事实
         "skill_list",  # 列出可用技能
         "skill_run",  # 执行技能
-        "search_files",  # 获取外部信息（原为 "web_fetch"：该名字**从未注册**，等于白列）
+        # 联网：搜索与抓取是"获取外部信息"的唯一正道。
+        #
+        # 这里曾把它俩拿掉，注解说 "web_fetch 从未注册，等于白列" —— **那句话是错的**：
+        # `app/tools/web.py` 用 `registry.register` 注册了同名工具，`app/tools/__init__.py`
+        # 也 import 了该模块。移除的直接后果是模型完全看不见联网能力，用户即便把网络
+        # 策略调成 default 也无法上网（工具不在声明表里，模型不会调用一个不存在的工具）。
+        # 教训与 `todo_write` / `media_create` 同源：**注册 ≠ 可见**，判断"有没有"要看
+        # registry，不是看注释。
+        "web_search",  # 联网搜索（返回标题/摘要/来源）
+        "web_fetch",  # 抓取指定 URL 的正文（HTML → markdown）
+        # 本地文件检索。它和上面两个不是替代关系：一个查磁盘，一个查网络。
+        "search_files",  # 按文件名/内容在项目里检索
         "shell_exec",  # 执行命令
         "execute_python",  # 执行 Python
         "git_status",  # 查看项目状态
@@ -145,6 +156,10 @@ CODE_TOOL_NAMES = frozenset(
         # 编码任务是**典型的多步骤长线任务**（定位 → 改 → 跑 → 修）。清单在这里的价值
         # 最高：没有它，跑到第三四轮就容易忘记最初要改哪几处。
         "todo_write",
+        # 查文档/查报错/查 API 是编码闭环的常规一环。缺了它们，模型遇到不熟悉的库只能
+        # 靠猜（或去跑必然被沙箱拦下的 urllib/requests），而这正是"能上网却不用"的来源。
+        "web_search",
+        "web_fetch",
     }
 )
 

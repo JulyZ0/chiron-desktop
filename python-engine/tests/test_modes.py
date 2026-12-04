@@ -198,3 +198,57 @@ class TestBackgroundJobToolsAreVisible:
         }
         for name in self.NAMES:
             assert name in names, f"{name} 未注册，白名单写了也不存在"
+
+
+class TestNetworkToolsAreVisible:
+    """联网工具必须默认可见 —— "能不能上网"取决于这里，而不是隔离策略。
+
+    用户把网络策略调成 `default` 之后仍然上不了网，根因不在策略判定，而在
+    **模型根本看不到这两个工具**：`web_fetch` / `web_search` 确实在
+    `app/tools/web.py` 里 `registry.register` 过，但不在任何模式的
+    `include_tools` 里，于是被 `_get_core_tools` 按白名单过滤掉。
+
+    这个坑此前踩过两次（`media_create`、`todo_write`），当时给 `modes.py` 留下的
+    注释是"web_fetch 从未注册，等于白列" —— **那句话是错的**，注释骗过了后来的人，
+    于是这两个工具被静默移出白名单，联网能力整块消失。测试守的就是"注册 ≠ 可见"。
+    """
+
+    NAMES = ("web_search", "web_fetch")
+
+    @pytest.mark.parametrize("mode", ["normal", "code"])
+    def test_visible_in_mode(self, mode):
+        cfg = get_mode_config(mode)
+        for name in self.NAMES:
+            assert name in cfg.include_tools, (
+                f"{mode} 模式看不到 {name} —— 模型不会调用一个不存在的工具，"
+                f"用户即使把 network 调成 default 也无法上网"
+            )
+
+    def test_actually_registered(self):
+        """反向的同一个坑：白名单写了、但没注册，同样等于不存在。"""
+        from app.tools import registry
+
+        names = {t.get("function", {}).get("name") for t in registry.to_openai_tools()}
+        for name in self.NAMES:
+            assert name in names, f"{name} 未注册，白名单写了也不存在"
+
+    def test_not_gated_by_default_network_policy(self):
+        """默认策略下工具本身不得被网络闸门拦 —— 拦的是地址，不是工具。
+
+        回归点：`browser_*` 曾在 offline 下被整块禁掉，后来改成 URL 级判定；
+        `web_*` 是真正的出网工具，offline 下应当被拦、default 下应当放行。
+        """
+        from app.isolation_policy import network_tool_denial, set_policy_context
+
+        set_policy_context({"network": "default", "credentials": "standard"})
+        for name in self.NAMES:
+            assert network_tool_denial(name) is None, f"default 策略下 {name} 不该被拦"
+
+        set_policy_context({"network": "offline", "credentials": "standard"})
+        try:
+            for name in self.NAMES:
+                assert network_tool_denial(name) is not None, (
+                    f"offline 策略下 {name} 必须被拦 —— 否则网络策略形同虚设"
+                )
+        finally:
+            set_policy_context(None)

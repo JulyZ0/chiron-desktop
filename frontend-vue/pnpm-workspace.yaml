@@ -21,3 +21,22 @@ allowBuilds:
   core-js: true
   esbuild: true
   vue-demi: true
+
+# 传递依赖的安全修复。这三个包的父包把版本写死在有漏洞的范围里，无法靠升级
+# 父包解决：
+#   ag-psd           @file-viewer/renderer-data 声明 ^30.1.1，而 PSD 内存耗尽
+#                    两个公告的修复版从 31.0.1 起（跨大版本，只能覆盖）
+#   fast-xml-parser  @ssabrojs/hwpxjs 声明 ^5.2.5，ReDoS 修复在 5.12.1+
+#   js-yaml          electron-updater / app-builder-lib 声明 ^4.x，修复在 4.3.2
+# katex 已被本项目的直接依赖抬到 0.19.1，这里一并锁住，避免 mermaid 再拉回
+# 带原型污染绕过的 0.18.x。
+#
+# maplibre-gl 是本次唯一的 critical（GHSA-jrc7-96c5-q579，DOM.sanitize() 可被
+# 实时 NamedNodeMap 绕过做 XSS）。renderer-geo 声明 ^5.24.0，而修复在 5.24.1
+# —— 同一 minor 内的 patch，覆盖不会带来 API 变化。
+overrides:
+  ag-psd: 31.0.3
+  fast-xml-parser: ^5.12.1
+  js-yaml: ^4.3.2
+  katex: ^0.19.1
+  maplibre-gl: ^5.24.1

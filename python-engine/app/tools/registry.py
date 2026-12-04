@@ -33,6 +33,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from app.isolation_policy import (
+    credential_tool_denial,
+    fail_closed_credential_denial,
+    fail_closed_network_denial,
+    network_tool_denial,
+)
 from app.observability.tool_spans import finish_tool_span, start_tool_span
 from app.tools.arg_validation import format_errors, prepare_params
 from app.tools.context import get_session_id, get_tenant_id_int
@@ -262,13 +268,17 @@ class ToolRegistry:
 
         # 会话/项目隔离：网络工具闸门。放在 handler 之前，保证 MCP/浏览器/网页工具
         # 在 offline 下连“尝试连接”都不会发生；返回结构化错误，前端可据此展示策略来源。
+        #
+        # 导入在模块顶层：策略层若加载失败，应该在**启动期**炸掉，而不是每次调用都
+        # 在这里被 except 吞掉 —— 那种“静默放行”等于隔离从未生效。判定期的异常则
+        # 按最严口径兜底（fail-closed），而不是当作“没有限制”。
         try:
-            from app.isolation_policy import network_tool_denial
-
             denial = network_tool_denial(name, source=tool.source)
-        except Exception as exc:  # noqa: BLE001 — 策略层自身异常不阻断普通工具
-            logger.warning("isolation policy gate failed for %s: %s", name, exc)
-            denial = None
+        except Exception as exc:  # noqa: BLE001 — 判定期异常按最严口径兜底
+            logger.error(
+                "isolation network gate crashed for %s: %s", name, exc, exc_info=True
+            )
+            denial = fail_closed_network_denial(name, source=tool.source)
         if denial:
             return {
                 "error": denial,
@@ -281,14 +291,16 @@ class ToolRegistry:
         # 之前，"离线/隔离"不能只是文案。这一层此前缺失，于是 `credential=isolated` 下
         # 浏览器（用户自己的 cookie）与写型 MCP 照常可用，与"项目密钥脱敏"的承诺冲突。
         try:
-            from app.isolation_policy import credential_tool_denial
-
             cred_denial = credential_tool_denial(
                 name, source=tool.source, read_only=tool.read_only
             )
-        except Exception as exc:  # noqa: BLE001 — 策略层自身异常不阻断普通工具
-            logger.warning("credential policy gate failed for %s: %s", name, exc)
-            cred_denial = None
+        except Exception as exc:  # noqa: BLE001 — 判定期异常按最严口径兜底
+            logger.error(
+                "credential gate crashed for %s: %s", name, exc, exc_info=True
+            )
+            cred_denial = fail_closed_credential_denial(
+                name, source=tool.source, read_only=tool.read_only
+            )
         if cred_denial:
             return {
                 "error": cred_denial,

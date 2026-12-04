@@ -27,6 +27,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -35,6 +36,7 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/model"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
@@ -192,12 +194,25 @@ func (h *SessionRuntimeHandler) authorize(w http.ResponseWriter, r *http.Request
 		return nil, "", "", false
 	}
 	// 新会话（尚未创建）允许读写热状态：首次提交时才会建会话。
+	//
+	// 三种结果必须分开处理，否则"查不到"会把"不存在"和"数据库坏了"混为一谈：
+	//   - 查到且不是本人 → 403（越权，与 SSE/写入路径同一口径）
+	//   - 确实不存在（ErrSessionNotFound）→ 放行，首帧请求就可能在这里
+	//   - 其它错误（连接池耗尽、超时、语句失败）→ **503 而非放行**
+	//
+	// 修前这里只判 `err == nil && s != nil`，于是 DB 抖动时归属校验被静默跳过：
+	// 任何登录用户都能借 session_id 读写别人会话的运行时状态（model/provider/
+	// 上下文激活项），而这条降级路径只在日志里留下一个 err。宁可直接失败也不能
+	// 在"无法确认归属"时假装确认过。
 	if h.sessionMgr != nil {
-		if s, err := h.sessionMgr.GetSession(r.Context(), sessionID); err == nil && s != nil {
-			if s.UserID != claims.UserID {
-				Forbidden(w, "session does not belong to the current user")
-				return nil, "", "", false
+		s, err := h.sessionMgr.GetSession(r.Context(), sessionID)
+		if status, msg := sessionOwnershipVerdict(s, err, claims.UserID); status != 0 {
+			if status == http.StatusServiceUnavailable {
+				slog.Error("session ownership check failed; refusing to serve runtime state",
+					"session_id", sessionID, "user_id", claims.UserID, "error", err)
 			}
+			JSON(w, status, APIResponse{Success: false, Error: msg})
+			return nil, "", "", false
 		}
 	}
 	tenant := claims.TenantID
@@ -205,6 +220,39 @@ func (h *SessionRuntimeHandler) authorize(w http.ResponseWriter, r *http.Request
 		tenant = parseTenantID(claims.UserID)
 	}
 	return claims, tenantStr(tenant), sessionID, true
+}
+
+// sessionOwnershipVerdict 把"会话归属查询"的三种结果翻成 HTTP 结论。
+//
+// 返回 (0, "") 表示放行。抽成纯函数是为了让这条**fail-closed** 契约可被单测覆盖：
+// *Manager 的字段是私有的、依赖真实 pool/redis，api 包里造不出假实现，而这里恰恰
+// 是最不能出错的一处判定。
+//
+// 关键分支是 default：任何非"查到了"、非"确实不存在"的错误都视为"无法确认归属"，
+// 而不是"没有归属限制"。修前 `err == nil && s != nil` 的写法会让一次 DB 抖动
+// 变成越权通行证。
+func sessionOwnershipVerdict(s *model.Session, err error, userID string) (int, string) {
+	const (
+		allow        = 0
+		forbiddenMsg = "session does not belong to the current user"
+		unverifiable = "session ownership cannot be verified, please retry"
+	)
+	// 查询成功且拿到实体：必须确认是本人才放行。
+	//
+	// `s == nil` 归到下面的"不可确认"而不是放行：GetSession 契约上不会返回
+	// (nil, nil)，真出现说明调用链有 bug —— 此时放行等于用 bug 换越权。
+	if err == nil && s != nil {
+		if s.UserID == userID {
+			return allow, ""
+		}
+		return http.StatusForbidden, forbiddenMsg
+	}
+	// 确实不存在：首帧请求就可能落在这里（会话在首次提交时才创建）。
+	if errors.Is(err, session.ErrSessionNotFound) {
+		return allow, ""
+	}
+	// 其余一律不可确认：显式失败，绝不降级放行。
+	return http.StatusServiceUnavailable, unverifiable
 }
 
 // loadRuntime 读运行时状态：Redis 热层优先，缺失字段由 DB 权威层回填。

@@ -123,6 +123,15 @@ func (m *Manager) CreateSession(ctx context.Context, id, userID, title string, t
 	return s, nil
 }
 
+// 会话列表分页的硬边界（与 api 层的 clamp 同值，这里是最后一道）。
+const (
+	sessionListDefaultPerPage = 100
+	sessionListMaxPerPage     = 200
+	// sessionListMaxPage 限制 OFFSET 的上界：OFFSET 是"扫描并丢弃"，
+	// 不设上限时一个超大 page 就能让单条查询扫过整张表。
+	sessionListMaxPage = 1000
+)
+
 // ListSessions returns sessions for a given user, newest first.
 // page 从 1 开始，perPage 默认为 100（最大 200）。
 func (m *Manager) ListSessions(ctx context.Context, userID string, page, perPage int) ([]model.Session, error) {
@@ -132,8 +141,16 @@ func (m *Manager) ListSessions(ctx context.Context, userID string, page, perPage
 	if page < 1 {
 		page = 1
 	}
-	if perPage < 1 || perPage > 200 {
-		perPage = 100
+	if page > sessionListMaxPage {
+		page = sessionListMaxPage
+	}
+	// 越界值**钳到上限**，不是重置成默认值：调用方要 500 条时应拿到尽可能多的
+	// 200 条（分页可继续），而不是莫名其妙少一半、游标随之错位。
+	if perPage < 1 {
+		perPage = sessionListDefaultPerPage
+	}
+	if perPage > sessionListMaxPerPage {
+		perPage = sessionListMaxPerPage
 	}
 	offset := (page - 1) * perPage
 

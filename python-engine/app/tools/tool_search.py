@@ -38,10 +38,16 @@ TOOL_SEARCH_NAME = "tool_search"
 #: 而工具名与描述大多是英文，纯英文匹配会漏掉这些查询。
 _ALIASES: dict[str, str] = {
     "浏览器": "browser",
-    "网页": "browser",
     "打开网站": "browser",
     "截图": "screenshot",
-    "抓取": "browser",
+    # 「网页/抓取」原先都指向 browser，于是"帮我抓一下这个网页"只会激活浏览器工具，
+    # 而 web_fetch 明明更合适（无需起视图、快得多）。浏览器保留给"要点开/要交互"的场景。
+    "网页": "web_fetch",
+    "抓取": "web_fetch",
+    "联网": "web_search",
+    "上网": "web_search",
+    "搜索": "web_search",
+    "查资料": "web_search",
     "图像": "image",
     "画图": "image",
     "生成图": "image_generate",

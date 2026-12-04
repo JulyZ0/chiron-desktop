@@ -36,7 +36,65 @@ var errGitWriteBusy = errors.New("another git write is in progress for this proj
 const gitWriteLockTTL = 45 * time.Second
 
 // localGitLocks 是 Redis 不可用时的进程内兜底（桌面单机就是这种形态）。
-var localGitLocks sync.Map // projectID -> *sync.Mutex
+//
+// 用带引用计数的普通 map，而不是 sync.Map。原因有两层：
+//
+//   - sync.Map 只有 LoadOrStore 而没有配套的"用完即删"，每出现一个新的 projectID
+//     就永久留下一项。桌面客户端长期运行、反复增删项目与工作区，这张表只增不减，
+//     是实打实的内存泄漏。
+//   - 但"释放时直接 Delete"会把锁弄坏：Delete 之后新来的请求会新建一个 Mutex 并
+//     立刻拿到它，而老持有者仍在用旧 Mutex 保护同一份 git index —— 两个写操作
+//     并行，恰恰是这把锁要防的事。
+//
+// 所以用 refs 计数：抢锁前 +1、放弃或释放后 -1，只有归零才从 map 里删除。这样
+// 既不会无限增长，也保证"只要还有人持有或在等，大家共享同一个 *sync.Mutex"。
+var (
+	localGitLocksMu sync.Mutex
+	localGitLocks   = make(map[string]*localGitLock)
+)
+
+// localGitLock 是一个项目在进程内的写锁，以及它在册的引用数。
+//
+// refs 统计的是"持有或正在尝试获取这把锁的调用方数量"，由 localGitLocksMu 保护；
+// 它确保 entry 在有人使用期间不会从 map 中消失。mu 本身不依赖 localGitLocksMu。
+type localGitLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// acquireLocalGitLock 取进程内项目写锁，返回释放函数。抢不到返回 errGitWriteBusy。
+func acquireLocalGitLock(projectID string) (func(), error) {
+	localGitLocksMu.Lock()
+	entry, ok := localGitLocks[projectID]
+	if !ok {
+		entry = &localGitLock{}
+		localGitLocks[projectID] = entry
+	}
+	entry.refs++
+	localGitLocksMu.Unlock()
+
+	if !entry.mu.TryLock() {
+		// 抢不到也要把引用数还回去，否则这一项会永远带着一张"有人在等"的欠条。
+		dropLocalGitLockRef(projectID, entry)
+		return nil, errGitWriteBusy
+	}
+	return func() {
+		entry.mu.Unlock()
+		dropLocalGitLockRef(projectID, entry)
+	}, nil
+}
+
+// dropLocalGitLockRef 归还一次引用；归零时把 entry 从 map 中摘掉。
+func dropLocalGitLockRef(projectID string, entry *localGitLock) {
+	localGitLocksMu.Lock()
+	defer localGitLocksMu.Unlock()
+	entry.refs--
+	// 只在"还是 map 里那一个"且没人用了时才删。refs 归零意味着既没人持有、也没人
+	// 在等，此刻删除不会出现新旧两个 Mutex 并存的窗口。
+	if entry.refs <= 0 && localGitLocks[projectID] == entry {
+		delete(localGitLocks, projectID)
+	}
+}
 
 const releaseGitLockLua = `if redis.call("get", KEYS[1]) == ARGV[1] then
   return redis.call("del", KEYS[1])
@@ -58,12 +116,7 @@ func acquireProjectGitLockTTL(ctx context.Context, projectID string, ttl time.Du
 		ttl = gitWriteLockTTL
 	}
 	if db.Redis == nil {
-		value, _ := localGitLocks.LoadOrStore(projectID, &sync.Mutex{})
-		mu := value.(*sync.Mutex)
-		if !mu.TryLock() {
-			return nil, errGitWriteBusy
-		}
-		return mu.Unlock, nil
+		return acquireLocalGitLock(projectID)
 	}
 	key := db.RedisKey("git:write:lock:" + projectID)
 	token := newUUID()

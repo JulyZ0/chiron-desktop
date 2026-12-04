@@ -26,8 +26,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
 import logging
 from typing import Any
 
@@ -147,9 +145,3 @@ class DeviceBrowserBackend:
     async def close(self) -> None:
         """没有本地资源要释放：连接归 deviceHub 管，视图归客户端管。"""
         self._traces.clear()
-
-
-def decode_browser_payload(msg: dict[str, Any]) -> dict[str, Any]:
-    """测试辅助：还原编码后的浏览器载荷（与 Go 侧 encodeBrowserOp 对称）。"""
-    raw = base64.b64decode(str(msg.get("data_b64") or ""))
-    return json.loads(raw.decode("utf-8"))

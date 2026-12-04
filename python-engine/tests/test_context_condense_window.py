@@ -29,13 +29,23 @@ class _FakePool:
 
     async def fetch(self, sql: str, *args: Any) -> list[dict]:
         self.calls.append((sql, args))
-        if "rn > $2" in sql:
+        if _is_future_sql(sql):
             return self.future_rows
         return self.head_rows
 
 
 def _row(role: str, content: str) -> dict:
     return {"role": role, "content": content}
+
+
+def _is_future_sql(sql: str) -> bool:
+    """区分"分叉点之前"与"分叉点之后"两条查询。
+
+    只看 SQL 形态，不看参数值：后段是纯粹的"跳过前 from_index 行"（`OFFSET $2`），
+    前段要用 LEAST/GREATEST 算出窗口起点。不用 rn 判断是因为查询已经改成
+    ORDER BY + OFFSET，不再产生行号 —— 那正是这次改动的目的（见 context.py 注释）。
+    """
+    return "OFFSET $2" in sql and "LEAST" not in sql
 
 
 @pytest.fixture
@@ -88,7 +98,9 @@ class TestHeadWindow:
         await ctx_mod.condense_context(body)
 
         sql, args = pool.calls[0]
-        assert "rn <= $2" in sql, "必须按分叉点截断，而不是从头取"
+        assert "ROW_NUMBER" not in sql, "窗口函数无法下推 LIMIT，会对整个会话排序"
+        assert "session_id::text" not in sql, "对列做 cast 会让 (session_id, created_at) 索引失效"
+        assert "OFFSET GREATEST($2 - $3, 0)" in sql, "必须按分叉点截断，而不是从头取"
         assert args == ("s1", 10, ctx_mod.MAX_SOURCE_MESSAGES)
         # 升序：压缩提示词按时间先后组织"目标 → 进展"，倒序喂进去会把因果讲反
         assert [m["content"] for m in captured["messages"]] == ["m7", "m8", "m9"]
@@ -154,7 +166,8 @@ class TestFutureWindow:
 
         assert len(pool.calls) == 2
         sql, args = pool.calls[1]
-        assert "rn > $2" in sql
+        assert "OFFSET $2" in sql, "分叉点之后 = 跳过前 from_index 行"
+        assert "ROW_NUMBER" not in sql
         assert args == ("s5", 1, ctx_mod.MAX_SOURCE_MESSAGES)
         assert [m["content"] for m in captured["kwargs"]["future_messages"]] == ["m2", "m3"]
 
@@ -169,7 +182,7 @@ class TestFutureWindow:
 
             async def fetch(self, sql, *args):
                 self.n += 1
-                if "rn > $2" in sql:
+                if _is_future_sql(sql):
                     raise RuntimeError("future boom")
                 return [_row("user", "m1")]
 

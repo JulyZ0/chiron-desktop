@@ -267,10 +267,19 @@ func (s *Store) Rotate(ctx context.Context, dryRun bool) (RotateReport, error) {
 }
 
 // IsSensitive 判断某个配置键是否为敏感值（需加密入库）。
-// 依据：键名包含 password / secret / private_key / api_key / token / dsn。
+//
+// 清单是**子串**匹配，所以每一项都会连带命中包含它的键名。曾经漏掉 access_key，
+// 于是 `s3_access_key`（以及短信的 `access_key_id`）不含上面任一片段 ⇒ 跳过加密
+// 明文落 system_settings，而同仓的 `api.SensitiveFields` 又把它当敏感字段脱敏 ——
+// 两边口径不一致，正是最容易被忽略的那类泄露。
+//
+// 新增项时请同时确认没有**非敏感**键名包含它（子串匹配的代价）。
 func IsSensitive(key string) bool {
 	k := strings.ToLower(key)
-	for _, needle := range []string{"password", "secret", "private_key", "api_key", "dsn", "token"} {
+	for _, needle := range []string{
+		"password", "secret", "private_key", "api_key", "apikey",
+		"access_key", "dsn", "token",
+	} {
 		if strings.Contains(k, needle) {
 			return true
 		}

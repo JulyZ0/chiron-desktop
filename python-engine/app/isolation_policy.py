@@ -23,7 +23,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from app.tools.context import get_tool_context
+# `app.tools.context` 不能在这里顶层导入：`app.tools.__init__` 会拉起一堆工具模块，
+# 其中 `git_tools` 又反过来导入本模块的策略类型 —— 谁先被导入谁就拿到半成品。
+# 本模块是策略判定的底座，必须能独立加载，因此改成函数内按需导入。
 
 NETWORK_ENV_KEY = "isolation_network_policy"
 CREDENTIAL_ENV_KEY = "isolation_credential_policy"
@@ -195,6 +197,8 @@ def policy_from_context() -> IsolationPolicy:
     非法值不回退成 ``offline`` 是刻意的：一个拼写错误不应该让用户以为“已禁网”
     而实际没有。返回值里的 source 字段会如实说明来源，便于审计。
     """
+    from app.tools.context import get_tool_context
+
     raw = get_tool_context("isolation")
     if not isinstance(raw, dict):
         return DEFAULT_POLICY
@@ -448,7 +452,9 @@ def _host_is_local(host: str) -> bool:
         infos = socket.getaddrinfo(name, None)
     except Exception:  # noqa: BLE001 — 解析不了就按外网对待
         return False
-    addrs = {info[4][0] for info in infos if info and info[4]}
+    # getaddrinfo 的 sockaddr[0] 在不同协议下声明为 str 或 int，
+    # 这里统一转成 str：后续只用它做 IP 文本判定。
+    addrs = {str(info[4][0]) for info in infos if info and info[4]}
     return bool(addrs) and all(_private(a) for a in addrs)
 
 
@@ -486,4 +492,158 @@ def browser_url_denial(url: str, *, tool_name: str = "browser_navigate") -> str 
         f"isolation_network_denied: tool '{tool_name}' cannot reach '{parsed.hostname}' "
         f"when network policy is {policy.network.value} (only local/private hosts are "
         f"allowed; source={policy.source_network})"
+    )
+
+
+def url_host_is_local_literal(host: str) -> bool:
+    """只按**字面量**判断主机是否本机/内网，不做 DNS 解析。
+
+    与 :func:`_host_is_local` 的分工：那个用于"用户主动发起的一次导航"，解析
+    内网域名是合理的；这个用于**每一个子资源请求**（图片/脚本/XHR），在那里做
+    同步解析会阻塞事件循环，而且解析结果本身可以被 DNS rebinding 操控 ——
+    真正的防护应该在连接期钉住 IP（见 app/tools/ssrf.py），请求级闸门只做粗筛。
+
+    代价是内网**域名**在离线模式下被拒。方向是对的：宁可让内网页的域名访问
+    失败（用户换成 IP 即可），也不能让一个解析失败的域名悄悄出网。
+    """
+    import ipaddress
+
+    name = (host or "").strip().strip("[]").lower()
+    if not name:
+        return False
+    if name in {"localhost", "localhost.localdomain"} or name.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return False
+    if ip.is_loopback or ip.is_link_local or ip.is_private:
+        return True
+    mapped = getattr(ip, "ipv4_mapped", None)
+    return bool(mapped and (mapped.is_loopback or mapped.is_link_local or mapped.is_private))
+
+
+def request_url_denial(url: str) -> str | None:
+    """``network=offline`` 下**页面内部**请求的判定；``None`` = 放行。
+
+    为什么不能复用 :func:`browser_url_denial`：
+
+    1. **读不到策略**。Playwright 的 ``context.route`` 回调由它自己的内部任务
+       调用，不继承工具调用时的 contextvar —— ``policy_from_context()`` 在那里
+       会拿到默认策略（network=default ⇒ 放行），等于闸门从未存在。所以这里
+       刻意不读上下文，由调用方把"当前是否离线"作为前置条件显式传入。
+    2. **不能做 DNS**。每个图片/脚本请求都解析一次会把事件循环拖垮。
+
+    协议口径比导航宽一档：``ws:``/``wss:`` 也是出网通道，必须一并判；
+    ``data:``/``blob:``/``about:`` 不产生网络出口，放行。
+    """
+    from urllib.parse import urlparse
+
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = urlparse(raw)
+    except Exception:  # noqa: BLE001 — 解析不了就不能放行
+        return "isolation_network_denied: malformed url under offline policy"
+    scheme = parsed.scheme.lower()
+    if scheme in ("data", "blob", "about", "file", "chrome", "devtools"):
+        return None
+    if scheme not in ("http", "https", "ws", "wss"):
+        return f"isolation_network_denied: scheme '{scheme}' is not allowed offline"
+    host = parsed.hostname or ""
+    if url_host_is_local_literal(host):
+        return None
+    return (
+        f"isolation_network_denied: '{host}' is not a local/private host "
+        "(offline policy blocks page sub-requests, not just navigation)"
+    )
+
+
+# ── 判定崩溃时的兜底（fail-closed） ─────────────────────────────────────
+#
+# 下面三个函数只在对应的主判定**抛异常**时被调用（见 app/tools/registry.py 与
+# app/tools/browser.py）。它们不读上下文注入的策略 —— 因为"读不到"正是触发条件；
+# 能依赖的只有进程环境变量与纯标准库的地址判定。
+#
+# 口径一律比正常路径**更严**：策略故障不等于"用户允许联网/允许用凭据"，只等于
+# "判定不可用"。但也不扩大打击面 —— 本地文件/shell 类工具照常放行，否则一次
+# import 抖动会把整个 Agent 变成砖头。
+
+
+def fail_closed_network_denial(tool_name: str, *, source: str = "builtin") -> str | None:
+    """网络闸门崩溃时的兜底；``None`` = 放行（本地工具）。"""
+    name = (tool_name or "").strip()
+    if name.startswith(BROWSER_TOOL_PREFIX):
+        return None
+    guarded = (
+        source == "mcp"
+        or name in NETWORK_TOOL_NAMES
+        or name in NETWORK_ADMIN_TOOL_NAMES
+        or name.startswith(COMPUTER_TOOL_PREFIX)
+    )
+    if not guarded:
+        return None
+    reason = "offline" if env_is_offline() else "undetermined (policy gate failed)"
+    return (
+        f"isolation_network_denied: tool '{name}' denied under {reason} network policy "
+        f"(source={source}); the isolation policy gate failed, so it fails closed"
+    )
+
+
+def fail_closed_credential_denial(
+    tool_name: str, *, source: str = "builtin", read_only: bool = False
+) -> str | None:
+    """凭证闸门崩溃时的兜底：挡掉所有可能"用凭据"的入口。"""
+    name = (tool_name or "").strip()
+    if name.startswith(BROWSER_TOOL_PREFIX):
+        return (
+            "isolation_credential_denied: browser tools can reach logged-in sessions; "
+            "denied because the credential policy gate failed (fails closed)"
+        )
+    if name.startswith(COMPUTER_TOOL_PREFIX):
+        return (
+            "isolation_credential_denied: computer control can read credential stores; "
+            "denied because the credential policy gate failed (fails closed)"
+        )
+    if name in CREDENTIAL_PROXY_TOOL_NAMES:
+        return (
+            "isolation_credential_denied: external capabilities cannot be verified as "
+            "read-only; denied because the credential policy gate failed (fails closed)"
+        )
+    if source == "mcp" and not read_only:
+        return (
+            "isolation_credential_denied: MCP tool not declared read-only; "
+            "denied because the credential policy gate failed (fails closed)"
+        )
+    return None
+
+
+def fail_closed_browser_url_denial(
+    url: str, *, tool_name: str = "browser_navigate"
+) -> str | None:
+    """URL 闸门崩溃时的兜底：只允许本机/内网，``None`` = 放行。
+
+    ``_host_is_local`` 只用标准库（ipaddress / socket），不依赖上下文注入的策略，
+    因此策略层自身故障时仍能给出正确的地址判定。
+    """
+    from urllib.parse import urlparse
+
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    scheme = ""
+    host = raw
+    try:
+        parsed = urlparse(raw)
+        scheme = parsed.scheme.lower()
+        host = parsed.hostname or raw
+        if scheme in ("http", "https") and _host_is_local(host):
+            return None
+    except Exception:  # noqa: BLE001
+        pass
+    return (
+        f"isolation_network_denied: tool '{tool_name}' cannot reach '{host}' "
+        f"(scheme={scheme or 'unknown'}); only local/private http(s) hosts are allowed "
+        "because the isolation policy gate failed (fails closed)"
     )

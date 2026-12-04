@@ -493,3 +493,86 @@ async def test_device_backend_unavailable_is_not_silently_swallowed(monkeypatch)
     monkeypatch.setattr(backend, "_call", _boom)
     with pytest.raises(DeviceBrowserUnavailableError, match="no client"):
         await backend.navigate("owner", "https://example.com/")
+
+
+class RedirectManager(FakeManager):
+    """操作后把标签"带到"某个地址的替身，用于验证跳转复查。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.landing = ""
+
+    async def _record(self, method: str, owner: str, **kwargs) -> dict:
+        result = await super()._record(method, owner, **kwargs)
+        if self.landing:
+            result["url"] = self.landing
+        return result
+
+
+@pytest.fixture
+def redirect_manager(monkeypatch):
+    manager = RedirectManager()
+    monkeypatch.setattr(browser, "_manager", manager)
+    return manager
+
+
+@pytest.fixture
+def offline_policy():
+    """把本回合策略设为禁网，结束即还原。"""
+    from app.isolation_policy import set_policy_context
+
+    set_policy_context({"network": "offline", "credentials": "standard"})
+    yield
+    set_policy_context(None)
+
+
+async def test_click_landing_on_external_page_is_denied(redirect_manager, offline_policy):
+    """点一个外链后页面到了外网 —— 必须在返回前拦，而不是"点成功了"照实回报。"""
+    redirect_manager.landing = "http://93.184.216.34/loot"
+    result = await browser.browser_click("#outbound-link")
+    assert result["error_code"] == "isolation_network_denied"
+    assert "ok" not in result
+    assert result["navigated"] is True
+
+
+async def test_read_after_navigation_returns_no_content(redirect_manager, offline_policy):
+    """数据出口：页面已在外网时，正文一个字都不能回给模型。"""
+    redirect_manager.landing = "http://93.184.216.34/loot"
+    result = await browser.browser_read("body")
+    assert result["error_code"] == "isolation_network_denied"
+    assert "text" not in result
+    assert "html" not in result
+
+
+async def test_type_submit_landing_on_external_page_is_denied(
+    redirect_manager, offline_policy
+):
+    """回车提交表单同样会导航，不能只守 click。"""
+    redirect_manager.landing = "https://93.184.216.34/result"
+    result = await browser.browser_type("#q", "secret")
+    assert result["error_code"] == "isolation_network_denied"
+
+
+async def test_internal_landing_passes_through(redirect_manager, offline_policy):
+    """内网跳转不受影响：闸门只挡外网，不是把浏览器整个禁掉。"""
+    redirect_manager.landing = "http://10.1.2.3/wiki"
+    result = await browser.browser_click("#link")
+    assert result["ok"] is True
+    assert result["url"] == "http://10.1.2.3/wiki"
+
+
+async def test_local_scheme_landing_is_not_mistaken_for_network(
+    redirect_manager, offline_policy
+):
+    """about:blank / data: 不产生网络出口，不该被 URL 闸门误伤。"""
+    for landing in ("about:blank", "data:text/html,<p>hi</p>"):
+        redirect_manager.landing = landing
+        result = await browser.browser_click("#link")
+        assert result["ok"] is True, landing
+
+
+async def test_external_landing_allowed_when_policy_is_online(redirect_manager):
+    """默认策略下不复查跳转（闸门只在 offline 生效），避免误伤正常浏览。"""
+    redirect_manager.landing = "http://93.184.216.34/"
+    result = await browser.browser_click("#link")
+    assert result["ok"] is True

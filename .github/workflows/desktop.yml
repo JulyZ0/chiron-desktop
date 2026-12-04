@@ -72,11 +72,13 @@ jobs:
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
       # Go **只用来建随包的网关**（`resources/chiron(.exe)`，本地模式的唯一业务入口）。
-      # 版本由 go.mod 决定，与 ci.yml 的 go job 同一口径；产物本身与 runner 无关，
-      # 因为下面显式传 GOOS/GOARCH（见 matrix 的 goos/goarch）。
+      # 版本读 `.go-version`，与 ci.yml 的全部 go job 同一口径 —— 这里此前读 go.mod，
+      # 而 go.mod 的 `go` 行是最低要求、会落后于实际构建版本，导致打包用的
+      # 编译器 patch 与测试用的不一致。产物本身与 runner 无关：下面显式传
+      # GOOS/GOARCH（见 matrix 的 goos/goarch）。
       - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version-file: .go-version
           cache: true
 
       - name: Install dependencies

@@ -87,18 +87,28 @@ func TestInFlightAllowsNewRunsWhileDraining(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
 
-	var wg sync.WaitGroup
-	wg.Add(1)
+	var drainWG sync.WaitGroup
+	drainWG.Add(1)
 	go func() {
-		defer wg.Done()
+		defer drainWG.Done()
 		_, _ = r.Drain(ctx)
 	}()
 
+	// 这 5 个 run 必须**自己**被等：Drain 可能在 Track 之前就看见 runs==0
+	// 并立刻返回，此时 drainWG.Wait() 会马上通过，而 run 其实还在跑。
+	// 早先的实现只等 Drain，于是偶发地在 Count() 读到 5（庆祝得太早）。
+	var runWG sync.WaitGroup
 	for i := 0; i < 5; i++ {
 		done := r.Track()
-		go func() { time.Sleep(5 * time.Millisecond); done() }()
+		runWG.Add(1)
+		go func() {
+			defer runWG.Done()
+			time.Sleep(5 * time.Millisecond)
+			done()
+		}()
 	}
-	wg.Wait()
+	runWG.Wait()   // 先保证 5 个 run 都已结束
+	drainWG.Wait() // 再等 Drain 看到归零后退出
 
 	if got := r.Count(); got != 0 {
 		t.Fatalf("所有 run 结束后计数应归零，得到 %d", got)
