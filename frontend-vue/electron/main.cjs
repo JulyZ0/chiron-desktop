@@ -110,6 +110,7 @@ const { readToken, readTokenResult, writeToken, clearToken } = require('./token-
 const { switchMode } = require('./mode-switch.cjs')
 const { wipeLocalData, relaunchAfterWipe } = require('./wipe-data.cjs')
 const { createDeviceFSBridge } = require('./device-fs.cjs')
+const deviceFsModule = require('./device-fs.cjs')
 const { createApprovedRoots, screenRootCandidate } = require('./approved-roots.cjs')
 const openPathGuard = require('./open-path-guard.cjs')
 const { createMountDeps } = require('./mount-deps.cjs')
@@ -709,6 +710,17 @@ async function browserEngineEnv() {
   return env
 }
 
+/**
+ * 取当前活动的原生视图（设备通道执行 browser_* 用）。
+ *
+ * 返回 null 是合法且常见的：用户没打开浏览器面板、
+ * 或窗口刚关。设备通道会把它翻译成一条能指导动作的错误（“先打开面板”）。
+ */
+function browserViewForDevice() {
+  if (!browserViewHost) return null
+  return browserViewHost.getView('main')
+}
+
 function registerBrowserViewIpc() {
   const guard = (event) => {
     assertTrustedSender(event)
@@ -719,7 +731,12 @@ function registerBrowserViewIpc() {
   ipcMain.handle('desktop:browser-view-attach', (event, rect) => {
     guard(event)
     const host = getBrowserViewHost()
-    return host.attach('main', rect)
+    const attached = host.attach('main', rect)
+    // 把视图交给设备通道：服务端下发的 browser_* 要能找到它。
+    // 只在 attach 成功后注入：没有视图时它们应该报“面板未打开”，
+    // 而不是拿到一个半成品去执行。
+    deviceFsModule.setActiveBrowserView(browserViewForDevice())
+    return attached
   })
 
   ipcMain.handle('desktop:browser-view-set-bounds', (event, rect) => {

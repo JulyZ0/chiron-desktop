@@ -34,6 +34,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { spawn } = require('node:child_process')
 const { killProcessTree, killOptions } = require('./proc-tree.cjs')
+const { handleBrowserOp } = require('./device-browser.cjs')
 
 const { isWithin, isUncPath, stripWindowsVerbatim } = require('./approved-roots.cjs')
 const {
@@ -360,6 +361,41 @@ async function ensureRootApproved(msg, deps = {}) {
 }
 
 /** 执行一条设备 op。纯函数化便于单测（不依赖连接状态）。 */
+/**
+ * 浏览器消息的解封与分发（S2）。
+ *
+ * 负载走 DataB64（与文件写入同一条通道，二进制安全），
+ * 所以这里先解 base64 再解 JSON。任何一步失败都要报可读错误——
+ * 这条链路跨了三个进程，一句“操作失败”没法定位。
+ */
+async function handleBrowserMessage(msg, deps = {}) {
+  let request
+  try {
+    const raw = Buffer.from(String((msg && msg.data_b64) || ''), 'base64').toString('utf8')
+    request = JSON.parse(raw)
+  } catch (err) {
+    throw new Error(`invalid browser payload: ${String((err && err.message) || err)}`)
+  }
+  return handleBrowserOp(request, deps)
+}
+
+/**
+ * 当前活动的浏览器视图。
+ *
+ * 主进程在创建视图时注入（见 main.cjs 的 registerBrowserViewIpc）。
+ * 用注入而不是直接 require：本模块不应引入 Electron 依赖，
+ * 否则它连单测都 require 不了。
+ */
+let activeBrowserView = null
+
+function setActiveBrowserView(view) {
+  activeBrowserView = view
+}
+
+function getActiveBrowserView() {
+  return activeBrowserView
+}
+
 async function handleDeviceOp(msg, deps = {}) {
   const op = String((msg && msg.op) || '')
   if (!DEVICE_OPS.has(op)) throw new Error(`unsupported op: ${op}`)
@@ -999,8 +1035,14 @@ function createDeviceFSBridge({
         void (async () => {
           let payload
           try {
-            // 根授权在**执行前**再校验一次：连接建立后名单可能被用户撤销。
-            const result = await handleDeviceOp(msg, { isRootGranted, requestRootApproval })
+            // 浏览器操作（S2）走另一条分支：它没有文件路径、也不应受项目根授权约束。
+            // 但它受另一套约束：只能操作本进程的内嵌视图、只能访问 http/https。
+            // 两者分开是有意的：把浏览器塞进文件操作的分发里，会让
+            // “项目根”变成一个与它无关的前置条件。
+            const isBrowser = String((msg && msg.op) || '') === 'browser'
+            const result = isBrowser
+              ? await handleBrowserMessage(msg, { getView: () => getActiveBrowserView() })
+              : await handleDeviceOp(msg, { isRootGranted, requestRootApproval })
             payload = JSON.stringify({ id: replyId, ok: true, ...result })
           } catch (err) {
             payload = JSON.stringify({ id: replyId, ok: false, error: String((err && err.message) || err) })
@@ -1103,6 +1145,7 @@ function createDeviceFSBridge({
 }
 
 module.exports = {
+  setActiveBrowserView,
   createDeviceFSBridge,
   handleDeviceOp,
   runDeviceGit,

@@ -432,6 +432,56 @@ class BrowserManager:
 _manager: BrowserManager | None = None
 
 
+#: 本进程当前的项目归属（由 agent 循环按会话写入，见 set_device_project）。
+#:
+#: 为什么用模块级变量而不是每次工具调用重新查库：浏览器工具是热路径，每个 click 都
+#: 查一次数据库会把它变成 IO 型操作。归属在一次 run 内是稳定的，随上下文设置一次即可。
+_device_project: str = ""
+
+
+def set_device_project(project_id: str) -> None:
+    """告诉浏览器工具：本次 run 的项目归属。
+
+    空串 = 没有项目（纯聊天会话）。此时浏览器走服务端本地实现。
+    """
+    global _device_project
+    _device_project = str(project_id or "").strip()
+
+
+def _mgr() -> Any:
+    """选择浏览器后端。
+
+    两条路径的边界很清楚：
+
+    * **桌面客户端项目**（有 `_device_project`）——交给用户自己的
+      `WebContentsView` 执行。服务端不起 Chromium，省下 100–300MB/会话，
+      而且 agent 操作的就是用户眼前那一块。
+    * **其余**（团队 Web、未归属项目、单机开发）——服务端本地 Playwright。
+
+    客户端不可用时**不静默回落**本地：那会让“省内存”在某些情况下
+    惄惄失效，而用户以为浏览器跑在自己机器上。错误会从工具层
+    原样返回，由上层提示用户打开桌面端。
+    """
+    global _manager
+    if _device_project:
+        from app.config import settings
+
+        from app.tools.browser_device import DeviceBrowserBackend
+
+        base = str(getattr(settings, "gateway_internal_url", "") or "")
+        token = str(getattr(settings, "internal_token", "") or "")
+        if base and token:
+            return DeviceBrowserBackend(base, token, _device_project)
+        # 配置缺失不能静默降级：那会让“浏览器已下放”成为一个假象。
+        raise BrowserUnavailableError(
+            "device browser backend is not configured: gateway_internal_url / "
+            "internal_token must be set for client-owned projects"
+        )
+    if _manager is None:
+        _manager = BrowserManager()
+    return _manager
+
+
 def _owner() -> str:
     tenant = get_tenant_id_int()
     user = get_user_id()
@@ -445,13 +495,6 @@ def _validate_url(url: str) -> str | None:
     if urlparse(url).scheme.lower() not in ("http", "https"):
         return "only http/https URLs are allowed"
     return None
-
-
-def _mgr() -> BrowserManager:
-    global _manager
-    if _manager is None:
-        _manager = BrowserManager()
-    return _manager
 
 
 def bind_manager(manager: BrowserManager | None) -> None:

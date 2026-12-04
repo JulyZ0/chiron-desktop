@@ -429,3 +429,67 @@ async def test_launch_has_no_system_browser_fallback(monkeypatch):
 def test_detect_system_browser_is_gone():
     """兜底函数必须被删除：留着它早晚会被再次接回去。"""
     assert not hasattr(browser, "_detect_system_browser")
+
+
+# ── 浏览器后端路由（S3） ─────────────────────────────────────
+#
+# 目标很具体：**桌面客户端的项目不在服务端起 Chromium**。这条错了不会有报错，
+# 只会让内存悄悄涨回去 —— 所以必须显式钉住两个方向。
+
+
+def test_plain_session_uses_local_playwright_backend():
+    """没有项目归属（纯聊天 / 团队 Web）时走本地实现。"""
+    browser.set_device_project("")
+    try:
+        assert isinstance(browser._mgr(), browser.BrowserManager)
+    finally:
+        browser.set_device_project("")
+
+
+def test_client_project_routes_to_device_backend(monkeypatch):
+    """有项目归属时走设备后端，**不**实例化 BrowserManager。
+
+    这是省内存的核心：一旦落到 BrowserManager，一个 Chromium 就起来了。
+    """
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "gateway_internal_url", "http://127.0.0.1:8080", raising=False)
+    monkeypatch.setattr(settings, "internal_token", "test-token", raising=False)
+    browser.set_device_project("proj-1")
+    try:
+        mgr = browser._mgr()
+        from app.tools.browser_device import DeviceBrowserBackend
+
+        assert isinstance(mgr, DeviceBrowserBackend)
+        assert not isinstance(mgr, browser.BrowserManager)
+    finally:
+        browser.set_device_project("")
+
+
+def test_client_project_without_config_fails_loud(monkeypatch):
+    """配置缺失时必须报错，不能静默降级到本地 —— 那会让"已下放"变成假象。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "gateway_internal_url", "", raising=False)
+    monkeypatch.setattr(settings, "internal_token", "", raising=False)
+    browser.set_device_project("proj-2")
+    try:
+        with pytest.raises(browser.BrowserUnavailableError, match="device browser backend is not configured"):
+            browser._mgr()
+    finally:
+        browser.set_device_project("")
+
+
+@pytest.mark.asyncio
+async def test_device_backend_unavailable_is_not_silently_swallowed(monkeypatch):
+    """客户端离线时要抛可识别错误，而不是返回一个伪造的成功结果。"""
+    from app.tools.browser_device import DeviceBrowserBackend, DeviceBrowserUnavailableError
+
+    backend = DeviceBrowserBackend("http://127.0.0.1:1", "tok", "proj-3")
+
+    async def _boom(*a, **k):
+        raise DeviceBrowserUnavailableError("browser_device_unavailable: no client")
+
+    monkeypatch.setattr(backend, "_call", _boom)
+    with pytest.raises(DeviceBrowserUnavailableError, match="no client"):
+        await backend.navigate("owner", "https://example.com/")

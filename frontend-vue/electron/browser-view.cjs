@@ -347,6 +347,12 @@ function createBrowserViewHost(electron, options = {}) {
     return true
   }
 
+  /** 取原生视图（设备通道执行 browser_* 时需要它）。 */
+  function getView(hostId) {
+    const entry = hosts.get(String(hostId || 'default'))
+    return entry ? entry.view : null
+  }
+
   function webContentsId(hostId) {
     const entry = hosts.get(String(hostId || 'default'))
     return entry ? entry.view.webContents.id : null
@@ -372,6 +378,7 @@ function createBrowserViewHost(electron, options = {}) {
     navigate,
     executeJavaScript,
     webContentsId,
+    getView,
     currentUrl,
     setNetworkPolicy,
     partition,
