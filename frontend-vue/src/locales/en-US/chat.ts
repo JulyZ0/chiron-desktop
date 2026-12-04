@@ -474,6 +474,12 @@ export default {
   workbench_tab_files: "Files",
   workbench_tab_changes: "Changes",
   workbench_changes_empty: "No uncommitted changes",
+  workbench_tab_artifacts: "Artifacts",
+  workbench_artifacts_empty: "The agent has not written any files in this session",
+  browser_view_blank: "Waiting for the agent to open a page",
+  browser_view_close: "Close the browser panel",
+  browser_view_unavailable:
+    "The browser panel is only available in the desktop app. This environment runs a headless browser; results appear in the tool output",
   workbench_no_vcs: "This project has no version control, so there are no changes to show. Files are still browsable.",
   workbench_git_missing: "git was not found, so changes cannot be listed",
   workbench_changes_truncated: "Too many changes; only some are shown",

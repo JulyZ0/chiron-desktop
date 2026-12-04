@@ -600,7 +600,8 @@ describe('改动页签的单文件 diff', () => {
     const wrapper = await openChangesTab()
     expect(wrapper.findAll('.wb-change').length).toBeGreaterThan(0)
     const tabs = wrapper.findAll('.wb-tab')
-    await tabs[2].trigger('click')
+    // 页签顺序 files/changes/artifacts/timeline：时间线固定在最后一位。
+    await tabs[3].trigger('click')
     await flush()
     await wrapper.findAll('.wb-seg')[1].trigger('click')
     await flush()
@@ -629,8 +630,8 @@ describe('回滚后文件树失效', () => {
 
     // 切到时间线 → 还原点分段，让 CheckpointTimeline 真正挂载
     const tabs = wrapper.findAll('.wb-tab')
-    // 页签顺序：文件 / 改动 / 时间线；时间线默认落在「全部」，还原点是第 2 个分段。
-    await tabs[2].trigger('click')
+    // 页签顺序：文件 / 改动 / 产物 / 时间线；时间线默认落在「全部」，还原点是第 2 个分段。
+    await tabs[3].trigger('click')
     await flush()
     await wrapper.findAll('.wb-seg')[1].trigger('click')
     await flush()
@@ -664,7 +665,7 @@ describe('时间线（合并视图）', () => {
   it('★ 默认分段是「全部」，提交与还原点出现在同一条线上', async () => {
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await wrapper.findAll('.wb-tab')[3].trigger('click')
     await flushPromises()
 
     const segs = wrapper.findAll('.wb-seg')
@@ -682,7 +683,7 @@ describe('时间线（合并视图）', () => {
   it('★ 点还原点行切到还原点分段：危险动作不在只读视图里复制一份', async () => {
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await wrapper.findAll('.wb-tab')[3].trigger('click')
     await flushPromises()
 
     await wrapper.findAll('.tl-row')[1].trigger('click')
@@ -698,10 +699,11 @@ describe('工作台的提交历史（F5）', () => {
   it('显示分支/领先落后与提交，点开看提交 diff', async () => {
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    // 三个页签：文件 / 改动 / 时间线；还原点与提交是时间线内的两个分段
+    // 四个页签：文件 / 改动 / 产物 / 时间线；还原点与提交是时间线内的两个分段。
+    // 时间线固定在最后，产物插在它前面 —— 免得下面的下标跟着页签顺序漂。
     const tabs = wrapper.findAll('.wb-tab')
-    expect(tabs).toHaveLength(3)
-    await tabs[2].trigger('click')
+    expect(tabs).toHaveLength(4)
+    await tabs[3].trigger('click')
     await flushPromises()
     await wrapper.findAll('.wb-seg')[2].trigger('click')
     await flushPromises()
@@ -722,7 +724,7 @@ describe('工作台的提交历史（F5）', () => {
     changesNet.indexCalls.length = 0
     const wrapper = mountPanel({ projectId: 'p1' })
     await flushPromises()
-    await wrapper.findAll('.wb-tab')[2].trigger('click')
+    await wrapper.findAll('.wb-tab')[3].trigger('click')
     await flushPromises()
     await wrapper.findAll('.wb-seg')[2].trigger('click')
     await flushPromises()

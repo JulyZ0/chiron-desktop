@@ -395,4 +395,22 @@ contextBridge.exposeInMainWorld('chironDesktop', {
       return () => ipcRenderer.removeListener(shared.WINDOW_CHANNELS.state, handler)
     },
   },
+
+  /**
+   * 内嵌浏览器视图（P2）。
+   *
+   * 只暴露"告诉主进程这块地方在哪、要不要显示"——页面本身由主进程的
+   * WebContentsView 渲染，渲染进程无法也不需要去碰它的 DOM。
+   * 矩形必须是 CSS px：换算（zoomFactor / scaleFactor）在主进程做，
+   * 页面侧拿不到 devicePixelRatio 与窗口缩放的完整口径。
+   */
+  browserView: {
+    attach: rect => ipcRenderer.invoke('desktop:browser-view-attach', rect),
+    setBounds: rect => ipcRenderer.invoke('desktop:browser-view-set-bounds', rect),
+    setVisible: visible => ipcRenderer.invoke('desktop:browser-view-set-visible', visible),
+    detach: () => ipcRenderer.invoke('desktop:browser-view-detach', null),
+    setNetworkPolicy: policy =>
+      ipcRenderer.invoke('desktop:browser-view-network-policy', policy),
+    status: () => ipcRenderer.invoke('desktop:browser-view-status', null),
+  },
 })

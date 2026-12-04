@@ -11,6 +11,7 @@ import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
   getChatSessionMessages, resolveMediaUrl, listModels,
   createAgent, interruptAgentRun, registerAuthScopedReset, SSE_SILENT_TIMEOUT_MS,
+  getSessionIsolation,
 } from '../api'
 import type { LlmModel, SSEHandle } from '../api'
 import { requestTurnStop, type TurnRef, type TurnStopState } from '../composables/useTurnStop'
@@ -31,7 +32,10 @@ import {
 import SessionStatsPanel from '../components/chat/SessionStatsPanel.vue'
 import ChatHealthPanel from '../components/chat/ChatHealthPanel.vue'
 import { fetchComponentsHealth, isComponentUp, type ComponentsHealth } from '../api/systemHealth'
+import { fetchBrowserRuntimeStatus } from '../api/systemHealth'
 import ChatReferenceDock from '../components/chat/ChatReferenceDock.vue'
+import BrowserViewPanel from '../components/chat/BrowserViewPanel.vue'
+import { browserDockOpen, toggleBrowserDock } from '../components/chat/useBrowserDock'
 import ZCodeSidebar from '../components/shell/ZCodeSidebar.vue'
 import { useAuthStore } from '../stores/auth'
 import { privateKey } from '../utils/privateStorage'
@@ -46,7 +50,6 @@ import { useBackgroundJobs } from '../composables/useBackgroundJobs'
 import { isTerminalJob } from '../api/jobs'
 import { useChatStreamText } from '../composables/useChatStreamText'
 import { createSseDispatcher } from '../composables/useChatSse'
-import type { CompactionInfo, VerificationSnapshot } from '../components/chat/sseProjection'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
@@ -323,10 +326,6 @@ const lastTurnStats = computed<TurnStatsItem | null>(() => {
   }
   return null
 })
-
-// 最近一次自动压缩（问题 4：压缩早已实现，但此前前端完全不可感知 —— 用户只会
-// 觉得"上下文好像丢了/回答变短了"）。引擎现在会发 compaction 事件，这里接住并展示。
-const lastCompaction = ref<CompactionInfo | null>(null)
 
 /**
  * 观测浮层开关。统计与组件健康仍是浮层（看完即关）；
@@ -948,6 +947,12 @@ const {
   loading,
   items,
   streamState,
+  contextSnapshot,
+  budgetSnapshot,
+  cacheSnapshot,
+  lastCompaction,
+  verificationSnapshot,
+  sessionCostCents,
 } = useChatRunState(() => activeSessionId.value)
 
 // N2：修复回合结束（loading true→false）时刷新 diff。失败/取消也算结束：
@@ -975,6 +980,53 @@ const agentWrittenPaths = computed(() => collectAgentWrittenPaths(items.value))
  * 发送新消息时重置；tool_call 帧到达时追加（去重按归一化路径）。
  */
 const turnWrittenPaths = ref<string[]>([])
+
+/**
+ * 当前会话生效的联网策略，喂给内嵌浏览器面板。
+ *
+ * 引擎侧已经会拒绝离线时的 `browser_*` 调用，但**页面自己的请求**（脚本 fetch、
+ * 图片、重定向）不经过工具层。视图层要靠这个值决定 webRequest 拦不拦，所以它是
+ * 第二道闸的唯一输入 —— 这里拿不到就必须当作 "inherit"（不额外拦），而不是猜成
+ * offline：猜错会把本来是通的页面变成一片空白，用户无从判断原因。
+ *
+ * 失败静默回落：这是旁路信息，拉不到不该影响聊天本身。
+ */
+const activeNetworkPolicy = ref<'offline' | 'default' | 'inherit'>('inherit')
+
+/**
+ * 浏览器运行时不可用的原因，直接显示在面板里。
+ *
+ * 空串 = 可用。非空时面板只显示这段说明，不挂原生视图 —— 用户看到的是"为什么用不了、
+ * 该装什么"，而不是一块没有内容的空白。探测失败（null）也当作可用：宁可让用户看到
+ * 一个真的页面加载失败，也不要因为一次探测超时就谎称"浏览器没装"。
+ */
+const browserUnavailableReason = ref('')
+let browserStatusChecked = false
+
+async function refreshBrowserRuntime(): Promise<void> {
+  // 只在首次打开面板时探一次：这是"缺组件"的静态事实，不是每次都要问的活状态。
+  if (browserStatusChecked) return
+  browserStatusChecked = true
+  const status = await fetchBrowserRuntimeStatus()
+  if (!status) return
+  browserUnavailableReason.value = status.available ? '' : String(status.hint || '')
+}
+
+/** 只在有会话时拉一次；切会话重拉。 */
+async function refreshActiveNetworkPolicy(): Promise<void> {
+  const sid = activeSessionId.value
+  if (!sid) {
+    activeNetworkPolicy.value = 'inherit'
+    return
+  }
+  try {
+    const iso = await getSessionIsolation(sid)
+    const effective = iso?.effective?.network_policy
+    activeNetworkPolicy.value = effective === 'offline' ? 'offline' : 'default'
+  } catch {
+    activeNetworkPolicy.value = 'inherit'
+  }
+}
 function noteTurnWrite(d: Record<string, unknown>): void {
   const path = writePathOfToolCall(String(d.name ?? ''), d.arguments)
   if (!path) return
@@ -1229,17 +1281,10 @@ const {
 // 票据形状与归属见 `components/chat/interactionScope.ts`（`ScopedQuestion`）：H59 起
 // 提问与审批共用同一个按会话建图的仓库，`pendingQuestions` 只是"当前视图会话"的投影。
 
-// 任务预算快照（引擎 `done` 事件带 `budget={轴: {used, limit}}`，`limit=0` 表示该轴不限）。
-const budgetSnapshot = ref<Record<string, { used?: number; limit?: number }> | null>(null)
-// 会话累计成本（分）。计价在**网关**侧（`/v1/sessions/{id}/metrics`），引擎只产 token。
-const sessionCostCents = ref<number | null>(null)
-// 上下文快照（引擎 `done` 带 `context={used, limit, compact_ratio}`）。阈值也由引擎给出，
-// 前端不写死常量 —— 它可被租户/模式覆盖。
-const contextSnapshot = ref<{ used?: number; limit?: number; compact_ratio?: number; breakdown?: Record<string, number>; largest?: Array<{ class?: string; role?: string; tokens?: number }>; estimated?: boolean } | null>(null)
-// 前缀缓存诊断（引擎 `done` 带 `cache={prefix_changed: ["system"|"tools"]}`）。空数组 = 逐字未变。
-const cacheSnapshot = ref<{ prefix_changed?: string[]; first_turn?: boolean } | null>(null)
-/** 本轮验证结论（N6）：工作台 diff 徽标与消息流提示共用。 */
-const verificationSnapshot = ref<VerificationSnapshot | null>(null)
+// 遥测快照（上下文构成 / 预算 / 缓存 / 压缩 / 验证结论 / 会话成本）都在
+// `useChatRunState` 里**按会话**存：它们的写点全在 SSE 的 `done` 分支上，而 `done`
+// 可能属于后台会话。放在视图级单值 ref 里，切会话后就会显示上一个会话的读数 ——
+// "上下文构成错乱"正是这么来的。读取点不变，仍用这些名字。
 
 // 提问的等待上限，与后端 `runtime.ASK_ANSWER_TTL_SECONDS = 300` 对齐。
 // 超时后后端把 `{"error": "user did not answer in time"}` 当**工具结果**回给模型，
@@ -1324,18 +1369,18 @@ async function answerQuestion(question: ScopedQuestion, answer: string) {
 }
 
 /** 成本常显：计价在网关侧，引擎只管 token，所以要拉会话级 metrics。 */
-async function refreshSessionCost() {
-  const sid = activeSessionId.value
-  if (!sid) {
-    sessionCostCents.value = null
-    return
-  }
+async function refreshSessionCost(targetSid?: string) {
+  // 显式传入会话：`done` 可能来自后台会话，按 activeSessionId 写会把 A 的成本记到 B。
+  const sid = targetSid || activeSessionId.value
+  if (!sid) return
+  // `runOf` 取到的是**该会话**的运行时对象（响应式代理），await 期间切走也不会写错。
+  const run = runOf(sid)
   try {
     const m = await getSessionMetrics(sid)
-    sessionCostCents.value = Number(m?.totals?.cost_cents ?? 0)
+    run.costCents = Number(m?.totals?.cost_cents ?? 0)
   } catch {
     // 拉不到就不显示 —— 这是展示信息，不该打断对话
-    sessionCostCents.value = null
+    run.costCents = null
   }
   void checkBudgetWarning()
 }
@@ -2133,8 +2178,14 @@ onMounted(loadPluginSurfaces)
 
 // 后台任务：进入会话先拉一次（刷新后恢复列表），之后由 job.* SSE 事件增量更新。
 const backgroundJobs = useBackgroundJobs()
+watch(browserDockOpen, (open) => {
+  if (open) void refreshBrowserRuntime()
+})
+
 watch(activeSessionId, (id) => {
   if (id) void backgroundJobs.refresh(id)
+  // 联网策略随会话变：内嵌浏览器的视图层拦截依赖它（见 activeNetworkPolicy）。
+  void refreshActiveNetworkPolicy()
 }, { immediate: true })
 const runningBackgroundJobs = computed(
   () => backgroundJobs.runningCount(activeSessionId.value),
@@ -2431,11 +2482,17 @@ useKeyboardShortcuts({
       // 所有“辅助面板”共用一个 Esc 语义：子 Agent 栏 > 分屏参考 > 工作台 > 侧栏。
       // 顺序按“打开后离用户当前任务最近”排，而不是按打开时间。
       when: () =>
-        panelOpen.value || workbenchOpen.value || !!splitSessionId.value || subagentDockOpen.value,
+        panelOpen.value ||
+        workbenchOpen.value ||
+        !!splitSessionId.value ||
+        subagentDockOpen.value ||
+        browserDockOpen.value,
       handler: () => {
         if (subagentDockOpen.value) setSubagentDockOpen(false)
         else if (splitSessionId.value) splitSessionId.value = ''
         else if (workbenchOpen.value) setWorkbenchOpen(false)
+        // 浏览器栏最后关：它是"看 agent 在做什么"的观测面，不该抢在最前面被 Esc 掉。
+        else if (browserDockOpen.value) toggleBrowserDock()
         else panelOpen.value = false
       },
       preventDefault: false,
@@ -3074,7 +3131,7 @@ const onSSEMessage = createSseDispatcher({
   clearPendingInboxWake,
   scheduleGapResync,
   flushGapResync,
-  refreshSessionCost: () => { void refreshSessionCost() },
+  refreshSessionCost: sid => { void refreshSessionCost(sid) },
   // 首轮后自动命名是网关异步完成的：收到事件就重拉会话列表，侧栏/标签页即时更新。
   onSessionRenamed: () => { void loadSessions() },
   interactionScope: {
@@ -3509,6 +3566,16 @@ function continueGeneration() {
         @retry-project="refreshActiveProject"
       />
     </Transition>
+    <!-- 内嵌浏览器（P2）：一块由主进程原生视图覆盖的占位区。
+         默认折叠 —— 它是"看 agent 在做什么"的观测面，不是常驻装饰。 -->
+    <BrowserViewPanel
+      v-if="browserDockOpen"
+      class="browser-view-panel"
+      :visible="browserDockOpen"
+      :network-policy="activeNetworkPolicy"
+      :unavailable-reason="browserUnavailableReason"
+      @close="toggleBrowserDock()"
+    />
     <ChatReferenceDock
       v-if="splitSessionId || subagentDockOpen"
       v-model:active="rightDockTab"

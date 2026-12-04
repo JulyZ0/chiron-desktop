@@ -477,6 +477,12 @@ export default {
   workbench_tab_files: "الملفات",
   workbench_tab_changes: "التغييرات",
   workbench_changes_empty: "لا توجد تغييرات غير مُودَعة",
+  workbench_tab_artifacts: "المخرجات",
+  workbench_artifacts_empty: "لم يكتب الوكيل أي ملفات في هذه الجلسة بعد",
+  browser_view_blank: "في انتظار أن يفتح الوكيل صفحة",
+  browser_view_close: "إغلاق لوحة المتصفح",
+  browser_view_unavailable:
+    "لوحة المتصفح متاحة في تطبيق سطح المكتب فقط. هذه البيئة تشغّل متصفحاً بلا واجهة، وتظهر النتائج في مخرجات الأدوات",
   workbench_no_vcs: "هذا المشروع بلا نظام تحكم بالإصدارات، لذا لا توجد تغييرات لعرضها. ما زال بإمكانك تصفح الملفات.",
   workbench_git_missing: "لم يُعثر على git، لذا يتعذّر سرد التغييرات",
   workbench_changes_truncated: "التغييرات كثيرة، ويُعرض بعضها فقط",

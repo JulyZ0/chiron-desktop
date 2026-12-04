@@ -28,6 +28,13 @@ import { computed, reactive, shallowRef } from 'vue'
 import type { SubagentEvent } from '../api/subagent'
 import type { ChatItem } from '../components/chat/chat-types'
 import type { TurnRef, TurnStopState } from './useTurnStop'
+import type {
+  BudgetSnapshot,
+  CacheSnapshot,
+  CompactionInfo,
+  ContextSnapshot,
+  VerificationSnapshot,
+} from '../components/chat/sseProjection'
 
 export interface SessionRunState {
   /** 该会话的消息列表：切换会话时**不再清空**，后台继续追加 */
@@ -67,6 +74,21 @@ export interface SessionRunState {
   turn?: TurnRef
   /** 停止请求的现场（H58）：`stopping` = 已下发、等确认；`failed` = 未确认、可重试 */
   stop?: TurnStopState
+  /**
+   * 遥测快照（引擎 `done` 帧携带），**按会话存**。
+   *
+   * 此前它们是视图里的单个 `ref`：`done` 一到就无条件覆盖，于是切到另一个会话后
+   * 仍显示上一个会话的上下文构成 / 预算 / 缓存状态 —— 切得越频繁串得越离谱。
+   * 放进 run state 后语义与 `items` 一致：每个会话各留一份，模板读的是当前会话那一份。
+   */
+  contextSnapshot?: ContextSnapshot | null
+  budgetSnapshot?: Record<string, BudgetSnapshot> | null
+  cacheSnapshot?: CacheSnapshot | null
+  lastCompaction?: CompactionInfo | null
+  /** 本轮验证结论（N6）：工作台 diff 徽标与消息流提示共用。 */
+  verificationSnapshot?: VerificationSnapshot | null
+  /** 会话累计成本（分）。计价在网关侧，引擎只产 token。 */
+  costCents?: number | null
 }
 
 /**
@@ -104,6 +126,12 @@ export function useChatRunState(getActiveSessionId: () => string) {
         streamTextId: '',
         streamReasonId: '',
         streamStatsId: '',
+        contextSnapshot: null,
+        budgetSnapshot: null,
+        cacheSnapshot: null,
+        lastCompaction: null,
+        verificationSnapshot: null,
+        costCents: null,
       })
       // 必须取回 `runtimes.get()` 的**代理**，而不是刚构造的原始对象 ——
       // 原始对象不在响应式系统里，后续 push 不会触发更新。
@@ -171,6 +199,32 @@ export function useChatRunState(getActiveSessionId: () => string) {
     },
   })
 
+  /**
+   * 遥测快照的读写代理：与 `items` / `loading` 同一套规则 —— SSE 回写落在
+   * `withRun` 指向的会话，视图读取落在当前会话。用可写 computed 而不是普通 ref，
+   * 正是为了让「写哪一个会话」由作用域决定。
+   */
+  function snapshotField<K extends 'contextSnapshot' | 'budgetSnapshot' | 'cacheSnapshot'
+    | 'lastCompaction' | 'verificationSnapshot' | 'costCents'>(key: K) {
+    // 字段在接口上是可选的（旧运行时对象没有它们，见测试里的手工构造），但对外必须
+    // 收敛成 `X | null`：`undefined` 漏到模板里会让 `:prop` 与 ports 的 `Ref<X | null>`
+    // 类型不兼容，也会让"没值"出现两种写法。
+    type V = NonNullable<SessionRunState[K]>
+    return computed<V | null>({
+      get: () => (writingRun.value ?? currentRun.value)[key] ?? null,
+      set: (v) => {
+        ;(writingRun.value ?? currentRun.value)[key] = v
+      },
+    })
+  }
+
+  const contextSnapshot = snapshotField('contextSnapshot')
+  const budgetSnapshot = snapshotField('budgetSnapshot')
+  const cacheSnapshot = snapshotField('cacheSnapshot')
+  const lastCompaction = snapshotField('lastCompaction')
+  const verificationSnapshot = snapshotField('verificationSnapshot')
+  const sessionCostCents = snapshotField('costCents')
+
   /** SSE 回调整段跑在 `withRun(...)` 的同步作用域内，因此返回事件所属会话的那一份。 */
   function streamState(): SessionRunState {
     return writingRun.value ?? currentRun.value
@@ -186,5 +240,11 @@ export function useChatRunState(getActiveSessionId: () => string) {
     loading,
     items,
     streamState,
+    contextSnapshot,
+    budgetSnapshot,
+    cacheSnapshot,
+    lastCompaction,
+    verificationSnapshot,
+    sessionCostCents,
   }
 }

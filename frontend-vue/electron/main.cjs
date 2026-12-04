@@ -23,6 +23,8 @@
 const {
   app,
   BrowserWindow,
+  // 内嵌浏览器视图（P1）：agent 操作的页面由主进程亲自渲染，见 browser-view.cjs。
+  WebContentsView,
   shell,
   Menu,
   ipcMain,
@@ -58,6 +60,10 @@ const {
   probe,
 } = require('./config.cjs')
 const shared = require('./shared.cjs')
+const browserViewModule = require('./browser-view.cjs')
+const browserCdp = require('./browser-cdp.cjs')
+const browserHighlight = require('./browser-highlight.cjs')
+const { startHighlightServer } = require('./browser-highlight-server.cjs')
 const captchaCsp = require('./captcha-csp.cjs')
 const pluginHost = require('./plugin-host.cjs')
 // 插件 UI 的自定义 scheme 必须在 app ready 之前登记；否则 renderer 里的
@@ -634,6 +640,137 @@ function assertTrustedSender(event) {
   return verdict
 }
 
+/**
+ * 内嵌浏览器视图宿主（P1）。
+ *
+ * 惰性创建：绝大多数会话根本不用浏览器工具，启动时就建视图等于白占一个
+ * 渲染进程（每个约 100MB+）。第一次 attach 才初始化。
+ *
+ * 窗口取 mainWindow：视图必须叠在**用户正在看的那个窗口**上，否则它会挂在
+ * 一个不可见的窗口里，agent 的操作就白做了。
+ */
+let browserViewHost = null
+
+function getBrowserViewHost() {
+  if (browserViewHost) return browserViewHost
+  browserViewHost = browserViewModule.createBrowserViewHost(
+    { WebContentsView },
+    { getWindow: () => mainWindow },
+  )
+  return browserViewHost
+}
+
+/**
+ * 引擎侧浏览器环境变量（P3 + P4）。
+ *
+ * 两个端点都可能是空串，引擎侧各自有降级路径：
+ *   - 没有 `CHIRON_BROWSER_CDP_URL` ⇒ 引擎自己起 headless 浏览器（团队模式正常）；
+ *   - 没有高亮端点 ⇒ 只少了"每步描边"，工具行为不变。
+ * 所以这里失败不抛，宁可少一个可视化，也不让引擎起不来。
+ *
+ * 高亮 token 每次启动重新生成：它只用于"本次进程内的引擎 → 本进程"这一条链路，
+ * 没必要持久化；持久化反而让它有机会被别的进程读到。
+ */
+let browserHighlightService = null
+
+async function browserEngineEnv() {
+  const env = {}
+
+  const cdpUrl = await browserCdp
+    .readCdpEndpoint({ userDataDir: app.getPath('userData') })
+    .catch(() => null)
+  if (cdpUrl) env.CHIRON_BROWSER_CDP_URL = cdpUrl
+
+  try {
+    if (!browserHighlightService) {
+      browserHighlightService = await startHighlightServer({
+        token: crypto.randomBytes(24).toString('hex'),
+        onHighlight: async (request) => {
+          // 视图还没建（agent 直接调工具、用户没开面板）时静默跳过：
+          // 这是常态，不是错误。
+          if (!browserViewHost) return { skipped: 'no-view' }
+          const script = browserHighlight.buildHighlightScript(request)
+          try {
+            return await browserViewHost.executeJavaScript('main', script)
+          } catch (err) {
+            // 高亮失败不能影响操作：这里只记 debug，由引擎侧当作"画不上"忽略。
+            logMain('debug', `browser highlight failed: ${err?.message || err}`)
+            return { skipped: 'error' }
+          }
+        },
+      })
+    }
+    env.CHIRON_BROWSER_HIGHLIGHT_URL = browserHighlightService.url
+    env.CHIRON_BROWSER_HIGHLIGHT_TOKEN = browserHighlightService.token
+  } catch (err) {
+    logMain('warn', `browser highlight server unavailable: ${err?.message || err}`)
+  }
+
+  return env
+}
+
+function registerBrowserViewIpc() {
+  const guard = (event) => {
+    assertTrustedSender(event)
+    // 只有主界面能操作这个视图：辅助页（setup/error）没有浏览器面板。
+    return true
+  }
+
+  ipcMain.handle('desktop:browser-view-attach', (event, rect) => {
+    guard(event)
+    const host = getBrowserViewHost()
+    return host.attach('main', rect)
+  })
+
+  ipcMain.handle('desktop:browser-view-set-bounds', (event, rect) => {
+    guard(event)
+    if (!browserViewHost) return false
+    return browserViewHost.setBounds('main', rect)
+  })
+
+  ipcMain.handle('desktop:browser-view-set-visible', (event, visible) => {
+    guard(event)
+    if (!browserViewHost) return false
+    const minimized = Boolean(mainWindow && mainWindow.isMinimized && mainWindow.isMinimized())
+    // 最小化时必须隐藏：原生视图不会跟着收进任务栏，会浮在桌面上。
+    const show = browserViewModule.shouldShowView({
+      visible: Boolean(visible),
+      minimized,
+      bounds: { width: 1, height: 1 },
+    })
+    return browserViewHost.setVisible('main', show)
+  })
+
+  /**
+   * 设定离线策略。策略来自工作台的隔离设置（`network_policy`），由渲染进程在
+   * 每次设置变化时同步过来 —— 主进程无从得知用户在界面上选了什么。
+   *
+   * 引擎侧已经在工具层拒绝浏览器调用，但页面自身的请求（脚本 fetch、图片、重定向）
+   * 不经过工具层，只有视图层的 webRequest 拦截能挡住。
+   */
+  ipcMain.handle('desktop:browser-view-network-policy', (event, policy) => {
+    guard(event)
+    if (!browserViewHost) return false
+    return browserViewHost.setNetworkPolicy('main', String(policy || 'inherit'))
+  })
+
+  ipcMain.handle('desktop:browser-view-detach', (event) => {
+    guard(event)
+    if (!browserViewHost) return false
+    return browserViewHost.detach('main')
+  })
+
+  ipcMain.handle('desktop:browser-view-status', (event) => {
+    guard(event)
+    if (!browserViewHost) return { attached: false, webContentsId: null, url: '' }
+    return {
+      attached: true,
+      webContentsId: browserViewHost.webContentsId('main'),
+      url: browserViewHost.currentUrl('main'),
+    }
+  })
+}
+
 //: 允许发特权 IPC 的 webContents（主窗口 + 主窗口的全部子窗口）。
 const trustedWebContents = new Set()
 //: webContents id → 窗口种类（main / setup / error），用于能力表。
@@ -920,6 +1057,9 @@ async function tryStartGoStack(options = {}) {
       onEngineExit: notifyEngineExit,
       // 自愈放弃才通知：这条是"放弃了"，与上一条"抖了一下"必须能区分开。
       onSupervisorGiveUp: notifySupervisorGiveUp,
+      // 内嵌浏览器的两个端点（P3 靠前者把页面变成"用户眼前那一块"，P4 靠后者
+      // 把每一步操作画出来）。都可能是空串 —— 引擎侧会各自降级，不会因此起不来。
+      env: await browserEngineEnv(),
     })
 
     logMain(
@@ -2118,10 +2258,13 @@ function createWindow() {
     // 两边状态始终一致。托盘图标缺失时不动任务栏：否则窗口最小化后既没有任务栏
     // 按钮、也没有托盘入口，等于把它弄丢了。
     mainWindow.on('minimize', () => {
+      // 原生视图不会跟着收进任务栏，最小化后它会浮在桌面上 —— 必须显式隐藏。
+      browserViewHost?.setVisible('main', false)
       if (!tray || !mainWindow || mainWindow.isDestroyed()) return
       mainWindow.setSkipTaskbar(true)
     })
     mainWindow.on('restore', () => {
+      // 还原时交回给页面：面板是否展开由渲染进程的 visible 决定，这里不擅自显示。
       if (!mainWindow || mainWindow.isDestroyed()) return
       mainWindow.setSkipTaskbar(false)
     })
@@ -2217,6 +2360,14 @@ function createWindow() {
   }
 
   mainWindow.on('closed', () => {
+    // 视图挂在窗口的 contentView 上：窗口没了必须一起销毁，否则 webContents
+    // 会成为没有宿主的僵尸渲染进程，内存不回收、页面继续跑（甚至继续联网）。
+    try {
+      browserViewHost?.destroyAll()
+    } catch (err) {
+      logMain('debug', `browser view destroy failed: ${err?.message || err}`)
+    }
+    browserViewHost = null
     mainWindow = null
   })
 
@@ -2857,6 +3008,13 @@ projectRoots = createApprovedRoots({
   log: (level, message) => logMain(level, message),
 })
 
+// 内嵌浏览器的 CDP 端点（P4/P3 的落地前提）。
+//
+// 这一步**必须**在 whenReady 之前：`remote-debugging-port` 只在进程启动时读一次，
+// 之后 appendSwitch 静默无效。失效的表现是"浏览器面板一直空白、agent 却在正常工作"，
+// 没有报错，很难反查。端口用 0 让 Chromium 自选，实际值稍后从 DevToolsActivePort 读。
+browserCdp.enableCdp(app, { enabled: process.env.CHIRON_BROWSER_EMBEDDED !== '0' })
+
 // 单实例：第二次启动时聚焦已有窗口，而不是再开一个进程
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {
@@ -3018,6 +3176,8 @@ if (!gotLock) {
     // 用 mainWindow 会作用到错误的窗口，或者干脆什么都没发生。
     registerWindowControlIpc()
     registerAutoLock()
+    // 内嵌浏览器视图的通道。惰性建视图：不用浏览器工具的会话不付这份开销。
+    registerBrowserViewIpc()
 
     // 安装页的「取消」与「换源重试」。
     // 只允许安装窗口自己触发：这两个动作会中止本进程里正在跑的 uv，

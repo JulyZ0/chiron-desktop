@@ -66,7 +66,7 @@ export async function fetchComponentsHealth(): Promise<ComponentsHealth | null> 
   }
 }
 
-/** 浏览器运行时状态（内置 Chromium / 系统 Chrome/Edge / CDP）。 */
+/** 浏览器运行时状态（内置 Chromium / 应用内嵌视图的 CDP）。外部浏览器不在候选之列。 */
 export interface BrowserRuntimeStatus {
   playwright_installed: boolean
   source: 'bundled' | 'system' | 'explicit' | 'cdp' | 'unavailable' | string

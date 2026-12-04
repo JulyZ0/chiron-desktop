@@ -207,6 +207,8 @@ make dep-audit      # govulncheck / pip-audit / pnpm audit（缺工具记 SKIP�
 设计思想或开源代码参考：
 
 - deepseek-harness:super-agents — <https://www.bilibili.com/opus/1265361021143351318>
+- ZCode — <https://github.com/zai-org/ZCode>
+- DeepSeek-Reasonix — <https://github.com/esengine/DeepSeek-Reasonix>
 - 会话地图 — <https://github.com/liangmianya/dsh-synapse>
 
 ## 许可

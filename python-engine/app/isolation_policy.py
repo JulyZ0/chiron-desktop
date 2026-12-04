@@ -269,12 +269,35 @@ def is_secret_path(path: str) -> bool:
     return False
 
 
+#: 浏览器工具的**本地**白名单：offline 下这些照常可用。
+#:
+#: 为什么不是整块禁掉：禁网的用户要的是"别把数据送出去"，不是"别用浏览器"。
+#: 用 localhost 上的文档站、内网的管理页、自己刚起的开发服务器，都符合这个意图。
+#: 真正的边界在 URL 上（见 :func:`browser_url_denial`），不在工具上。
+BROWSER_LOCAL_TOOLS: frozenset[str] = frozenset(
+    {
+        "browser_tab_list",
+        "browser_tab_create",
+        "browser_tab_switch",
+        "browser_tab_close",
+        "browser_read",
+        "browser_screenshot",
+        "browser_scroll",
+        "browser_get_state",
+    }
+)
+
+
 def network_tool_denial(tool_name: str, *, source: str = "builtin") -> str | None:
     """工具执行前的网络策略判定；``None`` = 放行。"""
     policy = policy_from_context()
     if not policy.offline:
         return None
     name = (tool_name or "").strip()
+    # 浏览器工具在 offline 下**放行**：边界改由 URL 判定守（`browser_url_denial`）。
+    # 否则"禁网"和"禁用浏览器"被混成一件事，用户想在内网查个页面也做不到。
+    if name.startswith(BROWSER_TOOL_PREFIX):
+        return None
     if (
         source == "mcp"
         or name in NETWORK_TOOL_NAMES
@@ -392,3 +415,75 @@ def is_loopback_host(host: str) -> bool:
 
 def env_is_offline() -> bool:
     return os.environ.get(NETWORK_ENV_KEY, "").strip().lower() == NetworkPolicy.OFFLINE.value
+
+
+def _host_is_local(host: str) -> bool:
+    """主机名/字面量 IP 是否落在"本机或内网"。"""
+    import ipaddress
+    import socket
+
+    name = (host or "").strip().strip("[]").lower()
+    if not name:
+        return False
+    if name in {"localhost", "localhost.localdomain"} or name.endswith(".localhost"):
+        return True
+
+    def _private(ip_text: str) -> bool:
+        try:
+            ip = ipaddress.ip_address(ip_text)
+        except ValueError:
+            return False
+        # IPv4 直接看 is_private / 链路本地；IPv6 还要认 ULA 与回环。
+        if ip.is_loopback or ip.is_link_local or ip.is_private:
+            return True
+        mapped = getattr(ip, "ipv4_mapped", None)
+        return bool(mapped and (mapped.is_loopback or mapped.is_link_local or mapped.is_private))
+
+    if _private(name):
+        return True
+
+    # 域名要解析后再判：`internal.corp` 这类内网域名只有解析才知道落点。
+    # 解析失败当作"不可判定"，按非本地处理（安全侧默认拒绝）。
+    try:
+        infos = socket.getaddrinfo(name, None)
+    except Exception:  # noqa: BLE001 — 解析不了就按外网对待
+        return False
+    addrs = {info[4][0] for info in infos if info and info[4]}
+    return bool(addrs) and all(_private(a) for a in addrs)
+
+
+def browser_url_denial(url: str, *, tool_name: str = "browser_navigate") -> str | None:
+    """``network=offline`` 下浏览器能去哪些地址；``None`` = 放行。
+
+    浏览器工具本身在 offline 下是**可用**的（见 :func:`network_tool_denial`），
+    边界落在这里：只允许本机与内网。这样"禁网"既不等于"禁用浏览器"，也不至于让
+    浏览器成为绕过策略的后门。
+
+    三道判据，缺一不可：
+    1. 只允许 http/https —— 与工具层 ``_validate_url`` 同一口径；
+    2. 具体 IP 必须在私有/回环/链路本地段内；
+    3. 域名先解析，**所有**结果都必须是内网地址（防止 DNS 返回一公一私时的绕过）。
+    """
+    from urllib.parse import urlparse
+
+    policy = policy_from_context()
+    if not policy.offline:
+        return None
+
+    raw = (url or "").strip()
+    if not raw:
+        return None  # 没有地址可判（例如 tab 操作），交给工具自己校验
+
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() not in ("http", "https"):
+        return (
+            f"isolation_network_denied: tool '{tool_name}' only allows http/https "
+            f"when network policy is {policy.network.value}"
+        )
+    if _host_is_local(parsed.hostname or ""):
+        return None
+    return (
+        f"isolation_network_denied: tool '{tool_name}' cannot reach '{parsed.hostname}' "
+        f"when network policy is {policy.network.value} (only local/private hosts are "
+        f"allowed; source={policy.source_network})"
+    )

@@ -5,9 +5,15 @@ Playwright。这样浏览器能力不依赖网关的 RPA 桥，桌面端和团�
 
 隔离边界：
 - 每个 `tenant:user` 一个独立的 BrowserContext，cookie / storage 不串；
-- 默认 headless；Playwright Chromium 未下载时自动回退系统 Chrome/Edge；
-- `CHIRON_BROWSER_EXECUTABLE` 指定浏览器，`CHIRON_BROWSER_CDP_URL` 连接现有 CDP；
+- 默认 headless；
+- `CHIRON_BROWSER_CDP_URL` 连接桌面端**内嵌视图**的 CDP 端点；
 - `CHIRON_BROWSER_HEADLESS=0` 可让本机调试时显示窗口。
+
+**不提供外部浏览器后端**（系统 Chrome/Edge、用户自己的 Chrome）。它们跑在本进程
+之外，隔离分区、离线 webRequest 拦截、每步高亮注入都无处落脚 —— 用上去等于让
+"禁网"和"隔离"变成一句空话，而用户以为策略仍在生效。允许的只有两种：Playwright
+自带 Chromium（我们启动的进程）、或指向本应用内嵌视图的 CDP。显式设置
+`CHIRON_BROWSER_EXECUTABLE` 会直接报错而不是静默降级。
 
 失败语义：Playwright 未安装、浏览器二进制缺失、CDP 连接失败都抛
 ``BrowserUnavailableError``；工具层不返回“假成功”。
@@ -17,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import os
 from dataclasses import dataclass
@@ -36,29 +43,31 @@ class BrowserUnavailableError(RuntimeError):
     """浏览器后端不可用（未安装 / 无浏览器二进制 / CDP 连不上）。"""
 
 
-def _detect_system_browser() -> str | None:
-    """找本机已安装的 Chrome/Edge；找不到返回 None。
+def _refuse_external_executable(requested: str) -> BrowserUnavailableError:
+    """拒绝任何"外部浏览器"作为执行后端。
 
-    Playwright 自带的 Chromium 未下载时，用它兜底，避免“工具装了但浏览器没装”
-    直接不可用。显式 `CHIRON_BROWSER_EXECUTABLE` 优先于这里的探测。
+    这条限制不是保守，是**能力事实**：外部浏览器（系统 Chrome/Edge、用户自己的
+    Chrome）不受本进程控制。一旦把 agent 指过去，下面这些保证会**同时**失效：
+
+    - 独立 partition / cookie 隔离：它用用户自己的 profile，带着全部登录态；
+    - 离线策略的 webRequest 拦截：那是我们视图上的钩子，外部进程根本没有；
+    - 每步高亮的注入：注入点在主进程的 `WebContentsView` 上；
+    - 生命周期与安全基线：退出、销毁、`will-navigate` 白名单都管不到它。
+
+    换句话说，"禁网"与"隔离"在外部浏览器上是一句空话。所以宁可报不可用，也不
+    提供一条看起来能用、实际把策略绕过去的路径。
+
+    允许的只有两种：Playwright 自带 Chromium（我们启动、参数可控），或
+    `CHIRON_BROWSER_CDP_URL` 指向**本应用内嵌视图**的端点。
     """
-    import shutil
-
-    candidates = [
-        os.path.join(os.environ.get("PROGRAMFILES", ""), "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(os.environ.get("PROGRAMFILES(X86)", ""), "Google", "Chrome", "Application", "chrome.exe"),
-        os.path.join(os.environ.get("PROGRAMFILES", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(os.environ.get("PROGRAMFILES(X86)", ""), "Microsoft", "Edge", "Application", "msedge.exe"),
-        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
-    ]
-    for candidate in candidates:
-        if candidate and os.path.isfile(candidate):
-            return candidate
-    for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge", "msedge"):
-        found = shutil.which(name)
-        if found:
-            return found
-    return None
+    return BrowserUnavailableError(
+        "browser backend rejected: external browsers are not supported "
+        f"(requested executable: {requested}). External Chrome/Edge runs outside this "
+        "process, so partition isolation, the offline webRequest gate and action "
+        "highlighting cannot be enforced on it. Use the bundled Playwright Chromium "
+        "(`python -m playwright install chromium`), or set CHIRON_BROWSER_CDP_URL to "
+        "this app's embedded view endpoint."
+    )
 
 
 def browser_runtime_status() -> dict[str, object]:
@@ -79,34 +88,41 @@ def browser_runtime_status() -> dict[str, object]:
     if bundled:
         root = Path(bundled)
         bundled_ok = root.is_dir() and any(root.glob("chromium-*"))
-    explicit = (os.getenv("CHIRON_BROWSER_EXECUTABLE") or "").strip()
+    # 只认两种后端：内嵌视图的 CDP，或我们自己的 Chromium。
+    # 外部浏览器（系统 Chrome/Edge）**不列为候选**：它不受本进程控制，
+    # 隔离分区、离线拦截、高亮注入在它身上全都不成立（见 _refuse_external_executable）。
     cdp = (os.getenv("CHIRON_BROWSER_CDP_URL") or "").strip()
-    system = _detect_system_browser()
+    rejected = (os.getenv("CHIRON_BROWSER_EXECUTABLE") or "").strip()
     if cdp:
         source = "cdp"
-    elif explicit:
-        source = "explicit"
     elif bundled_ok:
         source = "bundled"
-    elif system:
-        source = "system"
     else:
         source = "unavailable"
+    available = playwright_installed and source != "unavailable"
+    if available:
+        hint = ""
+    elif rejected:
+        # 用户显式配了外部可执行文件：说清为什么不用它，而不是含糊地说"不可用"。
+        hint = (
+            "不支持外部浏览器（不受本进程控制，隔离与禁网都无法生效）："
+            "请清除 CHIRON_BROWSER_EXECUTABLE，并重装安装包（内置 Chromium）"
+        )
+    else:
+        hint = (
+            "Playwright 未安装或内置 Chromium 缺失：请重装安装包，"
+            "或执行 `python -m playwright install chromium`"
+        )
     return {
         "playwright_installed": playwright_installed,
         "source": source,
         "bundled_path": bundled,
         "bundled_available": bundled_ok,
-        "system_browser": system or "",
-        "explicit_executable": explicit,
+        "system_browser": "",
+        "explicit_executable": rejected,
         "cdp_url": cdp,
-        "available": playwright_installed and source != "unavailable",
-        "hint": ""
-        if playwright_installed and source != "unavailable"
-        else (
-            "Playwright 未安装或没有可用浏览器：请重装安装包（内置 Chromium），"
-            "或安装系统 Chrome/Edge，或设置 CHIRON_BROWSER_EXECUTABLE/CDP_URL"
-        ),
+        "available": available,
+        "hint": hint,
     }
 
 
@@ -127,6 +143,9 @@ class BrowserManager:
         self._active: dict[str, int] = {}
         self._next_tab = 1
         self._lock = asyncio.Lock()
+        #: 当前浏览器是否为 CDP 连上来的**别人的**浏览器。决定 close 的语义：
+        #: 连上来的不能 close()，那会把用户桌面端的视图一起关掉。
+        self._cdp_attached = False
 
     async def _ensure_browser(self) -> Any:
         if self._browser is not None:
@@ -141,42 +160,52 @@ class BrowserManager:
 
         self._pw = await async_playwright().start()
         cdp = os.getenv("CHIRON_BROWSER_CDP_URL", "").strip()
-        executable = os.getenv("CHIRON_BROWSER_EXECUTABLE", "").strip()
         headless = os.getenv("CHIRON_BROWSER_HEADLESS", "1").strip().lower() not in {
             "0",
             "false",
             "no",
         }
+        # 显式要求外部浏览器时直接拒绝：放行它等于让隔离与禁网静默失效。
+        # 必须在这里就失败（而不是"用了但没生效"），否则用户以为策略在保护他。
+        requested = os.getenv("CHIRON_BROWSER_EXECUTABLE", "").strip()
+        if requested:
+            await self._pw.stop()
+            self._pw = None
+            raise _refuse_external_executable(requested)
+
         try:
             if cdp:
-                self._browser = await self._pw.chromium.connect_over_cdp(cdp)
-            else:
-                kwargs: dict[str, Any] = {"headless": headless}
-                if executable:
-                    # 复用已安装的 Chrome/Edge，避免强制下载 Playwright Chromium。
-                    kwargs["executable_path"] = executable
+                # CDP 是**优先路径但不是唯一路径**：桌面端会给出内嵌视图的端点，团队
+                # 模式 / 视图还没起来时端点不存在。退回自己 launch 在功能上完全等价，
+                # 只是用户看不见画面。
                 try:
-                    self._browser = await self._pw.chromium.launch(**kwargs)
-                except Exception as first:  # noqa: BLE001 — 先尝试 Playwright 自带 Chromium
-                    system = None if executable else _detect_system_browser()
-                    if system is None:
-                        raise
-                    try:
-                        self._browser = await self._pw.chromium.launch(
-                            headless=headless, executable_path=system
-                        )
-                    except Exception as second:  # noqa: BLE001
-                        raise BrowserUnavailableError(
-                            f"browser launch failed: {first}; fallback {system}: {second}"
-                        ) from second
+                    self._browser = await self._pw.chromium.connect_over_cdp(cdp)
+                    self._cdp_attached = True
+                except Exception as cdp_exc:  # noqa: BLE001 — 降级而非失败
+                    logger.warning(
+                        "browser: CDP %s 连接失败，回退到内置 Chromium：%s", cdp, cdp_exc
+                    )
+                    cdp = ""
+                    self._browser = None
+            if not cdp:
+                # 只用 Playwright 自带 Chromium：它是**我们启动**的进程，参数、profile、
+                # 生命周期全在手里，隔离分区与 webRequest 拦截才有落脚点。
+                # 刻意**不再**回落系统 Chrome/Edge —— 那是一条无法执行策略的路径。
+                self._browser = await self._pw.chromium.launch(headless=headless)
+        except BrowserUnavailableError:
+            await self._pw.stop()
+            self._pw = None
+            raise
         except Exception as exc:  # noqa: BLE001 — 统一翻译成可操作错误
             await self._pw.stop()
             self._pw = None
             raise BrowserUnavailableError(
                 "browser launch failed: "
-                f"{exc}. If the browser binary is missing, run "
+                f"{exc}. The bundled Chromium is missing; run "
                 "`python -m playwright install chromium`, or set "
-                "CHIRON_BROWSER_CDP_URL to an existing Chrome/Electron CDP endpoint."
+                "CHIRON_BROWSER_CDP_URL to this app's embedded view endpoint. "
+                "External Chrome/Edge is deliberately not used: policy gates cannot "
+                "be enforced on a browser this process does not control."
             ) from exc
         return self._browser
 
@@ -185,10 +214,26 @@ class BrowserManager:
             browser = await self._ensure_browser()
             ctx = self._contexts.get(owner)
             if ctx is None:
-                ctx = await browser.new_context()
+                ctx = await self._adopt_or_create_context(browser)
                 self._contexts[owner] = ctx
                 self._tabs[owner] = []
             return ctx
+
+    async def _adopt_or_create_context(self, browser: Any) -> Any:
+        """取一个能用的 BrowserContext。
+
+        CDP 模式下**必须复用**已有的 context，不能 new：连上来的浏览器里页面已经挂在
+        它的默认 context 上（那是用户眼前的那一块视图），新建 context 会得到一批用户
+        看不见的隐藏页面 —— 工具照样"成功"，屏幕上却什么都没发生。
+
+        自己 launch 的浏览器则相反：没有现成 context，必须新建。判据取
+        `browser.contexts` 是否非空，而不是看环境变量 —— 降级路径（CDP 连不上、
+        回落到 launch）也要走对。
+        """
+        existing = list(getattr(browser, "contexts", []) or [])
+        if existing:
+            return existing[0]
+        return await browser.new_context()
 
     async def _tabs_for(self, owner: str) -> list[_Tab]:
         await self._context(owner)
@@ -352,6 +397,38 @@ class BrowserManager:
         return {"closed": tab_id, "active": self._active.get(owner, 0)}
 
 
+    async def close(self) -> None:
+        """释放浏览器资源。**CDP 模式下只断开连接，不关浏览器。**
+
+        这是本文件里最容易写错的一处：`Browser.close()` 在 CDP 连接下会关掉整个
+        被连的浏览器 —— 对桌面端来说就是"把用户正在看的那个窗口关掉"。而断开连接
+        （`Playwright.stop()`）不会。
+
+        自己 launch 的浏览器则必须真的 close，否则进程会留在后台。
+        """
+        async with self._lock:
+            browser = self._browser
+            self._browser = None
+            self._contexts.clear()
+            self._tabs.clear()
+            self._active.clear()
+            cdp_attached = self._cdp_attached
+            self._cdp_attached = False
+
+            if browser is not None and not cdp_attached:
+                try:
+                    await browser.close()
+                except Exception:  # noqa: BLE001 — 退出路径，关不掉也不该阻断清理
+                    logger.debug("browser close failed", exc_info=True)
+            if self._pw is not None:
+                try:
+                    # 无论是否 CDP，Playwright 自己都必须停：它会回收驱动进程。
+                    await self._pw.stop()
+                except Exception:  # noqa: BLE001
+                    logger.debug("playwright stop failed", exc_info=True)
+                self._pw = None
+
+
 _manager: BrowserManager | None = None
 
 
@@ -386,18 +463,77 @@ def bind_manager(manager: BrowserManager | None) -> None:
 # ── 工具实现（工具名/参数保持旧契约） ─────────────────────────
 
 
+def _url_denial(url: str, tool_name: str) -> str | None:
+    """``network=offline`` 下的地址闸门；``None`` = 放行。
+
+    单独包一层是为了让策略层的导入失败**不阻断**工具（策略是加固，不是依赖）：
+    隔离模块自己出问题时，工具应按"没有额外限制"运行，而不是整块不可用。
+    """
+    try:
+        from app.isolation_policy import browser_url_denial
+
+        return browser_url_denial(url, tool_name=tool_name)
+    except Exception:  # noqa: BLE001 — 策略层异常不阻断普通工具
+        logger.warning("browser url policy gate failed for %s", tool_name, exc_info=True)
+        return None
+
+
+# ── 每步高亮的旁路上报（P4） ─────────────────────────────────
+#
+# 桌面端起了一个只绑回环的高亮服务，主进程收到请求就在**用户眼前那块视图**里描边。
+# 三条设计约束，缺一条都会伤到主流程：
+#   1. **旁路**：高亮失败一律忽略。它只是"给人看的"，不该让 browser_click 失败；
+#   2. **超时极短**：主进程可能没在、可能卡住，不能因为它拖慢每一步；
+#   3. **不阻塞**：用独立短连接 + 200ms 超时，失败就当没发生。
+
+_HIGHLIGHT_TIMEOUT = 0.2
+
+
+async def _notify_highlight(action: str, *, selector: str = "", label: str = "") -> None:
+    """告诉桌面端"即将发生这一步"，由它在视图里描边。失败静默。"""
+    url = (os.getenv("CHIRON_BROWSER_HIGHLIGHT_URL") or "").strip()
+    token = (os.getenv("CHIRON_BROWSER_HIGHLIGHT_TOKEN") or "").strip()
+    if not url or not token:
+        # 没有桌面端（团队模式 / 单测）：不是错误，直接跳过。
+        return
+    payload = json.dumps(
+        {"token": token, "action": action, "selector": selector, "label": label}
+    ).encode("utf-8")
+    try:
+        import urllib.request
+
+        req = urllib.request.Request(
+            f"{url}/highlight",
+            data=payload,
+            headers={"content-type": "application/json"},
+            method="POST",
+        )
+        await asyncio.to_thread(
+            urllib.request.urlopen, req, timeout=_HIGHLIGHT_TIMEOUT
+        )
+    except Exception:  # noqa: BLE001 — 旁路：任何失败都不影响工具结果
+        logger.debug("browser highlight notify failed", exc_info=True)
+
+
 async def browser_navigate(url: str, tab_id: int | None = None) -> dict[str, Any]:
     if not url:
         return {"error": "url is required"}
     invalid = _validate_url(url)
     if invalid:
         return {"error": invalid}
+    # 禁网策略下浏览器仍可用，但只能去本机/内网。闸门放在这里而不是工具级：
+    # "禁用浏览器"和"别把数据送出去"是两回事，用户要的是后者。
+    denial = _url_denial(url, "browser_navigate")
+    if denial:
+        return {"error": denial, "error_code": "isolation_network_denied", "tool": "browser_navigate"}
+    await _notify_highlight("navigate", label=url)
     return await _mgr().navigate(_owner(), url, tab_id)
 
 
 async def browser_click(selector: str, tab_id: int | None = None) -> dict[str, Any]:
     if not selector:
         return {"error": "selector is required"}
+    await _notify_highlight("click", selector=selector, label="点击")
     return await _mgr().click(_owner(), selector, tab_id)
 
 
@@ -406,6 +542,7 @@ async def browser_type(
 ) -> dict[str, Any]:
     if not selector or not text:
         return {"error": "selector and text are required"}
+    await _notify_highlight("type", selector=selector, label="输入")
     return await _mgr().type_text(_owner(), selector, text, tab_id)
 
 
@@ -424,6 +561,7 @@ async def browser_screenshot(
 async def browser_scroll(
     direction: str = "down", amount: int = 500, tab_id: int | None = None
 ) -> dict[str, Any]:
+    await _notify_highlight("scroll", label=f"滚动 {direction}")
     return await _mgr().scroll(_owner(), direction, amount, tab_id)
 
 
@@ -442,6 +580,13 @@ async def browser_tab_create(
         invalid = _validate_url(url)
         if invalid:
             return {"error": invalid}
+        denial = _url_denial(url, "browser_tab_create")
+        if denial:
+            return {
+                "error": denial,
+                "error_code": "isolation_network_denied",
+                "tool": "browser_tab_create",
+            }
     return await _mgr().tab_create(_owner(), url)
 
 

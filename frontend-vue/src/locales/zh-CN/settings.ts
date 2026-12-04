@@ -154,11 +154,10 @@ export default {
   run_status_component_redis: "Redis",
   browser_status_title: "浏览器",
   browser_source_bundled: "内置 Chromium",
-  browser_source_system: "系统 Chrome/Edge",
-  browser_source_explicit: "指定可执行文件",
   browser_source_cdp: "CDP 连接",
   browser_source_unavailable: "不可用",
-  browser_status_unavailable: "浏览器工具不可用：请重装安装包（内置 Chromium），或安装系统 Chrome/Edge。",
+  browser_status_unavailable:
+    "浏览器工具不可用：请重装安装包（内置 Chromium），或执行 python -m playwright install chromium。外部浏览器不受本应用控制，隔离与禁网无法生效，因此不支持。",
   run_status_agent_loop: "Agent 循环",
   run_status_tool_calls: "工具调用",
   run_status_file_access: "文件读取",

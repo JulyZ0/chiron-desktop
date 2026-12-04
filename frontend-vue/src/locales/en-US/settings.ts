@@ -154,11 +154,10 @@ export default {
   run_status_component_redis: "Redis",
   browser_status_title: "Browser",
   browser_source_bundled: "Bundled Chromium",
-  browser_source_system: "System Chrome/Edge",
-  browser_source_explicit: "Explicit executable",
   browser_source_cdp: "CDP connection",
   browser_source_unavailable: "Unavailable",
-  browser_status_unavailable: "Browser tools are unavailable: reinstall the app (bundled Chromium) or install system Chrome/Edge.",
+  browser_status_unavailable:
+    "Browser tools are unavailable: reinstall the app (bundled Chromium) or run python -m playwright install chromium. External browsers are not supported because their isolation and offline policy cannot be enforced.",
   run_status_agent_loop: "Agent loop",
   run_status_tool_calls: "Tool calls",
   run_status_file_access: "File access",

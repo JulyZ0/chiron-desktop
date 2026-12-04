@@ -326,7 +326,7 @@ const selected = ref<ProjectFileEntry | null>(null)
 //
 // 这里**没有**暂存 / 丢弃 / 提交：它们都会写用户的仓库，其中"丢弃"真的会回退
 // 工作区。只读视图不提供需要撤销设计的按钮。
-const activeTab = ref<'files' | 'changes' | 'timeline'>('files')
+const activeTab = ref<'files' | 'changes' | 'artifacts' | 'timeline'>('files')
 /**
  * 时间线页签内的分段：
  *   - merged：提交 + 还原点按时间交错的只读总览（默认，回答"过去发生了什么"）；
@@ -340,7 +340,7 @@ type TimelineView = 'merged' | 'checkpoints' | 'history'
 const timelineView = ref<TimelineView>('merged')
 /** 合并视图的句柄：回滚成功后要它重拉（applied_at 变了）。 */
 const projectTimelineRef = ref<InstanceType<typeof ProjectTimeline> | null>(null)
-type TabKey = 'files' | 'changes' | 'timeline'
+type TabKey = 'files' | 'changes' | 'artifacts' | 'timeline'
 const changesLoading = ref(false)
 const changesError = ref('')
 const changesData = ref<ProjectChanges | null>(null)
@@ -444,6 +444,46 @@ const turnRows = computed<ChangeRow[]>(() => {
   }
   return out
 })
+
+/**
+ * 产物页签：本次会话里 agent 写过的文件（`agentWrittenPaths`），本回合的排前面。
+ *
+ * 与「改动」页签的分工：那一页回答"仓库现在有什么没提交"，依赖 git；这一页回答
+ * "这次会话 agent 交付了哪些文件"，**不依赖 git** —— 被 .gitignore 忽略的、还没
+ * 被 git 看见的产物同样要列出来。项目根未知时无法把绝对路径映射成可读相对路径，
+ * 这里直接不列（不猜），由父级把用户引到项目文件。
+ */
+const artifactRows = computed<ChangeRow[]>(() => {
+  const out: ChangeRow[] = []
+  const seen = new Set<string>()
+  for (const raw of [...(props.turnWrittenPaths ?? []), ...(props.agentWrittenPaths ?? [])]) {
+    const { rel, inside } = projectRelative(raw, rootPath.value)
+    if (!inside || !rel) continue
+    const key = pathKey(rel)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({
+      path: rel,
+      status: '',
+      agentTouched: true,
+      agentOnly: true,
+      staged: false,
+      unstaged: false,
+    })
+  }
+  return out.sort((a, b) => a.path.localeCompare(b.path))
+})
+
+/**
+ * 点产物：就地预览，**不切页签**。
+ *
+ * 复用文件页签那套 `revealPath` → `selectFile` 管线（读取 / 截断 / 高亮 / 二进制
+ * 分流都在那里），产物页只负责"列出 agent 交付了什么"。切到文件页签会把用户从
+ * 产物清单里踢走，反而多一步找回来。
+ */
+async function openArtifact(row: ChangeRow) {
+  await revealPath(row.path)
+}
 
 // H60：改动列表与文件预览都按 (project, path) 取。切项目后旧响应回来会把
 // **上一个项目**的内容显示在当前项目里 —— 复制路径、编辑保存都会落错仓库。
@@ -1733,6 +1773,22 @@ async function openWithSystem(entry: ProjectFileEntry) {
             class="wb-tab-count"
           >{{ changeCount }}</span>
         </button>
+        <!-- 产物：会话内 agent 写过哪些文件。排在改动之后 —— 改动看仓库状态，
+             产物看本次交付，后者不依赖 git 是否干净。 -->
+        <button
+          type="button"
+          role="tab"
+          class="wb-tab"
+          :class="{ active: activeTab === 'artifacts' }"
+          :aria-selected="activeTab === 'artifacts'"
+          @click="selectTab('artifacts')"
+        >
+          {{ tr('chat.workbench_tab_artifacts') }}
+          <span
+            v-if="artifactRows.length"
+            class="wb-tab-count"
+          >{{ artifactRows.length }}</span>
+        </button>
         <!-- 还原点与提交历史合成一个「时间线」页签：它们回答同一个问题
              （过去某个时刻是什么样），并列成两个页签会让人以为这是两套无关机制。 -->
         <button
@@ -2045,6 +2101,32 @@ async function openWithSystem(entry: ProjectFileEntry) {
             class="wb-empty"
           >{{ tr('chat.workbench_changes_truncated') }}</div>
         </template>
+      </div>
+
+      <!-- 产物页签：只读清单。点一行在右侧预览，用的是同一个文件读取管线。
+           刻意不依赖 git：被 .gitignore 忽略的产物同样要列出来。 -->
+      <div
+        v-if="activeTab === 'artifacts'"
+        class="wb-tree"
+      >
+        <div
+          v-if="!artifactRows.length"
+          class="wb-empty"
+        >{{ tr('chat.workbench_artifacts_empty') }}</div>
+        <div
+          v-for="row in artifactRows"
+          :key="row.path"
+          class="wb-row wb-change"
+          :class="{ active: selected?.path === row.path }"
+          role="treeitem"
+          tabindex="0"
+          :title="row.path"
+          @click="openArtifact(row)"
+          @keydown.enter.prevent="openArtifact(row)"
+          @keydown.space.prevent="openArtifact(row)"
+        >
+          <span class="wb-name">{{ row.path }}</span>
+        </div>
       </div>
 
       <!-- 单文件 diff：点开改动列表的一条就在这里展开，不把用户踢到文件树再自己找。
@@ -2466,7 +2548,7 @@ async function openWithSystem(entry: ProjectFileEntry) {
       </div>
 
       <div
-        v-if="selected && activeTab === 'files'"
+        v-if="selected && (activeTab === 'files' || activeTab === 'artifacts')"
         class="wb-preview"
       >
         <div class="wb-preview-head">

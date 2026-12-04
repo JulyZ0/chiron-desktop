@@ -13,6 +13,7 @@ from app.isolation_policy import (
     git_network_denial,
     is_secret_path,
     network_tool_denial,
+    browser_url_denial,
     policy_from_context,
     set_policy_context,
 )
@@ -39,11 +40,52 @@ def test_default_policy_matches_historical_behaviour() -> None:
 def test_offline_blocks_network_tools_but_not_file_tools() -> None:
     set_policy_context({"network": "offline", "credentials": "standard"})
     assert network_tool_denial("web_fetch") is not None
-    assert network_tool_denial("browser_navigate") is not None
     assert network_tool_denial("use_capability") is not None
     assert network_tool_denial("some_mcp_tool", source="mcp") is not None
     assert network_tool_denial("read_file") is None
     assert network_tool_denial("shell_exec") is None
+
+
+def test_offline_allows_browser_tools_but_gates_urls() -> None:
+    """禁网 ≠ 禁用浏览器：工具放行，边界落在地址上。
+
+    整块禁掉会顺手把"在内网查一下本地文档站"这类正当用途也砍掉，而用户要的是
+    "别把数据送出去"。所以工具闸门放行，由 `browser_url_denial` 逐条判地址。
+    """
+    set_policy_context({"network": "offline", "credentials": "standard"})
+
+    # 工具本身可用
+    for name in ("browser_navigate", "browser_read", "browser_tab_create", "browser_click"):
+        assert network_tool_denial(name) is None, name
+
+    # 本机 / 内网可去
+    for url in (
+        "http://localhost:8080/docs",
+        "http://127.0.0.1:8000/",
+        "http://10.1.2.3/",
+        "http://192.168.0.10/",
+        "http://172.20.0.5/",
+        "http://[::1]:9000/",
+    ):
+        assert browser_url_denial(url) is None, url
+
+    # 外网一律拦下
+    for url in (
+        "https://example.com/",
+        "https://api.github.com/x",
+        "http://8.8.8.8/",
+        "http://172.32.0.1/",
+    ):
+        assert browser_url_denial(url) is not None, url
+
+    # 非 http(s) 也拦：与工具层 _validate_url 同一口径
+    assert browser_url_denial("file:///C:/Windows/win.ini") is not None
+
+
+def test_default_policy_does_not_gate_browser_urls() -> None:
+    """策略没开时不能误伤：这是逐条判地址的闸门，默认必须全放行。"""
+    set_policy_context(None)
+    assert browser_url_denial("https://example.com/") is None
 
 
 def test_isolated_blocks_secret_writes_only(tmp_path) -> None:

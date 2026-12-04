@@ -777,9 +777,13 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// 解析结果以 `persona: {name, prompt}` 下发 —— 引擎不碰数据库，也不信任客户端文案。
 	personaID, _ := workbenchCtx["persona_id"].(string)
 	persona, hasPersona := personaForContext(ctx, tenantID, personaID)
-	if hasRoot && root != "" || hasProject || hasLocator || workbenchCtx["project"] != nil ||
-		hasPersona || workbenchCtx["persona_id"] != nil || workbenchCtx["persona"] != nil ||
-		workbenchCtx["workspace_mode"] != nil || workbenchCtx["isolation"] != nil {
+	// 隔离策略必须**每一轮都下发**，不能挂在「有项目 / 人格」这组条件上：
+	// 未绑定项目的普通会话一个条件都不满足，于是引擎收不到 `isolation`，
+	// `policy_from_context()` 回落到默认策略（network=default ⇒ 允许联网），
+	// 用户在设置里选了「禁止外网」后浏览器 / web_fetch 仍然能出网 —— 工具侧的闸门
+	// 本身是好的（`network_tool_denial` 会拦），漏的是这里没把策略传下去。
+	// 因此 wb 改为无条件构造：字段仍按各自条件填，但 workspace_mode / isolation 恒在。
+	{
 		wb := make(map[string]interface{}, len(workbenchCtx)+3)
 		for k, v := range workbenchCtx {
 			wb[k] = v

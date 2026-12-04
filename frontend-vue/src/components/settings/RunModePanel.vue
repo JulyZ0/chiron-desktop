@@ -133,8 +133,6 @@ const browserSourceLabel = computed(() => {
   const source = browserStatus.value?.source || ''
   switch (source) {
     case 'bundled': return t('settings.browser_source_bundled')
-    case 'system': return t('settings.browser_source_system')
-    case 'explicit': return t('settings.browser_source_explicit')
     case 'cdp': return t('settings.browser_source_cdp')
     default: return t('settings.browser_source_unavailable')
   }
@@ -438,8 +436,8 @@ onUnmounted(() => {
         </span>
       </div>
 
-      <!-- 浏览器组件：内置 Chromium / 系统浏览器 / CDP。不可用时给出修复提示，
-           而不是等 browser_navigate 才报一句 launch failed。 -->
+      <!-- 浏览器组件：只有内置 Chromium 与应用内嵌视图的 CDP。外部浏览器不作为后端
+           （它不受本进程控制，隔离与禁网都无法生效）。 -->
       <div
         v-if="browserStatus"
         class="status-components"
@@ -447,7 +445,7 @@ onUnmounted(() => {
         <span
           class="status-component"
           :class="browserStatus.available ? 'is-up' : 'is-down'"
-          :title="browserStatus.bundled_path || browserStatus.system_browser || browserStatus.cdp_url || ''"
+          :title="browserStatus.bundled_path || browserStatus.cdp_url || ''"
         >
           <span class="status-dot" aria-hidden />{{ $t('settings.browser_status_title') }} · {{ browserSourceLabel }}
         </span>

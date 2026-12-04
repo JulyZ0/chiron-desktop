@@ -28,26 +28,18 @@ import {
   projectVerification,
   normalizeVerification,
 } from '../components/chat/sseProjection'
-import type { CompactionInfo, VerificationSnapshot } from '../components/chat/sseProjection'
+import type {
+  BudgetSnapshot,
+  CacheSnapshot,
+  CompactionInfo,
+  ContextSnapshot,
+  VerificationSnapshot,
+} from '../components/chat/sseProjection'
+// 快照类型定义在投影模块（纯类型、无依赖），这里转出去：调用方仍可从
+// `useChatSse` 取，而 `useChatRunState` 不必反向依赖本文件。
+export type { BudgetSnapshot, CacheSnapshot, ContextSnapshot }
 
 type Obj = Record<string, unknown>
-
-export interface BudgetSnapshot {
-  used?: number
-  limit?: number
-}
-export interface ContextSnapshot {
-  used?: number
-  limit?: number
-  compact_ratio?: number
-  breakdown?: Record<string, number>
-  largest?: Array<{ class?: string; role?: string; tokens?: number }>
-  estimated?: boolean
-}
-export interface CacheSnapshot {
-  prefix_changed?: string[]
-  first_turn?: boolean
-}
 
 export interface ChatSsePorts {
   // ── 投影 ──
@@ -76,7 +68,8 @@ export interface ChatSsePorts {
   clearPendingInboxWake: () => void
   scheduleGapResync: (sid: string) => void
   flushGapResync: (sid: string) => void
-  refreshSessionCost: () => void
+  /** 入参是**事件所属**会话：`done` 可能来自后台会话，不能按当前视图的 id 记成本。 */
+  refreshSessionCost: (sid: string) => void
   /** `session_renamed`：首轮后自动命名完成，侧栏/列表按新标题刷新。 */
   onSessionRenamed?: (sid: string, title: string) => void
   // ── 交互票据 ──
@@ -92,7 +85,8 @@ export interface ChatSsePorts {
   currentTraceId: Ref<string>
   turnElapsed: Ref<number>
   lastCompaction: Ref<CompactionInfo | null>
-  budgetSnapshot: Ref<BudgetSnapshot | null>
+  /** 轴 → {used, limit}：引擎按轴给读数，不是单个预算对象。 */
+  budgetSnapshot: Ref<Record<string, BudgetSnapshot> | null>
   contextSnapshot: Ref<ContextSnapshot | null>
   cacheSnapshot: Ref<CacheSnapshot | null>
   /** 本轮验证结论（N6）：工作台 diff 头部的徽标用它，与消息流提示同源。 */
@@ -199,7 +193,7 @@ export function createSseDispatcher(ports: ChatSsePorts) {
       if (Object.prototype.hasOwnProperty.call(d, 'verification')) {
         ports.verificationSnapshot.value = normalizeVerification(d.verification)
       }
-      void ports.refreshSessionCost()
+      void ports.refreshSessionCost(sid)
     } else if (type === 'turn_done') {
       ports.flushStreamingFlags()
       ports.loading.value = false

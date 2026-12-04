@@ -205,6 +205,36 @@ export function projectVerification(
   })
 }
 
+/**
+ * 任务预算快照：引擎 `done` 带 `budget={轴: {used, limit}}`，`limit=0` 表示该轴不限。
+ */
+export interface BudgetSnapshot {
+  used?: number
+  limit?: number
+}
+
+/**
+ * 上下文快照：引擎 `done` 带 `context={used, limit, compact_ratio, breakdown, ...}`。
+ * 阈值也由引擎给出，前端不写死常量 —— 它可被租户/模式覆盖。
+ */
+export interface ContextSnapshot {
+  used?: number
+  limit?: number
+  compact_ratio?: number
+  breakdown?: Record<string, number>
+  largest?: Array<{ class?: string; role?: string; tokens?: number }>
+  estimated?: boolean
+}
+
+/**
+ * 前缀缓存诊断：引擎 `done` 带 `cache={prefix_changed: ["system"|"tools"]}`。
+ * 空数组 = 逐字未变。
+ */
+export interface CacheSnapshot {
+  prefix_changed?: string[]
+  first_turn?: boolean
+}
+
 export interface CompactionInfo {
   beforeTokens: number
   afterTokens: number

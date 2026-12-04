@@ -158,11 +158,10 @@ export default {
   run_status_component_redis: "Redis",
   browser_status_title: "المتصفح",
   browser_source_bundled: "Chromium المدمج",
-  browser_source_system: "Chrome/Edge في النظام",
-  browser_source_explicit: "ملف تنفيذي محدد",
   browser_source_cdp: "اتصال CDP",
   browser_source_unavailable: "غير متاح",
-  browser_status_unavailable: "أدوات المتصفح غير متاحة: أعد تثبيت التطبيق (Chromium مدمج) أو ثبّت Chrome/Edge.",
+  browser_status_unavailable:
+    "أدوات المتصفح غير متاحة: أعد تثبيت التطبيق (Chromium مدمج) أو نفّذ python -m playwright install chromium. المتصفحات الخارجية غير مدعومة لأن العزل وسياسة قطع الشبكة لا يمكن فرضهما عليها.",
   run_status_agent_loop: "حلقة الوكيل",
   run_status_tool_calls: "استدعاء الأدوات",
   run_status_file_access: "الوصول إلى الملفات",

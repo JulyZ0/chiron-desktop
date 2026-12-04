@@ -477,6 +477,12 @@ export default {
   workbench_tab_files: "文件",
   workbench_tab_changes: "改动",
   workbench_changes_empty: "没有未提交的改动",
+  workbench_tab_artifacts: "产物",
+  workbench_artifacts_empty: "本次会话还没有 agent 写过的文件",
+  browser_view_blank: "等待 agent 打开页面",
+  browser_view_close: "关闭浏览器面板",
+  browser_view_unavailable:
+    "浏览器面板只在桌面端可用；当前环境由无头浏览器执行，结果会出现在工具输出里",
   workbench_no_vcs: "这个项目没有版本控制，看不到改动。文件仍可正常浏览。",
   workbench_git_missing: "未检测到 git，无法列出改动",
   workbench_changes_truncated: "改动过多，只显示了一部分",
