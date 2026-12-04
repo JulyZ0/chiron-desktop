@@ -99,9 +99,18 @@ DLQ 增长、限流降级、内存异常）。先接这组，再按事故复盘�
 
 **Git 写操作（N5）补充**：全部由用户触发，审计事件为
 `project.git.stage/unstage/commit/discard/branch`（只记项目与文件数，不记改动内容）；
-执行时禁用仓库 hook/filter/签名，路径只接受当前 status 条目；**不提供 push**。
+执行时禁用仓库 hook/filter/签名，路径只接受当前 status 条目。
 丢弃（discard）先 `stash push --keep-index` 再回退工作区，误丢可用 `git stash list` 找回；
 未跟踪文件不提供丢弃（无基线可回退）。
+
+**受控 push 与 PR（N8）**独立于上述本地写，不记在 `project.git.*` 名下：只做当前分支、
+无 force、无 tag/delete 的 push，分支与远端由服务端从仓库读取，请求体只能选 `remote` 名
+与 `credential_id`，客户端不能指定 URL、分支或 refspec。凭据只在服务端解密后交给受控
+git 子进程：`GIT_ASKPASS` / `GIT_SSH_COMMAND` 只允许 push 路径构造，并用 `-c` 覆写仓库
+自带的 `credential.helper` / `core.sshCommand` / `http.*`，远端 URL 换成服务端解析出的
+无 userinfo 地址；push 要求交互式登录。审计事件为 `project.git.push` 与
+`project.git.pr.create`。PR 无凭据时只生成 compare URL 与标题/正文草稿（不联网），
+有凭据时经引擎内部端点创建。
 
 ## 7. 密钥轮换
 

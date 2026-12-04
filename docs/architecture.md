@@ -125,6 +125,8 @@ Electron 壳（frontend-vue/electron）
 
 ## 7. 测试地图
 
+命令字面量只维护在 [README 的质量门禁](../README.md#质量门禁)；下表说明各层该跑什么、盯什么。
+
 | 层 | 命令 | 重点 |
 |---|---|---|
 | Go | `go test ./...` | 路由、鉴权、租户、SSE、Git、影子 |

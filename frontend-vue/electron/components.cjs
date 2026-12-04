@@ -17,7 +17,7 @@
  *     一小段给**报错消息**（脱敏 + 截断），不落盘、不打印整段，避免把本地后端的
  *     请求体/密钥刷进日志。
  *   - 启动参数只走环境变量 + 少量 CLI（见 buildCoreEnv / resolveCoreLaunch）：
- *     `CHIRON_*` 是 contracts.md §3.1 的契约名，`CHIRON_LOCAL_*` 是当前
+ *     `CHIRON_*` 是 contracts.md 的契约名，`CHIRON_LOCAL_*` 是当前
  *     desktop-local/app/config.py（pydantic-settings 的 env_prefix）真正读的名字，
  *     两套一起下发，见 docs/desktop-local/contracts.md。
  */
@@ -54,7 +54,7 @@ const CORE_ACTION_TIMEOUT_MS = DEFAULTS.CORE_ACTION_TIMEOUT_MS
 const CORE_PORT_ATTEMPTS = DEFAULTS.CORE_PORT_ATTEMPTS
 
 /**
- * core 的启动环境变量（contracts.md §3.1 的**契约名**）。
+ * core 的启动环境变量（contracts.md 的**契约名**）。
  * 值只在这里出现一次，其它地方引用这个表，避免字符串散落。
  */
 const CORE_ENV = Object.freeze({

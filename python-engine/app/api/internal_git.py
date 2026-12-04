@@ -31,6 +31,7 @@ from pydantic import BaseModel, Field
 
 from app.api.internal_auth import _verify_gateway_key
 from app.config import settings
+from app.providers.session_context import llm_session_scope, stable_key
 from app.tools.ssrf import fetch_url_safe, make_safe_async_client, post_json_safe
 
 logger = logging.getLogger(__name__)
@@ -315,12 +316,15 @@ async def generate_commit_message(request: Request, body: CommitMessageRequest) 
         {"role": "user", "content": user},
     ]
     try:
-        response = await gateway.chat(
-            messages,
-            model=model,
-            max_tokens=400,
-            temperature=0.2,
-        )
+        # 旁路调用：一次性的提交信息生成，与任何 run 的会话无关。给一个由 diff 派生的
+        # 稳定 scope，同一份暂存内容重复生成时落到同一路由（prompt 缓存与亲和性）。
+        with llm_session_scope("git-commit-message", key=stable_key(diff)):
+            response = await gateway.chat(
+                messages,
+                model=model,
+                max_tokens=400,
+                temperature=0.2,
+            )
     except Exception as exc:  # noqa: BLE001 — 生成失败由前端提示，不影响手动提交
         logger.warning("commit message generation failed: %s", exc)
         raise HTTPException(status_code=502, detail="commit message generation failed") from exc

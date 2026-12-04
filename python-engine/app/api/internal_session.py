@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from app.api.internal_auth import _verify_gateway_key
 from app.config import settings
+from app.providers.session_context import llm_session_scope, stable_key
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +81,15 @@ async def generate_title(request: Request, payload: TitleRequest) -> dict[str, s
         },
     ]
     try:
-        response = await gateway.chat(
-            messages,
-            model=model,
-            max_tokens=64,
-            temperature=0.2,
-        )
+        # 旁路调用：命名发生在会话主链之外，不应继承当前 run 的会话标识。
+        # key 取首条用户消息，重复命名同一会话时落到同一路由。
+        with llm_session_scope("session-title", key=stable_key(user)):
+            response = await gateway.chat(
+                messages,
+                model=model,
+                max_tokens=64,
+                temperature=0.2,
+            )
     except Exception as exc:  # noqa: BLE001 — 标题是增强，失败不阻塞主链
         logger.warning("session title generation failed: %s", exc)
         raise HTTPException(status_code=502, detail="title generation failed") from exc

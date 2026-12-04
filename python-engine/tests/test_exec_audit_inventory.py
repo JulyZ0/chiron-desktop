@@ -97,6 +97,13 @@ EXEMPT = {
         "拼出，列表形式调用、不经 shell，且只在创建/删除/apply 基线时运行；影子状态由"
         "meta/manifest 记录，不需要混进 exec_audit 的“agent 跑过什么命令”线索"
     ),
+    "shadow/manager.py": (
+        "影子工作区**自身的 git 前置读取**，不是 agent 执行的命令：唯一会起进程的是 "
+        "`_checkout_overrides` 里的 `subprocess.run`，只跑 `git config --get` 读 "
+        "`core.autocrlf` / `core.eol`（argv 全为代码常量、列表调用、不经 shell），目的是让 "
+        "影子 sync 复用真实仓库的换行配置。影子创建/apply/删除由 Worktree 侧统一记录，"
+        "读一次配置混进 exec_audit 只会淹没「agent 跑过什么命令」这条线索"
+    ),
     "tools/lsp/session.py": (
         "LSP 语言服务器进程：可执行文件与参数来自**服务端语言配置**（不是模型/用户输入），"
         "列表形式调用、不经 shell，且已走 `sandboxed_env()` + 隔离档位 + Job Object。"

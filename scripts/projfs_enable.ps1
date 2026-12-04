@@ -8,8 +8,9 @@
 # 未来的零拷贝影子实现）都无法加载 —— 引擎侧 `app/shadow/clone.py::projfs_available`
 # 就是靠这个 DLL 判断"能不能用"。
 #
-# 启用后可能需要重启；之后跑 `python-engine` 的 `clone.projfs_available()` 应返回 True，
-# 才能进入 docs/desktop-local/projfs-poc.md 的四条判定门禁。
+# 启用后可能需要重启；之后跑 `python-engine` 的 `clone.projfs_available()` 应返回 True。
+# 是否真的要做零拷贝影子，取决于 docs/plan.md 里的 PF-1 决策 —— 在此之前只保留
+# 能力探测，四条门禁不预先验证。
 
 $ErrorActionPreference = 'Stop'
 

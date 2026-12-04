@@ -41,7 +41,7 @@ files:
 asar: true
 
 # 本地模式的可选组件（core / pageindex / langextract）放到 resources/components/，
-# 由主进程按需拉起（见 docs/desktop-local/contracts.md §3、§4）。
+# 由主进程按需拉起（见 docs/desktop-local/contracts.md）。
 #
 # 用 `from: .` + glob 过滤而不是 `from: components`：组件目录平时并不存在
 # （二进制由 W4 的 components.cjs 在应用内下载，不进仓库）。两种写法今天都出得来

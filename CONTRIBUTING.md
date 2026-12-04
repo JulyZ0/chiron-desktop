@@ -84,7 +84,8 @@ Electron 壳与打包见 [本地模式契约](docs/desktop-local/contracts.md)�
 - 改到安全边界（认证、租户隔离、沙箱、凭据、路径、命令执行）：在 PR 描述里单列一节。
 
 PR 描述请使用仓库模板，至少回答：做了什么、为什么、影响面、实际跑过的验证命令。
-CI 必须绿；`make check` 是提交前最低要求，改到 Python/前端请跑 `make check-all`。
+CI 必须绿；提交前至少跑 `make check`，改到 Python/前端再加 `make check-all`。
+命令清单只维护在 [README 的质量门禁](README.md#质量门禁) 一处，本文不重复列出。
 
 ## 5. 评审与合并
 

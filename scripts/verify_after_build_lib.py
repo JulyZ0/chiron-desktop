@@ -81,7 +81,7 @@ APP_DIR_NAME = (
     or "gh_JulyZ0_chiron"
 )
 
-#: 本地模式的数据子目录（contracts.md §5）与状态文件名。
+#: 本地模式的数据子目录（contracts.md）与状态文件名。
 LOCAL_DIR_NAME = "local"
 STATE_FILENAME = "runtime-state.json"
 

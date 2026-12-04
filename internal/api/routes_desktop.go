@@ -22,6 +22,6 @@ func registerDesktopRoutes(
 	authMW, rlMW routeMiddleware,
 	pythonClient *engine.PythonClient,
 ) {
-	// 契约：docs/desktop-local/contracts.md §9（请求/响应形状、幂等、用量口径）。
+	// 契约：docs/desktop-local/contracts.md（请求/响应形状、幂等、用量口径）。
 	mux.Handle("POST /v1/desktop/infer", authMW(rlMW(DesktopInferHandler(pythonClient))))
 }

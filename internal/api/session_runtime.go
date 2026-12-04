@@ -54,8 +54,10 @@ const (
 // PTC / creative / minimal 已移除。注意：解析链**不做白名单校验**（`pick` 直接采用
 // explicit 值），旧客户端传来的这些值会原样透传给引擎，由 `get_mode_config` 显式
 // 映射/回退到 normal —— 这是刻意的：在 Go 侧拦下来只会把"降级"变成"请求失败"。
-// `minimal` 仍保留在集合里只为兼容旧请求；新前端不再提供该选项。
-var validAgentModes = map[string]bool{"normal": true, "minimal": true, "code": true}
+// 这个集合只描述**引擎真正接受**的模式，必须与 `_BASE_MODES` 同构（`minimal` 两边都已移除）。
+// 兼容旧请求靠的是上面的“不校验 + 引擎归一化”，不是靠把已删的模式留在这里 ——
+// 留在这里会让一致性检查（`scripts/check_tool_policy_parity.py`）与真实行为对不上。
+var validAgentModes = map[string]bool{"normal": true, "code": true}
 
 // SessionRuntimeHandler 提供运行时状态的读写与会话遥测聚合。
 type SessionRuntimeHandler struct {
@@ -75,7 +77,7 @@ type resolvedValue struct {
 
 // runtimeView 是**会话级**运行时状态。
 //
-// 工具授权模式（ask/auto/yolo）与对话模式（normal/minimal/ptc/creative）**不在其中**：
+// 工具授权模式（ask/auto/yolo）与对话模式（normal/code）**不在其中**：
 // 它们是请求级参数 —— 前端实时状态，每次提交随请求携带，服务端只校验不存储。
 // 只有"用户选定后希望下次继续沿用"的项（model / provider）才落会话状态。
 type runtimeView struct {

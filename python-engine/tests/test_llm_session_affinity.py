@@ -39,6 +39,8 @@ _SCOPED = {
     "app/skill/generate.py",
     "app/context/manager.py",
     "app/gateway/router.py",
+    "app/api/internal_git.py",
+    "app/api/internal_session.py",
 }
 _SELF_MANAGED = {
     "app/api/desktop_infer.py",

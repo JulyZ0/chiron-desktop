@@ -14,9 +14,12 @@
 
 | ID | 状态 | 任务 | 验收判据 | 主要区域 / 依赖 |
 |---|---|---|---|---|
-| BC-1 | 进行中 | 浏览器 / 桌面控制真实链路收口：Playwright 组件安装状态展示与系统 Chrome/Edge 回退已落地；剩余 `browser_*`、`computer_*` 在真实 Agent 回合中的 E2E | 真实回合能完成 navigate/read/click/type/screenshot；Windows 上 computer_* 能观察窗口并完成一次点击/输入；按 `tenant:user` 隔离 context；offline / credential=isolated 下被明确拒绝；100%/125%/150% DPI 与多显示器有记录 | `python-engine/app/tools/browser.py`、`computer.py`、组件安装器、桌面端 E2E |
+| BC-1 | 进行中 | 浏览器 / 桌面控制真实链路收口：组件安装状态展示与系统 Chrome/Edge 回退已落地；剩余 `browser_*`、`computer_*` 在真实 Agent 回合中的 E2E | 真实回合能完成 navigate/read/click/type/screenshot；Windows 上 `computer_*` 能观察窗口并完成一次点击/输入；按 `tenant:user` 隔离 context；offline / `credential=isolated` 下被明确拒绝；100%/125%/150% DPI 与多显示器有记录 | `python-engine/app/tools/browser.py`、`computer.py`、组件安装器、桌面端 E2E |
+| PK-1 | 待开始 | 桌面打包产物的存在性验收：`desktop:pack` 已串起 `prepare:xerj` / `prepare:browsers`，但两个脚本没有单测，打包后也没人验证 Xerj 与 Chromium 真的进了包、引擎真能定位 | 两个 prepare 脚本各有单测（源缺失、已存在跳过、平台键错误三条路径）；`verify-after-build` 增加一项，从 `resources/` 断言 xerj 二进制与 `playwright-browsers/<platform>/chromium-*` 存在且可执行；缺产物时报告给出明确原因而不是只报引擎不可用 | `desktop-local/scripts/prepare_{xerj,browsers}.py`、`frontend-vue/electron-builder.yml`、`scripts/verify_after_build_lib.py` |
 
 ### 验收（实现已落地，需真机/真实链路）
+
+这三项的代码都已经在仓库里，卡的是打包后的真机走查；不要与 BC-1 / PK-1 争排期。
 
 | ID | 状态 | 任务 | 验收判据 | 依赖 |
 |---|---|---|---|---|
@@ -30,7 +33,7 @@
 |---|---|---|---|---|
 | ZP-2 | 待开始 | 资源市场插件条目：新增 `plugin` kind（或 bundle 安装器），把技能/命令/MCP/UI 作为一个插件安装、启停、卸载；userConfig 表单 | 安装/卸载幂等；blocked 包拒绝安装并显示原因；启停即时生效；前端市场/插件页有测试 | `internal/market/`、`internal/api/plugin_handler.go`、`PluginsView.vue` |
 | UI-4 | 待开始 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高 | 与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 前端 |
-| PF-1 | 待决策 | ProjFS 零拷贝影子决策：只保留能力探测（`status.volume.projfs`），四条门禁未验证，本机无 ProjFS DLL | 先回答“典型回合跑不跑构建”：跑构建 ⇒ 不做；不跑构建 ⇒ SH-1 已完成，维持懒拷贝即可 | 产品 + Windows 主机 |
+| PF-1 | 待决策 | ProjFS 零拷贝影子决策：只保留能力探测（`status.volume.projfs`），四条门禁未验证，本机无 ProjFS DLL | 先回答“典型回合跑不跑构建”：跑构建 ⇒ 不做；不跑构建 ⇒ 维持懒拷贝即可 | 产品 + Windows 主机 |
 
 ## P2：需要主机/环境
 
@@ -60,21 +63,24 @@
 
 ## 明确不做
 
+只补 README 未展开的长期不做项；范围与硬边界以 README 的「范围与非目标」为准。
+
 - H2 Linux 内核级隔离；G25。
 - N1 / N3 / N4；N9 跨项目知识库；N11 市场签名治理；N12 项目级策略中心。
-- `reset --hard`、rebase、merge、冲突解决、历史改写；内嵌终端。
 
 ## 推进顺序
 
-1. 收 BC-1：把已落地的 `browser_*`/`computer_*` 放进真实 Agent 回合跑 E2E，补组件安装状态与 DPI/多显示器记录。
-   窗口可用时做 UI-1/BG-1/N8-1 三项真机验收。
-2. P1 按 ZP-2 → UI-4 推进；PF-1 只做决策，不默认排期。
-3. 有主机后并行做 L26/L28，再排 OPS-1/OPS-2；C1/C1b/C2/C3 按可用性插入，不阻塞 P0。
-4. 合入后：从本文件删除对应行；不需要保留“已完成”清单（git 历史即记录）。
+1. 收 BC-1：把已落地的 `browser_*`/`computer_*` 放进真实 Agent 回合跑 E2E，补 DPI/多显示器记录。
+2. 补 PK-1：给两个 prepare 脚本补单测，并在 `verify-after-build` 里断言产物落地 —— 它不需要真机，
+   应与 BC-1 并行做完，否则打包问题会被误判成“引擎不可用”。
+3. 窗口可用时做 UI-1/BG-1/N8-1 三项真机验收。
+4. P1 按 ZP-2 → UI-4 推进；PF-1 只做决策，不默认排期。
+5. 有主机后并行做 L26/L28，再排 OPS-1/OPS-2；C1/C1b/C2/C3 按可用性插入，不阻塞 P0。
+6. 合入后：从本文件删除对应行；不需要保留“已完成”清单（git 历史即记录）。
 
 ## 更新规则
 
 - 新任务只加在本文件，不散落到注释或临时设计稿。
 - 设计结论写进代码注释（解释“为什么”）与测试；不保留单独的设计/规划文档。
-- 改完跑：`python scripts/check_doc_links.py`、`python scripts/check_comment_refs.py`、
-  `python scripts/check_comment_hygiene.py --strict`。
+- 改完跑 `make docs-check`：`check_doc_links` / `check_comment_refs` / `check_doc_line_refs` /
+  `check_md_tables` / `check_source_encoding`。注释卫生（`check_comment_hygiene.py --strict`）在 CI 里跑，不进 `make check`，改动涉及注释时请单独跑一次。

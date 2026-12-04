@@ -669,8 +669,22 @@ async def test_uninstall_failure_returns_502(monkeypatch) -> None:
 # ── 变更前置检（pip check）──────────────────────────────────────────────
 
 
+async def _poll_terminal(client, job_id: str) -> dict:
+    """轮询任务直到终态；超时即失败 —— 免得测试挂死在看门狗上。"""
+    for _ in range(200):
+        polled = (await client.get(f"{BASE}/jobs/{job_id}")).json()
+        if polled["status"] in ("succeeded", "failed"):
+            return polled
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"job {job_id} did not reach a terminal state")
+
+
 async def test_install_blocks_on_dependency_conflicts(monkeypatch) -> None:
-    """环境已有冲突时，install 必须**同步**返回 409 + 冲突文本，而不是排队一个注定失败的任务。"""
+    """环境已有冲突时，install 必须在动手前停下，并把冲突文本交给前端。
+
+    前置检刻意放在 job 里而不是 POST 内：请求可能因页面切换被取消，放在请求里会让
+    安装"还没开始就失败"。因此结论从 job 终态（failed + output）读取，而不是 HTTP 409。
+    """
     ran: list[list[str]] = []
 
     async def fake_run(args: list[str], *, timeout: float, on_line: Any = None) -> deps_api.PipResult:
@@ -686,13 +700,14 @@ async def test_install_blocks_on_dependency_conflicts(monkeypatch) -> None:
 
     async with _client() as client:
         resp = await client.post(f"{BASE}/install", json={"spec": "requests==2.31.0"})
+        assert resp.status_code == 200
+        job = await _poll_terminal(client, resp.json()["job"]["id"])
 
-    assert resp.status_code == 409
-    detail = resp.json()["detail"]
-    assert "urllib3" in detail["conflicts"]
-    assert "pip check" in detail["hint"]
+    assert job["status"] == "failed"
+    assert "urllib3" in job["output"]
+    assert "pip check" in job["message"]
+    # 冲突发现后不得继续安装
     assert ran == [["check"]]
-    assert deps_api._jobs == {}
     # 闸必须还回去，否则之后的每一次安装都会 409
     assert deps_api._running_job_id is None
 
@@ -725,8 +740,10 @@ async def test_conflict_text_is_redacted_and_gate_is_reusable(monkeypatch) -> No
 
     async with _client() as client:
         blocked = await client.post(f"{BASE}/install", json={"spec": "requests==2.31.0"})
-        assert blocked.status_code == 409
-        conflicts = blocked.json()["detail"]["conflicts"]
+        assert blocked.status_code == 200
+        blocked_job = await _poll_terminal(client, blocked.json()["job"]["id"])
+        assert blocked_job["status"] == "failed"
+        conflicts = blocked_job["output"]
         assert "sekret-token" not in conflicts
         assert "https://***@pypi.example.com/simple" in conflicts
 
@@ -734,12 +751,8 @@ async def test_conflict_text_is_redacted_and_gate_is_reusable(monkeypatch) -> No
         state["conflict"] = False
         again = await client.post(f"{BASE}/install", json={"spec": "requests==2.31.0"})
         assert again.status_code == 200
-        job_id = again.json()["job"]["id"]
-        for _ in range(100):
-            polled = await client.get(f"{BASE}/jobs/{job_id}")
-            if polled.json()["status"] in ("succeeded", "failed"):
-                break
-            await asyncio.sleep(0.01)
+        again_job = await _poll_terminal(client, again.json()["job"]["id"])
+        assert again_job["status"] == "succeeded"
 
 
 async def test_install_preflight_timeout_does_not_block(monkeypatch) -> None:
