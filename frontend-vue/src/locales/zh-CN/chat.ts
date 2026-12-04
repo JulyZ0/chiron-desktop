@@ -463,6 +463,7 @@ export default {
   workbench_empty_dir: "这个目录是空的",
   workbench_list_truncated: "条目过多，仅显示前一部分",
   workbench_copy_path: "复制相对路径",
+  artifact_open_preview: "在工作台预览",
   workbench_reference: "加入对话",
   workbench_reference_hint: "在输入框插入 {'@'}路径，内容由网关在提交时读取",
   workbench_binary_hint: "二进制文件，无法预览；可以复制路径后用系统程序打开",

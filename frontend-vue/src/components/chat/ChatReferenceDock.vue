@@ -38,6 +38,8 @@ const emit = defineEmits<{
   (e: 'retry-run', payload: { runId: string; text: string }): void
   /** 下拉打开：请求父级拉取「项目 → 会话」分组 */
   (e: 'load-groups'): void
+  /** 子 Agent 产物点击：父级负责在工作台里预览 */
+  (e: 'preview-artifact', path: string): void
 }>()
 
 const both = computed(() => props.referenceOpen && props.subagentOpen)
@@ -100,6 +102,7 @@ const showSubagent = computed(
       :focus-run-id="focusRunId"
       :focus-seq="focusSeq"
       @retry-run="emit('retry-run', $event)"
+      @preview-artifact="emit('preview-artifact', $event)"
       @close="emit('close-subagent')"
     />
   </section>

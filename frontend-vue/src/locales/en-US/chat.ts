@@ -460,6 +460,7 @@ export default {
   workbench_empty_dir: "This directory is empty",
   workbench_list_truncated: "Too many entries — only the first part is shown",
   workbench_copy_path: "Copy relative path",
+  artifact_open_preview: "Preview in workbench",
   workbench_reference: "Add to chat",
   workbench_reference_hint: "Insert an {'@'}path into the message — the gateway reads the file when you send it",
   workbench_binary_hint: "Binary file — no preview available; copy its path and open it with a system app",

@@ -463,6 +463,7 @@ export default {
   workbench_empty_dir: "هذا المجلد فارغ",
   workbench_list_truncated: "عدد العناصر كبير — يُعرض الجزء الأول فقط",
   workbench_copy_path: "نسخ المسار النسبي",
+  artifact_open_preview: "معاينة في مساحة العمل",
   workbench_reference: "أضف إلى المحادثة",
   workbench_reference_hint: "إدراج {'@'}المسار في الرسالة — تقرأ البوابة الملف عند الإرسال",
   workbench_binary_hint: "ملف ثنائي — لا تتوفر معاينة؛ انسخ مساره وافتحه بتطبيق النظام",

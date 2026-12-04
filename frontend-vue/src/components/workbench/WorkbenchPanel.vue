@@ -1545,7 +1545,11 @@ async function revealPath(rawPath: string) {
   const parent = parts.slice(0, -1).join('/')
   const entry = (childrenOf.value[parent] ?? []).find(e => e.path === rel)
   if (!entry) {
-    notify.info(tr('chat.workbench_file_not_found', { path: normalized }))
+    // 树里没有**不等于文件不存在**：项目列表可能被条目上限截断，而 agent 产物
+    // 常常是被 `.gitignore` 忽略的文件（构建输出、本地配置），它们根本不在树里。
+    // 直接按路径去读：读得到就预览，读不到由 selectFile 的报错说清原因 ——
+    // 比在这里先断言"找不到"准确得多。
+    await selectFile({ name: parts[parts.length - 1], path: rel, type: 'file' })
     return
   }
   if (entry.type === 'dir') {
@@ -1573,6 +1577,11 @@ watch(
     if (!req) return
     await revealPath(req.path)
   },
+  // **必须 immediate**：面板是 `v-if` 挂载的，请求往往在面板还关着时就发出了
+  // （点正文路径会先 setWorkbenchOpen(true)）。非 immediate 的话，面板挂载时
+  // seq 已经不会再变，这次点击就永久丢失 —— 表现为"第一次点没反应，再点一次才行"。
+  // revealPath 内部会在根未知时先 `loadDir('')`，所以提前触发不会映射错。
+  { immediate: true },
 )
 
 watch(selected, (next, prev) => {

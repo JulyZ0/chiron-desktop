@@ -18,6 +18,7 @@ from app.isolation_policy import (
     is_secret_path,
     network_tool_denial,
     policy_from_context,
+    request_url_denial,
     set_policy_context,
 )
 
@@ -340,3 +341,53 @@ def test_fail_closed_browser_url_denial_allows_only_local(monkeypatch) -> None:
 
     # 没有地址可判（tab 操作）交给工具自己校验
     assert fail_closed_browser_url_denial("") is None
+
+
+def test_request_url_denial_blocks_external_subresources() -> None:
+    """页面内部请求（fetch / img / ws）的闸门口径。
+
+    与 `browser_url_denial` 的三点差别都要钉住：不读上下文策略（由调用方决定是否
+    启用）、不做 DNS、协议口径包含 ws/wss。前两点写错的表现是"闸门静默失效"，
+    单看代码看不出来，所以用测试锁死。
+    """
+    # 不产生网络出口的协议放行。
+    for url in ("data:text/html,hi", "blob:https://x/abc", "about:blank"):
+        assert request_url_denial(url) is None, url
+
+    # 本机与内网**字面量**放行（离线时这些不出本机）。
+    for url in (
+        "http://localhost:3000/app.js",
+        "http://127.0.0.1/x",
+        "http://10.0.0.5/y",
+        "http://192.168.1.9/z",
+        "http://172.20.0.1/w",
+        "http://[::1]/q",
+        "http://169.254.1.1/m",
+        "ws://127.0.0.1:9000/sock",
+    ):
+        assert request_url_denial(url) is None, url
+
+    # 外网一律拒；ws/wss 是独立出网通道，不能被漏掉。
+    for url in (
+        "https://example.com/a.js",
+        "http://8.8.8.8/x",
+        "wss://example.com/sock",
+        "ws://example.com/sock",
+        "ftp://example.com/f",
+    ):
+        assert request_url_denial(url) is not None, url
+
+
+def test_request_url_denial_never_resolves_dns(monkeypatch) -> None:
+    """不做 DNS：每个子资源解析一次会拖垮事件循环，结果还可被 rebinding 操控。
+
+    内网**域名**因此判不出来而被拒 —— 这是有意接受的代价（换 IP 可用），
+    比起让一个解析失败的域名悄悄出网要安全得多。
+    """
+    import socket
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("请求级闸门不该做 DNS 解析")
+
+    monkeypatch.setattr(socket, "getaddrinfo", _boom)
+    assert request_url_denial("http://internal.corp/wiki") is not None

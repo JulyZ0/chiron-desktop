@@ -222,14 +222,98 @@ class BrowserManager:
             ) from exc
         return self._browser
 
+    def _sync_policy(self) -> None:
+        """把当前回合的 network 策略同步到实例字段。
+
+        为什么不在拦截器里直接读 contextvar：Playwright 的 ``route`` 回调跑在它自己的
+        内部任务上，**不继承**工具调用时的 contextvar —— 在那里
+        ``policy_from_context()`` 会拿到默认策略（online），拦截器就永远形同虚设。
+        所以在每个进入浏览器的公开方法里先把策略"抄"到实例上，回调只读实例字段。
+
+        读取失败按离线处理：策略层故障不等于用户允许联网。
+        """
+        try:
+            self._offline = policy_from_context().offline
+        except Exception:  # noqa: BLE001 — 判定期异常按最严口径兜底
+            logger.error("browser policy sync failed; assuming offline", exc_info=True)
+            self._offline = True
+
+    async def _install_request_guard(self, ctx: Any) -> None:
+        """给这个 context 挂上请求级闸门（幂等）。
+
+        工具层的入口闸门只判断 ``navigate`` 的目标 URL，管不到页面加载后自己发出的
+        请求：``fetch`` / ``<img>`` / ``<script>`` / ``<iframe>`` / WebSocket 全都
+        绕过 ``browser_navigate``，直接把内网数据送出去。这是 offline 模式下真正
+        的数据外泄通道，必须在浏览器进程里拦。
+
+        CDP 模式下所有 owner 复用同一个 context，重复 ``route()`` 会让拦截器叠加
+        执行，因此用 ``id(ctx)`` 记账。
+        """
+        key = id(ctx)
+        if key in self._routed:
+            return
+        route = getattr(ctx, "route", None)
+        if route is None:
+            return
+        self._routed.add(key)
+
+        async def _on_route(route_ctx: Any) -> None:
+            request = getattr(route_ctx, "request", None)
+            url = str(getattr(request, "url", "") or "")
+            denial: str | None = None
+            if self._offline:
+                try:
+                    denial = request_url_denial(url)
+                except Exception:  # noqa: BLE001 — 判定期异常按最严口径兜底
+                    logger.error("browser request gate crashed: %s", url[:200], exc_info=True)
+                    denial = "isolation_network_denied: request gate failed (fails closed)"
+            if denial:
+                # 静默取消，不弹窗打断：被取消的请求在页面里表现为网络错误，
+                # 这正是"离线"应有的样子。日志留一条便于排查"为什么这张图不显示"。
+                logger.warning("offline policy blocked browser sub-request: %s", url[:200])
+                await route_ctx.abort()
+                return
+            await route_ctx.continue_()
+
+        try:
+            await route("**/*", _on_route)
+        except Exception:  # noqa: BLE001 — 老版本/特殊后端可能不支持
+            logger.error("browser request guard could not be installed", exc_info=True)
+
+        # WebSocket 是独立的出网通道，不经过 route("**/*")（Playwright 1.48+）。
+        ws_route = getattr(ctx, "route_web_socket", None)
+        if ws_route is not None:
+
+            async def _on_ws(ws: Any) -> None:
+                url = str(getattr(ws, "url", "") or "")
+                if self._offline:
+                    denial: str | None
+                    try:
+                        denial = request_url_denial(url)
+                    except Exception:  # noqa: BLE001
+                        denial = "isolation_network_denied: ws gate failed (fails closed)"
+                        logger.error("browser ws gate crashed: %s", url[:200], exc_info=True)
+                    if denial:
+                        logger.warning("offline policy blocked browser websocket: %s", url[:200])
+                        await ws.close()
+                        return
+                await ws.connect_to_server()
+
+            try:
+                await ws_route("**/*", _on_ws)
+            except Exception:  # noqa: BLE001 — 版本差异
+                logger.debug("route_web_socket unavailable", exc_info=True)
+
     async def _context(self, owner: str) -> Any:
         async with self._lock:
+            self._sync_policy()
             browser = await self._ensure_browser()
             ctx = self._contexts.get(owner)
             if ctx is None:
                 ctx = await self._adopt_or_create_context(browser)
                 self._contexts[owner] = ctx
                 self._tabs[owner] = []
+            await self._install_request_guard(ctx)
             return ctx
 
     async def _adopt_or_create_context(self, browser: Any) -> Any:

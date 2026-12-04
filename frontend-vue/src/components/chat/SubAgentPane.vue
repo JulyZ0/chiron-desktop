@@ -39,6 +39,8 @@ const emit = defineEmits<{
   (e: 'close'): void
   /** 面板里点「重试」：把失败任务交回输入框（ChatView 负责落到草稿） */
   (e: 'retry-run', payload: { runId: string; text: string }): void
+  /** 点产物：交给 ChatView 在工作台里预览（这一层没有项目上下文） */
+  (e: 'preview-artifact', path: string): void
 }>()
 
 const {
@@ -112,6 +114,7 @@ const runningCount = computed(() => {
         :focus-seq="focusSeq"
         hide-header
         @retry-run="emit('retry-run', $event)"
+        @preview-artifact="emit('preview-artifact', $event)"
       />
     </div>
   </aside>

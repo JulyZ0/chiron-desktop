@@ -49,7 +49,7 @@ import { useChatRunState } from '../composables/useChatRunState'
 import { useBackgroundJobs } from '../composables/useBackgroundJobs'
 import { isTerminalJob } from '../api/jobs'
 import { useChatStreamText } from '../composables/useChatStreamText'
-import { createSseDispatcher } from '../composables/useChatSse'
+import { createSseDispatcher, type ContextSnapshot } from '../composables/useChatSse'
 import { storeToRefs } from 'pinia'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
@@ -64,7 +64,7 @@ import MessageItem from '../components/chat/MessageItem.vue'
 import ChatEmptyHero from '../components/chat/ChatEmptyHero.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import WorkbenchPanel from '../components/workbench/WorkbenchPanel.vue'
-import { setWorkbenchOpen, toggleWorkbench, workbenchOpen } from '../components/workbench/useWorkbench'
+import { revealInWorkbench, setWorkbenchOpen, toggleWorkbench, workbenchOpen } from '../components/workbench/useWorkbench'
 import { collectAgentWrittenPaths, normalizeForCompare, writePathOfToolCall } from '../components/workbench/agentTouched'
 import {
   activateProjectTab,
@@ -1012,7 +1012,34 @@ async function refreshBrowserRuntime(): Promise<void> {
   browserUnavailableReason.value = status.available ? '' : String(status.hint || '')
 }
 
-/** 只在有会话时拉一次；切会话重拉。 */
+/**
+ * 把联网策略推给主进程的浏览器视图。
+ *
+ * **不能等面板挂载再推**：视图的 webRequest 拦截器在视图创建时就挂上了，读的是
+ * 主进程里那个活引用；面板没打开时如果没人推，它会一直停在 `'inherit'`（放行）。
+ * 而 agent 完全可以在面板收起的情况下调浏览器工具（设备通道也走同一个视图），
+ * 那条路径就会绕过离线拦截。所以策略一拿到就推，与面板开合无关。
+ *
+ * Web 端没有这套 IPC，`bridge()` 返回 undefined 时静默跳过。
+ */
+function pushNetworkPolicyToHost(policy: string): void {
+  const host = (globalThis as {
+    chironDesktop?: { browserView?: { setNetworkPolicy?: (p: string) => Promise<boolean> } }
+  }).chironDesktop
+  void host?.browserView?.setNetworkPolicy?.(policy)?.catch(() => false)
+}
+
+/**
+ * 只在有会话时拉一次；切会话重拉。
+ *
+ * **查不到策略时按离线处理（fail-closed）**，与引擎侧 `_sync_policy()` 的口径一致：
+ * 它读策略异常时同样把 `_offline` 置真。理由是这个值直接决定视图层拦不拦外呼 ——
+ * 回退成 `'inherit'`（放行）意味着一次网络抖动就能让"已设为离线"的会话把页面子请求
+ * 发出去，而这正是本函数要防的事。代价是拉取失败期间外网不可用（本机/内网仍放行），
+ * 下次切会话或重连会再拉一次。
+ *
+ * 无会话时保留 `'inherit'`：没有会话就没有隔离策略可查，此时 agent 也不能跑工具。
+ */
 async function refreshActiveNetworkPolicy(): Promise<void> {
   const sid = activeSessionId.value
   if (!sid) {
@@ -1024,8 +1051,10 @@ async function refreshActiveNetworkPolicy(): Promise<void> {
     const effective = iso?.effective?.network_policy
     activeNetworkPolicy.value = effective === 'offline' ? 'offline' : 'default'
   } catch {
-    activeNetworkPolicy.value = 'inherit'
+    activeNetworkPolicy.value = 'offline'
   }
+  // 拉完立刻下发：不等 BrowserViewPanel 挂载（面板默认是收起的）。
+  pushNetworkPolicyToHost(activeNetworkPolicy.value)
 }
 function noteTurnWrite(d: Record<string, unknown>): void {
   const path = writePathOfToolCall(String(d.name ?? ''), d.arguments)
@@ -1366,6 +1395,20 @@ async function submitQuestionTicket(
 
 async function answerQuestion(question: ScopedQuestion, answer: string) {
   await submitQuestionTicket(question, { answer })
+}
+
+/**
+ * 上下文构成落盘：引擎的 `done` 帧带 `context`，把它写回会话 runtime。
+ *
+ * 只写 `context_snapshot` 一个键（PATCH 语义，不碰 model/provider/context 等），
+ * 失败静默 —— 这是展示信息，不能打断对话。
+ *
+ * 落盘的意义：快照原本只活在内存的 per-session run state 里，刷新即丢；切过 8 个
+ * 以上会话后旧会话的 run state 也会被淘汰。落盘后切回来能从服务端读回（见 switchSession）。
+ */
+function persistContextSnapshot(sid: string, snapshot: unknown) {
+  if (!sid) return
+  void putSessionRuntime(sid, { context_snapshot: snapshot }).catch(() => {})
 }
 
 /** 成本常显：计价在网关侧，引擎只管 token，所以要拉会话级 metrics。 */
@@ -2345,6 +2388,21 @@ function onSubagentRetry(payload: { runId: string; text: string }) {
   chatInputRef.value?.setDraft?.(text)
 }
 
+/**
+ * 点侧边栏里的产物 → 在工作台里预览。
+ *
+ * 子 Agent 面板只有 `write_paths`（可能是绝对路径），没有项目根，自己读不了文件；
+ * 预览必须交给工作台 —— 那里才有项目 id、文件读取和二进制分流。没有项目时明确
+ * 说明原因，而不是点了没反应。
+ */
+function onArtifactPreview(path: string) {
+  if (!activeProjectId.value) {
+    notify.info(t('chat.workbench_no_project'))
+    return
+  }
+  revealInWorkbench(path)
+}
+
 function onTrajectoryFocus(index: number) {
   trajectoryFocus.value = index
   trajectoryToken.value += 1
@@ -2964,6 +3022,13 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
     try {
       rt = (await getSessionRuntime(id)).runtime
     } catch { /* 不可用时静默回落 llm_config */ }
+    // 上下文构成回填：它只由引擎的 `done` 帧产生，历史接口不返回。不回填的话
+    // "切个会话、上下文构成就空了"—— 而内存里的 run state 刷新即丢、越过淘汰上限也没了。
+    // 只在**当前没有实时快照**时填：正在跑的会话刚收到新 `done` 时，内存那份比落盘的新。
+    if (rt?.context_snapshot && typeof rt.context_snapshot === 'object') {
+      const run = runOf(id)
+      if (!run.contextSnapshot) run.contextSnapshot = rt.context_snapshot as ContextSnapshot
+    }
     // 模型兜底（**这一条就是 "Model is unavailable" 的直接原因**）：
     // 会话没记模型时，过去会留空 → 提交不带 model → 落到**后端默认模型**；
     // 而一旦后端默认模型被上游下架（日志：opencode-go 的模型数 37→33），
@@ -3132,6 +3197,7 @@ const onSSEMessage = createSseDispatcher({
   scheduleGapResync,
   flushGapResync,
   refreshSessionCost: sid => { void refreshSessionCost(sid) },
+  persistContextSnapshot: (sid, snapshot) => { persistContextSnapshot(sid, snapshot) },
   // 首轮后自动命名是网关异步完成的：收到事件就重拉会话列表，侧栏/标签页即时更新。
   onSessionRenamed: () => { void loadSessions() },
   interactionScope: {
@@ -3597,6 +3663,7 @@ function continueGeneration() {
       @close-reference="splitSessionId = ''"
       @close-subagent="setSubagentDockOpen(false)"
       @retry-run="onSubagentRetry"
+      @preview-artifact="onArtifactPreview"
     />
     <div
       class="chat-main"

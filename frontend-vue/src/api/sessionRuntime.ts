@@ -27,6 +27,13 @@ export interface SessionRuntime {
   provider?: string
   compaction?: Record<string, unknown>
   context?: Record<string, unknown>
+  /**
+   * 最近一轮的上下文构成（used/limit/breakdown/largest/…）。
+   *
+   * 由引擎的 `done` 帧产生，前端收到后写回这里 —— 它只活在内存里时刷新即丢，
+   * 切过 8 个以上会话后旧会话的 run state 也会被淘汰，切回来就没得显示了。
+   */
+  context_snapshot?: Record<string, unknown>
   updated_at?: string
   updated_by?: string
 }
@@ -76,7 +83,16 @@ export async function getSessionRuntime(sessionId: string): Promise<SessionRunti
 export async function putSessionRuntime(
   sessionId: string,
   patch: Partial<
-    Record<'mode' | 'tools_mode' | 'model' | 'provider' | 'compaction' | 'context', unknown>
+    Record<
+      | 'mode'
+      | 'tools_mode'
+      | 'model'
+      | 'provider'
+      | 'compaction'
+      | 'context'
+      | 'context_snapshot',
+      unknown
+    >
   >,
 ): Promise<SessionRuntimeView> {
   const res = await api.put(`/v1/sessions/${encodeURIComponent(sessionId)}/runtime`, patch)

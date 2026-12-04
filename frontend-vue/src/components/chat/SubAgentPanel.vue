@@ -58,6 +58,8 @@ const { t } = useI18n()
  */
 const emit = defineEmits<{
   (e: 'retry-run', payload: { runId: string; text: string }): void
+  /** 点产物路径：交给父级在工作台里预览（面板自己读不了项目文件） */
+  (e: 'preview-artifact', path: string): void
 }>()
 
 /** F1：给选中且仍在跑的 run 追加指令 */
@@ -1196,6 +1198,7 @@ onBeforeUnmount(() => {
 
     <!-- 产物：这次运行**写入了哪些文件**（`write_paths`）。
          按目录分组 —— 一屏几十个路径平铺是读不出来的，归拢后能一眼看出"动了哪几处"。
+         点条目 = 在右侧工作台预览（本面板拿不到项目根，读不了文件）；复制是次要动作。
          刻意不做图表/指标：ZCode 的 ArtifactChart/Metrics 围绕其沙箱产物（带结构化元数据），
          而我们目前只有路径，先把这个真实有用的最小版做好。 -->
     <div
@@ -1217,17 +1220,31 @@ onBeforeUnmount(() => {
           <div class="art-dir">
             {{ group.dir }}
           </div>
-          <button
+          <div
             v-for="path in group.paths"
             :key="path"
-            type="button"
-            class="art-item"
-            :class="{ copied: copiedPath === path }"
-            :title="path"
-            @click="copyPath(path)"
+            class="art-row"
           >
-            {{ copiedPath === path ? $t('common.copied_2') : path.split('/').pop() }}
-          </button>
+            <button
+              type="button"
+              class="art-item"
+              :title="`${$t('chat.artifact_open_preview')}
+${path}`"
+              @click="emit('preview-artifact', path)"
+            >
+              {{ path.split('/').pop() }}
+            </button>
+            <button
+              type="button"
+              class="art-copy"
+              :class="{ copied: copiedPath === path }"
+              :title="$t('chat.workbench_copy_path')"
+              :aria-label="$t('chat.workbench_copy_path')"
+              @click="copyPath(path)"
+            >
+              {{ copiedPath === path ? '✓' : '⧉' }}
+            </button>
+          </div>
         </div>
       </template>
       <div
@@ -1378,14 +1395,29 @@ onBeforeUnmount(() => {
 .artifacts { display: flex; flex-direction: column; gap: 8px; }
 .art-group { display: flex; flex-direction: column; gap: 2px; }
 .art-dir { color: var(--text-tertiary, #8c8c8c); font-size: var(--fs-xs); font-family: var(--font-mono); }
+.art-row { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .art-item {
+  flex: 1; min-width: 0;
   padding: 3px 6px; border: none; border-radius: var(--radius-sm); cursor: pointer;
   background: transparent; color: var(--text-secondary, #595959);
   font-size: var(--fs-xs); font-family: var(--font-mono); text-align: start;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .art-item:hover { background: var(--surface-2, rgba(127, 127, 127, 0.08)); color: var(--text-primary, #262626); }
-.art-item.copied { color: var(--success, #16a34a); }
+/* 复制是次要动作：平时不抢注意力，悬停整行时才显形（键盘聚焦同样可见） */
+.art-copy {
+  flex: none; width: 20px; height: 20px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: var(--radius-sm); background: transparent;
+  color: var(--text-tertiary, #8c8c8c); cursor: pointer;
+  font-size: var(--fs-xs); opacity: 0;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.art-row:hover .art-copy,
+.art-copy:focus-visible { opacity: 1; }
+.art-copy:hover { background: var(--surface-2, rgba(127, 127, 127, 0.08)); color: var(--text-primary, #262626); }
+.art-copy.copied { color: var(--success, #16a34a); opacity: 1; }
 .sa-mode { flex: none; min-width: 28px; }
 
 .sa-dispatch { flex: none; color: var(--primary); }

@@ -91,6 +91,13 @@ export interface ChatSsePorts {
   cacheSnapshot: Ref<CacheSnapshot | null>
   /** 本轮验证结论（N6）：工作台 diff 头部的徽标用它，与消息流提示同源。 */
   verificationSnapshot: Ref<VerificationSnapshot | null>
+  /**
+   * 上下文构成落盘：`done` 之后把快照写回会话 runtime。
+   *
+   * 快照原本只活在内存的 per-session run state 里 —— 刷新即丢，切过 8 个以上会话
+   * 后旧会话也会被淘汰，切换回来时历史接口不带它。落盘后由 ChatView 在切换会话时回填。
+   */
+  persistContextSnapshot?: (sid: string, snapshot: ContextSnapshot) => void
   // ── 后台作业 ──
   /** `job.started` / `job.settled`：只更新状态，命令/输出由列表接口补齐。 */
   pushJobEvent?: (sid: string, event: Record<string, unknown>) => void
@@ -180,9 +187,19 @@ export function createSseDispatcher(ports: ChatSsePorts) {
       ports.budgetSnapshot.value = (d.budget && typeof d.budget === 'object')
         ? (d.budget as Record<string, BudgetSnapshot>)
         : null
-      ports.contextSnapshot.value = (d.context && typeof d.context === 'object')
-        ? (d.context as ContextSnapshot)
-        : null
+      // **只在带 `context` 字段时更新**：一段结束的 `done` 不带它，无条件覆盖会把
+      // 上一段的构成清成 null —— 这就是"上下文构成偶发变空"的直接成因（与下方
+      // verification 的 hasOwnProperty 保护同一类问题，那里早有注释）。
+      if (Object.prototype.hasOwnProperty.call(d, 'context')) {
+        ports.contextSnapshot.value = (d.context && typeof d.context === 'object')
+          ? (d.context as ContextSnapshot)
+          : null
+        const snap = ports.contextSnapshot.value
+        if (snap && ports.persistContextSnapshot) {
+          // 传**事件所属会话**：`done` 可能来自后台会话，按当前视图记会把 A 的构成写到 B。
+          ports.persistContextSnapshot(sid, snap)
+        }
+      }
       ports.cacheSnapshot.value = (d.cache && typeof d.cache === 'object')
         ? (d.cache as CacheSnapshot)
         : null

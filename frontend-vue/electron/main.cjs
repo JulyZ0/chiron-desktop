@@ -722,6 +722,14 @@ function browserViewForDevice() {
 }
 
 function registerBrowserViewIpc() {
+  // 最近一次下发的联网策略。渲染进程在**会话切换时**就会推送，而视图要到用户
+  // 打开面板才创建（attach），两者顺序不确定 —— 所以这里记住最后一次，attach
+  // 成功后补发一次，避免"策略先到、视图后建"时拦截器停在默认值上。
+  let lastNetworkPolicy = 'inherit'
+  const flushNetworkPolicy = () => {
+    if (!browserViewHost) return false
+    return browserViewHost.setNetworkPolicy('main', lastNetworkPolicy)
+  }
   const guard = (event) => {
     assertTrustedSender(event)
     // 只有主界面能操作这个视图：辅助页（setup/error）没有浏览器面板。
@@ -736,6 +744,8 @@ function registerBrowserViewIpc() {
     // 只在 attach 成功后注入：没有视图时它们应该报“面板未打开”，
     // 而不是拿到一个半成品去执行。
     deviceFsModule.setActiveBrowserView(browserViewForDevice())
+    // 视图刚建出来，把之前暂存的策略补上：否则挂载到首次同步之间是放行状态。
+    if (attached) flushNetworkPolicy()
     return attached
   })
 
@@ -767,8 +777,8 @@ function registerBrowserViewIpc() {
    */
   ipcMain.handle('desktop:browser-view-network-policy', (event, policy) => {
     guard(event)
-    if (!browserViewHost) return false
-    return browserViewHost.setNetworkPolicy('main', String(policy || 'inherit'))
+    lastNetworkPolicy = String(policy || 'inherit')
+    return flushNetworkPolicy()
   })
 
   ipcMain.handle('desktop:browser-view-detach', (event) => {

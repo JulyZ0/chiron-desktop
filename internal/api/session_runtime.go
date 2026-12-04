@@ -87,8 +87,17 @@ type runtimeView struct {
 	Provider   string         `json:"provider,omitempty"`
 	Compaction map[string]any `json:"compaction,omitempty"`
 	Context    map[string]any `json:"context,omitempty"`
-	UpdatedAt  string         `json:"updated_at,omitempty"`
-	UpdatedBy  string         `json:"updated_by,omitempty"`
+	// ContextSnapshot 是**最近一轮**的上下文构成（used/limit/breakdown/largest/…）。
+	//
+	// 为什么必须落在这里：它原本只活在浏览器内存的 per-session run state 里 ——
+	// 刷新页面就全丢，切过 8 个以上会话后旧会话也会被淘汰，而切换回来时历史接口
+	// 不返回它。表现就是"切个会话，上下文构成就空了"。只有引擎的 `done` 帧知道
+	// 这个值，所以由前端在收到 `done` 时写回、切换会话时读回。
+	//
+	// 体积可控：breakdown 是十几项的 token 计数，largest 只留前几条且不含正文。
+	ContextSnapshot map[string]any `json:"context_snapshot,omitempty"`
+	UpdatedAt       string         `json:"updated_at,omitempty"`
+	UpdatedBy       string         `json:"updated_by,omitempty"`
 }
 
 // ── key ──
@@ -142,6 +151,13 @@ func (h *SessionRuntimeHandler) PutRuntime(w http.ResponseWriter, r *http.Reques
 		var payload map[string]any
 		if json.Unmarshal(raw, &payload) != nil {
 			BadRequest(w, "invalid context: must be an object")
+			return
+		}
+	}
+	if raw, ok := patch["context_snapshot"]; ok && len(raw) > 0 && string(raw) != "null" {
+		var payload map[string]any
+		if json.Unmarshal(raw, &payload) != nil {
+			BadRequest(w, "invalid context_snapshot: must be an object")
 			return
 		}
 	}
@@ -308,6 +324,11 @@ func (h *SessionRuntimeHandler) saveRuntime(ctx context.Context, tenant, session
 		if state.Context != nil {
 			if raw, err := json.Marshal(state.Context); err == nil {
 				args = append(args, "context", string(raw))
+			}
+		}
+		if state.ContextSnapshot != nil {
+			if raw, err := json.Marshal(state.ContextSnapshot); err == nil {
+				args = append(args, "context_snapshot", string(raw))
 			}
 		}
 		if err := h.rdb.Do(ctx, args...).Err(); err != nil {
@@ -538,6 +559,16 @@ func applyRuntimePatch(state *runtimeView, patch map[string]json.RawMessage, use
 			}
 		}
 	}
+	if raw, ok := patch["context_snapshot"]; ok {
+		if len(raw) == 0 || string(raw) == "null" {
+			state.ContextSnapshot = nil
+		} else {
+			var m map[string]any
+			if json.Unmarshal(raw, &m) == nil {
+				state.ContextSnapshot = m
+			}
+		}
+	}
 	state.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	state.UpdatedBy = userID
 }
@@ -564,6 +595,11 @@ func mergeRuntime(view *runtimeView, pairs map[string]string) {
 			var m map[string]any
 			if json.Unmarshal([]byte(value), &m) == nil {
 				view.Context = m
+			}
+		case "context_snapshot":
+			var m map[string]any
+			if json.Unmarshal([]byte(value), &m) == nil {
+				view.ContextSnapshot = m
 			}
 		case "updated_at":
 			view.UpdatedAt = value

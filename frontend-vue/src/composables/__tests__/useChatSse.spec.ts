@@ -141,6 +141,22 @@ describe('createSseDispatcher：事件 → 生命周期', () => {
     expect(calls.refreshCost).toHaveBeenCalled()
   })
 
+  it('context 快照只在帧里带该字段时更新，并落盘到事件所属会话', () => {
+    const { ports } = makePorts()
+    const persist = vi.fn()
+    const onSSE = createSseDispatcher({ ...ports, persistContextSnapshot: persist })
+
+    // 带 context：更新快照并落盘，会话用**事件所属**的 sid，不是当前视图。
+    onSSE({ type: 'done', data: { context: { used: 100, limit: 1000 } } }, 'sA')
+    expect(ports.contextSnapshot.value).toMatchObject({ used: 100, limit: 1000 })
+    expect(persist).toHaveBeenCalledWith('sA', expect.objectContaining({ used: 100 }))
+
+    // 不带 context 的 done（分段结束）**不能**把上一段的构成清掉。
+    onSSE({ type: 'done', data: { input_tokens: 3 } }, 'sA')
+    expect(ports.contextSnapshot.value).toMatchObject({ used: 100, limit: 1000 })
+    expect(persist).toHaveBeenCalledTimes(1)
+  })
+
   it('turn_done 才收 loading、关来源流、补唤醒与 gap 重拉', () => {
     const { ports, calls } = makePorts()
     const onSSE = createSseDispatcher(ports)
