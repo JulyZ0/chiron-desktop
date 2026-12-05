@@ -62,25 +62,47 @@ const stateLabel = computed(() => {
   return t('settings.shadow_ready')
 })
 // 容量：影子是项目副本，Agent 还可能在里面装依赖 —— 占用要可见，超 80% 变色。
-const sizeLabel = computed(() => {
+//
+// 优先用 `disk_bytes`（目录实际占用，与管理页/全局配额同源）。`size_bytes` 是 manifest
+// 逻辑大小，懒模式下含未落盘的 tracked 条目，按它显示会虚报几十倍；老引擎没有
+// `disk_bytes` 时回退，保持兼容而不是显示空白。
+const usedBytes = computed(() => {
   const value = status.value
-  if (!value?.size_bytes) return ''
-  const mb = value.size_bytes / 1024 / 1024
+  return Number(value?.disk_bytes ?? value?.size_bytes ?? 0)
+})
+const sizeLabel = computed(() => {
+  const used = usedBytes.value
+  if (!used) return ''
+  const mb = used / 1024 / 1024
   const size = mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${Math.round(mb)} MB`
-  const quota = Number(value.quota_bytes || 0)
+  const quota = Number(status.value?.quota_bytes || 0)
   return quota
     ? t('settings.shadow_size_of_quota', { size, quota: Math.round(quota / 1024 / 1024) })
     : t('settings.shadow_size', { size })
 })
 const nearQuota = computed(() => {
-  const value = status.value
-  const quota = Number(value?.quota_bytes || 0)
-  if (!quota || !value?.size_bytes) return false
-  return value.size_bytes / quota >= 0.8
+  const quota = Number(status.value?.quota_bytes || 0)
+  const used = usedBytes.value
+  if (!quota || !used) return false
+  return used / quota >= 0.8
 })
 const hasMigratable = computed(() => Number(status.value?.unmigrated_commits || 0) > 0)
 // 懒拷贝：文件按需读、未物化到磁盘 ⇒ shell 不可用，必须给一条明确出口。
 const isLazy = computed(() => status.value?.mode === 'lazy')
+// 创建时没进影子的文件。以前只是后端一个 `skipped` 计数，用户完全看不到 ——
+// Agent 在影子里读不到某个文件时，唯一的现象是"它不存在"。
+const skipped = computed(() => status.value?.skipped ?? null)
+const skippedTotal = computed(() => Number(skipped.value?.total || 0))
+const skippedItems = computed(() => skipped.value?.items ?? [])
+const skippedMore = computed(() =>
+  Math.max(0, skippedTotal.value - skippedItems.value.length),
+)
+/** 后端给的是机器可读原因，翻成一句话；未知原因原样显示，不吞掉信息。 */
+function skippedReason(reason: string): string {
+  const key = `settings.shadow_skipped_reason_${reason}`
+  const text = t(key)
+  return text === key ? reason : text
+}
 
 async function materialize() {
   if (busy.value || !props.projectId) return
@@ -356,6 +378,14 @@ async function rebuild() {
   }
 }
 
+/** 人类可读的字节数。只用于 diff 上限提示，精度够用即可。 */
+function fmtBytes(bytes?: number): string {
+  const value = Number(bytes || 0)
+  if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`
+  return `${value} B`
+}
+
 async function showDiff(change: ShadowChange) {
   if (!props.projectId) return
   selected.value = change
@@ -363,7 +393,20 @@ async function showDiff(change: ShadowChange) {
   diffText.value = ''
   try {
     const result = await getShadowDiff(props.projectId, change.path)
-    diffText.value = result.binary ? t('settings.shadow_binary') : result.diff || t('settings.shadow_empty_diff')
+    if (result.too_large) {
+      // 后端主动短路：既没算 diff 也没读全量内容，这里必须说清"为什么没有 diff"，
+      // 否则用户会以为文件没有改动。
+      diffText.value = t('settings.shadow_diff_too_large', {
+        size: fmtBytes(result.size),
+        limit: fmtBytes(result.limit),
+      })
+    } else if (result.binary) {
+      diffText.value = t('settings.shadow_binary')
+    } else if (result.diff) {
+      diffText.value = result.diff
+    } else {
+      diffText.value = t('settings.shadow_empty_diff')
+    }
   } catch (err) {
     diffText.value = serverErrorMessage(err, t('settings.shadow_diff_failed'))
   } finally {
@@ -397,6 +440,9 @@ watch(() => props.projectId, () => {
       </span>
       <span v-if="hasDrift" class="shadow-drift" :title="JSON.stringify(drift)">
         {{ t('settings.shadow_drift_badge') }}
+      </span>
+      <span v-if="skippedTotal" class="shadow-skipped" :title="t('settings.shadow_skipped_title')">
+        {{ t('settings.shadow_skipped_badge', { n: skippedTotal }) }}
       </span>
       <span v-if="sizeLabel" class="shadow-size" :class="{ 'over-quota': nearQuota || status?.over_quota }">
         {{ sizeLabel }}
@@ -478,6 +524,19 @@ watch(() => props.projectId, () => {
       <p v-for="warn in volumeWarnings" :key="warn" class="hint warn">
         {{ warn }}
       </p>
+      <div v-if="skippedTotal" class="skipped-block">
+        <p class="hint warn">{{ t('settings.shadow_skipped_title') }}</p>
+        <p class="hint">{{ t('settings.shadow_skipped_hint') }}</p>
+        <ul class="skipped">
+          <li v-for="item in skippedItems" :key="item.path" class="skipped-item">
+            <span class="path">{{ item.path }}</span>
+            <span class="reason">{{ skippedReason(item.reason) }}</span>
+          </li>
+        </ul>
+        <p v-if="skippedMore" class="hint">
+          {{ t('settings.shadow_skipped_more', { n: skippedMore }) }}
+        </p>
+      </div>
       <label v-if="status.changes.deleted" class="allow-delete">
         <input v-model="allowDelete" type="checkbox">
         {{ t('settings.shadow_allow_delete', { n: status.changes.deleted }) }}
@@ -537,6 +596,35 @@ watch(() => props.projectId, () => {
 .shadow-size {
   color: var(--color-text-secondary, #6b7280);
   font-variant-numeric: tabular-nums;
+}
+.shadow-skipped {
+  color: var(--color-warning, #b45309);
+}
+.skipped-block {
+  margin: 6px 0;
+}
+.skipped {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  max-height: 160px;
+  overflow: auto;
+}
+.skipped-item {
+  display: flex;
+  gap: 8px;
+  padding: 1px 0;
+}
+.skipped-item .path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono, monospace);
+}
+.skipped-item .reason {
+  color: var(--color-warning, #b45309);
+  white-space: nowrap;
 }
 .shadow-size.over-quota {
   color: var(--color-danger, #dc2626);

@@ -1851,6 +1851,13 @@ export interface ShadowChange {
   size: number
 }
 
+/** 创建影子时**没进影子**的文件。reason 是后端的机器可读原因，直接展示会读不懂。 */
+export interface ShadowSkippedItem {
+  path: string
+  reason: string
+  size: number
+}
+
 export interface ShadowStatus {
   state: 'missing' | 'ready' | 'dirty' | 'error' | 'creating'
   project_id: string
@@ -1870,9 +1877,22 @@ export interface ShadowStatus {
   repo_drift?: Record<string, string>
   turn_owner?: string
   // 容量与配额（B2）：bar 上显示占用，超 80% 变色。
+  //
+  // 两个口径**不能混用**：
+  // - `size_bytes` = 逻辑大小（manifest 求和，懒模式下含**未落盘**的 tracked 条目）；
+  // - `disk_bytes` = 目录实际占用，与 `usage()`/`list_shadows()`/全局配额同源。
+  // 展示"占了我多少盘"必须用 `disk_bytes`：懒模式下两者实测差 80 倍（8.0 MB vs 0.1 MB），
+  // 用 `size_bytes` 会让用户以为影子吃满了配额。`over_quota` 也由后端按磁盘口径给出。
+  // `disk_bytes` 缺省时（老引擎/老数据）回退到 `size_bytes`。
   size_bytes?: number
+  disk_bytes?: number
   quota_bytes?: number
   over_quota?: boolean
+  // 创建时**没进影子**的文件：体积超限的 untracked、符号链接/submodule、读失败。
+  // 它们在影子里就是"不存在"，Agent 读不到、构建可能因此失败 —— 必须让用户看见，
+  // 否则唯一的现象是"文件莫名其妙不见了"。`items` 最多 200 条（超出只计数）。
+  // 老引擎/老影子没有这个字段，按"没有跳过"处理。
+  skipped?: { total: number; truncated: boolean; items: ShadowSkippedItem[] }
   // 影子里还没进真实仓库的提交数（B3）：>0 时提供"应用并迁移提交"入口。
   unmigrated_commits?: number
   // 创建进度（创建发生在首字之前，靠它把静默期变成可见进度）。
@@ -2052,7 +2072,16 @@ export async function getShadowStatus(projectId: string): Promise<ShadowStatus> 
 export async function getShadowDiff(
   projectId: string,
   path: string,
-): Promise<{ path: string; diff: string; binary?: boolean; sensitive?: boolean }> {
+): Promise<{
+  path: string
+  diff: string
+  binary?: boolean
+  sensitive?: boolean
+  /** 文件超过后端上限（MAX_DIFF_BYTES）时不再展开 diff，只给大小。 */
+  too_large?: boolean
+  size?: number
+  limit?: number
+}> {
   const resp = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/shadow/diff`,
     { params: { path } },

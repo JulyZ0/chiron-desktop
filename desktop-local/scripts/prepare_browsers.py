@@ -29,7 +29,11 @@ def platform_key() -> str:
         return "win32-x64"
     if system == "darwin":
         return "darwin-arm64" if platform.machine().lower() in {"arm64", "aarch64"} else "darwin-x64"
-    return "linux-x64"
+    if system == "linux":
+        return "linux-x64"
+    # 未知 OS 必须失败：早先这里直接 fallback 成 `linux-x64`，于是在任何非三大平台上
+    # 都会把这批产物写进 `linux-x64/`，构建期完全正常，运行时才"浏览器不可用"。
+    raise SystemExit(f"unsupported OS: {system} (playwright browsers are packaged per-platform)")
 
 
 def main() -> int:

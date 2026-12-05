@@ -231,6 +231,57 @@ def test_materialize_all_flips_mode_and_copies(project: Path) -> None:
     assert status["changes"]["deleted"] == 0
 
 
+def test_status_disk_bytes_matches_usage_in_lazy_mode(project: Path) -> None:
+    """懒模式下 size_bytes 与 disk_bytes 必须是两个口径，且只有后者等于磁盘占用。
+
+    懒模式不复制 tracked 文件，所以 manifest 的 size_bytes 是"逻辑大小"（含未落盘条目），
+    而 disk_bytes 才是真实占用。两者混用时同一个影子在 ShadowBar 与管理页显示不同占用，
+    且 over_quota 会误判。
+    """
+    # 放大 tracked 内容：影子自身还有 meta.json / manifest.json / journal 的开销，
+    # 内容太小时元数据反而更大，那就测不出"未物化 ⇒ 逻辑大小 > 磁盘占用"这个关系。
+    (project / "big.bin").write_bytes(b"x" * (256 * 1024))
+    _git(project, "add", "big.bin")
+    _git(project, "commit", "-q", "-m", "big")
+    _create(project)
+    status = asyncio.run(manager.status(project, "lz"))
+    usage = manager.usage("lz")
+    assert status["mode"] == lazy.MODE_LAZY
+    # disk_bytes 与 usage()/list_shadows()/全局配额同源：必须是同一个数。
+    assert status["disk_bytes"] == usage["size_bytes"]
+    # 懒模式未物化：逻辑大小 > 磁盘占用（tracked 内容都没落盘）。
+    assert status["size_bytes"] > status["disk_bytes"]
+    # 配额判定走磁盘口径，不能拿逻辑大小误报。
+    assert status["over_quota"] is False
+
+
+def test_status_disk_bytes_equals_size_after_materialize(project: Path) -> None:
+    """物化成 full 之后，两个口径只应差影子自身的元数据开销。"""
+    _create(project)
+    manager.materialize_all(project, "lz")
+    status = asyncio.run(manager.status(project, "lz"))
+    assert status["mode"] == lazy.MODE_FULL
+    assert status["disk_bytes"] == manager.usage("lz")["size_bytes"]
+    # 磁盘口径含 meta.json/manifest.json/journal，所以只会**略大于**内容口径。
+    assert status["disk_bytes"] >= status["size_bytes"]
+    assert status["disk_bytes"] - status["size_bytes"] < 64 * 1024
+
+
+def test_over_quota_uses_disk_not_manifest_size(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """配额处在逻辑大小与磁盘占用之间时，懒影子不该被判超配额。"""
+    _create(project)
+    status = asyncio.run(manager.status(project, "lz"))
+    # 把配额卡在磁盘占用之上、逻辑大小之下：只有按 manifest 判才会报超。
+    monkeypatch.setattr(manager, "quota_bytes", lambda: status["disk_bytes"] + 1)
+    roomy = asyncio.run(manager.status(project, "lz"))
+    assert roomy["over_quota"] is False
+    monkeypatch.setattr(manager, "quota_bytes", lambda: max(0, status["disk_bytes"] - 1))
+    tight = asyncio.run(manager.status(project, "lz"))
+    assert tight["over_quota"] is True
+
+
 def test_shell_denied_while_lazy(project: Path) -> None:
     """外部命令看不到未物化文件：明确拒绝，而不是让构建假失败。"""
     from app.tools import context as tool_context

@@ -12,6 +12,8 @@ import pytest
 
 from app.isolation_policy import CredentialPolicy
 from app.shadow import manager
+from app.shadow import manifest as mf
+from app.shadow import worktree as wt
 from app.shadow.paths import shadow_worktree
 
 
@@ -473,6 +475,176 @@ def test_estimate_is_close_to_shadow_size(repo: Path) -> None:
     estimate = manager.estimate_bytes(repo)
     assert estimate > 0
     assert estimate < 10 * 1024 * 1024  # 测试仓库很小；预估不应把 .git 算进来
+
+
+def test_estimate_excludes_untracked_that_copy_would_skip(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """体积超限的 untracked 不计入配额估算，且单独回吐为 excluded。
+
+    否则一个永远不会被复制的大文件会把估算撑爆，用户看到"空间不足"，而那个文件
+    根本不会进影子。这里用调小的阈值模拟大文件，避免测试真的写 64 MB。
+    """
+    monkeypatch.setattr(wt, "UNTRACKED_MAX_BYTES", 1024)
+    big = repo / "capture.bin"
+    big.write_bytes(b"z" * 4096)
+
+    total, excluded = manager.estimate_breakdown(repo)
+    assert excluded >= 4096, "超限字节必须被单独报出，而不是混进配额"
+    assert manager.estimate_bytes(repo) == total
+
+    # 复制侧用同一个判定：它确实会被跳过（不是仅估算侧的说法）。
+    assert wt.oversize_reason("capture.bin", 4096) == "untracked_too_large"
+    assert wt.oversize_reason("capture.bin", 512) is None
+
+
+def test_estimate_excludes_oversized_ignored_config(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ignored 配置走自己的阈值（默认 256 KB），估算也必须跟着走。"""
+    monkeypatch.setattr(mf, "IGNORED_CONFIG_MAX_BYTES", 64)
+    (repo / ".env.local").write_bytes(b"K=" + b"v" * 512)
+
+    _total, excluded = manager.estimate_breakdown(repo)
+    assert excluded >= 512
+    assert wt.oversize_reason(".env.local", 512) == "ignored_config_too_large"
+    assert wt.oversize_reason(".env.local", 32) is None
+
+
+def test_copy_skips_oversized_untracked_and_reports_count(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """创建时确实跳过（existing behavior），确保估算侧的排除与复制侧一致。"""
+    monkeypatch.setattr(wt, "UNTRACKED_MAX_BYTES", 1024)
+    (repo / "huge.bin").write_bytes(b"q" * 8192)
+
+    worktree = repo.parent / "wt-copy"
+    worktree.mkdir()
+    entries: dict[str, mf.FileEntry] = {}
+    copied, skipped = wt._copy_untracked(
+        repo,
+        worktree,
+        credential_policy=CredentialPolicy.STANDARD,
+        entries=entries,
+    )
+    assert skipped == 1
+    assert "huge.bin" not in entries
+    assert not (worktree / "huge.bin").exists()
+
+
+def test_copy_records_why_each_file_was_skipped(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """被跳过的文件要能说出**路径和原因**，而不只是一个计数。
+
+    影子缺文件时用户唯一能拿到的线索就是这里：影子里读不到它，和它真的被删了，
+    从现象上无法区分。
+    """
+    monkeypatch.setattr(wt, "UNTRACKED_MAX_BYTES", 1024)
+    (repo / "huge.bin").write_bytes(b"q" * 8192)
+    (repo / "small.bin").write_bytes(b"q" * 16)
+
+    worktree = repo.parent / "wt-skip"
+    worktree.mkdir()
+    entries: dict[str, mf.FileEntry] = {}
+    skipped_out: list[dict[str, object]] = []
+    copied, skipped = wt._copy_untracked(
+        repo,
+        worktree,
+        credential_policy=CredentialPolicy.STANDARD,
+        entries=entries,
+        skipped_out=skipped_out,
+    )
+
+    assert copied >= 1 and skipped == 1
+    # fixture 里本来就有 untracked 的 c.txt，所以只断言"大文件被跳过、小文件进去了"。
+    assert "small.bin" in entries and "huge.bin" not in entries
+    assert [item["path"] for item in skipped_out] == ["huge.bin"]
+    assert skipped_out[0]["reason"] == "untracked_too_large"
+    assert skipped_out[0]["size"] == 8192
+    # 原因必须能对上一句人话，否则前端只能显示原始 key。
+    assert "untracked_too_large" in wt.SKIP_REASONS
+
+
+def test_record_skip_caps_recorded_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    """跳过记录有上限：几万条跳过不能把 meta.json 撑成几 MB（每次 load_meta 都读它）。"""
+    monkeypatch.setattr(wt, "MAX_SKIPPED_RECORDS", 3)
+    sink: list[dict[str, object]] = []
+    for index in range(10):
+        wt.record_skip(sink, f"f{index}.bin", "untracked_too_large", index)
+
+    assert len(sink) == 3
+    assert sink[0]["path"] == "f0.bin"
+    # sink 为空时是无操作：调用方不必到处判空。
+    wt.record_skip(None, "x.bin", "untracked_too_large", 1)
+
+
+def test_status_reports_skipped_files_from_meta() -> None:
+    """status 侧把 meta 里的跳过记录转成界面结构；老影子（无此字段）返回空。"""
+    payload = manager._skipped_payload(
+        {
+            "skipped_paths": [{"path": "a.bin", "reason": "untracked_too_large", "size": 10}],
+            "skipped_total": 7,
+        }
+    )
+    assert payload["total"] == 7
+    assert payload["truncated"] is True  # 7 > 1 条明细
+    assert payload["items"][0]["path"] == "a.bin"
+
+    legacy = manager._skipped_payload({})
+    assert legacy == {"total": 0, "truncated": False, "items": []}
+
+
+async def test_diff_file_short_circuits_oversized_current(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """超过上限就不展开 diff —— 既省内存也省纯 Python difflib 的 CPU。
+
+    这里把阈值调小模拟大文件：真写 2 MB 只会让测试变慢，判定逻辑完全一样。
+    """
+    shadow = await manager.ensure_shadow(repo, "d1", credential_policy=CredentialPolicy.STANDARD)
+    monkeypatch.setattr(manager, "MAX_DIFF_BYTES", 1024)
+    (shadow / "big.txt").write_text("x" * 4096, encoding="utf-8")
+
+    result = manager.diff_file(repo, "d1", "big.txt")
+    assert result["too_large"] is True
+    assert result["diff"] == ""
+    assert result["size"] == 4096
+    assert result["limit"] == 1024
+    assert result["binary"] is False  # 不是二进制，只是没展开
+
+
+async def test_diff_file_short_circuits_oversized_base(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """基线侧的大文件同样要短路。
+
+    影子里的文件被删掉时当前侧是 0 字节，只按当前大小判会漏掉"删掉一个 200 MB
+    文件"这种情况 —— 那恰恰是 diff 最贵的一类。
+    """
+    (repo / "big_base.txt").write_text("y" * 4096, encoding="utf-8")
+    _git(repo, "add", "big_base.txt")
+    _git(repo, "commit", "-qm", "add big")
+    shadow = await manager.ensure_shadow(repo, "d2", credential_policy=CredentialPolicy.STANDARD)
+    monkeypatch.setattr(manager, "MAX_DIFF_BYTES", 1024)
+    (shadow / "big_base.txt").unlink()
+
+    result = manager.diff_file(repo, "d2", "big_base.txt")
+    assert result["too_large"] is True
+    assert result["size"] == 4096
+
+
+async def test_diff_file_still_renders_small_files(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """短路不能误伤正常文件。"""
+    shadow = await manager.ensure_shadow(repo, "d3", credential_policy=CredentialPolicy.STANDARD)
+    monkeypatch.setattr(manager, "MAX_DIFF_BYTES", 1024)
+    (shadow / "small.txt").write_text("hello\n", encoding="utf-8")
+
+    result = manager.diff_file(repo, "d3", "small.txt")
+    assert not result.get("too_large")
+    assert "+hello" in result["diff"]
 
 
 def _head(repo: Path) -> str:

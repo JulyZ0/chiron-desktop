@@ -247,6 +247,78 @@ Windows 上写 `container` 会让所有命令 fail-closed（表面"隔离更强"
 `full`，shell 恢复。语义不变量是「未物化 ⇒ 影子内容 == 真实内容 == base 内容」，所以
 `manifest.scan(fallback_root=...)` 把未物化路径按真实仓库读，`apply` 只搬真正改过的文件。
 
+### 影子的体积口径（配额按磁盘判）
+
+同一个影子有**两个**体积，含义不同，界面与配额各用各的，不能混：
+
+| 字段 | 口径 | 含义 |
+|---|---|---|
+| `size_bytes` | manifest 求和（`entry.size`） | **逻辑大小**：影子代表的内容有多大。懒模式下含**未落盘**的 tracked 条目 |
+| `disk_bytes` | `dir_bytes(影子里)`，剪掉 `.git` | **磁盘占用**：影子实际吃了多少盘，含 `meta.json`/`manifest.json`/`journal` |
+
+`usage()` / `list_shadows()` / 全局配额一直用磁盘口径；`status()` 此前只有 `size_bytes`
+且 `over_quota` 也按它判 —— 懒模式下两者实测差 **80 倍**（8.0 MB vs 0.1 MB），于是同一个
+影子在 ShadowBar 与管理页显示不同占用，懒影子还会被误报超配额。现在 `status` 同时给出两个
+字段，`over_quota` **一律按 `disk_bytes`** 判（配额挡的是磁盘，不是逻辑大小）。前端展示
+占用优先读 `disk_bytes`，缺失时回退 `size_bytes`（老引擎/老数据）。
+
+创建前的估算也按同一口径对齐：`estimate_bytes` 会**排除复制时必然被跳过**的字节（单文件超过
+`UNTRACKED_MAX_BYTES` 64 MB、ignored 配置超过 256 KB），由 `worktree.oversize_reason()` 与
+复制路径共用同一判定。此前不过滤，一个 100 MB 的 untracked 文件让懒模式估算虚高到 100 MB
+（真实落盘 0.1 MB），用户看到"空间不足"而那个文件根本不会进影子。`estimate_breakdown()`
+额外回吐被排除的字节数，配额错误文案会说明这部分。
+
+`sweep_shadows()` 的 `freed_bytes` 也是磁盘口径 —— 它回答的是"删掉这个影子能腾出多少盘"。
+
+### 没进影子的文件（必须看得见）
+
+影子是**副本**，创建时有些文件复制不进去，或者被有意跳过：
+
+| 原因（`reason`） | 触发条件 | 默认行为 |
+|---|---|---|
+| `untracked_too_large` | untracked 单文件 > `UNTRACKED_MAX_BYTES`（64 MB） | 跳过，不复制 |
+| `ignored_config_too_large` | ignored 配置 > `IGNORED_CONFIG_MAX_BYTES`（256 KB） | 跳过，不复制 |
+| `symlink_or_dir` | 符号链接 / submodule（gitlink） | 跳过，v1 不展开 |
+| `unsafe_path` | 相对路径越出项目根 | 跳过 |
+| `read_failed` | 复制时读取失败 | 跳过 |
+
+这些文件在影子里**就是不存在**：Agent 读它们会得到"没有这个文件"，构建也可能因此失败，
+而现象与"文件真的被删了"完全一样。所以 `create_worktree` 会逐条记录
+`skipped_paths`（`path`/`reason`/`size`）与总数 `skipped_total`，存进 `meta.json`，
+由 `status()` 以 `skipped: {total, truncated, items}` 回吐；ShadowBar 在头部显示
+"影子缺少 N 个文件"，展开后列出路径与可读原因。
+
+两个约束：
+
+- **最多记 200 条**（`MAX_SKIPPED_RECORDS`）。`node_modules` 级别的跳过可能有几十万条，
+  全写进 `meta.json` 会让它变成几 MB，而每次 `load_meta()` 都要读它。超出部分只计数，
+  `truncated=true` 时 `total` 才是完整数量。
+- **老影子没有这两个字段**。它们的创建早于该机制，确实无从得知，`status()` 返回空结构
+  而不是报错 —— 重建影子即可获得明细。
+
+### 大文件在影子链路里的处理
+
+影子会遇到的"大文件"分两种，对应的处理不同，都不能靠一次整块读写解决：
+
+| 环节 | 阈值 | 处理 |
+|---|---|---|
+| 创建 | untracked > 64 MB / ignored 配置 > 256 KB | 不复制进影子，记 `skipped_paths`（见上一节） |
+| 读取（`read_window`） | 无（分窗） | 本来就不整块 |
+| **apply 落盘** | **无上限，大文件也照常应用** | 从 staged 文件**流式**复制到临时文件再原子替换（`_atomic_write_from`） |
+| **apply 回滚** | 同上 | 同上，从 backup 流式复制 |
+| **diff** | > `MAX_DIFF_BYTES`（2 MB） | 先探大小（`stat` + `git cat-file -s`），超限返回 `too_large` + `size`，前端提示"太大未展开" |
+
+两条规则的理由：
+
+- **apply 不能跳过**。apply 的语义是"把影子里的内容写回真实项目"，文件大不是拒绝的
+  理由；要防的是**内存**，而内容在 staged/backup 里已经是磁盘文件，流式复制即可，
+  原子性与权限恢复（`mode`）都保持不变。
+- **diff 必须跳过**。展开需要同时持有 base 与当前两份完整文本，再交给纯 Python 的
+  `difflib` —— 这既是内存问题也是几十秒级的 CPU 问题，而几百 MB 的 unified diff
+  在界面上也没人读。探测大小时用 `git cat-file -s` 而**不是** `git show`：后者会把
+  整个 blob 读进来，等于白做短路。基线侧也要探 —— 影子删掉一个 200 MB 文件时当前侧
+  是 0 字节，只按当前大小判会漏掉最贵的那一类。
+
 ### 影子与检查点的边界（薄合并）
 
 两者**共用检查点的存储与回滚**，但 diff 各管一段：影子用 `manifest`（噪声过滤、密钥占位、

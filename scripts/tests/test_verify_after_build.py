@@ -494,7 +494,9 @@ class RunChecksTests(unittest.TestCase):
         gw = FakeGateway(full_routes(**{"/v1/auth/session": http(403, text='{"error":"loopback only"}')}))
         checks, meta = vab.run_checks(gw, state_fixture(), "http://127.0.0.1:54834")
         self.assertIn("fatal", meta)
-        self.assertEqual([c.id for c in checks], ["0a", "0b", "0b2"])
+        # `g`（产物断言）**刻意**排在 `0b` 之前：栈起不来最常见的根因就是包缺产物，
+        # 而 `/ready` 失败会让 run_checks 提前返回，排在后面的断言根本不会执行。
+        self.assertEqual([c.id for c in checks], ["0a", "g", "0b", "0b2"])
         self.assertIn("loopback", checks[-1].hint)
 
     def test_masked_token_is_reported_not_accepted(self) -> None:
@@ -517,6 +519,105 @@ class RunChecksTests(unittest.TestCase):
         isolation = next(c for c in checks if c.id == "b")
         self.assertEqual(isolation.status, vab.FAIL)
         self.assertEqual(vab.exit_code(checks), 1)
+
+
+class ArtifactJudgementTests(unittest.TestCase):
+    """g：`resources/` 里的产物断言。
+
+    这一类的价值在**排序**：它必须排在 `/ready` 之前（见 `judge_artifacts` 注释），
+    否则"包缺 xerj ⇒ 引擎起不来"会被报成"引擎不可用"，排查方向直接跑偏。
+    """
+
+    def _make_resources(self, tmp: str, *, xerj: bytes | None = b"MZ" + b"\0" * 4096,
+                        chromium: tuple[str, ...] = ("chromium-1234",),
+                        key: str = "win32-x64") -> str:
+        root = Path(tmp) / "resources"
+        if xerj is not None:
+            exe = root / "xerj" / key / ("xerj.exe" if os.name == "nt" else "xerj")
+            exe.parent.mkdir(parents=True, exist_ok=True)
+            exe.write_bytes(xerj)
+            if os.name != "nt":
+                exe.chmod(0o755)
+        browsers = root / "playwright-browsers" / key
+        browsers.mkdir(parents=True, exist_ok=True)
+        for name in chromium:
+            (browsers / name).mkdir()
+        return str(root)
+
+    def test_skips_when_resources_not_given(self) -> None:
+        """不传 --resources 就 SKIP：runtime-state 不含安装路径，猜一个会误报。"""
+        check = vab.judge_artifacts(vab.probe_artifacts(""), "win32-x64")
+        self.assertEqual(check.status, vab.SKIP)
+        self.assertIn("--resources", check.hint)
+
+    def test_complete_artifacts_pass(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_resources(tmp)
+            check = vab.judge_artifacts(vab.probe_artifacts(root, "win32-x64"), "win32-x64")
+        self.assertEqual(check.status, vab.PASS)
+        self.assertIn("chromium-1234", check.detail)
+
+    def test_missing_xerj_fails(self) -> None:
+        """缺 Xerj 时插件页仍写着"内置" —— 必须在构建期红，而不是运行期静默。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_resources(tmp, xerj=None)
+            check = vab.judge_artifacts(vab.probe_artifacts(root, "win32-x64"), "win32-x64")
+        self.assertEqual(check.status, vab.FAIL)
+        self.assertIn("xerj", check.detail)
+
+    def test_tiny_xerj_is_treated_as_truncated(self) -> None:
+        """0 字节/几百字节是下载中断的残留，只判 exists() 会把它打进包。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_resources(tmp, xerj=b"MZ")
+            check = vab.judge_artifacts(vab.probe_artifacts(root, "win32-x64"), "win32-x64")
+        self.assertEqual(check.status, vab.FAIL)
+        self.assertIn("体积异常", check.detail)
+
+    def test_missing_chromium_under_platform_key_fails(self) -> None:
+        """平台键下没有 chromium-* ⇒ 打进去的可能是别的架构，或根本没装。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_resources(tmp, chromium=())
+            check = vab.judge_artifacts(vab.probe_artifacts(root, "win32-x64"), "win32-x64")
+        self.assertEqual(check.status, vab.FAIL)
+        self.assertIn("chromium", check.detail)
+
+    def test_nonexistent_resources_dir_fails_not_skips(self) -> None:
+        """给了路径却不存在 = 路径拼错或没打包，属于 FAIL 而不是 SKIP。"""
+        check = vab.judge_artifacts(
+            vab.probe_artifacts("/definitely/not/here", "win32-x64"), "win32-x64"
+        )
+        self.assertEqual(check.status, vab.FAIL)
+        self.assertIn("不存在", check.detail)
+
+    def test_other_platform_keys_are_noted_not_failed(self) -> None:
+        """交叉打包时别的平台目录正常存在，只提示不判失败。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._make_resources(tmp)
+            (Path(root) / "playwright-browsers" / "linux-x64" / "chromium-1234").mkdir(parents=True)
+            check = vab.judge_artifacts(vab.probe_artifacts(root, "win32-x64"), "win32-x64")
+        self.assertEqual(check.status, vab.PASS)
+        self.assertTrue(any("linux-x64" in n for n in check.notes))
+
+    def test_platform_key_matches_prepare_scripts(self) -> None:
+        """平台键必须与两个 prepare 脚本同拼法。
+
+        两处是重复实现（`desktop-local/scripts/` 不是包，且本脚本要能单独拷走运行），
+        所以用这条测试钉住：改了一边没改另一边就会红。
+        """
+        import importlib.util
+
+        repo_root = Path(__file__).resolve().parents[2]
+        scripts_dir = repo_root / "desktop-local" / "scripts"
+        for name in ("prepare_xerj", "prepare_browsers"):
+            spec = importlib.util.spec_from_file_location(f"_cmp_{name}", scripts_dir / f"{name}.py")
+            self.assertIsNotNone(spec)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self.assertEqual(
+                module.platform_key(),
+                vab._platform_key(),
+                f"{name}.platform_key() 与本脚本拼法不一致",
+            )
 
 
 class MainCliTests(unittest.TestCase):
@@ -591,6 +692,27 @@ class MainCliTests(unittest.TestCase):
             code, _ = self._run(["--runtime-state", path, "--base-url", "http://127.0.0.1:9999"], gw)
         self.assertEqual(code, 0)
         self.assertTrue(all(r.url.startswith("http://127.0.0.1:9999/") for r in gw.calls))
+
+    def test_resources_flag_reaches_artifact_check(self) -> None:
+        """`--resources` 必须从 CLI 一路传到 `run_checks`（含 meta 回显）。
+
+        这是唯一能证明"用户在命令行给的路径真的被用来探测产物"的用例：
+        `judge_artifacts` 的单元测试直接注 probe，绕过了参数传递这一段。
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._write_state(tmp)
+            resources = os.path.join(tmp, "resources")
+            os.makedirs(os.path.join(resources, "xerj", vab._platform_key()))
+            code, out = self._run(
+                ["--runtime-state", path, "--json", "--resources", resources],
+                FakeGateway(full_routes()),
+            )
+        report = json.loads(out)
+        artifact = next(c for c in report["checks"] if c["id"] == "g")
+        # 产物不全 ⇒ FAIL ⇒ 退出码 1；关键是它**不再 SKIP**，说明路径确实传到了。
+        self.assertNotEqual(artifact["status"], vab.SKIP)
+        self.assertEqual(report["meta"]["resources_dir"], resources)
+        self.assertEqual(code, 1)
 
     def test_ignore_restricted_flag_reaches_judgement(self) -> None:
         routes = full_routes(**{

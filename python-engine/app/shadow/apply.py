@@ -29,6 +29,10 @@ from app.shadow.worktree import _base_commit  # 同包内部复用 base commit �
 
 logger = logging.getLogger(__name__)
 
+#: 流式复制块大小。1 MB 与 manifest 的哈希读取保持一致；再大对小文件没有收益，
+#: 再小会让大文件多几百次系统调用（apply 是逐文件串行的）。
+_COPY_CHUNK = 1024 * 1024
+
 
 @dataclass
 class ApplyResult:
@@ -116,14 +120,24 @@ def _apply_mode(target: Path, mode: int | None) -> None:
         logger.warning("shadow apply: restore mode failed for %s: %s", target, exc)
 
 
-def _atomic_write(target: Path, data: bytes, mode: int | None = None) -> None:
+def _atomic_write_from(target: Path, source: Path, mode: int | None = None) -> None:
+    """原子写入：内容从 ``source`` **流式**复制，不整块读进内存。
+
+    为什么必须流式：影子里的文件可能是几百 MB 的构建产物/数据集。此前是
+    ``_atomic_write(target, staged.read_bytes())`` —— apply 每个文件都把整块字节读进
+    内存，大文件能直接把引擎内存打满；而同一份内容刚刚才被 ``shutil.copy2`` 写过一遍，
+    本来就在磁盘上。回滚（``_restore``）同理，且回滚发生在出错路径上，更要少一次分配。
+
+    原子性不变：仍然写同目录临时文件 → fsync → ``os.replace`` 覆盖。
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(target.parent))
     try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
+        with os.fdopen(fd, "wb") as out:
+            with source.open("rb") as src:
+                shutil.copyfileobj(src, out, length=_COPY_CHUNK)
+            out.flush()
+            os.fsync(out.fileno())
         if target.exists():
             # Windows 上 ``os.replace`` 覆盖只读文件会失败（MoveFileEx 被拒），
             # 所以先摘掉只读位；最终权限在替换之后按 mode 统一恢复。
@@ -149,7 +163,8 @@ def _restore(backup: Path, target: Path, *, existed: bool) -> None:
         except OSError:
             mode = None
         # 回滚也要还原权限：备份是 copy2 出来的，权限就在备份文件上。
-        _atomic_write(target, backup.read_bytes(), mode)
+        # 流式复制而不是 read_bytes()：回滚发生在出错路径上，大文件不该再吃一次内存。
+        _atomic_write_from(target, backup, mode)
     elif not existed:
         try:
             target.unlink()
@@ -276,7 +291,8 @@ def apply_changes(
                 target.unlink(missing_ok=True)
                 applied.append((change.path, "deleted", True))
             else:
-                _atomic_write(target, staged[change.path].read_bytes(), modes.get(change.path))
+                # 流式：staged 内容本来就在磁盘上，没必要整块读进内存再整块写出。
+                _atomic_write_from(target, staged[change.path], modes.get(change.path))
                 applied.append((change.path, change.kind, change.kind == "modified"))
             result.applied.append(change.path)
     except Exception as exc:  # noqa: BLE001 — 任何失败都要回滚

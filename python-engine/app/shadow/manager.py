@@ -202,6 +202,18 @@ def materialize_all(real_root: Path, project_id: str) -> dict[str, Any]:
 _last_sweep: float = 0.0
 _SWEEP_INTERVAL_SECONDS = 3600.0
 
+#: 单文件 diff 的上限。超过就不展开 unified diff。
+#:
+#: 三个理由，都不是审美问题：
+#: 1. 内存 —— 展开需要**同时**持有 base 与当前两份完整文本（外加 difflib 的行列表），
+#:    一个 200 MB 的构建产物就能把引擎进程打满；
+#: 2. CPU —— ``difflib`` 是纯 Python，大文件上是秒级到分钟级，而这是同步调用
+#:    （``asyncio.to_thread`` 只挪了线程，仍占着一个工作线程）；
+#: 3. 界面 —— 几 MB 的文本塞进 ``<pre>`` 只会卡住渲染，没人会读。
+#:
+#: 2 MB 足够覆盖正常源码；再大的文件本来也不该靠 unified diff 来审阅。
+MAX_DIFF_BYTES = 2 * 1024 * 1024
+
 
 def _settings_int(name: str, fallback: int) -> int:
     try:
@@ -238,8 +250,10 @@ def dir_bytes(path: Path) -> int:
     return total
 
 
-def estimate_bytes(real_root: Path, *, tracked_content: bool = True) -> int:
-    """创建前的体积预估：`git ls-tree` 的 blob 大小 + untracked 字节。
+def estimate_breakdown(
+    real_root: Path, *, tracked_content: bool = True
+) -> tuple[int, int]:
+    """创建前的体积预估，返回 ``(会落盘的字节, 体积超限被排除的字节)``。
 
     为什么不用扫盘：实测影子内容 ≈ tracked 字节 × 1.01，而 `git ls-tree -r -l` 由 git
     直接给出 blob 尺寸（0.2 秒），比遍历整个项目快两个数量级。
@@ -247,8 +261,18 @@ def estimate_bytes(real_root: Path, *, tracked_content: bool = True) -> int:
     ``tracked_content=False`` 给**懒拷贝**用：懒模式不复制 tracked 内容，按它估配额
     会高估两个数量级，而且 `git ls-tree -r -l` 在 2410 文件上实测 ~0.47s —— 正好把
     "创建 ≤1s" 吃掉。此时只统计真正会落盘的 untracked 字节。
+
+    **排除口径必须与复制一致**：判定统一走 ``wt.oversize_reason``，它就是
+    `_copy_untracked` / `_copy_ignored_configs` 用的那个函数。此前这里只过滤噪声目录
+    与配置名，没过滤体积 —— 一个 100 MB 的 untracked 文件（复制时必然跳过）让懒模式
+    估算虚高到 100 MB（真实落盘 0.1 MB），直接撞上配额或剩余空间闸门，用户看到
+    "空间不足"，而那个文件根本不会进影子。
+
+    第二个返回值就是这些被排除的字节：配额放得进、但有文件进不来时，调用方可以据此
+    告诉用户"**有 N MB 因体积超限不会复制**"，而不是让影子悄悄缺文件。
     """
     total = 0
+    excluded = 0
     if tracked_content:
         try:
             proc = wt._git(real_root, "ls-tree", "-r", "-l", "HEAD", check=False)  # noqa: SLF001
@@ -264,15 +288,25 @@ def estimate_bytes(real_root: Path, *, tracked_content: bool = True) -> int:
             logger.warning("shadow estimate failed: %s", exc)
     try:
         for rel in wt.untracked_paths(real_root):
-            if mf.is_noise(rel) or mf.is_ignored_config_name(rel):
+            if mf.is_noise(rel):
                 continue
             try:
-                total += (real_root / rel).stat().st_size
+                size = (real_root / rel).stat().st_size
             except OSError:
                 continue
+            # 与复制同一判定：会被跳过的字节不算进配额估算。
+            if wt.oversize_reason(rel, size) is not None:
+                excluded += size
+                continue
+            total += size
     except Exception:  # noqa: BLE001
         pass
-    return total
+    return total, excluded
+
+
+def estimate_bytes(real_root: Path, *, tracked_content: bool = True) -> int:
+    """创建前会落盘的字节数（不含因体积超限被跳过的部分）。"""
+    return estimate_breakdown(real_root, tracked_content=tracked_content)[0]
 
 
 def check_create_space(
@@ -288,13 +322,21 @@ def check_create_space(
     """
     if lazy is None:
         lazy = lazy_enabled()
-    estimate = estimate_bytes(real_root, tracked_content=not lazy)
+    estimate, excluded = estimate_breakdown(real_root, tracked_content=not lazy)
     quota = quota_bytes()
     if quota and estimate > quota:
+        # 提到被排除的字节：配额放不下的判定基于"真正会落盘的",如果用户以为是大文件
+        # 撑爆了配额，这句话能立刻纠正方向。
+        extra = (
+            f" ({excluded / 1024 / 1024:.0f} MB more was excluded: individual files over "
+            f"the copy limit are skipped, not copied)"
+            if excluded
+            else ""
+        )
         return (
             f"shadow quota exceeded: this project needs about "
             f"{estimate / 1024 / 1024:.0f} MB but the per-project quota is "
-            f"{quota / 1024 / 1024:.0f} MB (see settings.shadow_quota_mb)"
+            f"{quota / 1024 / 1024:.0f} MB (see settings.shadow_quota_mb){extra}"
         )
 
     sweep_shadows()  # 先回收过期/超额的影子，再判断全局配额
@@ -785,6 +827,8 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
             ),
             "stale": meta.get("stale") or None,
             "volume": _volume_payload(real_root),
+            # 即便仓库读不到，也要告诉用户影子缺了哪些文件（那是创建时的事实）。
+            "skipped": _skipped_payload(meta),
         }
     current = mf.scan(
         worktree,
@@ -803,8 +847,15 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         "deleted": sum(1 for item in changes if item.kind == "deleted"),
         "sensitive": sum(1 for item in changes if item.sensitive),
     }
-    # 占用体积直接由本轮扫描结果求和 —— 已经算过的数据，不需要再 walk 一次目录。
+    # 逻辑大小：manifest 口径，即"影子里这些文件有多大的内容"。
+    # 懒模式下未物化的 tracked 条目也在这里（它们没落盘），所以它**不等于**磁盘占用。
     size_bytes = sum(entry.size for entry in current.files.values())
+    # 磁盘口径：目录实际占用，与 `usage()` / `list_shadows()` / 全局配额**同一个数**。
+    # 此前 status 只有 manifest 口径，而 over_quota 又按它判 —— 懒模式下两者实测差
+    # 80 倍（8.0 MB vs 0.1 MB），于是同一个影子在 ShadowBar 和管理页显示不同占用，
+    # 且懒影子会被误报超配额。
+    # 代价实测：2942 文件 69 ms，相对本轮 scan 的 2165 ms 只多 3%。
+    disk_bytes = dir_bytes(project_shadow_dir(project_id))
     quota = quota_bytes()
     return {
         "state": "dirty" if changes else "ready",
@@ -838,15 +889,43 @@ async def status(real_root: Path, project_id: str) -> dict[str, Any]:
         # 基线失效（P2/C3）：真实项目被检查点回滚过、或基线对象不可达。非空时 apply 会
         # 直接回 `shadow_stale`，而不是让用户面对一堆"文件冲突"。
         "stale": meta.get("stale") or None,
+        # size_bytes = 逻辑大小（manifest 口径，含懒模式下未落盘的 tracked 条目）；
+        # disk_bytes = 目录实际占用（与 usage()/list_shadows()/全局配额同源）。
+        # 前端展示占用应优先用 disk_bytes —— 用户关心的是"它占了我多少盘"。
         "size_bytes": size_bytes,
+        "disk_bytes": disk_bytes,
         "quota_bytes": quota,
-        "over_quota": bool(quota) and size_bytes > quota,
+        # over_quota 必须按**磁盘口径**判：配额挡的是磁盘占用，不是逻辑大小。
+        # 按 size_bytes 判会让懒影子被误报超配额（未物化条目根本没占盘）。
+        "over_quota": bool(quota) and disk_bytes > quota,
         # 影子里还有多少个提交没进真实仓库：前端据此决定要不要给"应用并迁移提交"入口。
         "unmigrated_commits": unmigrated_commits(worktree, str(meta.get("base_commit") or "")),
         # 影子根所在卷的事实（D3）：卷类型/剩余空间/CoW 能力/管理员配置是否被拒。
         # 创建慢、配额兑现不了，根因大多在这里，而不是复制算法。
         "volume": _volume_payload(real_root),
+        # 没进影子的文件：体积超限的 untracked、符号链接/submodule、读失败。
+        # 之前这些只记在 `copied.skipped` 计数里，用户看不到**哪些**文件缺了，
+        # Agent 在影子里读到"不存在"时也无从判断是它没进影子还是真被删了。
+        "skipped": _skipped_payload(meta),
         "busy": _lock(project_id).locked() or turn_active(project_id),
+    }
+
+
+def _skipped_payload(meta: dict[str, Any]) -> dict[str, Any]:
+    """meta 里"没进影子的文件"→ 界面/Agent 可直接用的结构。
+
+    ``truncated`` 为真时说明还有更多被跳过的文件只是没记路径（`MAX_SKIPPED_RECORDS`
+    上限），此时 ``total`` 才是完整数量。老影子没有这两个字段，返回空而不是报错 ——
+    它们的创建发生在 P0 之前，确实无从得知。
+    """
+    raw = meta.get("skipped_paths")
+    items = raw if isinstance(raw, list) else []
+    total_raw = meta.get("skipped_total")
+    total = total_raw if isinstance(total_raw, int) else len(items)
+    return {
+        "total": total,
+        "truncated": total > len(items),
+        "items": items,
     }
 
 
@@ -1796,8 +1875,39 @@ def diff_file(real_root: Path, project_id: str, rel: str) -> dict[str, Any]:
         real = lazy.real_of(meta)
         if real is not None and (real / normalized).is_file():
             current_path = real / normalized
-    base_text = ""
     base_commit = str(meta.get("base_commit") or "")
+
+    # 先**只问大小**，不读内容：这是可以避免大文件把内存打满的唯一时机。
+    # 当前侧 stat、基线侧 `cat-file -s`（只回字节数，不回 blob）。
+    current_size = 0
+    if current_path.is_file():
+        try:
+            current_size = current_path.stat().st_size
+        except OSError as exc:
+            return {"error": str(exc)}
+    base_size = 0
+    if base_commit:
+        try:
+            sized = wt._git(  # noqa: SLF001 — 同包内部复用受控 git 调用
+                worktree, "cat-file", "-s", f"{base_commit}:{normalized}", check=False
+            )
+            if sized.returncode == 0:
+                base_size = int(sized.stdout.decode("ascii", errors="replace").strip() or 0)
+        except Exception:  # noqa: BLE001 — 探测失败就按 0 处理，后面还有二进制检测兜底
+            base_size = 0
+    oversized = max(current_size, base_size)
+    if oversized > MAX_DIFF_BYTES:
+        return {
+            "path": normalized,
+            "binary": False,
+            "diff": "",
+            "too_large": True,
+            "size": oversized,
+            "limit": MAX_DIFF_BYTES,
+            "sensitive": is_secret_path(normalized),
+        }
+
+    base_text = ""
     if base_commit:
         try:
             proc = wt._git(  # noqa: SLF001 — 同包内部复用受控 git 调用

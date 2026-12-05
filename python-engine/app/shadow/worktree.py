@@ -26,6 +26,7 @@ import shutil
 import subprocess
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from typing import Any
 
 from app.isolation_policy import CredentialPolicy, is_secret_path
 from app.shadow import manifest as mf
@@ -34,6 +35,47 @@ from app.shadow.paths import shadow_manifest_path
 logger = logging.getLogger(__name__)
 
 UNTRACKED_MAX_BYTES = 64 * 1024 * 1024
+
+
+def oversize_reason(rel: str, size: int) -> str | None:
+    """该路径是否会因**体积超限**而不会被复制；`None` 表示会复制。
+
+    创建前的体积预估（``manager.estimate_bytes``）必须用**同一个判定**。两者不一致时，
+    配额会按"其实根本不会被复制的字节"去拒绝创建 —— 实测一个 100 MB 的 untracked
+    文件让懒模式估算虚高到 100 MB（真实落盘 0.1 MB），用户看到的是"空间不足"，而
+    那个文件压根不会进影子。
+    """
+    if mf.is_ignored_config_name(rel):
+        too_large = size > mf.IGNORED_CONFIG_MAX_BYTES
+        return "ignored_config_too_large" if too_large else None
+    return "untracked_too_large" if size > UNTRACKED_MAX_BYTES else None
+
+
+#: meta 里最多记多少条被跳过的路径。超出部分只计数（`skipped_total`），不记路径 ——
+#: node_modules 级别的跳过可能有几十万条，全塞进 meta.json 会让它变成几 MB，
+#: 而每次 `load_meta()` 都要读它。
+MAX_SKIPPED_RECORDS = 200
+
+#: 跳过原因 → 界面上的一句话。键与 `oversize_reason()` 的返回值保持一致。
+SKIP_REASONS: dict[str, str] = {
+    "untracked_too_large": "untracked file exceeds the shadow copy limit",
+    "ignored_config_too_large": "ignored config exceeds the shadow copy limit",
+    "symlink_or_dir": "symlink or submodule is not expanded in a shadow",
+    "unsafe_path": "path escapes the project root",
+    "read_failed": "file could not be read while copying",
+}
+
+def record_skip(
+    sink: list[dict[str, Any]] | None, rel: str, reason: str, size: int
+) -> None:
+    """记一条"没进影子"的文件；``sink`` 为空时什么都不做。
+
+    为什么需要：此前这些文件只是 `skipped += 1`，用户和 Agent 都看不到影子缺了什么。
+    Agent 在影子里读不到某个文件、构建因为缺文件失败时，唯一的线索就是这里。
+    """
+    if sink is None or len(sink) >= MAX_SKIPPED_RECORDS:
+        return
+    sink.append({"path": _norm(rel), "reason": reason, "size": size})
 
 #: 不允许进入 base commit 的 secret pathspec（避免把明文写进用户 .git 对象库）。
 _SECRET_EXCLUDES: tuple[str, ...] = (
@@ -318,6 +360,7 @@ def _copy_tracked(
     entries: dict[str, mf.FileEntry],
     progress: ProgressFn = _no_progress,
     cancelled: CancelFn | None = None,
+    skipped_out: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int]:
     """复制 tracked 文件（快路径：词法校验 + 排除符号链接，不做 resolve）。
 
@@ -325,6 +368,8 @@ def _copy_tracked(
     逐文件 `Path.resolve()` + `shutil.copystat` 实测让这一步从 8 秒变成 24 秒；
     换成词法校验 + `lstat` 判符号链接后回到 ~9 秒，而"不写出仓库外"这条保证没有变弱
     —— 符号链接在 v1 本来就不支持（见模块头），现在改为显式跳过而不是靠 resolve 兜住。
+
+    ``skipped_out`` 非空时，被跳过的路径连同原因一起记进去（上游会存进 meta）。
     """
     copied = skipped = 0
     made_dirs: set[str] = set()
@@ -338,6 +383,7 @@ def _copy_tracked(
             progress("copy", index, total)
         if not _is_plain_relative(rel):
             skipped += 1
+            record_skip(skipped_out, rel, "unsafe_path", 0)
             continue
         src = real_root / rel
         dst = worktree / rel
@@ -345,6 +391,7 @@ def _copy_tracked(
             if src.is_symlink() or src.is_dir():
                 # 符号链接 / submodule(gitlink)：v1 不展开
                 skipped += 1
+                record_skip(skipped_out, rel, "symlink_or_dir", 0)
                 continue
             if not src.exists():
                 try:
@@ -359,12 +406,14 @@ def _copy_tracked(
             got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
             if got is None:
                 skipped += 1
+                record_skip(skipped_out, rel, "read_failed", 0)
                 continue
             entries[_norm(rel)] = _entry(got, tracked=True, rel=rel)
             copied += 1
         except OSError as exc:
             logger.warning("shadow copy tracked failed %s: %s", rel, exc)
             skipped += 1
+            record_skip(skipped_out, rel, "read_failed", 0)
     return copied, skipped
 
 
@@ -389,28 +438,39 @@ def _copy_untracked(
     *,
     credential_policy: CredentialPolicy,
     entries: dict[str, mf.FileEntry],
+    skipped_out: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int]:
     copied = skipped = 0
     for rel in untracked_paths(real_root):
         if mf.is_noise(rel) or mf.is_ignored_config_name(rel):
             continue
         src = _safe_source(real_root, rel)
-        if src is None or not src.is_file():
+        if src is None:
+            record_skip(skipped_out, rel, "unsafe_path", 0)
+            continue
+        if not src.is_file():
             continue
         try:
-            if src.stat().st_size > UNTRACKED_MAX_BYTES:
+            size = src.stat().st_size
+            reason = oversize_reason(rel, size)
+            if reason is not None:
+                # 体积超限是**用户最需要看见**的跳过：影子会缺这个文件，
+                # 而 Agent 之后读它时会得到"不存在"，却不知道为什么。
                 skipped += 1
+                record_skip(skipped_out, rel, reason, size)
                 continue
             dst = worktree / rel
             got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
             if got is None:
                 skipped += 1
+                record_skip(skipped_out, rel, "read_failed", size)
                 continue
             entries[_norm(rel)] = _entry(got, tracked=False, rel=rel)
             copied += 1
         except OSError as exc:
             logger.warning("shadow copy untracked failed %s: %s", rel, exc)
             skipped += 1
+            record_skip(skipped_out, rel, "read_failed", 0)
     return copied, skipped
 
 
@@ -421,6 +481,7 @@ def _copy_ignored_configs(
     credential_policy: CredentialPolicy,
     entries: dict[str, mf.FileEntry],
     tracked: Iterable[str] | None = None,
+    skipped_out: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int]:
     """复制小型 ignored 配置（.env 等），跳过所有噪声目录。
 
@@ -450,19 +511,24 @@ def _copy_ignored_configs(
                 continue
             src = current / name
             try:
-                if not src.is_file() or src.stat().st_size > mf.IGNORED_CONFIG_MAX_BYTES:
+                size = src.stat().st_size if src.is_file() else 0
+                reason = oversize_reason(rel, size)
+                if not src.is_file() or reason is not None:
                     skipped += 1
+                    record_skip(skipped_out, rel, reason or "read_failed", size)
                     continue
                 dst = worktree / rel
                 got = mf.copy_or_redact(src, dst, rel, credential_policy=credential_policy)
                 if got is None:
                     skipped += 1
+                    record_skip(skipped_out, rel, "read_failed", size)
                     continue
                 entries[_norm(rel)] = _entry(got, tracked=False, rel=rel)
                 copied += 1
             except OSError as exc:
                 logger.warning("shadow copy ignored config failed %s: %s", rel, exc)
                 skipped += 1
+                record_skip(skipped_out, rel, "read_failed", 0)
     return copied, skipped
 
 
@@ -716,6 +782,9 @@ def create_worktree(
         raise ShadowError(f"git read-tree failed: {detail}")
 
     entries: dict[str, mf.FileEntry] = {}
+    # 没进影子的文件（体积超限/符号链接/读失败）：以前只 `skipped += 1`，用户和 Agent
+    # 都看不到影子缺了什么。这里逐条记下来，由调用方存进 meta 并回吐给界面。
+    skipped_entries: list[dict[str, Any]] = []
     # `git ls-files` 只问一次：下面 scan / ignored-config 两处都要它（2410 文件 ~0.1s）。
     tracked_list = tracked_paths(real_root)
     if lazy:
@@ -744,9 +813,14 @@ def create_worktree(
             entries=entries,
             progress=progress,
             cancelled=cancelled,
+            skipped_out=skipped_entries,
         )
     untracked_copied, untracked_skipped = _copy_untracked(
-        real_root, worktree, credential_policy=credential_policy, entries=entries
+        real_root,
+        worktree,
+        credential_policy=credential_policy,
+        entries=entries,
+        skipped_out=skipped_entries,
     )
     ignored_copied, ignored_skipped = _copy_ignored_configs(
         real_root,
@@ -754,6 +828,7 @@ def create_worktree(
         credential_policy=credential_policy,
         entries=entries,
         tracked=tracked_list,
+        skipped_out=skipped_entries,
     )
     if cancelled is not None and cancelled():
         raise ShadowError("cancelled")
@@ -799,6 +874,10 @@ def create_worktree(
             "ignored": ignored_copied,
             "skipped": tracked_skipped + untracked_skipped + ignored_skipped,
         },
+        # 逐条列出"哪些文件没进来、为什么"。总数给计数，明细给界面与 Agent：
+        # 影子缺文件时，这条是唯一的线索（读不到就是读不到，不会报错说明原因）。
+        "skipped_total": tracked_skipped + untracked_skipped + ignored_skipped,
+        "skipped_paths": skipped_entries,
     }
 
 

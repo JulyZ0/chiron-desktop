@@ -22,6 +22,7 @@
 | id | 端点 | 判据 |
 | --- | --- | --- |
 | 0a | runtime-state.json | 可读、schema=1、gatewayPort 合法 |
+| g | `--resources` 指向的 `resources/`（磁盘） | xerj 存在且可执行、`<platform>/chromium-*` 存在；**排在 `/ready` 之前** |
 | 0b | GET /ready → POST /v1/auth/session | 栈就绪（PG/Redis up）且拿到 owner 会话 |
 | a | GET /v1/admin/deps/list | 200 且 `tool` ∈ {uv, pip} 且 `packages` 非空 |
 | b | GET /v1/system/isolation | `effective` 与 `requested` 一致且不低于 floor；`restricted` 不可用即 FAIL |
@@ -61,6 +62,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import re
 import sys
 import urllib.error
@@ -68,6 +70,7 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 #: 状态文件的格式版本。与 `frontend-vue/electron/runtime-state.cjs::STATE_SCHEMA`
@@ -973,6 +976,193 @@ def _as_int(value: Any) -> int:
         return 0
 
 
+# ── 磁盘产物断言（g）──────────────────────────────────────────────────
+#
+# 为什么这一类断言必须存在，而且必须排在 `/ready` **前面**：
+#
+# `desktop:pack` 串了 `prepare:runtime` / `prepare:browsers` / `prepare:xerj`，三者
+# 分别把解释器、Chromium、Xerj 就位到 `assets/`，再由 electron-builder 的
+# extraResources 搬进 `resources/`。任何一环没落地，**引擎起不来**，而报告只会说
+# "引擎不可用" —— 排查方向被引到引擎本身，实际是包缺文件。
+#
+# 所以 g 不能排在 `run_checks` 的 fatal 提前返回之后：`/ready` 失败时恰恰最需要
+# 这条结论。它读的是磁盘，不依赖任何 HTTP。
+#
+# 为什么需要 `--resources` 而不是从 runtime-state 推：`runtime-state.json` 只存
+# 端口/pid/instanceId（`frontend-vue/electron/runtime-state.cjs`），**不含安装路径**。
+# 猜一个默认位置（`%LOCALAPPDATA%\Programs\...`）在便携版/自定义安装目录上会误报，
+# 那比 SKIP 更糟。没传就 SKIP，与"没分享所以分享页 SKIP"同一条哲学。
+
+
+@dataclass
+class ArtifactProbe:
+    """`resources/` 的探测结果。IO 在 `probe_artifacts`，判定在 `judge_artifacts`。"""
+
+    resources_dir: str = ""
+    xerj_path: str = ""
+    xerj_size: int = 0
+    xerj_executable: bool = False
+    browsers_root: str = ""
+    browsers_variants: list[str] = field(default_factory=list)
+    other_platform_keys: list[str] = field(default_factory=list)
+
+
+def _platform_key() -> str:
+    """当前平台的 extraResources 键（`assets/<area>/<key>/...` 里的一段）。
+
+    与 `desktop-local/scripts/prepare_{xerj,browsers,python,uv}.py` 是**同一个拼法**。
+    这里重复实现而不 import：`desktop-local/scripts/` 不是包（没有 `__init__.py`），
+    且本脚本要能被单独拷走运行（`verify-after-build.ps1` 只调它这一个文件）。
+    两处拼法一致由 `test_verify_after_build.py::test_platform_key_matches_prepare_scripts`
+    钉住 —— 改了一边没改另一边，那条测试会红。
+    """
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+    if system == "windows":
+        return f"win32-{arch}"
+    if system == "darwin":
+        return f"darwin-{arch}"
+    if system == "linux":
+        return f"linux-{arch}"
+    return ""
+
+
+def _is_executable(path: Path) -> bool:
+    """Windows 上看后缀，POSIX 上看执行位。
+
+    `os.access(path, os.X_OK)` 在 Windows 上**恒为真**（只要文件存在），拿它判
+    "可执行"等于什么都没判。Windows 的等价判据是"扩展名是 PE 可执行"。
+    """
+    if not path.is_file():
+        return False
+    if os.name == "nt":
+        return path.suffix.lower() in (".exe", ".com", ".bat", ".cmd")
+    try:
+        return bool(path.stat().st_mode & 0o111)
+    except OSError:
+        return False
+
+
+def probe_artifacts(resources_dir: str, platform_key: str = "") -> ArtifactProbe:
+    """只读探测 `resources/` 下的 Xerj 与 Chromium 产物。不抛异常。"""
+    key = (platform_key or "").strip() or _platform_key()
+    root = Path(resources_dir).expanduser() if resources_dir else None
+    probe = ArtifactProbe(resources_dir=str(root or ""))
+    if root is None:
+        return probe
+
+    # Xerj：`resources/xerj/<key>/xerj[.exe]`（electron-builder.yml 的 `to: xerj`）。
+    exe_name = "xerj.exe" if os.name == "nt" else "xerj"
+    xerj = root / "xerj" / key / exe_name if key else root / "xerj" / exe_name
+    probe.xerj_path = str(xerj)
+    try:
+        if xerj.is_file():
+            probe.xerj_size = xerj.stat().st_size
+            probe.xerj_executable = _is_executable(xerj)
+    except OSError:
+        pass
+
+    # Chromium：`resources/playwright-browsers/<key>/chromium-*`。
+    browsers = root / "playwright-browsers"
+    probe.browsers_root = str(browsers)
+    try:
+        if browsers.is_dir():
+            scoped = browsers / key if key else browsers
+            probe.browsers_variants = sorted(
+                p.name for p in scoped.iterdir() if p.is_dir() and p.name.startswith("chromium")
+            )
+            if key:
+                probe.other_platform_keys = sorted(
+                    p.name for p in browsers.iterdir() if p.is_dir() and p.name != key
+                )
+    except OSError:
+        pass
+    return probe
+
+
+def judge_artifacts(probe: ArtifactProbe, platform_key: str = "") -> Check:
+    """g：打包产物是否真的进了 `resources/`。
+
+    三条判据，任一不满足即 FAIL —— 因为这三样各自缺失都会让某个功能**整体不可用**，
+    且表现都不指向"包缺文件"：
+      · 缺 Xerj ⇒ 只读检索节点起不来，插件页写着"内置"；
+      · Chromium 是 0 字节/空目录 ⇒ 浏览器工具回退系统 Chrome，行为不受控；
+      · 平台键下没有 chromium-* ⇒ 打进去的是别的架构。
+    """
+    title = "打包产物（resources/）"
+    key = (platform_key or "").strip() or _platform_key()
+    if not probe.resources_dir:
+        return Check(
+            id="g",
+            title=title,
+            status=SKIP,
+            detail="未指定 --resources，跳过产物断言",
+            hint=(
+                "指向安装包的 resources/ 目录，例如 "
+                "--resources \"<安装目录>/resources\"（便携版取 win-unpacked/resources）"
+            ),
+            evidence={"platform_key": key},
+        )
+
+    if not Path(probe.resources_dir).is_dir():
+        return Check(
+            id="g",
+            title=title,
+            status=FAIL,
+            detail=f"resources 目录不存在：{probe.resources_dir}",
+            hint="路径拼错，或这次根本没有产出安装目录（--dir 未执行）",
+            evidence={"resources_dir": probe.resources_dir, "platform_key": key},
+        )
+
+    problems: list[str] = []
+    notes: list[str] = []
+
+    if not probe.xerj_size:
+        problems.append(f"缺 xerj 二进制（{probe.xerj_path}）")
+    elif not probe.xerj_executable:
+        problems.append(f"xerj 存在但不可执行（{probe.xerj_path}）")
+    elif probe.xerj_size < 1024:
+        # 真实二进制是几十 MB；几百字节必然是下载中断的残留或占位文件。
+        problems.append(f"xerj 体积异常（{probe.xerj_size} 字节，疑似下载中断的残留）")
+
+    if not probe.browsers_variants:
+        problems.append(f"平台键 {key or '(未知)'} 下没有 chromium-* 目录（{probe.browsers_root}）")
+    if probe.other_platform_keys:
+        notes.append(
+            f"存在其他平台的产物目录：{', '.join(probe.other_platform_keys)}"
+            "（交叉打包时正常；本机构建则说明平台键判错）"
+        )
+
+    evidence = {
+        "resources_dir": probe.resources_dir,
+        "platform_key": key,
+        "xerj": {"path": probe.xerj_path, "size": probe.xerj_size, "executable": probe.xerj_executable},
+        "browsers": {"root": probe.browsers_root, "variants": probe.browsers_variants},
+    }
+    if problems:
+        return Check(
+            id="g",
+            title=title,
+            status=FAIL,
+            detail="；".join(problems),
+            hint=(
+                "先跑 `npm run prepare:xerj` 与 `npm run prepare:browsers`，再重新打包；"
+                "都不缺的话看 frontend-vue/electron-builder.yml 的 extraResources 条目是否被删"
+            ),
+            evidence=evidence,
+            notes=notes,
+        )
+    return Check(
+        id="g",
+        title=title,
+        status=PASS,
+        detail=f"xerj {probe.xerj_size} 字节；chromium {', '.join(probe.browsers_variants)}",
+        evidence=evidence,
+        notes=notes,
+    )
+
+
 # ── 汇总 / 渲染 ────────────────────────────────────────────────────────
 
 
@@ -1091,6 +1281,7 @@ def run_checks(
     base_url: str,
     timeout: float = DEFAULT_TIMEOUT,
     require_restricted: bool = True,
+    resources_dir: str = "",
 ) -> tuple[list[Check], dict[str, Any]]:
     """按依赖顺序跑完全部检查。返回 (checks, meta)；不抛异常（失败都变成 Check）。"""
     meta: dict[str, Any] = {
@@ -1100,6 +1291,12 @@ def run_checks(
         "base_url": base_url,
     }
     checks: list[Check] = [judge_state(state)]
+
+    # g 放在 `/ready` **之前**，因为"产物没进包"正是栈起不来的常见原因：
+    # 排在 fatal 提前返回之后，这条结论就永远不会出现在报告里（见 judge_artifacts 注释）。
+    probe = probe_artifacts(resources_dir)
+    checks.append(judge_artifacts(probe))
+    meta["resources_dir"] = probe.resources_dir
 
     ready = _call(transport, build_request(base_url, "/ready"), min(timeout, 10.0))
     checks.append(judge_ready(ready))
@@ -1228,6 +1425,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="本机不打算启用 restricted 档时把该项降为 INFO（默认按任务要求给 FAIL）",
     )
+    parser.add_argument(
+        "--resources",
+        metavar="DIR",
+        default="",
+        help="安装包的 resources/ 目录；给出后追加产物断言（g），缺省则该项 SKIP",
+    )
     return parser
 
 
@@ -1274,6 +1477,7 @@ def main(
         base_url,
         timeout=args.timeout,
         require_restricted=not args.ignore_restricted,
+        resources_dir=args.resources,
     )
     report = build_report(checks, meta)
     return emit(report, _exit_for(checks, meta))
