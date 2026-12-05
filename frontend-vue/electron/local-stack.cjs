@@ -576,7 +576,18 @@ function startLauncher(options = {}) {
       stdio: ['pipe', 'pipe', 'pipe'],
       cwd: launcher.cwd || process.cwd(),
       windowsHide: true,
-      env: { ...process.env, ...(options.env || {}) },
+      env: {
+        ...process.env,
+        // 引导器是 Python 进程，embedded_postgres 的 get_server() 在它里面跑。
+        // Windows 中文系统的默认编码是 gbk，而上游读 PG 启动日志用的是不带
+        // encoding 的 `read_text()`；日志一大（实测 3.9MB）gbk 解码 UTF-8 必然抛
+        // UnicodeDecodeError。致命的是那段代码只在**启动失败分支**里执行 ——
+        // 于是真因（postmaster.pid 被占用）被编码异常整个盖掉，界面只剩一句看不懂的
+        // UnicodeDecodeError。强制 UTF-8 才能让真因透出来。
+        PYTHONUTF8: '1',
+        PYTHONIOENCODING: 'utf-8',
+        ...(options.env || {}),
+      },
     })
   } catch (err) {
     throw new Error(`引导器启动失败：${(err && err.message) || 'spawn 出错'}`)

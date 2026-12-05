@@ -89,6 +89,15 @@ export interface SessionRunState {
   verificationSnapshot?: VerificationSnapshot | null
   /** 会话累计成本（分）。计价在网关侧，引擎只产 token。 */
   costCents?: number | null
+  /**
+   * 本回合开始的**时间戳**（epoch ms；0 = 没有在跑的回合）。
+   *
+   * 计时不能靠视图里的一个秒数计数器：那个计数器在切会话时会被重建
+   * （`loading` false→true 重新挂载），于是"跑了两分钟再切回来看"会显示 0s。
+   * 存时间戳后，秒数由 `now - turnStartedAt` 派生 —— 切到别的会话再切回来，
+   * 中间已经过去的时间仍然算进去。
+   */
+  turnStartedAt?: number
 }
 
 /**
@@ -132,6 +141,7 @@ export function useChatRunState(getActiveSessionId: () => string) {
         lastCompaction: null,
         verificationSnapshot: null,
         costCents: null,
+        turnStartedAt: 0,
       })
       // 必须取回 `runtimes.get()` 的**代理**，而不是刚构造的原始对象 ——
       // 原始对象不在响应式系统里，后续 push 不会触发更新。
@@ -225,6 +235,17 @@ export function useChatRunState(getActiveSessionId: () => string) {
   const verificationSnapshot = snapshotField('verificationSnapshot')
   const sessionCostCents = snapshotField('costCents')
 
+  /**
+   * 回合开始时间戳的读写代理：与 `snapshotField` 同一套作用域规则，但值域是
+   * `number`（0 表示"没有在跑"），因此单独实现而不复用 `?? null` 的收敛。
+   */
+  const turnStartedAt = computed<number>({
+    get: () => (writingRun.value ?? currentRun.value).turnStartedAt ?? 0,
+    set: (v) => {
+      ;(writingRun.value ?? currentRun.value).turnStartedAt = v
+    },
+  })
+
   /** SSE 回调整段跑在 `withRun(...)` 的同步作用域内，因此返回事件所属会话的那一份。 */
   function streamState(): SessionRunState {
     return writingRun.value ?? currentRun.value
@@ -246,5 +267,6 @@ export function useChatRunState(getActiveSessionId: () => string) {
     lastCompaction,
     verificationSnapshot,
     sessionCostCents,
+    turnStartedAt,
   }
 }

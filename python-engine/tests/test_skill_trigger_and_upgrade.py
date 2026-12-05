@@ -31,6 +31,7 @@ from app.skill.store import (
 )
 from app.skill.upgrade import (
     REASON_ALREADY_LATEST,
+    REASON_BUNDLED,
     REASON_FETCH_FAILED,
     REASON_NO_SOURCE,
     REASON_NOT_MARKET,
@@ -279,15 +280,66 @@ async def test_upgrade_rejects_non_market_origin(tmp_path):
 
 
 async def test_upgrade_without_source_is_explicit(tmp_path):
+    """外部源条目缺地址 = 配置缺失，必须显式报 no_source（重装可修）。
+
+    注意不能用 builtin 源来测这条：内置条目的"没有地址"是设计如此，见下一个用例。
+    """
     store = SkillStore(root=tmp_path)
     store.save(
-        SkillDef(name="m2", description="d", origin=market_origin("builtin", "skill:m2"))
+        SkillDef(name="m2", description="d", origin=market_origin("team", "skill:m2"))
     )
 
     outcome = await upgrade_skill(store, "m2")
 
     assert not outcome.ok
     assert outcome.reason == REASON_NO_SOURCE
+
+
+async def test_upgrade_bundled_skill_reports_app_managed(tmp_path):
+    """内置技能没有独立上游：回「随应用更新」，而不是 409 让人去重装。
+
+    复现的线上缺陷：市场装的技能 `metadata` 里没有 `source_url`，点升级报
+    "该技能没有可用的升级来源：请从市场重新安装" —— 而内置技能重装拿到的
+    还是同一份随包内容，用户按提示做也不会有任何变化。
+    """
+    store = SkillStore(root=tmp_path)
+    store.save(
+        SkillDef(
+            name="bundled_one",
+            description="d",
+            version="0.1.0",
+            origin=market_origin("builtin", "skill:bundled_one"),
+        )
+    )
+
+    outcome = await upgrade_skill(store, "bundled_one")
+
+    assert outcome.ok, "内置技能不该被当成错误"
+    assert not outcome.updated, "内置技能没有可写入的新内容"
+    assert outcome.reason == REASON_BUNDLED
+    assert outcome.latest == outcome.current
+
+
+async def test_upgrade_keeps_source_url_across_two_upgrades(tmp_path, monkeypatch):
+    """连升两次：`source_url` 不能被远端 metadata 覆盖掉。
+
+    这类缺陷单独升级一次看不出来（第一次成功后来源还在），第二次才发现变 no_source。
+    """
+    store = _market_store(tmp_path)
+    await _with_fetch(monkeypatch, _remote("1.1.0"))
+    first = await upgrade_skill(store, "m_skill")
+    assert first.ok and first.updated
+
+    after_first = SkillStore(root=tmp_path).get("m_skill")
+    assert after_first.metadata.get("source_url") == "https://catalog.test/skills.json"
+
+    await _with_fetch(monkeypatch, _remote("1.2.0"))
+    second = await upgrade_skill(store, "m_skill")
+    assert second.ok, f"第二次升级不能因来源丢失而失败：{second.error}"
+
+    after_second = SkillStore(root=tmp_path).get("m_skill")
+    assert after_second.version == "1.2.0"
+    assert after_second.metadata.get("source_url") == "https://catalog.test/skills.json"
 
 
 async def test_upgrade_fetch_failure_keeps_old_version(tmp_path, monkeypatch):
@@ -430,3 +482,31 @@ async def test_api_install_records_origin(skill_root):
     assert resp.status_code == 200
     assert resp.json()["skill"]["origin"] == "market:builtin/skill:fm"
     assert resp.json()["skill"]["auto_inject"] is True
+
+
+async def test_api_install_records_explicit_source_url(skill_root):
+    """市场流水线走 inline（请求体没有 url），来源地址必须能单独给出并落盘。
+
+    缺了这条，市场装的技能 `metadata` 里永远没有 `source_url`，升级端点只能报
+    no_source —— 这正是"该技能没有可用的升级来源"的根因。
+    """
+    inline = json.dumps(
+        {"name": "src_url_skill", "description": "d", "version": "0.2.0",
+         "exec": {"type": "prompt", "source": "b"}}
+    )
+
+    async with await _client() as client:
+        resp = await client.post(
+            "/v1/skills/install",
+            json={
+                "inline": inline,
+                "origin": "market:team/skill:su",
+                "source_url": "https://market.test/skills.json",
+            },
+            params={"user_id": "u1", "tenant_id": "1"},
+        )
+
+    assert resp.status_code == 200
+    assert (
+        resp.json()["skill"]["metadata"]["source_url"] == "https://market.test/skills.json"
+    )

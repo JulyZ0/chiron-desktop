@@ -239,6 +239,7 @@ export default {
   // The old implementation used the Web Speech API, whose recognition backend is
   // Google's online service — it always fails inside the desktop build, so the
   // copy no longer claims "recognised locally in the browser".
+  voice_input: "Voice input (Windows speech recognition)",
   voice_input_is_unavailable_on_this_machine: "Voice transcription is unavailable on this machine",
   this_environment_has_no_microphone_recording_support: "This environment does not support microphone recording",
   transcribing: "Transcribing…",
@@ -477,6 +478,7 @@ export default {
   workbench_changes_empty: "No uncommitted changes",
   workbench_tab_artifacts: "Artifacts",
   workbench_artifacts_empty: "The agent has not written any files in this session",
+  browser_title: "Browser panel",
   browser_view_blank: "Waiting for the agent to open a page",
   browser_view_close: "Close the browser panel",
   browser_view_unavailable:

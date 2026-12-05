@@ -276,4 +276,30 @@ describe('SkillsView · P1-2 触发策略与来源', () => {
     expect(wrapper.text()).toContain('已升级')
     wrapper.unmount()
   })
+
+  it('★ 列表开关点击不抛错：antd Switch 的 click 首参是布尔值，不能用 @click.stop', async () => {
+    // 回归（2026-12-05）：`@click.stop` 生成的包装器把**第一个参数**当原生事件去调
+    // `stopPropagation()`，而 ant-design-vue 的 Switch 是 `emit('click', newChecked, e)`
+    // —— 首参是布尔值 ⇒ `TypeError: e.stopPropagation is not a function`。
+    // 事件处理器里的 throw 被 onErrorCaptured 接走，整页替换成 ErrorBoundary 的
+    // "An unexpected error occurred. Please try again."，表现为"一禁用技能就报错"。
+    const errs: unknown[] = []
+    const wrapper = mount(SkillsView, {
+      global: {
+        plugins: [router],
+        config: { errorHandler: (err: unknown) => { errs.push(err) } },
+      },
+    })
+    await flushPromises()
+
+    const sw = wrapper.find('.item-switch')
+    expect(sw.exists()).toBe(true)
+    await sw.trigger('click')
+    await flushPromises()
+
+    // 既不能有未捕获异常，也要真的把 enabled=false 写回后端
+    expect(errs).toEqual([])
+    expect(apiMocks.put).toHaveBeenCalledWith('/v1/skills/market-skill', { enabled: false })
+    wrapper.unmount()
+  })
 })

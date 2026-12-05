@@ -5,7 +5,7 @@ import { Button, Input, Modal, Checkbox, Alert, Dropdown, Menu, MenuItem, MenuDi
 import { MenuOutlined, CopyOutlined, LinkOutlined, CloseOutlined, PushpinOutlined } from '@ant-design/icons-vue'
 import {
   PanelLeftClose, PanelLeftOpen, Clock, Columns2, FolderOpen, History,
-  Map as MapIcon, Search, Ellipsis, LayoutGrid,
+  Map as MapIcon, Search, Ellipsis, LayoutGrid, Globe,
 } from '@lucide/vue'
 import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
@@ -953,6 +953,7 @@ const {
   lastCompaction,
   verificationSnapshot,
   sessionCostCents,
+  turnStartedAt,
 } = useChatRunState(() => activeSessionId.value)
 
 // N2：修复回合结束（loading true→false）时刷新 diff。失败/取消也算结束：
@@ -2425,19 +2426,44 @@ function openContextPanel() {
 }
 
 // turn 计时（deepseek turnStatusClock）
-const turnElapsed = ref(0)
+//
+// **不能存秒数计数器**：`turnElapsed` 之前是视图里的一个 `ref`，切会话时视图重建
+// （loading false→true 重新挂载）就归零 —— 用户在两分钟的回合里切出去看一眼别的会话，
+// 切回来会看到 "1s"，像是任务重启了。
+//
+// 现在存**起点时间戳**，秒数由 `now - 起点` 派生：起点跟着会话的 runtime 走，
+// 切回来时差值是真实的墙钟时长。`elapsedNow` 只负责每秒推一次时钟。
+const elapsedNow = ref(Date.now())
 const connectionLost = ref(false)  // SSE 断线横幅（deepseek ConnectionBanner）
 let turnTimer: ReturnType<typeof setInterval> | null = null
 
+const turnElapsed = computed(() => {
+  const started = turnStartedAt.value
+  if (!started) return 0
+  return Math.max(0, Math.floor((elapsedNow.value - started) / 1000))
+})
+
+function runClock() {
+  elapsedNow.value = Date.now()
+  if (turnTimer) return
+  turnTimer = setInterval(() => { elapsedNow.value = Date.now() }, 1000)
+}
+
 function startTurnTimer() {
-  turnElapsed.value = 0
-  if (turnTimer) clearInterval(turnTimer)
-  turnTimer = setInterval(() => { turnElapsed.value += 1 }, 1000)
+  turnStartedAt.value = Date.now()
+  runClock()
 }
 
 function stopTurnTimer() {
   if (turnTimer) { clearInterval(turnTimer); turnTimer = null }
+  turnStartedAt.value = 0
 }
+
+// 切回一个**仍在跑**的会话时只恢复走秒，不重设起点（起点已随该会话的 runtime 保存）。
+watch(turnStartedAt, (started) => {
+  if (started > 0) runClock()
+  else if (turnTimer) { clearInterval(turnTimer); turnTimer = null }
+})
 
 /** 会话缓存键：按账号隔离（localStorage 是浏览器级的，不带账号维度会跨账号残留） */
 const sessionsCacheKey = computed(() => privateKey('chat_sessions', authStore.user?.id))
@@ -3909,6 +3935,23 @@ function continueGeneration() {
                 <FolderOpen />
               </template>
             </Button>
+            <!-- 内置浏览器入口。此前只能靠 Esc 关闭、没有任何打开入口：
+                 面板本身要"看 agent 在做什么"，可入口缺失等于注册了不可见。
+                 与工作台按钮同一形态（纯图标 + title/aria 承载可发现性）。 -->
+            <Button
+              type="text"
+              size="small"
+              class="toolbar-btn"
+              :class="{ active: browserDockOpen }"
+              :title="$t('chat.browser_title')"
+              :aria-label="$t('chat.browser_title')"
+              :aria-expanded="browserDockOpen"
+              @click="toggleBrowserDock()"
+            >
+              <template #icon>
+                <Globe />
+              </template>
+            </Button>
             <span
               class="topbar-actions-divider"
               aria-hidden="true"
@@ -4264,6 +4307,7 @@ function continueGeneration() {
       <ChatInput
         ref="chatInputRef"
         :loading="loading"
+        :elapsed-seconds="turnElapsed"
         :mode="mode"
         :mode-options="modeOptions"
         :model="llmModel"
@@ -4714,6 +4758,12 @@ function continueGeneration() {
   margin-inline: 4px;
   background: var(--border);
 }
+/* 这一排按钮来自三种地方 —— antd `Button`、`SessionIsolationMenu` 与
+   `InteractionBadge` 里的原生 `<button>`。两侧各用一条规则钉住同一个 26x26。
+
+   ⚠️ antd 那侧**必须**保留 `.ant-btn`（特异性 0,2,0）。只写 `.toolbar-btn`
+   会与 antd 自己的 `.ant-btn-sm` 打平（同为 0,1,0），而它的 CSS-in-JS 晚于
+   本文件注入 —— 高度会被改回 24px，症状正是"按钮高度不统一"。 */
 .toolbar-btn.ant-btn {
   width: 26px;
   min-width: 26px;
@@ -4722,9 +4772,38 @@ function continueGeneration() {
   color: var(--text-secondary);
   border-radius: var(--radius-md);
 }
+/* 子组件（`SessionIsolationMenu` / `InteractionBadge`）里的原生 `<button>` 不继承
+   本组件的 scope id：**整条**外观都要经 `:deep()` 补，只给尺寸会让它的字色、圆角、
+   悬停态各自退回默认值 —— 那正是"大小不一致、视觉高度不统一"的另一半。 */
+.topbar-chat-actions :deep(.toolbar-btn) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  min-width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--text-secondary);
+  border-radius: var(--radius-md);
+}
+.topbar-chat-actions :deep(.toolbar-btn:hover) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+/* 图标尺寸：本组件用 `<template #icon>` 传进去的 svg 带本组件的 scope id，
+   普通后代选择器就能命中 —— 这条同时管着左插槽（`.topbar-cluster`）里的
+   侧边栏开关，删掉它会让那个按钮的图标退回 lucide 默认的 24px。 */
 .toolbar-btn svg {
   width: 16px;
   height: 16px;
+  flex: none;
+}
+/* 子组件**内部**渲染的 `<svg>` 不带本组件的 scope id，必须再穿透一次。
+   `flex: none` 防止图标在 26px 盒子里被 flex 压扁。 */
+.topbar-chat-actions :deep(.toolbar-btn svg) {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 .toolbar-btn:hover { color: var(--text-primary) !important; background: var(--bg-hover) !important; }
 .toolbar-btn.has-running-jobs { position: relative; }

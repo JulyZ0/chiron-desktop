@@ -3,8 +3,10 @@
 三条约束（对应评审要求）：
 
 1. **只有市场来源可升级**：`origin` 必须是 `market:<source>/<id>`（见 `store.py` 的
-   `ORIGIN_MARKET_PREFIX`）。本地 / 生成 / 内置技能没有"上游"，谎称能升级只会让用户
+   `ORIGIN_MARKET_PREFIX`）。本地 / 生成技能没有"上游"，谎称能升级只会让用户
    等一个永远不来的新版本 —— 调用方据此回 409 并说明原因。
+   内置源（`market:builtin/...`）单列：它确实来自市场，但内容随应用二进制发布，
+   升级语义是"随应用更新"，返回 `bundled_with_app` 而非报错。
 2. **必须先比版本**：远端不比本地新时**不做任何写入**，直接回「已最新」（200）。
    否则每次点"升级"都会重写文件、刷新 `installed_at`，看不出到底发生了什么。
 3. **失败不破坏旧版本**：新定义先写同目录临时文件（`<name>.skill.json` 的临时兄弟），
@@ -40,6 +42,11 @@ logger = logging.getLogger(__name__)
 REASON_ALREADY_LATEST = "already_latest"
 REASON_NOT_MARKET = "not_market"
 REASON_NO_SOURCE = "no_source"
+#: 内置技能（`market:builtin/<id>`）：内容随应用二进制发布，没有独立上游。
+#: 与 `no_source` 分开的原因：`no_source` 是**配置缺失**（外部条目的地址没记下来，
+#: 用户重装就能修好），而内置条目的"没有地址"是**设计如此**，重装一万次也不会变。
+#: 混成一个原因码会让前端对所有内置技能常驻一条"请从市场重新安装"的错误提示。
+REASON_BUNDLED = "bundled_with_app"
 REASON_FETCH_FAILED = "fetch_failed"
 REASON_INVALID = "invalid_definition"
 REASON_NAME_MISMATCH = "name_mismatch"
@@ -159,9 +166,14 @@ def build_upgraded_skill(
         parameters = data.get("parameters") or []
         if not isinstance(parameters, list):
             parameters = []
-        metadata = data.get("metadata") or {}
-        if not isinstance(metadata, dict):
-            metadata = {}
+        metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        # 来源地址是**本机**事实（当初从哪儿装的），远端定义里不会带它。
+        # 不合并回来的话，升级成功一次之后 `source_url` 就丢了 —— 下一次点升级
+        # 又会变成 `no_source`。这个坑只在"连升两次"时才暴露，很容易漏测。
+        if not str(metadata.get("source_url") or "").strip():
+            inherited = str((previous.metadata or {}).get("source_url") or "").strip()
+            if inherited:
+                metadata = {**metadata, "source_url": inherited}
         return (
             SkillDef(
                 name=name,
@@ -225,13 +237,21 @@ async def upgrade_skill(
                 "only market skills can be upgraded"
             ),
         )
-    if parse_market_origin(previous.origin) is None:
+    parsed_origin = parse_market_origin(previous.origin)
+    if parsed_origin is None:
         return UpgradeOutcome(
             ok=False, reason=REASON_NO_SOURCE, current=current,
             error=f"malformed market origin: {previous.origin!r}",
         )
 
     url = (source_url or "").strip() or str(previous.metadata.get("source_url") or "").strip()
+    if not url and parsed_origin[0] == "builtin":
+        # 内置条目：目录随 Go 二进制嵌入发布（internal/market/catalog/*.json），
+        # 没有可抓取的 URL。返回「随应用更新」而不是 409 —— 用户点升级期待的是
+        # "检查有没有新版本"，而内置技能的答案是"新版本随应用发布"。
+        return UpgradeOutcome(
+            ok=True, updated=False, reason=REASON_BUNDLED, current=current, latest=current,
+        )
     if not url:
         return UpgradeOutcome(
             ok=False,

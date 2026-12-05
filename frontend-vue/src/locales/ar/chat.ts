@@ -244,6 +244,7 @@ export default {
   // التطبيق القديم استخدم Web Speech API، وخلفية التعرّف فيه خدمة Google عبر
   // الإنترنت — تفشل دائمًا داخل نسخة سطح المكتب، لذا لم يعد النص يدّعي
   // "التعرّف محليًا في المتصفح".
+  voice_input: "إدخال صوتي (التعرّف على الكلام في Windows)",
   voice_input_is_unavailable_on_this_machine: "تحويل الصوت إلى نص غير متاح على هذا الجهاز",
   this_environment_has_no_microphone_recording_support: "هذه البيئة لا تدعم التسجيل من الميكروفون",
   transcribing: "جارٍ التحويل…",
@@ -480,6 +481,7 @@ export default {
   workbench_changes_empty: "لا توجد تغييرات غير مُودَعة",
   workbench_tab_artifacts: "المخرجات",
   workbench_artifacts_empty: "لم يكتب الوكيل أي ملفات في هذه الجلسة بعد",
+  browser_title: "لوحة المتصفح",
   browser_view_blank: "في انتظار أن يفتح الوكيل صفحة",
   browser_view_close: "إغلاق لوحة المتصفح",
   browser_view_unavailable:

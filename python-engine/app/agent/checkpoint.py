@@ -510,6 +510,122 @@ async def claim_new(
         return False
 
 
+async def active_row(*, tenant_id: int, session_id: str) -> dict[str, Any] | None:
+    """读该会话**当前的活跃行**（`status` / `run_token` / `generation`）；没有则 None。
+
+    入口恢复用它回答"`claim_new` 到底撞上了谁"：真有一个 run 在跑，还是上一轮崩溃
+    留下的尸体？两种情况的处置完全相反 —— 前者 fail-closed，后者接管。
+    """
+    if not session_id:
+        return None
+    try:
+        pool = _pool()
+        if pool is None:
+            return None
+        row = await pool.fetchrow(
+            """
+            SELECT status, run_token,
+                   COALESCE((checkpoint->>'generation')::int, 0) AS generation
+              FROM agent_runs
+             WHERE session_id = $1 AND ($2 = 0 OR tenant_id = $2)
+               AND status IN ('running', 'checkpointed', 'resuming')
+             ORDER BY updated_at DESC
+             LIMIT 1
+            """,
+            session_id,
+            to_tenant_int(tenant_id),
+        )
+        if row is None:
+            return None
+        return {
+            "status": str(row.get("status") or ""),
+            "run_token": str(row.get("run_token") or ""),
+            "generation": int(row.get("generation") or 0),
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("active run row read failed (session=%s): %s", session_id, exc)
+        return None
+
+
+async def adopt(
+    *,
+    tenant_id: int,
+    session_id: str,
+    expected_run_token: str,
+    expected_generation: int,
+    new_run_token: str,
+    new_generation: int,
+) -> bool:
+    """接管**旧主已死**的活跃行：保留它的快照，状态直接落回 `running`。
+
+    与 :func:`claim` 的区别只在终点状态 —— `claim()` 是 reconciler 的交接中间态
+    （`resuming`，随后由被交接的会话推进），而入口侧接管的新 run **马上要跑**：
+    停在 `resuming` 会被巡检当成"交接进程已死"直接标 `abandoned`
+    （`sweep_once` 对 `resuming` 不做存活检查）。所以这里一步落到 `running`。
+
+    为什么必须有这条路径：`claim_new` 的冲突分支只在**同一个 run 幂等重入**时放行
+    （`run_token` + `generation` 双匹配），而每个新 run 都是新 uuid + generation=1。
+    于是只要表里残留一行活跃行，该会话就**再也提交不了新 run** —— 上一轮进程被杀
+    （桌面版直接关窗口就是这条路）留下的 `running` 行会永久占住
+    `ux_agent_runs_session_active`；`checkpointed` 行更要等满冷恢复窗口（24h）才被
+    巡检放弃。调用方**必须先确认旧主不在**（见 :func:`active_row` +
+    `run_registry.is_active_token`），本函数只负责原子替换。
+
+    保留快照是刻意的：这一行正是"上回合没画句号"的现场，`load()` 认 `running` ⇒
+    新 run 能接着续跑，而不是从零重来。
+
+    `new_generation` **由调用方给定**（不是 `expected + 1`）：入口侧的新 run 自己带着
+    generation=1 的 fence（`run_generation` 在 `main.agent_submit` 里恒为 1）。若这里
+    自作主张递增，行上的 generation 就与本次 run 的 fence 不一致 —— 之后 runtime 收尾
+    的 `mark()` 会拿着 generation=1 去匹配 generation=4 的行，0 命中，行**又**永久停在
+    `running`，等于把这次修复原样退回。唯一索引的互斥本来就靠 `run_token` CAS 保证，
+    generation 只需**与本次 run 一致**。
+    """
+    if not session_id or not new_run_token:
+        return False
+    if expected_generation < 0 or new_generation < 1:
+        return False
+    try:
+        pool = _pool()
+        if pool is None:
+            return False
+        result = await pool.execute(
+            """
+            UPDATE agent_runs
+               SET status = 'running',
+                   run_token = $5,
+                   checkpoint = jsonb_set(
+                       COALESCE(checkpoint, '{}'::jsonb), '{generation}', to_jsonb($6::int), true
+                   ),
+                   updated_at = now()
+             WHERE session_id = $1
+               AND ($2 = 0 OR tenant_id = $2)
+               AND status IN ('running', 'checkpointed', 'resuming')
+               -- COALESCE 而不是 `run_token = $3`：迁移前的活跃行 token 可能是 NULL，
+               -- 而 `NULL = ''` 在 SQL 里是 NULL（不成立）⇒ 那行永远匹配不上、
+               -- 永远接管不了，正是本函数要消灭的那种"永久卡死"。空串与 NULL 在这里
+               -- 语义相同，都是"这行没有归属凭据"。
+               AND COALESCE(run_token, '') = $3
+               AND COALESCE((checkpoint->>'generation')::int, 0) = $4
+            """,
+            session_id,
+            to_tenant_int(tenant_id),
+            expected_run_token,
+            expected_generation,
+            new_run_token,
+            new_generation,
+        )
+        if _rowcount(result) < 1:
+            return False
+        from app import run_registry
+
+        run_registry.bind_run_fence(new_run_token, new_generation)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("checkpoint adopt failed (session=%s): %s", session_id, exc)
+        return False
+
+
 async def load_recent_task_meta(
     *, tenant_id: int, session_id: str
 ) -> dict[str, Any]:

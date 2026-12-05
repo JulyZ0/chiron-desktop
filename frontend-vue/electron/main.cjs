@@ -44,6 +44,7 @@ const {
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const path = require('node:path')
+const { execFile } = require('node:child_process')
 const { fileURLToPath } = require('node:url')
 const {
   resolveApiUrl,
@@ -721,6 +722,32 @@ function browserViewForDevice() {
   return browserViewHost.getView('main')
 }
 
+/**
+ * 跑一段 PowerShell 并取回 stdout。
+ *
+ * 用 `-EncodedCommand`（UTF-16LE base64）而不是 `-Command`：脚本里有中文/引号/
+ * 反斜杠时，命令行拼接会被 Windows 的引号规则吃掉字符。编码传输只有一种解释方式。
+ *
+ * 不设 `shell: true`：参数已经是数组，交给 shell 反而多一层转义风险。
+ */
+function runPowerShell(script, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const encoded = Buffer.from(script, 'utf16le').toString('base64')
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(String(stderr || error.message || error)))
+          return
+        }
+        resolve(String(stdout || ''))
+      },
+    )
+  })
+}
+
 function registerBrowserViewIpc() {
   // 最近一次下发的联网策略。渲染进程在**会话切换时**就会推送，而视图要到用户
   // 打开面板才创建（attach），两者顺序不确定 —— 所以这里记住最后一次，attach
@@ -785,6 +812,80 @@ function registerBrowserViewIpc() {
     guard(event)
     if (!browserViewHost) return false
     return browserViewHost.detach('main')
+  })
+
+  // ── 语音输入：Windows 自带 Microsoft 语音识别（SAPI / System.Speech） ──
+  //
+  // 为什么不用 Web Speech API：`webkitSpeechRecognition` 的识别后端是 Google 在线
+  // 服务，Electron 官方构建不带该密钥，桌面包里 `start()` 后必然 `onerror`。改用
+  // 系统自带的 SAPI：音频不出这台机器，也不需要模型下载。
+  //
+  // 两条通道分开：`status` 只探测（识别器是否安装、语言是什么），`listen` 才真正
+  // 开麦。合成一体的后果是"只是想知道能不能用"就会弹麦克风授权。
+  //
+  // 本机实测 `InstalledRecognizers` 可能为空（只装了 TTS 语音包）—— 那不是错误，
+  // 是"没装识别语言包"，status 如实返回后由界面给出可执行的提示。
+  ipcMain.handle('desktop:voice-status', async (event) => {
+    if (guard(event)) return { available: false, cultures: [], reason: 'forbidden' }
+    // `InstalledRecognizers` 是**静态**属性：不需要构造引擎实例。这一点很重要 ——
+    // 没有任何识别语言包的机器上 `New-Object SpeechRecognitionEngine` 会直接抛
+    // `InvalidOperationException`，用静态属性才能把"没装"和"探测失败"区分开。
+    const script = [
+      'Add-Type -AssemblyName System.Speech',
+      '$c = @([System.Speech.Recognition.SpeechRecognitionEngine]::InstalledRecognizers | ForEach-Object { $_.Culture.Name })',
+      'ConvertTo-Json -Compress -InputObject ([pscustomobject]@{ cultures = $c })',
+    ].join('; ')
+    try {
+      const out = await runPowerShell(script, 20000)
+      const data = JSON.parse(out.trim() || '{}')
+      // PowerShell 5 的 ConvertTo-Json 会把单元素数组摊平成标量，两边的形状都得接。
+      const rawCultures = data.cultures
+      const cultures = (Array.isArray(rawCultures) ? rawCultures : rawCultures ? [rawCultures] : [])
+        .map(name => String(name || ''))
+        .filter(Boolean)
+      return { available: cultures.length > 0, cultures, reason: cultures.length ? '' : 'no_recognizer' }
+    } catch (error) {
+      return { available: false, cultures: [], reason: String(error?.message || error || 'probe_failed') }
+    }
+  })
+
+  ipcMain.handle('desktop:voice-listen', async (event, options) => {
+    if (guard(event)) return { ok: false, text: '', error: 'forbidden' }
+    const seconds = Math.min(60, Math.max(3, Number(options?.seconds) || 15))
+    // 一次听写：`Recognize()` 阻塞到说出一句或静音超时。超时交给引擎自带的
+    // `InitialSilenceTimeout` / `BabbleTimeout`，不另起计时器 —— 让 SAPI 自己在
+    // 静音时收尾，比在外面强杀子进程干净。
+    //
+    // 输出统一走 `ConvertTo-Json`：早先版本手工拼 JSON 字符串，靠 `\"` 转义引号
+    // —— 而 PowerShell 里引号靠**双写**（`""`）转义，`\"` 是字面反斜杠 + 引号，
+    // 拼出来的 JSON 必然解析失败。交给序列化器就没有这层隐患。
+    const script = [
+      'Add-Type -AssemblyName System.Speech',
+      '$e = $null',
+      '$out = @{ ok = $false; text = ""; error = "engine_failed" }',
+      'try {',
+      '  $e = New-Object System.Speech.Recognition.SpeechRecognitionEngine',
+      '  $e.SetInputToDefaultAudioDevice()',
+      '  $e.InitialSilenceTimeout = [TimeSpan]::FromSeconds(' + seconds + ')',
+      '  $e.BabbleTimeout = [TimeSpan]::FromSeconds(' + seconds + ')',
+      '  $r = $e.Recognize()',
+      '  if ($null -eq $r) { $out = @{ ok = $false; text = ""; error = "silence" } }',
+      '  else { $out = @{ ok = $true; text = [string]$r.Text; error = "" } }',
+      '} catch { $out = @{ ok = $false; text = ""; error = [string]$_.Exception.Message } }',
+      'finally { if ($null -ne $e) { try { $e.Dispose() } catch { } } }',
+      'ConvertTo-Json -Compress -InputObject $out',
+    ].join('; ')
+    try {
+      const out = await runPowerShell(script, (seconds + 15) * 1000)
+      const data = JSON.parse(out.trim() || '{}')
+      return {
+        ok: data.ok === true,
+        text: typeof data.text === 'string' ? data.text : '',
+        error: String(data.error || ''),
+      }
+    } catch (error) {
+      return { ok: false, text: '', error: String(error?.message || error || 'listen_failed') }
+    }
   })
 
   ipcMain.handle('desktop:browser-view-status', (event) => {

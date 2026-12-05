@@ -430,6 +430,7 @@ export default {
   upgraded_to: "Upgraded: v{from} → v{to}",
   already_latest_version: "Already at the latest version (v{version})",
   upgrade_no_source: "No upgrade source available: reinstall from the market or make sure its source is recorded",
+  upgrade_bundled_with_app: "This skill ships with the app; update the app to get new versions",
   im_profile_load_failed: 'Failed to load bot profile',
   im_profile_saved: 'Bot profile saved; applies to the next message',
   im_profile_save_failed: 'Failed to save bot profile',

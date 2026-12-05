@@ -90,7 +90,7 @@ onBeforeUnmount(() => {
   <button
     v-if="count > 0"
     type="button"
-    class="interaction-badge"
+    class="interaction-badge toolbar-btn"
     :title="$t('agent.pending_interactions_title')"
     @click="openFirst"
   >
@@ -99,13 +99,17 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 盒子尺寸由所在工具栏（`ChatView` 的 `.topbar-chat-actions`）统一给，
+   这里只管"可点"与角标不被裁掉。写死 padding 会让它比同排图标按钮高/矮一截。 */
 .interaction-badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   border: none;
   background: transparent;
   cursor: pointer;
-  padding: 0 4px;
+  padding: 0;
+  overflow: visible;
   transition: color var(--dur-fast) ease, background-color var(--dur-fast) ease, border-color var(--dur-fast) ease;
 }
 .interaction-badge:hover { background: var(--bg-hover); }

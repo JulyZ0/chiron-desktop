@@ -112,6 +112,13 @@ class SkillInstallRequest(BaseModel):
     #: 市场安装流水线对外部内容恒传 true：装完不注入、不可运行，等用户显式启用。
     #: 老调用方缺省 false，行为与引入前完全一致。
     inert: bool = False
+    #: 上游地址（落进 `metadata.source_url`，升级端点靠它找回源清单）。
+    #:
+    #: 为什么和 `url` 分开：市场安装流水线走 `inline` 分发字节（取回发生在网关侧），
+    #: 请求体里**没有** `url`；但升级时引擎需要知道"上游在哪"，只能由调用方显式给出
+    #: （= 目录条目的 `manifest_url`）。此前只在 `body.url` 存在时记录来源，市场装的
+    #: 技能因此永远没有 `source_url`，点升级必然 409「没有可用的升级来源」。
+    source_url: str = ""
 
 
 def _verify_inline_integrity(raw: bytes, req: SkillInstallRequest) -> None:
@@ -244,8 +251,10 @@ async def install_skill(
     # 否则用户装完就只能重装才能升级。
     origin = (body.origin or str(data.get("origin") or "")).strip() or ORIGIN_LOCAL
     metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
-    if body.url:
-        metadata = {**metadata, "source_url": body.url}
+    # 来源地址优先取显式的 `source_url`（市场流水线走的形态），其次 `url`（直连安装）。
+    recorded_source = (body.source_url or body.url or "").strip()
+    if recorded_source:
+        metadata = {**metadata, "source_url": recorded_source}
     skill = SkillDef(
         name=skill_name,
         description=data.get("description", ""),
@@ -467,6 +476,8 @@ async def upgrade_skill_endpoint(
     * 200 `{upgraded: true, from_version, to_version, skill}` —— 升级成功；
     * 200 `{upgraded: false, reason: "already_latest", current_version, latest_version}`
       —— 已是最新（**不是错误**，前端据此显示"已是最新"）；
+    * 200 `{upgraded: false, reason: "bundled_with_app"}` —— 内置技能随应用发布，
+      没有独立上游（同样不是错误：重装拿到的还是同一份随包内容）；
     * 409 —— 不可升级的**稳定原因**：非市场来源 / 没有源清单地址；
     * 502 —— 取源清单失败（网络 / SSRF 拒绝）；
     * 400 —— 远端定义非法（名字不符 / 缺字段）；
@@ -480,6 +491,7 @@ async def upgrade_skill_endpoint(
 
     from app.skill.upgrade import (
         REASON_ALREADY_LATEST,
+        REASON_BUNDLED,
         REASON_FETCH_FAILED,
         REASON_NAME_MISMATCH,
         REASON_NO_SOURCE,
@@ -509,6 +521,20 @@ async def upgrade_skill_endpoint(
             "current_version": outcome.current,
             "latest_version": outcome.latest,
             "message": f"Skill '{name}' is already at the latest version ({outcome.latest})",
+        }
+
+    if outcome.reason == REASON_BUNDLED:
+        # 内置技能随应用二进制发布，它的"上游"就是应用版本本身 —— 点升级拿不到更新的
+        # 内容，但这不是失败（也不是"没有来源"）：200 + 明确说明，前端据此显示
+        # "随应用版本更新"而不是红字报错。
+        return {
+            "upgraded": False,
+            "reason": REASON_BUNDLED,
+            "current_version": outcome.current,
+            "latest_version": outcome.current,
+            "message": (
+                f"Skill '{name}' ships with the app; it updates with app upgrades"
+            ),
         }
 
     return {

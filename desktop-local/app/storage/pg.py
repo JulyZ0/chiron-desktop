@@ -763,6 +763,8 @@ class PostgresServer:
             self.data_dir.parent.mkdir(parents=True, exist_ok=True)
             self.data_dir.mkdir(parents=True, exist_ok=True)
 
+            self._clear_stale_postmaster(report)
+
             handle, call_desc = self._call_entry_resilient(entry, entry_name, report)
             report["call"] = call_desc
             self._ensure_handle_running(handle)
@@ -792,6 +794,50 @@ class PostgresServer:
         self._record_endpoint(dsn)
         self._prepare(dsn, strict=True, endpoint=endpoint)
         return dsn
+
+    def _clear_stale_postmaster(self, report: dict[str, Any]) -> None:
+        """启动前清掉**只剩文件、进程已死**的 ``postmaster.pid``。
+
+        真机故障：上一次 PG 被强杀/掉电后 ``postmaster.pid`` 留在 pgdata 里，
+        ``pg_ctl start`` 直接报 ``锁文件 "postmaster.pid" 已经存在``，embedded-pack
+        这条路整体判死，引导器报"本地模式起不来"。
+
+        判据刻意保守 —— **pid 还活着就不动它**：那可能是另一个实例正在用同一份
+        pgdata，删锁文件等于让两个 postmaster 同时写一个数据目录。这种情况只上报，
+        由用户决定停哪个。
+        """
+        lock = self.data_dir / "postmaster.pid"
+        if not lock.exists():
+            return
+        try:
+            first = lock.read_text(encoding="utf-8", errors="replace").splitlines()
+            pid = int(first[0].strip()) if first else 0
+        except (OSError, ValueError):
+            pid = 0
+        if pid <= 0:
+            report["stale_pid"] = "postmaster.pid 读不出 pid，未处理"
+            return
+        alive = False
+        try:
+            import psutil
+
+            if psutil.pid_exists(pid):
+                proc = psutil.Process(pid)
+                # pid 被系统复用到别的程序上时不能算"PG 还活着"
+                alive = "postgres" in (proc.name() or "").lower()
+        except Exception:  # noqa: BLE001 —— 缺 psutil/权限不足一律按"活着"处理，宁可不删
+            alive = True
+        if alive:
+            raise RuntimeError(
+                f"数据目录被占用：postmaster.pid 记录的 PID {pid} 仍在运行（{self.data_dir}）。"
+                "请先结束该 postgres 进程，或在设置里换一个本地数据目录。"
+            )
+        try:
+            lock.unlink()
+            report["stale_pid"] = f"已清理陈旧 postmaster.pid（PID {pid} 已退出）"
+            self.notes.append(f"清理陈旧 postmaster.pid：PID {pid} 已退出")
+        except OSError as exc:
+            report["stale_pid"] = f"清理陈旧 postmaster.pid 失败：{exc}"
 
     def _call_entry_resilient(
         self, entry: Any, entry_name: str, report: dict[str, Any]

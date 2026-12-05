@@ -559,6 +559,11 @@ def repo_drift(real_root: Path, meta: dict[str, Any]) -> dict[str, str]:
     base_branch = str(meta.get("base_branch") or "")
     drift: dict[str, str] = {}
     if not head:
+        if not base_head:
+            # 创建时真实仓库就没有提交（`git init` 后尚未首次提交），现在也还没有：
+            # 上下文没变，不是漂移。当成漂移会让"刚启用版本跟踪的项目"创建成功之后
+            # 每次 apply 都被拦下 —— 症状与创建失败一样，只是晚了一步。
+            return drift
         drift["head"] = "cannot read the real repository HEAD (repo moved or not readable)"
         return drift
     if base_branch and branch and base_branch != branch:

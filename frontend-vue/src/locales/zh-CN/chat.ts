@@ -244,6 +244,7 @@ export default {
   // ── 语音输入（MediaRecorder → 本机 faster-whisper 离线转写） ──
   // 旧实现走 Web Speech API，识别后端是 Google 在线服务，桌面包里必然失败；
   // 文案随之重写为"本机引擎转写"，不再声称"浏览器本地识别"。
+  voice_input: "语音输入（Windows 语音识别）",
   voice_input_is_unavailable_on_this_machine: "本机语音转写不可用",
   this_environment_has_no_microphone_recording_support: "当前环境不支持麦克风录音",
   transcribing: "转写中…",
@@ -480,6 +481,7 @@ export default {
   workbench_changes_empty: "没有未提交的改动",
   workbench_tab_artifacts: "产物",
   workbench_artifacts_empty: "本次会话还没有 agent 写过的文件",
+  browser_title: "默认浏览器面板",
   browser_view_blank: "等待 agent 打开页面",
   browser_view_close: "关闭浏览器面板",
   browser_view_unavailable:

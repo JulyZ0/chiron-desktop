@@ -44,6 +44,90 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
+@pytest.fixture()
+def empty_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """刚 `git init`、还没有任何提交的仓库。
+
+    这是"在设置里启用版本跟踪"之后的**正常状态**：`internal/api/project_vcs.go`
+    刻意不顺手提交（那会把用户全部源码写进对象库）。影子必须在这种仓库里也能用。
+    """
+    if shutil.which("git") is None:
+        pytest.skip("git not available")
+    repo = tmp_path / "empty"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.invalid")
+    _git(repo, "config", "user.name", "test")
+    (repo / "main.py").write_text("print(1)\n", encoding="utf-8")
+    (repo / "sub").mkdir()
+    (repo / "sub" / "util.py").write_text("x = 1\n", encoding="utf-8")
+    monkeypatch.setenv("CHIRON_SHADOW_ROOT", str(tmp_path / "shadows"))
+    return repo
+
+
+def _head_of(repo: Path) -> str:
+    proc = subprocess.run(
+        ["git", "rev-parse", "--verify", "--quiet", "HEAD"],
+        cwd=repo,
+        capture_output=True,
+    )
+    return proc.stdout.decode("ascii", errors="replace").strip() if proc.returncode == 0 else ""
+
+
+async def test_shadow_create_in_repo_without_commit(empty_repo: Path) -> None:
+    """没有提交的仓库也能建影子，且**不替用户提交任何东西**。
+
+    回归：`require_repo_root` 曾经直接抛 `git repository has no commit yet`，
+    让"刚启用版本跟踪的项目"永远建不了影子（用户看到的是 rebuild 409）。
+    """
+    assert _head_of(empty_repo) == ""
+
+    shadow = await manager.ensure_shadow(
+        empty_repo, "p_empty", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert (shadow / "main.py").read_text(encoding="utf-8") == "print(1)\n"
+    assert (shadow / "sub" / "util.py").read_text(encoding="utf-8") == "x = 1\n"
+
+    # 真实仓库依旧没有 HEAD，也没有多出任何分支：我们没替用户在仓库里"开个头"。
+    # （锚点提交会挂在影子 worktree 的 detached HEAD 上，所以 `git log --all` 能看到它 ——
+    # 这正是它不被 `gc` 回收的原因；但 `git log`（无 --all）/ `git status` / `git branch`
+    # 都看不到，用户视角的仓库状态没有任何改变。）
+    assert _head_of(empty_repo) == ""
+    branches = subprocess.run(
+        ["git", "branch", "--list"], cwd=empty_repo, capture_output=True
+    )
+    assert branches.stdout.decode("utf-8", errors="replace").strip() == ""
+
+    status = await manager.status(empty_repo, "p_empty")
+    assert status["state"] == "ready"
+    # 创建时就没有 HEAD，之后也还没有 ⇒ 不是漂移（否则每次 apply 都会被拦下）。
+    assert status["repo_drift"] == {}
+
+
+async def test_shadow_apply_in_repo_without_commit(empty_repo: Path) -> None:
+    """空仓库里 agent 的改动能正常写回真实项目。"""
+    shadow = await manager.ensure_shadow(
+        empty_repo, "p_empty2", credential_policy=CredentialPolicy.STANDARD
+    )
+    (shadow / "main.py").write_text("print(2)\n", encoding="utf-8")
+    (shadow / "new.py").write_text("y = 2\n", encoding="utf-8")
+
+    status = await manager.status(empty_repo, "p_empty2")
+    assert status["state"] == "dirty"
+
+    result = await manager.apply_shadow(
+        empty_repo,
+        "p_empty2",
+        credential_policy=CredentialPolicy.STANDARD,
+        skip_checkpoint=True,
+    )
+    assert result["ok"], result
+    assert (empty_repo / "main.py").read_text(encoding="utf-8") == "print(2)\n"
+    assert (empty_repo / "new.py").read_text(encoding="utf-8") == "y = 2\n"
+    # apply 之后真实仓库仍然没有 HEAD（我们没替用户提交）。
+    assert _head_of(empty_repo) == ""
+
+
 @pytest.fixture(autouse=True)
 def _no_runtime_handles(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _noop() -> None:

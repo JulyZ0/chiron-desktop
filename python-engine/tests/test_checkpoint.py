@@ -345,6 +345,116 @@ async def test_claim_new_rejects_foreign_owner_without_binding_fence(
 
 
 @pytest.mark.asyncio
+async def test_adopt_rewrites_stale_row_and_binds_fence(fake_pool: _FakePool):
+    """入口接管：撞上"旧主已死"的活跃行时，把它改写成自己并保留快照。
+
+    这条路径是"会话永久卡死"的唯一出口 —— `claim_new` 的冲突分支只放行同一 run
+    幂等重入，新 run 永远撞不进去。终点必须是 `running`（不是在跑的交接中间态
+    `resuming`），否则巡检会把刚接管的行当成"交接进程已死"直接 abandon。
+    """
+    from app import run_registry
+
+    run_registry._FENCES.pop("rt-adopt-new", None)
+
+    ok = await cp.adopt(
+        tenant_id=1,
+        session_id="s1",
+        expected_run_token="rt-adopt-old",
+        expected_generation=1,
+        new_run_token="rt-adopt-new",
+        new_generation=1,
+    )
+
+    assert ok is True
+    sql, args = fake_pool.calls[0]
+    assert "SET status = 'running'" in sql, "接管后必须马上可跑，不能停在 resuming"
+    assert "checkpoint = jsonb_set(" in sql, "快照必须保留：那是上回合没画句号的现场"
+    assert "COALESCE(run_token, '') = $3" in sql, (
+        "必须用 COALESCE：迁移前的活跃行 token 可能是 NULL，`NULL = ''` 永不成立，"
+        "那行就永远接管不了"
+    )
+    assert args[2:6] == ("rt-adopt-old", 1, "rt-adopt-new", 1)
+    fence = run_registry.resolve_run_fence("rt-adopt-new")
+    assert fence is not None and fence.generation == 1, (
+        "generation 必须与本次 run 的 fence 一致（1），否则 runtime 收尾的 mark() 0 命中，"
+        "行又会永久停在 running"
+    )
+
+
+@pytest.mark.asyncio
+async def test_adopt_returns_false_when_cas_misses(monkeypatch: pytest.MonkeyPatch):
+    """别人先抢到了：CAS 0 命中 ⇒ 返回 False，且不得留下 fence。"""
+    from app import run_registry
+
+    pool = _FakePool(update_rowcount=0)
+    monkeypatch.setattr(cp, "_pool", lambda: pool)
+    run_registry._FENCES.pop("rt-adopt-lost", None)
+
+    assert await cp.adopt(
+        tenant_id=1,
+        session_id="s1",
+        expected_run_token="rt-adopt-old",
+        expected_generation=1,
+        new_run_token="rt-adopt-lost",
+        new_generation=1,
+    ) is False
+    assert run_registry.resolve_run_fence("rt-adopt-lost") is None
+
+
+@pytest.mark.asyncio
+async def test_adopt_rejects_invalid_generation(fake_pool: _FakePool):
+    """generation 非法时不碰数据库（调用方传错比"改坏一行"便宜得多）。"""
+    assert await cp.adopt(
+        tenant_id=1,
+        session_id="s1",
+        expected_run_token="rt-old",
+        expected_generation=1,
+        new_run_token="rt-new",
+        new_generation=0,
+    ) is False
+    assert fake_pool.calls == []
+
+
+@pytest.mark.asyncio
+async def test_adopt_allows_null_token_legacy_row(fake_pool: _FakePool):
+    """迁移前的活跃行 run_token 为 NULL：空串参与 CAS 也必须能被接管。"""
+    assert await cp.adopt(
+        tenant_id=1,
+        session_id="s1",
+        expected_run_token="",
+        expected_generation=0,
+        new_run_token="rt-legacy",
+        new_generation=1,
+    ) is True
+    _, args = fake_pool.calls[0]
+    assert args[2] == "" and args[3] == 0
+
+
+@pytest.mark.asyncio
+async def test_active_row_reports_owner_and_status(monkeypatch: pytest.MonkeyPatch):
+    """`active_row` 要同时给出"谁占着、什么状态" —— 调用方靠它分辨活人与尸体。"""
+
+    class _RowPool:
+        async def fetchrow(self, _sql: str, *_args: Any) -> dict[str, Any]:
+            return {"status": cp.STATUS_RUNNING, "run_token": "rt-owner", "generation": 3}
+
+    monkeypatch.setattr(cp, "_pool", lambda: _RowPool())
+
+    row = await cp.active_row(tenant_id=1, session_id="s1")
+    assert row == {"status": "running", "run_token": "rt-owner", "generation": 3}
+
+
+@pytest.mark.asyncio
+async def test_active_row_is_none_without_active_row(monkeypatch: pytest.MonkeyPatch):
+    class _EmptyPool:
+        async def fetchrow(self, _sql: str, *_args: Any) -> None:
+            return None
+
+    monkeypatch.setattr(cp, "_pool", lambda: _EmptyPool())
+    assert await cp.active_row(tenant_id=1, session_id="s1") is None
+
+
+@pytest.mark.asyncio
 async def test_release_awaiting_requires_token_and_generation(fake_pool: _FakePool):
     assert await cp.release_awaiting(
         tenant_id=1,

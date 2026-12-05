@@ -82,6 +82,21 @@ def _git_env() -> dict[str, str]:
             "GIT_ALLOW_PROTOCOL": "",
         }
     )
+    if os.name == "nt":
+        # Windows 长路径：影子根是
+        # ``<sandbox>/{tenant}/{user}/shadows/{project_id}/worktree``，再叠上项目
+        # 本来的相对路径，很容易越过 260。届时 `git worktree add` 直接报
+        # ``error: could not create leading directories ...: Filename too long``
+        # —— Python 侧看到的就是用户报告里的 ``FileNotFoundError [WinError 206]``。
+        #
+        # 系统开关 ``LongPathsEnabled`` 只解决 Win32 API 这一段，git 自己另有一道
+        # `core.longpaths` 开关；而上面刚把 global/system 配置屏蔽掉（安全考虑），
+        # 用户即便在全局设过也读不到。所以这里用**命令级配置**
+        # （``GIT_CONFIG_COUNT`` 机制，git 2.31+）无条件注入：所有继承本 env 的
+        # git 调用（含散落的 ``subprocess.run``）都生效，不必逐个调用点补 `-c`。
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "core.longpaths"
+        env["GIT_CONFIG_VALUE_0"] = "true"
     return env
 
 
@@ -126,13 +141,62 @@ def require_repo_root(real_root: Path) -> None:
             "shadow mode requires the project root to be the git repository root; "
             "monorepo subdirectories are not supported in v1"
         )
-    if not has_head(real_root):
-        raise ShadowError("git repository has no commit yet; create an initial commit first")
+    # 这里**不再**要求已有 `HEAD`。`git init` 之后不做首次提交是完全正常的状态 ——
+    # `internal/api/project_vcs.go` 刻意不顺手 `add && commit`（那会把用户全部源码
+    # 写进对象库，远超"启用还原点"的同意范围）。把这种状态判成硬故障，等于让
+    # "刚启用了版本跟踪的项目"永远用不了影子。空仓库由 `synthetic_base_commit`
+    # 提供一个悬挂锚点，真实仓库的 ref / 工作区 / `git status` 一概不动。
 
 
 def has_head(real_root: Path) -> bool:
     proc = _git(real_root, "rev-parse", "--verify", "--quiet", "HEAD", check=False)
     return proc.returncode == 0
+
+
+def synthetic_base_commit(real_root: Path) -> str:
+    """空仓库的锚点：一个指向空树的**悬挂提交**（不写任何 ref）。
+
+    为什么需要它：`git worktree add` 必须有起点，而 `git init` 之后仓库可能一个
+    提交都没有（理由见上）。没有锚点就只能拒绝服务影子。
+
+    为什么不干脆在真实仓库提交一次：那会把用户全部源码写进对象库、可能触发 hooks，
+    是**改写用户仓库状态**的动作，而用户同意的是"启用隔离"。
+    悬挂对象只占对象库：`git status` / `git log` / 分支列表都看不到它；它的生命周期
+    由影子 worktree 的 detached HEAD 持有，`git gc` 不会回收。
+    """
+    env = _git_env()
+    env.update(
+        {
+            "GIT_AUTHOR_NAME": "Chiron",
+            "GIT_AUTHOR_EMAIL": "chiron@localhost",
+            "GIT_COMMITTER_NAME": "Chiron",
+            "GIT_COMMITTER_EMAIL": "chiron@localhost",
+        }
+    )
+    tree = subprocess.run(
+        ["git", "-C", str(real_root), "mktree"],
+        input=b"",
+        capture_output=True,
+        env=env,
+        timeout=120,
+    )
+    if tree.returncode != 0:
+        detail = tree.stderr.decode("utf-8", errors="replace").strip()
+        raise ShadowError(f"git mktree for shadow base failed: {detail}")
+    tree_sha = tree.stdout.decode("ascii", errors="replace").strip()
+    commit = subprocess.run(
+        ["git", "-C", str(real_root), "commit-tree", tree_sha, "-m", "chiron shadow base"],
+        capture_output=True,
+        env=env,
+        timeout=120,
+    )
+    if commit.returncode != 0:
+        detail = commit.stderr.decode("utf-8", errors="replace").strip()
+        raise ShadowError(f"git commit-tree for shadow base failed: {detail}")
+    sha = commit.stdout.decode("ascii", errors="replace").strip()
+    if not sha:
+        raise ShadowError("git commit-tree for shadow base produced no commit id")
+    return sha
 
 
 def repo_state(real_root: Path) -> tuple[str, str]:
@@ -616,12 +680,21 @@ def create_worktree(
     from app.shadow import clone as clone_mod
 
     volume = clone_mod.volume_info(worktree.parent, real_root)
-    original_head = _git(real_root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
+    head_proc = _git(real_root, "rev-parse", "HEAD", check=False)
+    original_head = (
+        head_proc.stdout.decode("ascii", errors="replace").strip()
+        if head_proc.returncode == 0
+        else ""
+    )
     branch = _git(real_root, "rev-parse", "--abbrev-ref", "HEAD", check=False).stdout.decode(
         "utf-8", errors="replace"
     ).strip()
     if branch == "HEAD":
         branch = ""
+    # 空仓库没有 HEAD：用悬挂的空树提交当锚点。`original_head` 仍原样记进 meta ——
+    # 它描述的是**真实仓库**的状态（空串 = 尚未首次提交），repo_drift 靠它区分
+    # "用户还没提交"与"基线曾有 HEAD、现在读不到"。
+    anchor = original_head or synthetic_base_commit(real_root)
 
     add = _git(
         real_root,
@@ -630,14 +703,14 @@ def create_worktree(
         "--no-checkout",
         "--detach",
         str(worktree),
-        "HEAD",
+        anchor,
         check=False,
     )
     if add.returncode != 0:
         detail = add.stderr.decode("utf-8", errors="replace").strip()
         raise ShadowError(f"git worktree add failed: {detail}")
 
-    read_tree = _git(worktree, "read-tree", "HEAD", check=False)
+    read_tree = _git(worktree, "read-tree", anchor, check=False)
     if read_tree.returncode != 0:
         detail = read_tree.stderr.decode("utf-8", errors="replace").strip()
         raise ShadowError(f"git read-tree failed: {detail}")
@@ -692,10 +765,12 @@ def create_worktree(
     dirty = dirty_tracked_paths(real_root)
     # 懒模式下脏文件没有复制进影子，base commit 的内容必须从真实仓库读；
     # 否则 `git index --force-remove` 会把它们从 base 树里删掉（diff_file/migrate 就错了）。
+    # `anchor` 与 `original_head` 在有提交的仓库里是同一个值；空仓库时前者是悬挂提交。
+    # base_commit 绝不能为空串：apply 的提交导出与 `unmigrated_commits` 都以它为起点。
     base_commit = (
         _base_commit(real_root, worktree, paths=dirty, source_root=real_root if lazy else None)
         if dirty
-        else original_head
+        else anchor
     )
 
     # 清单直接来自复制结果（复制时就顺手哈希了），不再 `scan(worktree)` ——

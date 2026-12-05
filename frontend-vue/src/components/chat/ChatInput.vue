@@ -2,7 +2,7 @@
 import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { Input, Button, Select, Popover } from 'ant-design-vue'
 import { CloseOutlined } from '@ant-design/icons-vue'
-import { ArrowUp, Square, Paperclip, FolderOpen, Settings, GitBranch } from '@lucide/vue'
+import { ArrowUp, Square, Paperclip, FolderOpen, Settings, GitBranch, Mic } from '@lucide/vue'
 import api, { uploadFile, listModels } from '../../api'
 import type { LlmModel } from '../../api'
 import { serverErrorDetail } from '../../utils/apiError'
@@ -17,6 +17,7 @@ import { notify } from '../../utils/notify'
 import { TOUR_ANCHORS } from '../../composables/useOnboardingTour'
 import { classifyEnter } from './ime'
 import { fileTypeBadge } from '../../utils/fileName'
+import { desktopHost } from '../../stores/device'
 import { EFFORT_DEFAULT, effortFromSelect, effortSelectOptions } from './effort'
 
 import { useI18n } from 'vue-i18n'
@@ -29,6 +30,13 @@ const hiddenContextChips = computed(() => (props.contextChips ?? []).slice(VISIB
 const effortOptions = computed(() => effortSelectOptions(tr))
 const props = defineProps<{
   loading: boolean
+  /**
+   * 本回合已运行秒数，由父组件按**该会话的起点时间戳**派生。
+   *
+   * 不能在这里自己数秒：组件本地计数器只认"这次挂载后过了多久"，切会话回来
+   * 会从 0 重来，看起来像任务被重启。父组件持有会话级起点，这里只做展示。
+   */
+  elapsedSeconds?: number
   mode: string
   /** 对话模式选项；`desc` 是该模式**本次生效**的差异说明（工具集/上下文/压缩），
       由 ChatView 从 MODE_PRESETS 提供 —— 切换后要让用户看得到变了什么。 */
@@ -140,6 +148,49 @@ const AUDIO_TYPES = ['audio/mpeg', 'audio/wav', 'audio/ogg', 'audio/flac', 'audi
 const MAX_FILE_SIZE = 50 * 1024 * 1024 // 50MB（超过后自动走分片）
 const CHUNK_UPLOAD_LIMIT = 2 * 1024 * 1024 * 1024 // 2GB：分片路径的实际上限
 
+// ── 语音输入（Windows 自带 SAPI，音频不出本机） ──
+//
+// 入口一直显示、点下去才探测：探测要起 PowerShell（几十到几百毫秒），放在挂载时
+// 会把首屏拖慢，而且"按钮先出现再消失"比"点了才告诉你没有"更让人困惑。
+// 走 SAPI 而不是 Web Speech API，是因为后者的识别后端是 Google 在线服务，
+// Electron 官方构建不带密钥，`start()` 之后必然 `onerror`。
+const voiceBusy = ref(false)
+const isDesktopShell = computed(() => Boolean(desktopHost()?.isDesktop))
+
+async function toggleVoice() {
+  if (voiceBusy.value) return
+  const host = desktopHost()
+  if (!host?.voiceStatus || !host?.voiceListen) {
+    notify.error(tr('chat.voice_input_is_unavailable_on_this_machine'))
+    return
+  }
+  voiceBusy.value = true
+  try {
+    const status = await host.voiceStatus()
+    if (!status?.available) {
+      // 没装识别语言包与"探测失败"都归到这里：用户能做的动作是同一个
+      // （装中文语音识别包 / 换台机器），分开提示只会增加噪音。
+      notify.error(tr('chat.voice_input_is_unavailable_on_this_machine'))
+      return
+    }
+    const result = await host.voiceListen({ seconds: 15 })
+    if (result?.text) {
+      // 追加而不是覆盖：用户可能已经手打了半句再补一句口述。
+      const needsSpace = modelValue.value && !/\s$/.test(modelValue.value)
+      modelValue.value = modelValue.value + (needsSpace ? ' ' : '') + result.text
+      emit('model-change', modelValue.value)
+    } else if (result?.error === 'silence') {
+      notify.error(tr('chat.no_speech_was_detected_please_speak_closer_to_the_microphone'))
+    } else {
+      notify.error(tr('chat.voice_input_is_unavailable_on_this_machine'))
+    }
+  } catch {
+    notify.error(tr('chat.voice_input_is_unavailable_on_this_machine'))
+  } finally {
+    voiceBusy.value = false
+  }
+}
+
 // ── 模型路由选择器（GET /v1/models，仅 enabled） ──
 const models = ref<LlmModel[]>([])
 const modelsLoading = ref(false)
@@ -216,27 +267,10 @@ const inputPlaceholder = computed(() => {
 // 对齐 reasonix 的 `composer-intent-menu__goal-runtime-line`：让"它确实在动"可见。
 // 长任务里"只有按钮变成停止"太弱 —— 用户会怀疑卡死，然后去点停止（正是子 Agent
 // 被级联取消的常见触发路径）。一个走秒的计时器是最低成本的"活性"证据。
-const elapsed = ref(0)
-let elapsedTimer: ReturnType<typeof setInterval> | undefined
-
-watch(
-  () => props.loading,
-  (v) => {
-    if (elapsedTimer !== undefined) {
-      clearInterval(elapsedTimer)
-      elapsedTimer = undefined
-    }
-    if (v) {
-      elapsed.value = 0
-      elapsedTimer = setInterval(() => { elapsed.value += 1 }, 1000)
-    }
-  },
-  { immediate: true },
-)
-
-onUnmounted(() => {
-  if (elapsedTimer !== undefined) clearInterval(elapsedTimer)
-})
+//
+// **秒数由父组件给**（`elapsedSeconds`，按会话级起点时间戳派生）。这里不再自建
+// `setInterval`：那会让"切会话"重置计数，而切回来时任务其实一直在跑。
+const elapsed = computed(() => Math.max(0, Math.floor(props.elapsedSeconds ?? 0)))
 
 // 会话切换/恢复时同步（父组件回传 llm_config.model；空 = 后端默认）
 watch(() => props.model, (v) => { modelValue.value = v || '' }, { immediate: true })
@@ -1420,6 +1454,22 @@ defineExpose({ focus, insertText, setCommandDraft, setDraft, restoreDraft, attac
           >
             <template #icon>
               <FolderOpen />
+            </template>
+          </Button>
+          <!-- 语音输入：只在桌面外壳里显示。Web 端没有 SAPI 通道，
+               显示一个点了必然失败的按钮等于误导。 -->
+          <Button
+            v-if="isDesktopShell"
+            type="text"
+            size="small"
+            class="attach-btn"
+            :loading="voiceBusy"
+            :title="$t('chat.voice_input')"
+            :aria-label="$t('chat.voice_input')"
+            @click="toggleVoice"
+          >
+            <template #icon>
+              <Mic />
             </template>
           </Button>
           <!-- 对话设置收进一个 popover：模式/风格/语言/思考都是"偶发调整"的设置项，

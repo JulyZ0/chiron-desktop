@@ -239,6 +239,22 @@ function closeDetail() {
 }
 
 // ── 启停 ──
+/**
+ * 阻止开关的点击冒泡到所在列表项（否则会顺带切换选中项）。
+ *
+ * **不能写成 `@click.stop`**：`.stop` 修饰符生成的处理函数假定第一个参数是原生
+ * 事件对象，而 ant-design-vue 的 `Switch` 是 `emit('click', newChecked, e)` ——
+ * 第一个参数是**布尔值**。修饰符对它调 `e.stopPropagation()` 直接抛
+ * `TypeError: e.stopPropagation is not a function`；事件处理器里的 throw 会被
+ * `onErrorCaptured` 接走，整页替换成 ErrorBoundary 的兜底文案
+ * "An unexpected error occurred. Please try again."，看起来像"禁用技能就崩了"。
+ *
+ * 原生事件在**第二个**参数上，所以这里显式取。
+ */
+function onSwitchClick(_checked: unknown, e?: Event) {
+  e?.stopPropagation()
+}
+
 async function toggleEnabled(s: Skill, v: boolean) {
   try {
     await api.put(`/v1/skills/${encodeURIComponent(s.name)}`, { enabled: v })
@@ -298,6 +314,10 @@ async function runUpgrade(s: Skill) {
       }
       await loadSkills()
       if (d.to_version) s.version = d.to_version
+    } else if (d.reason === 'bundled_with_app') {
+      // 内置技能：内容随应用二进制发布，没有可拉取的独立上游。
+      // 不能显示"已是最新版本"—— 那暗示"再等等会有新版"，实际要升级应用本身。
+      upgradeNotice.value = { type: 'info', text: tr('agent.upgrade_bundled_with_app') }
     } else {
       upgradeNotice.value = {
         type: 'info',
@@ -689,7 +709,7 @@ async function installDiscovered(item: DiscoveredSkill) {
                     size="small"
                     class="item-switch"
                     :aria-label="s.name"
-                    @click.stop
+                    @click="onSwitchClick"
                     @change="(v: any) => toggleEnabled(s, Boolean(v))"
                   />
                 </li>

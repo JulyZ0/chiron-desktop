@@ -429,6 +429,7 @@ export default {
   upgraded_to: "تمت الترقية: v{from} → v{to}",
   already_latest_version: "لديك أحدث إصدار بالفعل (v{version})",
   upgrade_no_source: "لا يوجد مصدر ترقية متاح: أعد التثبيت من السوق أو تأكّد من تسجيل المصدر",
+  upgrade_bundled_with_app: "هذه المهارة مرفقة مع التطبيق؛ حدّث التطبيق للحصول على إصدارات جديدة",
   im_profile_load_failed: 'فشل تحميل إعدادات الروبوت',
   im_profile_saved: 'تم حفظ إعدادات الروبوت؛ تُطبق على الرسالة التالية',
   im_profile_save_failed: 'فشل حفظ إعدادات الروبوت',

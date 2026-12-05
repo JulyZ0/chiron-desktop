@@ -1231,6 +1231,17 @@ func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ m
 	// 技能列表分不清"市场装的 / 本地传的"，升级端点也找不到上游（它只对市场来源生效）。
 	origin := "market:" + item.Source + "/" + item.ID
 	body := map[string]any{"inline": string(item.Payload), "origin": origin}
+	// 把上游地址一起交给引擎（落进 `metadata.source_url`），升级端点靠它取源清单。
+	//
+	// 为什么单独一个字段而不是复用 `url`：`url` 会让引擎**自己再取一次**字节，
+	// 绕过网关已经完成的校验（H5 的摘要/验签就是在这里做的）。`source_url` 只做记录，
+	// 现有"网关取字节、引擎收字节"的分工不变。
+	//
+	// 内置条目没有 manifest_url（内容随二进制发布），此时不传 —— 引擎按 `origin`
+	// 里的 `builtin` 判定为"随应用更新"，不会再报 no_source。
+	if src := strings.TrimSpace(item.ManifestURL); src != "" {
+		body["source_url"] = src
+	}
 	if item.Source != market.SourceBuiltin {
 		// H5 的第二道闸：把**网关已经校验过**的 manifest 摘要一起交给引擎，
 		// 由引擎复核"传过去的字节"没有被中间环节改写。`integrity_required` 让引擎

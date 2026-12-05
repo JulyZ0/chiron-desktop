@@ -2452,7 +2452,46 @@ async def agent_submit(
                 if not _claimed:
                     # 会话级唯一索引是 Redis run 租约之外的第二层互斥。旧实现丢弃
                     # 返回值，一旦租约键缺失/过期，同会话两个 run 会并行写历史、
-                    # 重复执行工具、互相覆盖审批归属。这里 fail-closed。
+                    # 重复执行工具、互相覆盖审批归属。
+                    #
+                    # 但"一律 fail-closed"会造出一个**永久死锁**：`claim_new` 的冲突
+                    # 分支只放行"同一个 run 幂等重入"（run_token + generation 双匹配），
+                    # 而每个新 run 都是新 uuid + generation=1。于是上一轮进程被杀
+                    # （桌面版直接关窗口就是这条路）留下的 `running` 行会永久占住
+                    # `ux_agent_runs_session_active` —— 该会话从此再也提交不了新 run，
+                    # 用户只看到这句"another run is active"，重试多少次都一样。
+                    #
+                    # 所以先分辨撞上的是活人还是尸体：该 token 在本进程已不再活跃
+                    # ⇒ 旧主已死。Redis 更早的一步同样已经排除活主 ——
+                    # `run_lease.start()` 刚刚拿到了归属键（`_CLAIM_LUA` 只在键不存在、
+                    # 或 token+generation 相同时才成功），正是 reconciler
+                    # `_lock_is_held()` 判定的反面。此时**接管**该行并保留快照，
+                    # 让本轮接着续跑，而不是让用户对着一个不会自愈的 409 干等。
+                    from app import run_registry as _run_registry
+
+                    _existing = await checkpoint_mod.active_row(
+                        tenant_id=task.tenant_id or 0, session_id=session_id
+                    )
+                    if _existing and not _run_registry.is_active_token(
+                        session_id, _existing["run_token"]
+                    ):
+                        _claimed = await checkpoint_mod.adopt(
+                            tenant_id=task.tenant_id or 0,
+                            session_id=session_id,
+                            expected_run_token=_existing["run_token"],
+                            expected_generation=_existing["generation"],
+                            new_run_token=run_token,
+                            new_generation=run_generation,
+                        )
+                        if _claimed:
+                            logger.warning(
+                                "adopted stale run row for session %s "
+                                "(status=%s, previous token %s) — 上一轮没有画句号",
+                                session_id,
+                                _existing["status"],
+                                _existing["run_token"][:8],
+                            )
+                if not _claimed:
                     raise RuntimeError(
                         "another run is active for this session (or the run store is unavailable)"
                     )
@@ -2584,16 +2623,23 @@ async def agent_submit(
                 # 循环的动作），改由后台任务消费事件直到回合自然结束。
                 # 归属映射与注册表也由它收尾 —— 断开期间用户可能重连并审批。
                 _spawn_detached_finisher()
-            elif pump is not None:
-                # 停掉 runtime 泵：其余路径（正常结束/异常）都不需要它继续跑
-                pump.cancel()
-                try:
-                    await pump
-                except asyncio.CancelledError:
-                    pass
-                except Exception as pump_err:  # noqa: BLE001
-                    logger.debug("runtime pump cleanup failed: %s", pump_err)
-                # 先注销 Redis 归属映射（仅当仍属于本次 run_token），再清进程内注册表
+            else:
+                if pump is not None:
+                    # 停掉 runtime 泵：其余路径（正常结束/异常）都不需要它继续跑
+                    pump.cancel()
+                    try:
+                        await pump
+                    except asyncio.CancelledError:
+                        pass
+                    except Exception as pump_err:  # noqa: BLE001
+                        logger.debug("runtime pump cleanup failed: %s", pump_err)
+                # 先注销 Redis 归属映射（仅当仍属于本次 run_token），再清进程内注册表。
+                #
+                # **不能**嵌在 `pump is not None` 里面：`claim_new` / `adopt` 失败时
+                # 是在 `pump = asyncio.create_task(...)` **之前**就抛出的，泵从未存在，
+                # 而 `run_lease.start()` 已经抢到了 Redis 归属键。旧写法把清理挂在泵
+                # 的分支下 ⇒ 归属键残留满 TTL(5min)，用户重试只会撞上
+                # "run ownership replaced before start"，又是一次"重试也没用"。
                 if run_lease is not None:
                     await run_lease.stop()
                 if session_id:

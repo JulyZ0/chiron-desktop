@@ -431,6 +431,7 @@ export default {
   upgraded_to: "已升级：v{from} → v{to}",
   already_latest_version: "已是最新版本（v{version}）",
   upgrade_no_source: "该技能没有可用的升级来源：请从市场重新安装，或确认来源已记录",
+  upgrade_bundled_with_app: "该技能随应用一起发布，升级应用即可获得新版本",
   im_profile_load_failed: '加载机器人配置失败',
   im_profile_saved: '机器人配置已保存，下一条消息生效',
   im_profile_save_failed: '保存机器人配置失败',

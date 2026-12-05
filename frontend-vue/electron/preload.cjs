@@ -185,6 +185,13 @@ contextBridge.exposeInMainWorld('chironDesktop', {
     ipcRenderer.on(shared.AUTO_LOCK_CHANNEL, handler)
     return () => ipcRenderer.removeListener(shared.AUTO_LOCK_CHANNEL, handler)
   },
+  /**
+   * 本机 Windows 语音识别是否可用（只探测，不开麦）。
+   * 不可用不是错误：多数机器只装了 TTS 语音包，没装识别语言包。
+   */
+  voiceStatus: () => ipcRenderer.invoke('desktop:voice-status'),
+  /** 一次听写：开麦 → 说一句 → 返回文本。`silence` 表示没听到。 */
+  voiceListen: options => ipcRenderer.invoke('desktop:voice-listen', options || {}),
   beginTwoFactor: () => ipcRenderer.invoke('desktop:begin-two-factor'),
   confirmTwoFactor: token => ipcRenderer.invoke('desktop:confirm-two-factor', { token: token || '' }),
   disableTwoFactor: password =>

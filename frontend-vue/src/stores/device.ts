@@ -115,6 +115,20 @@ export interface ChironDesktopHost {
   onEngineCrash?: (
     callback: (payload: { path: string; lastLine?: string; at?: string }) => void,
   ) => () => void
+  /**
+   * 本机 Windows 语音识别是否可用（只探测，不开麦）。
+   *
+   * 不可用**不是错误**：多数机器只装了 TTS 语音包，没装识别语言包。
+   * `reason: 'no_recognizer'` 表示"没装"，界面据此提示用户装语言包而不是报错。
+   */
+  voiceStatus?: () => Promise<{ available: boolean; cultures: string[]; reason: string }>
+  /**
+   * 一次听写：开麦 → 说一句 → 返回文本。
+   *
+   * `error: 'silence'` 表示说完了但没识别到内容（不同于调用失败）。
+   * 老外壳没有这两条通道，调用点必须降级为"本机不可用"。
+   */
+  voiceListen?: (options?: { seconds?: number }) => Promise<{ ok: boolean; text: string; error: string }>
   beginTwoFactor?: () => Promise<{ ok: boolean; secret?: string; otpauth?: string; reason?: string; message?: string }>
   confirmTwoFactor?: (token: string) => Promise<{ ok: boolean; recoveryCodes?: string[]; reason?: string; message?: string }>
   disableTwoFactor?: (password: string) => Promise<{ ok: boolean; reason?: string; message?: string }>
