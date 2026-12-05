@@ -166,7 +166,8 @@ def build_upgraded_skill(
         parameters = data.get("parameters") or []
         if not isinstance(parameters, list):
             parameters = []
-        metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+        raw_metadata = data.get("metadata")
+        metadata: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
         # 来源地址是**本机**事实（当初从哪儿装的），远端定义里不会带它。
         # 不合并回来的话，升级成功一次之后 `source_url` 就丢了 —— 下一次点升级
         # 又会变成 `no_source`。这个坑只在"连升两次"时才暴露，很容易漏测。

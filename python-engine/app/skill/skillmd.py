@@ -116,18 +116,18 @@ def _parse_block(lines: list[str]) -> dict[str, Any]:
             continue
         # 空值：收集缩进更深的后续行（列表或嵌套映射）
         j = i + 1
-        block: list[str] = []
+        nested: list[str] = []
         while j < len(lines):
             nxt = lines[j]
             if not nxt.strip():
-                block.append(nxt)
+                nested.append(nxt)
                 j += 1
                 continue
             if len(nxt) - len(nxt.lstrip(" ")) <= indent:
                 break
-            block.append(nxt)
+            nested.append(nxt)
             j += 1
-        result[key] = _parse_nested(block)
+        result[key] = _parse_nested(nested)
         i = j
     return result
 
