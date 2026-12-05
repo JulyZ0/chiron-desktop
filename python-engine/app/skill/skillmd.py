@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,11 @@ MAX_FILE_BYTES = 10 * 1024 * 1024
 
 #: frontmatter 围栏
 _FRONTMATTER_DELIM = "---"
+
+#: YAML 块标量指示符：`>` 折叠、`|` 字面，可带 chomping 修饰 `-` / `+`。
+#: Claude Skills / deepagents 生态惯用 `description: >` 折行写长描述（ponytail 即如此），
+#: 不认它就会把 ">" 当普通标量、续行逐行当新键，首个无冒号的行直接抛错。
+_BLOCK_SCALAR_RE = re.compile(r"^([|>])([+-]?)$")
 
 #: 内置技能目录的环境变量覆盖（部署时仓库根不可见 / 测试注入用）
 BUILTIN_SKILLS_ENV = "CHIRON_BUILTIN_SKILLS_PATH"
@@ -91,6 +97,20 @@ def _parse_block(lines: list[str]) -> dict[str, Any]:
             raise SkillMdError(f"invalid frontmatter key: {raw!r}")
         value = value.strip()
         if value:
+            indicator = _BLOCK_SCALAR_RE.match(value)
+            if indicator:
+                j = i + 1
+                block: list[str] = []
+                while j < len(lines):
+                    nxt = lines[j]
+                    # 空行属于块内（折行里的段落分隔），非空行回到本层缩进才是块结束
+                    if nxt.strip() and len(nxt) - len(nxt.lstrip(" ")) <= indent:
+                        break
+                    block.append(nxt)
+                    j += 1
+                result[key] = _render_block_scalar(block, style=indicator.group(1))
+                i = j
+                continue
             result[key] = _coerce(_strip_quotes(value))
             i += 1
             continue
@@ -127,6 +147,36 @@ def _parse_nested(block: list[str]) -> Any:
         return items
     min_indent = min(len(b) - len(b.lstrip(" ")) for b in entries)
     return _parse_block([b[min_indent:] for b in block])
+
+
+def _render_block_scalar(block: list[str], *, style: str) -> str:
+    """把块标量的原始续行渲染成字符串（YAML 子集：`>` 折叠 / `|` 字面）。
+
+    - 折叠（`>`）：单个换行合成空格，空行保留为段落分隔 —— 与 YAML 的 folded 语义一致，
+      这样多行写的 `description` 读出来是一段连续的句子，而不是带硬换行的碎片。
+    - 字面（`|`）：原样保留换行。
+    - 块缩进取所有非空行的**最小**缩进统一剥掉（YAML 以首个非空行决定块缩进，
+      取 min 对多写的空格更宽容）。
+    尾部换行一律 strip：`description` 用不到，长度上限按可见字符算。
+    """
+    entries = [b for b in block if b.strip()]
+    if not entries:
+        return ""
+    indent = min(len(b) - len(b.lstrip(" ")) for b in entries)
+    rendered = [(b[indent:] if len(b) > indent else "").rstrip() for b in block]
+    nl = chr(10)
+    if style == "|":
+        return nl.join(rendered).strip(nl)
+    parts: list[str] = []
+    for line in rendered:
+        if not line.strip():
+            parts.append(nl)
+        elif parts and not parts[-1].endswith(nl):
+            parts.append(" ")
+            parts.append(line)
+        else:
+            parts.append(line)
+    return "".join(parts).strip(nl)
 
 
 def _strip_quotes(value: str) -> str:
