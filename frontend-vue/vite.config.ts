@@ -8,8 +8,18 @@ import AutoImport from 'unplugin-auto-import/vite'
 import { visualizer } from 'rollup-plugin-visualizer'
 import path from 'path'
 import { fileURLToPath } from 'url'
+import { constants as zlibConstants } from 'zlib'
 
 const __dirname = import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url))
+
+// 预压缩只对**文本**资产有意义：JS/CSS/HTML/SVG/JSON/源码映射。
+//
+// 刻意**不含** wasm / 图片 / 字体：
+//   * `.wasm` 自身带压缩段，再压一遍收益 <3%，却要过一遍 CPU；
+//   * `.woff2` / `.otf` / `.ttf` 已是压缩容器，实测 `.br` 几乎不缩体积
+//     （本仓 `ppt-font-cjk.otf` 12.5MB 压完仍 12.5MB），只会往 dist 里多堆 64MB 死重量；
+//   * nginx 基础镜像没有 ngx_brotli，`.br` 在这些路径上根本没有消费方。
+const COMPRESSIBLE_ASSETS = /\.(?:js|mjs|cjs|css|html|svg|json|map|txt|xml)$/
 
 // 开发代理指向的后端：默认与 run.py 的 Gateway 端口一致，可用环境变量覆盖。
 const API_ORIGIN = process.env.CHIRON_DEV_API_ORIGIN || 'http://localhost:8080'
@@ -40,17 +50,28 @@ export default defineConfig(({ mode }) => ({
       resolvers: [AntDesignVueResolver({ importStyle: false })],
       dts: 'src/components.d.ts',
     }),
-    // Gzip 压缩：减少传输体积
+    // Gzip 压缩：减少传输体积。
+    //
+    // **只压可压缩的文本资产**。此前靠 `exclude` 逐个拉黑，漏掉 `.wasm` / 字体 / 图片 ——
+    // 于是 62MB 的 assets（含 4MB 的 iwork/RTFJS 块与数十 MB wasm vendor）全部进压缩队列，
+    // 而二进制本来就压不动，纯烧 CPU。
     compression({
-      algorithms: [defineAlgorithm('gzip')],
-      exclude: [/\.(br)$/, /\.(gz)$/],
+      algorithms: [defineAlgorithm('gzip', { level: 6 })],
+      include: COMPRESSIBLE_ASSETS,
       threshold: 1024,
       deleteOriginalAssets: false,
     }),
-    // Brotli 压缩：更高压缩比
+    // Brotli 压缩：更高压缩比。
+    //
+    // 质量从默认 11 降到 9：插件的 scheduler 默认只给 1 个并发名额给「高质量」压缩
+    // （quality >= 10 判为 high memory），q11 就变成**单线程串行**压完全部 assets ——
+    // 实测占满 10 分钟构建里的 88s（runner 66.6s + closeBundle 21.9s），是构建第一大耗时。
+    // q9 在 JS/CSS 上体积只差 1~2%，但不再受单并发门控，可并行吃满 CPU。
     compression({
-      algorithms: [defineAlgorithm('brotliCompress')],
-      exclude: [/\.(atlas)$/, /\.map$/, /\.json$/],
+      algorithms: [defineAlgorithm('brotliCompress', {
+        params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 9 },
+      })],
+      include: COMPRESSIBLE_ASSETS,
       threshold: 1024,
       deleteOriginalAssets: false,
     }),
@@ -134,6 +155,7 @@ export default defineConfig(({ mode }) => ({
           // 结果一条规则都不命中 —— 分组全部消失，全部回落到默认 chunk
           // （实测：dist 里 vendor-* 一个都没有，1088 个碎片 chunk）。
           const norm = String(id).replace(/\\/g, '/')
+
           const segments = norm.split('/node_modules/')
           const tail = segments[segments.length - 1]
           const m = tail.match(/^((?:@[^/]+\/)?[^/]+)\//)
