@@ -125,6 +125,30 @@ def _isolate_taskboard_local_store():
 
 
 @_pytest.fixture(autouse=True)
+def _reset_tool_context():
+    """每个用例前后清空工具上下文（contextvars）。
+
+    `set_tool_context` 写的是 ContextVar，pytest 把所有用例跑在**同一个线程/上下文**里，
+    于是它变成进程级全局状态：前一个用例设的 `session_id` / `user_id` 会被后一个看到。
+    两个具体后果（都是"单独跑绿、全量或并行跑红"）：
+      * `test_tools_context.py::test_defaults_empty` 断言默认全空，被上游残留污染即红；
+      * `skill.py::_get_store()` 一旦读到残留的 `user_id`/`tenant_id`，就走身份分支
+        构造真实 `SkillStore()`，绕过测试注入的 `skill_mod._store`，表现为 KeyError。
+    并行（xdist）下同一 worker 承接的用例顺序不确定，这个泄漏因此更容易撞上。
+    """
+    from app.tools.context import set_tool_context
+
+    def _clear() -> None:
+        # 显式覆盖成空值（而非 reset token）：`set_tool_context` 是 merge 语义，
+        # 不覆盖就清不掉已存在的键。
+        set_tool_context(session_id="", user_id="", tenant_id="", gateway=None)
+
+    _clear()
+    yield
+    _clear()
+
+
+@_pytest.fixture(autouse=True)
 async def _integration_pg_pool(request):
     """``integration`` 用例直连 PostgreSQL：按应用启动流程把连接池建起来。
 

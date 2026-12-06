@@ -103,11 +103,17 @@ def test_missing_root_is_not_an_error(tmp_path):
 # ── 2. 沉默规则 ────────────────────────────────────────────────────────
 
 
-def test_read_only_child_with_no_changes_stays_silent():
-    """对齐 Reasonix 的 `TestHostReceiptsStaySilentForReadOnlyChildren`。"""
+def test_read_only_child_with_no_changes_stays_silent(tmp_path):
+    """对齐 Reasonix 的 `TestHostReceiptsStaySilentForReadOnlyChildren`。
+
+    快照根用 ``tmp_path`` 而不是 ``Path(".")``：后者 snap 的是**真实仓库目录**，
+    任何并发写入（日志、缓存、另一个 worker 的产物）都会让 before/after 产生差异，
+    于是"无变化"这个前提本身就不成立 —— 并行跑时表现为 ``modified=('logs/exec_audit.jsonl',)``
+    导致的偶发红。本用例验的是"没有变化 ⇒ 沉默"这条规则，与工作区里有什么无关。
+    """
     receipts = build_receipts(
-        before=capture_workspace(Path(".")),
-        after=capture_workspace(Path(".")),
+        before=capture_workspace(tmp_path),
+        after=capture_workspace(tmp_path),
         execs=ExecObservation(),
         read_only=True,
     )
