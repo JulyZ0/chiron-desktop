@@ -309,6 +309,7 @@ export default {
   shadow_skipped_title: "这些文件没有复制进影子",
   shadow_skipped_hint: "影子是副本，创建时有些文件无法复制。Agent 在影子里读不到它们，构建也可能因此失败 —— 这不是 bug，但你需要知道缺了什么。",
   shadow_skipped_more: "另有 {n} 个未列出",
+  shadow_skipped_reason_tracked_too_large: "已跟踪文件超过单文件复制上限",
   shadow_skipped_reason_untracked_too_large: "超过单文件复制上限",
   shadow_skipped_reason_ignored_config_too_large: "配置超过复制上限",
   shadow_skipped_reason_symlink_or_dir: "符号链接或 submodule",

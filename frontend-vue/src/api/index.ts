@@ -1888,9 +1888,11 @@ export interface ShadowStatus {
   disk_bytes?: number
   quota_bytes?: number
   over_quota?: boolean
-  // 创建时**没进影子**的文件：体积超限的 untracked、符号链接/submodule、读失败。
+  // 创建时**没进影子**的文件：体积超限的 tracked/untracked、符号链接/submodule、读失败。
   // 它们在影子里就是"不存在"，Agent 读不到、构建可能因此失败 —— 必须让用户看见，
   // 否则唯一的现象是"文件莫名其妙不见了"。`items` 最多 200 条（超出只计数）。
+  // tracked 的大文件（模型权重、数据集）也走这条：此前它们没有单文件上限，会被计入
+  // 配额估算并在超限时让**整个项目**建不了影子。
   // 老引擎/老影子没有这个字段，按"没有跳过"处理。
   skipped?: { total: number; truncated: boolean; items: ShadowSkippedItem[] }
   // 影子里还没进真实仓库的提交数（B3）：>0 时提供"应用并迁移提交"入口。

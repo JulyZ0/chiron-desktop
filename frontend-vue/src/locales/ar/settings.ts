@@ -311,6 +311,7 @@ export default {
   shadow_skipped_title: "هذه الملفات لم تُنسخ إلى الظل",
   shadow_skipped_hint: "الظل نسخة، وبعض الملفات تعذّر نسخها عند الإنشاء. لن يستطيع الوكيل قراءتها داخل الظل وقد يفشل البناء بسببها — ليس خطأً، لكن عليك معرفة ما ينقص.",
   shadow_skipped_more: "{n} أخرى غير مدرجة",
+  shadow_skipped_reason_tracked_too_large: "الملف المتعقَّب يتجاوز حد النسخ لكل ملف",
   shadow_skipped_reason_untracked_too_large: "يتجاوز حد النسخ لكل ملف",
   shadow_skipped_reason_ignored_config_too_large: "الإعداد يتجاوز حد النسخ",
   shadow_skipped_reason_symlink_or_dir: "رابط رمزي أو submodule",

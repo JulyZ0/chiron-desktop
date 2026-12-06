@@ -36,19 +36,33 @@ logger = logging.getLogger(__name__)
 
 UNTRACKED_MAX_BYTES = 64 * 1024 * 1024
 
+#: tracked 文件的单文件上限。与 untracked 同值，但**必须存在**：此前 tracked 完全
+#: 没有 per-file 判定，一个 128 MB 的模型权重会被计入配额估算，超限时整项目
+#: `ShadowError`（实测 "needs about 128 MB but the per-project quota is 100 MB"），
+#: 而同样大小的 untracked 文件只是被跳过、影子照常可用。用户看到"空间不足"，
+#: 真正的原因是一个文件太大 —— 报错不指向真因。
+TRACKED_MAX_BYTES = 64 * 1024 * 1024
 
-def oversize_reason(rel: str, size: int) -> str | None:
+
+def oversize_reason(rel: str, size: int, *, tracked: bool = False) -> str | None:
     """该路径是否会因**体积超限**而不会被复制；`None` 表示会复制。
 
-    创建前的体积预估（``manager.estimate_bytes``）必须用**同一个判定**。两者不一致时，
+    创建前的体积预估（``manager.estimate_breakdown``）必须用**同一个判定**。两者不一致时，
     配额会按"其实根本不会被复制的字节"去拒绝创建 —— 实测一个 100 MB 的 untracked
     文件让懒模式估算虚高到 100 MB（真实落盘 0.1 MB），用户看到的是"空间不足"，而
     那个文件压根不会进影子。
+
+    ``tracked`` 决定用哪个上限。两个上限当前同值，但分开保留：tracked 文件是用户
+    仓库里**有版本**的内容，跳过它比跳过 untracked 更应该被显式告知（`record_skip`
+    会把它记进 `skipped_paths`，前端 ShadowBar 因此能显示"这个文件没进影子"）。
     """
     if mf.is_ignored_config_name(rel):
         too_large = size > mf.IGNORED_CONFIG_MAX_BYTES
         return "ignored_config_too_large" if too_large else None
-    return "untracked_too_large" if size > UNTRACKED_MAX_BYTES else None
+    limit = TRACKED_MAX_BYTES if tracked else UNTRACKED_MAX_BYTES
+    if size <= limit:
+        return None
+    return "tracked_too_large" if tracked else "untracked_too_large"
 
 
 #: meta 里最多记多少条被跳过的路径。超出部分只计数（`skipped_total`），不记路径 ——
@@ -58,6 +72,7 @@ MAX_SKIPPED_RECORDS = 200
 
 #: 跳过原因 → 界面上的一句话。键与 `oversize_reason()` 的返回值保持一致。
 SKIP_REASONS: dict[str, str] = {
+    "tracked_too_large": "tracked file exceeds the shadow copy limit",
     "untracked_too_large": "untracked file exceeds the shadow copy limit",
     "ignored_config_too_large": "ignored config exceeds the shadow copy limit",
     "symlink_or_dir": "symlink or submodule is not expanded in a shadow",
@@ -398,6 +413,20 @@ def _copy_tracked(
                     dst.unlink()
                 except FileNotFoundError:
                     pass
+                continue
+            # 体积判定放在复制之前：一个 128 MB 的 tracked 文件全量复制要 3.1 秒
+            # （实测），而它的内容对影子往往毫无用处（模型权重、数据集、打包产物）。
+            # **不写进 `entries`** 是这里的关键：base manifest 里没有它，`diff()` 就
+            # 不会把它报成 deleted，apply(allow_delete=true) 也就不会去删用户仓库里
+            # 那个文件 —— 跳过只影响影子，不反向影响真实仓库。
+            try:
+                size = src.stat().st_size
+            except OSError:
+                size = 0
+            reason = oversize_reason(rel, size, tracked=True)
+            if reason is not None:
+                skipped += 1
+                record_skip(skipped_out, rel, reason, size)
                 continue
             parent = str(dst.parent)
             if parent not in made_dirs:

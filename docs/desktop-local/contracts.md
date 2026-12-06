@@ -276,11 +276,17 @@ Windows 上写 `container` 会让所有命令 fail-closed（表面"隔离更强"
 
 | 原因（`reason`） | 触发条件 | 默认行为 |
 |---|---|---|
+| `tracked_too_large` | tracked 单文件 > `TRACKED_MAX_BYTES`（64 MB） | 跳过，不复制 |
 | `untracked_too_large` | untracked 单文件 > `UNTRACKED_MAX_BYTES`（64 MB） | 跳过，不复制 |
 | `ignored_config_too_large` | ignored 配置 > `IGNORED_CONFIG_MAX_BYTES`（256 KB） | 跳过，不复制 |
 | `symlink_or_dir` | 符号链接 / submodule（gitlink） | 跳过，v1 不展开 |
 | `unsafe_path` | 相对路径越出项目根 | 跳过 |
 | `read_failed` | 复制时读取失败 | 跳过 |
+
+tracked 与 untracked 各有一个上限（当前同值 64 MB），原因词分开：tracked 文件是仓库里
+**有版本**的内容，跳过它更该被显式告知。**被跳过的 tracked 文件不写进清单**，因此
+`diff()` 不会把它报成"已删除"，`apply(allow_delete=true)` 也不会去删用户仓库里的原文件 ——
+跳过只影响影子，不反向影响真实仓库。
 
 这些文件在影子里**就是不存在**：Agent 读它们会得到"没有这个文件"，构建也可能因此失败，
 而现象与"文件真的被删了"完全一样。所以 `create_worktree` 会逐条记录

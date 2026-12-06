@@ -309,6 +309,7 @@ export default {
   shadow_skipped_title: "These files were not copied into the shadow",
   shadow_skipped_hint: "A shadow is a copy, and some files could not be copied when it was created. Agents cannot read them inside the shadow and builds may fail because of it — not a bug, but you need to know what is missing.",
   shadow_skipped_more: "{n} more not listed",
+  shadow_skipped_reason_tracked_too_large: "tracked file exceeds the per-file copy limit",
   shadow_skipped_reason_untracked_too_large: "exceeds the per-file copy limit",
   shadow_skipped_reason_ignored_config_too_large: "config exceeds the copy limit",
   shadow_skipped_reason_symlink_or_dir: "symlink or submodule",

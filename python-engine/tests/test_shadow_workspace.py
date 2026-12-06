@@ -595,6 +595,114 @@ def test_status_reports_skipped_files_from_meta() -> None:
     assert legacy == {"total": 0, "truncated": False, "items": []}
 
 
+def test_oversize_reason_separates_tracked_and_untracked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """tracked 与 untracked 各用自己的上限，且原因词不同。
+
+    分开保留两个上限的原因：tracked 文件是用户仓库里**有版本**的内容，跳过它比
+    跳过 untracked 更应该被显式告知 —— 前端据此显示不同的一句话。
+    """
+    monkeypatch.setattr(wt, "TRACKED_MAX_BYTES", 2048)
+    monkeypatch.setattr(wt, "UNTRACKED_MAX_BYTES", 1024)
+
+    assert wt.oversize_reason("m.bin", 1024, tracked=True) is None
+    assert wt.oversize_reason("m.bin", 4096, tracked=True) == "tracked_too_large"
+    # 同一个 2048 字节：untracked 侧已超限，tracked 侧还没到
+    assert wt.oversize_reason("m.bin", 2048) == "untracked_too_large"
+    assert wt.oversize_reason("m.bin", 2048, tracked=True) is None
+    # 原因必须能对上一句人话，否则前端只能显示原始 key。
+    assert "tracked_too_large" in wt.SKIP_REASONS
+
+
+def test_copy_tracked_skips_oversized_and_reports_reason(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """tracked 的大文件在**复制阶段**就被跳过，路径/原因/体积都记下来。
+
+    修复前 `_copy_tracked` 完全没有体积判定：一个 128 MB 的模型权重会被整份复制
+    （实测 3.1 秒）并计入配额估算。这里用调小的阈值模拟，避免测试真的写 64 MB。
+    """
+    monkeypatch.setattr(wt, "TRACKED_MAX_BYTES", 1024)
+    (repo / "model.bin").write_bytes(b"m" * 8192)
+    _git(repo, "add", "model.bin")
+    _git(repo, "commit", "-qm", "add big")
+
+    worktree = repo.parent / "wt-tracked"
+    worktree.mkdir()
+    entries: dict[str, mf.FileEntry] = {}
+    skipped_out: list[dict[str, object]] = []
+    copied, skipped = wt._copy_tracked(
+        repo,
+        worktree,
+        credential_policy=CredentialPolicy.STANDARD,
+        entries=entries,
+        skipped_out=skipped_out,
+    )
+
+    assert skipped == 1
+    assert "model.bin" not in entries
+    assert not (worktree / "model.bin").exists()
+    assert skipped_out == [
+        {"path": "model.bin", "reason": "tracked_too_large", "size": 8192}
+    ]
+    # 其余 tracked 文件照常复制（fixture 里有 a.txt / sub/b.txt）
+    assert copied >= 2 and "a.txt" in entries
+
+
+def test_estimate_excludes_oversized_tracked(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """超限的 tracked 不计入配额估算 —— 与 `_copy_tracked` 必须同一判定。
+
+    口径不一致的后果实测过：128 MB 的 tracked 文件在估算侧被计入配额，创建在
+    **复制之前**就以 "quota exceeded" 失败，用户看到的是"空间不足"，而真因是
+    单个文件过大。
+    """
+    monkeypatch.setattr(wt, "TRACKED_MAX_BYTES", 1024)
+    (repo / "weights.bin").write_bytes(b"w" * 8192)
+    _git(repo, "add", "weights.bin")
+    _git(repo, "commit", "-qm", "add weights")
+
+    total, excluded = manager.estimate_breakdown(repo)
+    assert excluded >= 8192, "超限字节必须单独报出，而不是混进配额"
+    assert manager.estimate_bytes(repo) == total
+
+
+async def test_oversized_tracked_does_not_block_creation(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一个超大 tracked 文件不能让**整个项目**建不了影子。
+
+    修复前：配额 100 MB + 128 MB tracked 文件，`estimate_bytes` 把它算进总量，
+    `ensure_shadow` 直接 ShadowError("shadow quota exceeded")，耗时 2.4 秒才失败。
+    用户真正需要的信息是"这个文件太大，没进影子"，而不是"空间不足"。
+
+    同时钉住两条安全边界：不把被跳过的文件报成 deleted（`diff` 两侧都没有它），
+    因此 apply 不会去删用户仓库里的那个文件。
+    """
+    monkeypatch.setattr(wt, "TRACKED_MAX_BYTES", 1024)
+    (repo / "weights.bin").write_bytes(b"w" * 8192)
+    _git(repo, "add", "weights.bin")
+    _git(repo, "commit", "-qm", "add weights")
+    # 配额放得下仓库里的小文件，放不下那个 8 KB 的大文件
+    monkeypatch.setattr(manager, "quota_bytes", lambda: 4096)
+
+    shadow = await manager.ensure_shadow(
+        repo, "tk-big", credential_policy=CredentialPolicy.STANDARD
+    )
+    assert shadow.is_dir()
+    assert not (shadow / "weights.bin").exists()
+
+    status = await manager.status(repo, "tk-big")
+    assert status["skipped"]["total"] == 1
+    assert status["skipped"]["items"][0]["path"] == "weights.bin"
+    assert status["skipped"]["items"][0]["reason"] == "tracked_too_large"
+    # 关键：跳过 ≠ 删除。报成 deleted 会让 apply(allow_delete=true) 删掉真实文件。
+    assert status["changes"]["deleted"] == 0
+    assert (repo / "weights.bin").exists()
+
+
 async def test_diff_file_short_circuits_oversized_current(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

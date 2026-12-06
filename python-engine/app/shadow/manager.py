@@ -283,7 +283,15 @@ def estimate_breakdown(
                         continue
                     fields = parts[0].split()
                     if len(fields) >= 4 and fields[3].isdigit():
-                        total += int(fields[3])
+                        size = int(fields[3])
+                        # 与 `_copy_tracked` 同一判定：tracked 的单文件上限同样生效。
+                        # 口径不一致的后果实测过 —— 一个 128 MB 的 tracked 文件在这里
+                        # 被计入配额，创建在**复制之前**就以 "quota exceeded" 失败，
+                        # 用户拿到的信息是"空间不足"，而真正的原因是单个文件过大。
+                        if wt.oversize_reason(parts[1], size, tracked=True) is not None:
+                            excluded += size
+                            continue
+                        total += size
         except Exception as exc:  # noqa: BLE001 — 预估失败不阻断创建（退化成"只查剩余空间"）
             logger.warning("shadow estimate failed: %s", exc)
     try:
