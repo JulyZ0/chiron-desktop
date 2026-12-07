@@ -73,6 +73,29 @@
     powershell -NoProfile -ExecutionPolicy Bypass -File scripts\sign-windows.ps1 -Mode Sign
 
 .NOTES
+    **ENCODING RULES - TWO OF THEM, DO NOT REGRESS EITHER.**
+
+    (1) STRING LITERALS MUST BE PLAIN ASCII.
+    本文件是 UTF-8 **无 BOM**（scripts/check_source_encoding.py 禁止 BOM），
+    而 Windows PowerShell 5.1 读取无 BOM 文件时按系统 ANSI 代码页（简体中文
+    环境为 GBK / CP936）解码。UTF-8 汉字被 CP936 误解码后字节数会「收缩」，
+    相邻的引号或换行可能被吃掉，导致引号不配对、整个脚本 ParseException 崩掉。
+    Every "..." / '...' literal here is therefore ASCII English on purpose;
+    user-facing text is English because that text must survive the GBK
+    mis-decode. Do not "restore" Chinese into them.
+    If Chinese inside a literal is genuinely unavoidable, spell it with regex
+    \uXXXX escapes (see the timestamp match below) - never raw CJK bytes.
+
+    (2) THIS FILE MUST KEEP ITS CRLF LINE ENDINGS.
+    Chinese *comments* are safe, but only because of the line endings. 实测
+    （PowerShell 5.1，CP936 解码）：中文把行尾的 CR 一并吃掉时，LF 会活下来；
+    若行尾只有裸 LF（无 CR），中文会连 LF 一起吞掉，下一行代码就被并进上一行
+    注释，大括号随即失衡、整文件 ParseException。本文件 65 行长中文行在 LF
+    下全部吞换行，改为 CRLF 后吞换行为 0。
+    So: keep comments in Chinese if you like, but keep CRLF. 若某次编辑把行尾
+    改成 LF，症状就是一堆「意外的标记 }」—— 先查行尾，别急着删中文注释。
+    （仓库其余 *.ps1 也都是 CRLF，core.autocrlf=true。）
+
     退出码：
       0  已签名并验签通过 / 验签通过 / 无证书按策略跳过
       1  签名或验签失败（**必须处理**）
@@ -119,13 +142,13 @@ if (Test-Path -LiteralPath $Path -PathType Container) {
     # app.asar 的完整性基线打架（见 .PARAMETER Path）。
     $targets = @(Get-ChildItem -LiteralPath $Path -Filter '*.exe' -File -ErrorAction SilentlyContinue)
     if ($targets.Count -eq 0) {
-        Write-Bad "$Path 下没有 *.exe —— 打包可能根本没产出，或输出目录不是默认的 release/"
+        Write-Bad "$Path contains no *.exe - the build may have produced nothing, or the output dir is not the default release/"
         exit 2
     }
 } elseif (Test-Path -LiteralPath $Path -PathType Leaf) {
     $targets = @(Get-Item -LiteralPath $Path)
 } else {
-    Write-Bad "路径不存在：$Path"
+    Write-Bad "path does not exist: $Path"
     exit 2
 }
 
@@ -184,12 +207,12 @@ function Resolve-Certificate {
     try {
         $bytes = [Convert]::FromBase64String($link.Trim())
     } catch {
-        Write-Bad "WIN_CSC_LINK 既不是存在的文件，也不是合法 base64"
+        Write-Bad "WIN_CSC_LINK is neither an existing file nor valid base64"
         return $null
     }
     $script:tempCert = Join-Path ([System.IO.Path]::GetTempPath()) ("chiron-codesign-" + [guid]::NewGuid().ToString('N') + ".pfx")
     [System.IO.File]::WriteAllBytes($script:tempCert, $bytes)
-    Write-Step "证书来自 base64，已落到临时文件（脚本结束即删除）"
+    Write-Step "certificate came from base64 - written to a temp file (deleted when the script exits)"
     return $script:tempCert
 }
 
@@ -223,14 +246,16 @@ function Test-SignedFile([string]$FilePath, [string]$Tool) {
 
     if ($exitCode -ne 0) {
         $result.Detail = ($verify -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -First 3) -join ' | '
-        if (-not $result.Detail) { $result.Detail = 'signtool verify 退出码非零' }
+        if (-not $result.Detail) { $result.Detail = 'signtool verify exited non-zero' }
         return $result
     }
     $result.IsSigned = $true
 
     # `/pa /v` 的详细输出里带时间戳时会打印 "Timestamp Verified by: <TSA>"
     # （中文系统为「时间戳已验证」）。两种都匹配，避免判定随系统语言漂移。
-    if ($verify -match '(?i)timestamp|时间戳') {
+    # 中文分支必须用 \uXXXX 转义而不是裸汉字：本文件无 BOM，PS 5.1 按 GBK 解码，
+    # 裸汉字在字面量里会破坏解析（见 .NOTES）。\u65F6\u95F4\u6233 = 时间戳。
+    if ($verify -match '(?i)timestamp|\u65F6\u95F4\u6233') {
         $result.HasTimestamp = $true
     }
     return $result
@@ -240,12 +265,12 @@ function Test-SignedFile([string]$FilePath, [string]$Tool) {
 $tool = Resolve-SignTool
 if (-not $tool) {
     # Verify 模式下没有 signtool 是环境问题，不是"验签不通过" —— 分开报，别误导。
-    $hint = '未找到 signtool.exe：安装 Windows SDK（含 Signing Tools），或用 -SignTool 指定绝对路径'
+    $hint = 'signtool.exe not found: install the Windows SDK (with Signing Tools), or pass an absolute path via -SignTool'
     if ($Mode -eq 'Verify') { Write-Bad $hint; exit 2 }
     if ($Mode -eq 'Sign') { Write-Bad $hint; exit 2 }
     # Auto 模式 + 本来就没有证书时，不该因为缺 SDK 而阻断构建。
     if (-not (Test-CertificateConfigured)) {
-        Write-Skip "无证书、无 signtool —— 跳过签名（Auto 模式不阻断）"
+        Write-Skip "no certificate and no signtool - skipping signing (Auto mode does not block the build)"
         exit 0
     }
     Write-Bad $hint
@@ -260,17 +285,17 @@ if ($Mode -ne 'Verify') {
         # 不区分的话，WIN_CSC_LINK 里放了个拼错的 base64 会静默产出未签名包 ——
         # 那正是最危险的情形：以为签了。
         if (Test-CertificateConfigured) {
-            Write-Bad "WIN_CSC_LINK 已设置但解析不出可用证书（既不是存在的文件，也不是合法 base64）"
+            Write-Bad "WIN_CSC_LINK is set but yields no usable certificate (neither an existing file nor valid base64)"
             exit 2
         }
         switch ($Mode) {
             'Sign' {
-                Write-Bad "Sign 模式但无证书：设置 WIN_CSC_LINK（.pfx 路径或 base64）+ WIN_CSC_KEY_PASSWORD，或用 -CertificateFile"
+                Write-Bad "Sign mode but no certificate: set WIN_CSC_LINK (.pfx path or base64) + WIN_CSC_KEY_PASSWORD, or pass -CertificateFile"
                 exit 2
             }
             default {
-                Write-Skip "无证书（WIN_CSC_LINK 未设置）—— 跳过签名，构建继续"
-                Write-Host "        启用方式见 docs/release-signing.md" -ForegroundColor DarkGray
+                Write-Skip "no certificate configured (WIN_CSC_LINK unset) - skipping signing, build continues"
+                Write-Host "        see docs/release-signing.md for how to enable signing" -ForegroundColor DarkGray
                 exit 0
             }
         }
@@ -286,16 +311,16 @@ foreach ($file in $targets) {
     if ($Mode -eq 'Verify') {
         $state = Test-SignedFile $file.FullName $tool
         if (-not $state.IsSigned) {
-            Write-Bad "未签名或签名无效：$($state.Detail)"
+            Write-Bad "not signed, or signature invalid: $($state.Detail)"
             $failures++
             continue
         }
         if (-not $state.HasTimestamp) {
-            Write-Bad "签名有效但**没有时间戳** —— 证书过期后该签名失效，自动更新将报错"
+            Write-Bad "signature valid but **NO timestamp** - it stops working once the certificate expires and auto-update will fail"
             $failures++
             continue
         }
-        Write-Ok "已签名、时间戳有效"
+        Write-Ok "signed, timestamp valid"
         continue
     }
 
@@ -303,7 +328,7 @@ foreach ($file in $targets) {
     # 重复执行不叠加签名块，也不因"已有签名"而失败。
     $before = Test-SignedFile $file.FullName $tool
     if ($before.IsSigned -and $before.HasTimestamp) {
-        Write-Skip "已带有效签名与时间戳，无需重签"
+        Write-Skip "already carries a valid signature and timestamp - no re-sign needed"
         continue
     }
 
@@ -332,7 +357,7 @@ foreach ($file in $targets) {
     }
 
     if ($signExit -ne 0) {
-        Write-Bad "signtool sign 退出码 $signExit"
+        Write-Bad "signtool sign exited with code $signExit"
         $failures++
         continue
     }
@@ -340,16 +365,16 @@ foreach ($file in $targets) {
     # 签完立刻验：签名这一步"退出码 0 但链不完整"是真实存在的情形。
     $after = Test-SignedFile $file.FullName $tool
     if (-not $after.IsSigned) {
-        Write-Bad "签名后验签失败：$($after.Detail)"
+        Write-Bad "verification failed after signing: $($after.Detail)"
         $failures++
         continue
     }
     if (-not $after.HasTimestamp) {
-        Write-Bad "签名成功但时间戳缺失（TSA $TimeStampServer 可能不可达）"
+        Write-Bad "signed, but the timestamp is missing (TSA $TimeStampServer may be unreachable)"
         $failures++
         continue
     }
-    Write-Ok "已签名并验签通过（含时间戳）"
+    Write-Ok "signed and verified OK (timestamp included)"
 }
 
 # --- 事后补签的后果提醒 --------------------------------------------------------
@@ -357,9 +382,10 @@ if ($Mode -ne 'Verify' -and $failures -eq 0) {
     $yaml = Join-Path $RepoRoot 'frontend-vue\release\latest.yml'
     if (Test-Path -LiteralPath $yaml -PathType Leaf) {
         Write-Host ""
-        Write-Host "注意：latest.yml 存在。若本次是**打包后补签**，其中的 sha512 已与安装包" -ForegroundColor Yellow
-        Write-Host "      字节不一致，自动更新会在用户机器上报校验失败。请重新生成 latest.yml" -ForegroundColor Yellow
-        Write-Host "      （最省事：带证书重跑一次 electron-builder，让它在签名后自己算哈希）。" -ForegroundColor Yellow
+        Write-Host "NOTE: latest.yml exists. If this run signed a package AFTER it was built, its sha512 no" -ForegroundColor Yellow
+        Write-Host "      longer matches the installer bytes, and auto-update will fail checksum validation on" -ForegroundColor Yellow
+        Write-Host "      user machines. Regenerate latest.yml (simplest: re-run electron-builder with the" -ForegroundColor Yellow
+        Write-Host "      certificate so it hashes the files after signing)." -ForegroundColor Yellow
     }
 }
 
@@ -367,7 +393,7 @@ if ($script:tempCert -and (Test-Path -LiteralPath $script:tempCert)) {
     Remove-Item -LiteralPath $script:tempCert -Force -ErrorAction SilentlyContinue
 }
 
-$summary = "处理 $($targets.Count) 个文件，失败 $failures 个"
+$summary = "processed $($targets.Count) file(s), $failures failure(s)"
 if ($failures -gt 0) { Write-Bad $summary; exit 1 }
 Write-Ok $summary
 exit 0
