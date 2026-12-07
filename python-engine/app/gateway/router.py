@@ -490,6 +490,78 @@ class GatewayRouter:
         except Exception as exc:  # noqa: BLE001 - 记账失败不影响已完成的调用
             logger.warning("token quota add failed: %s", exc)
 
+    @staticmethod
+    def _bypass_purpose() -> str:
+        """给旁路调用起一个**可审计的标签**。
+
+        旁路调用点大多用 `llm_session_scope("<purpose>", ...)` 或
+        `call_bounded(..., purpose=...)` 固定过一次路由标识，那个标识（形如
+        `guardian:<stable>:<trace>` 或 `chiron-bypass-guardian`）是此刻**唯一**
+        能说明"这次调用是干什么的"的线索 —— 旁路没有请求、没有 task、也没有
+        `purpose` 参数透传到这里。取它的第一段即可把"旁路的钱花在哪一类调用上"
+        拆开统计；取不到就退化成 `bypass`。
+        """
+        try:
+            from app.providers.session_context import get_llm_session_id
+
+            sid = str(get_llm_session_id() or "").strip()
+        except Exception:  # noqa: BLE001
+            return "bypass"
+        if not sid:
+            return "bypass"
+        if sid.startswith("chiron-bypass-"):
+            label = sid[len("chiron-bypass-") :]
+        else:
+            label = sid.split(":", 1)[0]
+        label = label.strip()
+        return label or "bypass"
+
+    async def _observe_bypass_usage(
+        self, tenant_id: int, model: str, input_tokens: int, output_tokens: int
+    ) -> int:
+        """**旁路计量的集中收口**（见 `app/gateway/auxiliary_usage.py`）。
+
+        判据只有一条：**调用方没有传 `tenant_id`**。
+
+        传了 `tenant_id` 的是主记账链（`chat` / `chat_stream` 里已经
+        `budget_reserve.reserve()` → `commit()` → `_record_model_tokens()` 走完了
+        全流程），这里必须直接返回，否则同一批 token 会在预算轴上记两遍。
+
+        没传的多是旁路调用：`guardian` / `rubric` / `best-of-n` / `prompt-refine`
+        （都经 `call_bounded`）、上下文压缩摘要（`context/manager`、
+        `context/branch_condense`）、记忆蒸馏与摘要、图像描述（`media/analyzer`）、
+        技能生成、会话标题、提交信息、旧多 Agent 循环…… 它们此前**既没有预算预占
+        也没有事后落账**，于是"预算"这个闸门对它们完全不存在。
+
+        归属取运行时 contextvar（与 `_model_rate_reason` 同口径）：旁路常常跑在某个
+        run 的上下文里（回合末压缩、guardian 评审、记忆蒸馏），那时租户/用户是已知的。
+        **两者都取不到就不记**（后台任务真的不知道算谁的）—— 宁可少记，也不要把
+        花费记到一个猜出来的租户头上。
+        """
+        if tenant_id:
+            return 0
+        from app.gateway.auxiliary_usage import observe_auxiliary_usage
+
+        if not self._runtime_tenant_id() and not self._runtime_user_id():
+            return 0
+        return await observe_auxiliary_usage(
+            self,
+            purpose=self._bypass_purpose(),
+            model=model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+        )
+
+    @staticmethod
+    def _runtime_tenant_id() -> int:
+        """运行时租户（整数域）；无上下文时为 0。"""
+        try:
+            from app.tools.context import get_tenant_id_int
+
+            return int(get_tenant_id_int() or 0)
+        except Exception:  # noqa: BLE001
+            return 0
+
     async def chat_stream(
         self,
         messages: list[Any],

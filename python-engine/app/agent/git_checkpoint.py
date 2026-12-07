@@ -1655,6 +1655,7 @@ def merge_raw_plan(root: Path, plan: DiffPlan, raw: Mapping[str, str]) -> DiffPl
         removed=removed,
         protected_removed=plan.protected_removed,
         unsupported=plan.unsupported,
+        type_changed=plan.type_changed,
     )
 
 
@@ -1761,6 +1762,10 @@ class DiffPlan:
     protected_removed: tuple[str, ...] = ()
     #: 目标里是 gitlink / 非常规文件，内容无法恢复。
     unsupported: tuple[str, ...] = ()
+    #: ``T``（类型变化：文件 ↔ 符号链接 ↔ 目录）的路径。它们同样出现在
+    #: ``restored`` 里（回滚动作相同 —— 写回目标内容），单列是为了让冲突预检
+    #: 能说清"这不是改了几个字，是这个路径原来是什么已经不是了"。
+    type_changed: tuple[str, ...] = ()
 
     def is_empty(self) -> bool:
         return not (self.restored or self.added or self.removed)
@@ -1828,6 +1833,7 @@ def diff(
     added: list[str] = []
     removed: list[str] = []
     protected_hit: list[str] = []
+    type_changed: list[str] = []
 
     for status, path in _tree_diff(root, current.tree, target.tree):
         if status == "A":
@@ -1837,7 +1843,13 @@ def diff(
                 protected_hit.append(path)
             else:
                 removed.append(path)
-        else:  # M / T（类型变化）
+        elif status == "T":
+            # 类型变化（文件 ↔ 符号链接 ↔ 子模块）。动作与 M 相同（写回目标内容），
+            # 但预检要能区分开：一个"改了内容"和一个"整条路径换了物种"对用户的
+            # 提示完全不同，而 diff-tree 已经免费给出了这个信息。
+            type_changed.append(path)
+            restored.append(path)
+        else:  # M
             restored.append(path)
 
     # 未跟踪文件按内容摘要比较。
@@ -1872,6 +1884,7 @@ def diff(
         removed=_uniq(removed),
         protected_removed=_uniq(protected_hit),
         unsupported=tuple(unsupported),
+        type_changed=_uniq(type_changed),
     )
 
 

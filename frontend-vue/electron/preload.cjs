@@ -100,6 +100,43 @@ contextBridge.exposeInMainWorld('chironDesktop', {
 
   /** 读取设备级设置（模式 / apiUrl / 本地数据目录 / UI / 迁移状态） */
   getDeviceSettings: () => ipcRenderer.invoke('desktop:get-device-settings'),
+
+  /**
+   * 运行时自查：**只转录，不解释**。
+   *
+   * 用途只有一个 —— 用户报「白屏 / 花屏 / 卡顿」时，界面上有一份可复制的现场数据。
+   * 两个接口都无参数，返回值里没有 pid、进程名、命令行、路径。
+   *
+   *   · `shellGraphics()` → `{ ok, features: { gpu_compositing, webgl, … }, disabledBy }`
+   *     `features` 的取值是 Chromium 内部的枚举字符串（`enabled` /
+   *     `disabled_off` / `unavailable_software` …），原样透传：Electron 不承诺
+   *     它的取值域，壳里翻成"你的显卡被禁用了"这类结论会误导人。
+   *     `disabledBy` 只表示本次启动是否被显式关掉 GPU 以及来源（`''`/`flag`/`env`）。
+   *   · `shellProcessMemory()` → `{ ok, rows: [{ process, workingSetKB, privateKB }] }`
+   *     `process` 收敛成 `browser`/`renderer`/`gpu`/`utility` 四个词。
+   */
+  shellGraphics: () => ipcRenderer.invoke('desktop:shell-graphics'),
+  shellProcessMemory: () => ipcRenderer.invoke('desktop:shell-process-memory'),
+
+  /**
+   * 可配置全局快捷键（「快速提问」）。
+   *
+   * `getGlobalShortcuts()` → `{ binding, status, error }`，`status` ∈
+   * `registered` / `disabled`（用户清空，合法状态）/ `unavailable`（被别的程序占用）/
+   * `invalid`（accelerator 格式不对）/ `unsupported`（本平台不注册）。
+   *
+   * `setGlobalShortcut(binding)` → 同上结构。传空串表示关掉它。**失败时绑定的仍是
+   * 原来那个**（主进程会恢复旧键位），所以界面不该在失败后把输入框清空。
+   */
+  getGlobalShortcuts: () => ipcRenderer.invoke('desktop:get-global-shortcuts'),
+  setGlobalShortcut: binding =>
+    // 非字符串**不**收缩成空串：空串在下游表示"用户要关掉它"，那是一个有意义的
+    // 动作。这里把非法入参原样交给主进程判死（返回 `error: 'not-a-string'`），
+    // 免得一次调用写错就静默关掉快捷键。
+    ipcRenderer.invoke('desktop:set-global-shortcut', {
+      binding: typeof binding === 'string' ? binding : null,
+    }),
+
   /**
    * 当前 OS 账户的 `DOMAIN\username`。
    *

@@ -15,6 +15,9 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const apiUrlPolicy = require('./api-url-policy.cjs')
+// 快捷键的出厂值住在 global-shortcut.cjs（那个模块负责 accelerator 的语法），
+// 两边各写一份的话，改默认键位时只会改到一边。
+const { DEFAULT_BINDING, normalizeBinding } = require('./global-shortcut.cjs')
 
 let electronApp = null
 try {
@@ -50,6 +53,14 @@ const DEFAULT_DEVICE_SETTINGS = {
   migration: { legacyCloudDetected: false, modeChosenAt: '' },
   /** 跨重启、只用一次：切进云端模式后，进主界面之前必须先确认服务地址 */
   setup: { pendingApiUrl: false },
+  /**
+   * 可配置的全局快捷键。
+   *
+   * `quickAsk` 是「快速提问」的 accelerator。空串是**合法且有意义**的取值：
+   * 用户主动关掉了这个快捷键（`disabled`），不能被当成"没配过"再回落到默认值
+   * —— 那样用户关一次、重启一次，它自己又回来了。
+   */
+  shortcuts: { quickAsk: DEFAULT_BINDING },
 }
 
 /** 只认字符串：配置文件是用户可手改的，任何字段都可能是 null / 数字 / 对象 */
@@ -148,6 +159,7 @@ function shapeDeviceSettings(raw, options = {}) {
   const ui = isPlainObject(src.ui) ? src.ui : {}
   const migration = isPlainObject(src.migration) ? src.migration : {}
   const setup = isPlainObject(src.setup) ? src.setup : {}
+  const shortcuts = isPlainObject(src.shortcuts) ? src.shortcuts : {}
 
   const modeChosen = Boolean(declaredMode)
   const needsMigration = configExists && !modeChosen
@@ -175,6 +187,7 @@ function shapeDeviceSettings(raw, options = {}) {
       modeChosenAt: asString(migration.modeChosenAt),
     },
     setup: { pendingApiUrl: Boolean(setup.pendingApiUrl) },
+    shortcuts: { quickAsk: asString(shortcuts.quickAsk) },
     needsMigration,
     needsModeChoice,
     modeChosen,
@@ -233,6 +246,16 @@ function sanitizePatch(patch) {
     out.setup = {}
     if (setup.pendingApiUrl !== undefined) out.setup.pendingApiUrl = Boolean(setup.pendingApiUrl)
   }
+  if (src.shortcuts !== undefined) {
+    const shortcuts = isPlainObject(src.shortcuts) ? src.shortcuts : {}
+    out.shortcuts = {}
+    if (shortcuts.quickAsk !== undefined) {
+      // 只认语法合法的 accelerator；不合法就整项丢弃（保留盘上的旧值），
+      // 而不是把一份注册不上的字符串写进去 —— 那会让下次启动静默失去快捷键。
+      const verdict = normalizeBinding(shortcuts.quickAsk)
+      if (verdict.ok) out.shortcuts.quickAsk = verdict.binding
+    }
+  }
   return out
 }
 
@@ -242,6 +265,7 @@ function toDiskShape(settings) {
   const ui = isPlainObject(settings.ui) ? settings.ui : {}
   const migration = isPlainObject(settings.migration) ? settings.migration : {}
   const setup = isPlainObject(settings.setup) ? settings.setup : {}
+  const shortcuts = isPlainObject(settings.shortcuts) ? settings.shortcuts : {}
   return {
     mode: normalizeMode(settings.mode),
     apiUrl: asString(settings.apiUrl),
@@ -256,6 +280,7 @@ function toDiskShape(settings) {
       modeChosenAt: asString(migration.modeChosenAt),
     },
     setup: { pendingApiUrl: Boolean(setup.pendingApiUrl) },
+    shortcuts: { quickAsk: asString(shortcuts.quickAsk) },
   }
 }
 
@@ -267,6 +292,7 @@ const KNOWN_KEYS = [
   'ui',
   'migration',
   'setup',
+  'shortcuts',
   'needsMigration',
   'modeChosen',
 ]

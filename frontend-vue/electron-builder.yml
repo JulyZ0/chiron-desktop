@@ -224,6 +224,63 @@ win:
       arch: [x64]
   artifactName: ${productName}-${version}-win-${arch}.${ext}
 
+  # 代码签名 —— **默认不启用，但没有证书也必须能出包**。
+  #
+  # 不签名的代价不是"少一道保险"，而是**装不上**：未签名的 NSIS 安装包在 Windows 上
+  # 触发 SmartScreen 红屏（"Windows 已保护你的电脑"），企业环境直接按策略拒装 ——
+  # 而 Chiron 的定位正是"可私有化部署"。见 `docs/release-signing.md`。
+  #
+  # 三个容易写错、写错就不报错只在运行时才暴露的点：
+  #
+  # 1) **证书字段在 `signtoolOptions` 下面，不是 `win` 的顶层**。
+  #    electron-builder 26 起 `win.certificateFile` / `win.certificateSubjectName` /
+  #    `win.signingHashAlgorithms` 都已移除。`WindowsConfiguration` 是
+  #    `additionalProperties: false`（app-builder-lib `scheme.json`），写在顶层会被
+  #    schema 校验直接拒绝 —— 报错信息是 "should NOT have additional properties"，
+  #    不含"要不要放 signtoolOptions"的提示。
+  #
+  # 2) **不要在这里写 `${env.WIN_CSC_LINK}` 之类的宏**。
+  #    `expandMacro` 对未定义的环境变量**抛异常而不是返回空**
+  #    （app-builder-lib `out/util/macroExpander.js`，ERR_ELECTRON_BUILDER_ENV_NOT_DEFINED），
+  #    于是"没有证书"从"跳过签名"变成"构建硬失败"。证书只能通过环境变量传，
+  #    不能通过 yml 宏传。
+  #
+  # 3) **签名必须由 electron-builder 自己完成，不要事后重签 exe**。
+  #    `latest.yml` 里的 sha512 是 electron-builder 在**签完之后**算的；事后重签
+  #    安装包会让哈希对不上，自动更新在用户机器上报校验失败。离线补签要用
+  #    `scripts/sign-windows.ps1`，且补签后必须重新生成 `latest.yml`（脚本会提醒）。
+  signtoolOptions:
+    # 显式单签 SHA-256。默认值是 `["sha1", "sha256"]` 双签 —— SHA-1 那一段
+    # 自 2023 年 CA/B 基线与 Windows 11 22H2 起已无验证价值，双签只是把
+    # 安装包的签名块撑大一倍、签名耗时翻倍。
+    signingHashAlgorithms:
+      - sha256
+    # 时间戳服务器（RFC 3161）。**不可省略**：没有时间戳的签名会在证书过期后失效，
+    # 用户的自动更新随即报签名无效。换成内网 TSA 时改这里。
+    # 若构建机无法访问外网：签名会失败（不是静默跳过）—— 此时要么放通该域名，
+    # 要么把 ELECTRON_BUILDER_OFFLINE 设为 true（代价是签名永久无时间戳，不建议发版用）。
+    rfc3161TimeStampServer: http://timestamp.digicert.com
+    # 以下两项**保持注释**：一旦填了就要求证书真实存在，缺证书会硬失败。
+    # 常规路径是走环境变量（见下），所以这里通常什么都不用填。
+    #
+    # 方案 A（推荐，CI 用）：证书走环境变量，本文件不动 ——
+    #     WIN_CSC_LINK          .pfx 的 base64，或一个可读的文件路径（file: 前缀也行）
+    #     WIN_CSC_KEY_PASSWORD  该 .pfx 的密码
+    #   `scripts/sign-windows.ps1` 与 electron-builder 读的是同一组变量，语义一致。
+    #
+    # 方案 B（本地离线出包用）：把 .pfx 摆在本机，只打开 certificateFile 这一行；
+    # 密码仍由 WIN_CSC_KEY_PASSWORD 环境变量提供，**不要写进本文件**（也不要写成宏，
+    # 缘由同上面第 2 点）——
+    # certificateFile: C:\certs\chiron-codesign.pfx
+    #
+    # 方案 C（EV 证书装在本机证书存储里，需要 Windows + 令牌）：只写 subject，
+    # 密码与私钥都由 CSP/令牌托管，yml 里没有秘密 ——
+    # certificateSubjectName: Chiron Technologies Co., Ltd.
+    #
+    # `forceCodeSigning` 默认 false（缺证书 = 跳过签名，构建继续）。正式对外发行时
+    # 可以临时设成 true 把它变成 fail-closed 门禁：宁可出不了包，也不要发出一份
+    # 用户装不上的安装包。**但不要默认打开** —— 那样本地与 PR 构建全红。
+
 nsis:
   oneClick: false
   perMachine: false

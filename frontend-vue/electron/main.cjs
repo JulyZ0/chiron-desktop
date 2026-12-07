@@ -82,6 +82,12 @@ const windowsHello = require('./windows-hello.cjs')
 const accountVerify = require('./account-verify.cjs')
 const twoFactor = require('./two-factor.cjs')
 const ipcGuard = require('./ipc-guard.cjs')
+// 窗口矩形持久化：多屏可见性校验 + 原子写（`window-state.json`）。
+const windowState = require('./window-state.cjs')
+// 运行时自查：GPU 合成状态 + 各进程内存（只上报，不解释，不读 pid / 命令行）。
+const shellDiagnostics = require('./shell-diagnostics.cjs')
+// 可配置全局快捷键：带回执（registered / disabled / unavailable / invalid）。
+const { createGlobalShortcut, DEFAULT_BINDING } = require('./global-shortcut.cjs')
 const {
   API_URL_ARG_PREFIX,
   MODE_ARG_PREFIX,
@@ -387,37 +393,93 @@ function showQuickAskWindow() {
 }
 
 /**
- * 全局快捷键：Ctrl/Cmd+Alt+Space —— 打开迷你输入框（F10 后半）。
+ * 全局快捷键：默认 Ctrl/Cmd+Alt+Space —— 打开迷你输入框（F10 后半）。
  *
  * 迷你窗口建不出来时退回旧行为：把主窗口拉到前台并聚焦输入框。快捷键是唯一入口，
- * 降级路径不能丢。注册失败（组合被占用）只告警，不影响应用启动。
+ * 降级路径不能丢。
+ *
+ * 键位**可配置**（`config.json` 的 `shortcuts.quickAsk`），并且注册结果带回执：
+ * 组合被别的程序占用时不再是"只在日志里写一行 warn"，而是把 `unavailable` 交给
+ * 渲染层（设置页能说清"这个组合被占了，换一个"）。细节见 `global-shortcut.cjs`。
+ */
+let quickAskShortcut = null
+/**
+ * 本平台是否支持全局快捷键。
+ *
+ * Linux 上刻意不注册：X11/Wayland 的全局热键在各发行版上的行为差异太大（同一条
+ * accelerator 可能被合成器吞掉或全局劫持）。功能性影响只是"少一个便利入口"，所以
+ * 状态如实报 `unsupported`，界面据此不显示设置项 —— 而不是显示一个按了没反应的键位。
+ */
+const QUICK_ASK_SHORTCUT_SUPPORTED =
+  process.platform === 'win32' || process.platform === 'darwin'
+
+/** 按下快捷键（以及托盘的「快速提问」菜单项）时要做的事：两份入口共用同一段。 */
+function triggerQuickAsk() {
+  if (showQuickAskWindow()) return
+  // 迷你窗口建不出来（窗口被销毁 / 加载失败）：退回"拉起主窗口 + 聚焦输入框"。
+  showMainWindow()
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(shared.QUICK_ASK_CHANNEL)
+  }
+}
+
+/** 当前快捷键回执。渲染层读它（设置页据此显示键位与失败原因）。 */
+function quickAskShortcutState() {
+  if (!QUICK_ASK_SHORTCUT_SUPPORTED) return { binding: '', status: 'unsupported', error: '' }
+  if (!quickAskShortcut) return { binding: '', status: 'disabled', error: '' }
+  return quickAskShortcut.read()
+}
+
+/**
+ * 首次注册全局快捷键。返回当前状态（`{ binding, status, error }`）。
+ *
+ * 键位从 `config.json` 的 `shortcuts.quickAsk` 读；用户没配过就用出厂值。空串是
+ * 合法取值（用户主动关掉），此时保持 `disabled` 而不是回落到出厂值。
  */
 function registerQuickAskShortcut() {
-  if (process.platform !== 'win32' && process.platform !== 'darwin') return
-  try {
-    const ok = globalShortcut.register('CommandOrControl+Alt+Space', () => {
-      if (showQuickAskWindow()) return
-      showMainWindow()
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send(shared.QUICK_ASK_CHANNEL)
-      }
-    })
-    if (!ok) logMain('warn', 'quick-ask shortcut registration failed (already in use)')
-  } catch (err) {
-    logMain('warn', `quick-ask shortcut failed: ${err && err.message}`)
+  if (!QUICK_ASK_SHORTCUT_SUPPORTED) {
+    logMain('info', 'global shortcut disabled on this platform')
+    return quickAskShortcutState()
   }
+  if (quickAskShortcut) return quickAskShortcutState()
+  // 盘上**没有**这个键（老配置）⇒ 出厂值；盘上是空串 ⇒ 用户主动关掉了，保持空。
+  // 两者必须分开：混成 `||` 会让用户关一次、重启一次，快捷键自己又回来。
+  const raw = readConfig()
+  const stored =
+    raw && typeof raw === 'object' && raw.shortcuts && typeof raw.shortcuts.quickAsk === 'string'
+      ? raw.shortcuts.quickAsk
+      : DEFAULT_BINDING
+  quickAskShortcut = createGlobalShortcut({
+    globalShortcut,
+    binding: stored,
+    // 写盘走 config.json（契约 §1 的唯一真相），与设备设置同一个文件。
+    save: binding => saveDeviceSettings({ shortcuts: { quickAsk: binding } }),
+    press: triggerQuickAsk,
+  })
+  const state = quickAskShortcut.start()
+  if (state.status === 'unavailable') {
+    logMain('warn', `quick-ask shortcut ${state.binding} is already in use by another program`)
+  } else if (state.status !== 'registered' && state.status !== 'disabled') {
+    logMain('warn', `quick-ask shortcut ${state.binding} not registered: ${state.error || state.status}`)
+  }
+  return state
 }
 
 /**
  * 托盘菜单。计数变化时要整块重建 —— Electron 的 MenuItem.label 不支持原地改。
  * 纯函数化的文案在 `tray-badge.cjs`，这里只做菜单结构。
+ *
+ * 「快速提问」的 accelerator 跟随**用户配置**（`shortcuts.quickAsk`），不写死：
+ * 菜单上显示一个用户改掉的键位比不显示更糟。用户把它关掉（空串）时菜单项保留
+ * —— 从托盘点开迷你窗口仍然有效 —— 只是不再标注快捷键。
  */
 function buildTrayMenu() {
+  const shortcut = quickAskShortcutState()
   return Menu.buildFromTemplate([
     { label: showWindowLabel(trayUnreadCount), click: () => showMainWindow() },
     {
       label: '快速提问',
-      accelerator: 'CommandOrControl+Alt+Space',
+      ...(shortcut.binding ? { accelerator: shortcut.binding } : {}),
       click: () => {
         if (!showQuickAskWindow()) showMainWindow()
       },
@@ -2323,9 +2385,30 @@ function createWindow() {
   const titleBarMode = target !== 'app' ? 'native' : frameless ? 'custom' : 'inset'
   additionalArguments.push(`${TITLEBAR_ARG_PREFIX}${titleBarMode}`)
 
+  // 窗口矩形持久化：只在主界面生效。
+  //
+  // setup / error 是单次交互的对话框（`resizable: false`），位置没有记忆价值；
+  // 更关键的是它们**不该**被上次主界面的副屏坐标带跑到一块已经拔掉的屏幕上 ——
+  // 那种情况下用户看到的是"点了「连接设置」，什么都没出现"。
+  //
+  // `placement()` 负责三件事：保存的位置还在某块显示器里就复用；已经看不见就只
+  // 保留尺寸并交给平台定位；尺寸统一收敛进目标工作区（换了小屏之后 1440 会溢出）。
+  const restoreRect =
+    target === 'app'
+      ? windowState.placement({
+          saved: windowState.loadState(windowState.stateFile(app.getPath('userData'))),
+          areas: screen.getAllDisplays().map(display => display.workArea),
+          primary: screen.getPrimaryDisplay().workArea,
+          fallback: { width: 1440, height: 900 },
+          min: { width: 960, height: 640 },
+        })
+      : {}
+
   mainWindow = new BrowserWindow({
-    width: isDialog ? 520 : 1440,
-    height: isDialog ? 620 : 900,
+    // 有可复用的矩形就用它；否则退回默认尺寸（此时不带 x/y，让平台自己居中）。
+    ...(restoreRect.x !== undefined ? { x: restoreRect.x, y: restoreRect.y } : {}),
+    width: restoreRect.width || (isDialog ? 520 : 1440),
+    height: restoreRect.height || (isDialog ? 620 : 900),
     minWidth: isDialog ? 420 : 960,
     minHeight: isDialog ? 480 : 640,
     resizable: !isDialog,
@@ -2368,6 +2451,15 @@ function createWindow() {
   registerTrustedWebContents(mainWindow.webContents, target === 'app' ? 'main' : target)
 
   mainWindow.once('ready-to-show', () => mainWindow.show())
+
+  if (target === 'app') {
+    // 最大化状态不能用构造参数表达（BrowserWindow 不认 `maximized`），必须建完再调。
+    // 放在 ready-to-show 之外先记下：`show()` 之后再 maximize 会有一帧普通尺寸的
+    // 闪烁，所以先 maximize 再交给上面的 ready-to-show 显示。
+    if (restoreRect.maximized) mainWindow.maximize()
+    // 开始跟踪：resize / move / maximize / unmaximize 节流落盘，close 时补一次。
+    windowState.track(mainWindow, windowState.stateFile(app.getPath('userData')))
+  }
 
   // 主界面最小化即收进托盘（原因见 createTray 的说明）。
   //
@@ -3416,6 +3508,71 @@ if (!gotLock) {
     ipcMain.handle('desktop:get-device-settings', event => {
       assertTrustedSender(event)
       return readRuntimeDeviceSettings()
+    })
+
+    // ── 运行时自查（排障数据）──────────────────────────────────────────────
+    //
+    // 用户报「白屏 / 花屏 / 卡顿」时，壳里此前一条可查的数据都没有：日志只记加载
+    // 失败与渲染进程崩溃，而最常见的一类（GPU 合成降级到软件渲染 —— 一切正常只是慢）
+    // 完全不留痕。这两条通道只做**转录**，不做解释：
+    //
+    //   · `desktop:shell-graphics`  → GPU 特性状态原样透传（`app.getGPUFeatureStatus()`
+    //     的取值域不受 Electron 承诺，壳里翻成"你的显卡被禁用了"会误导人）。
+    //   · `desktop:shell-process-memory` → 只给进程类型 / 工作集 / 私有字节。
+    //     `getAppMetrics()` 里还有 pid、进程名、命令行，全部丢弃：它们对排障没有
+    //     增益，而过到渲染进程就成了"本地进程清单"这条不该存在的能力。
+    //
+    // 两者都无参数、都不落盘。
+    ipcMain.handle('desktop:shell-graphics', event => {
+      assertTrustedSender(event)
+      return shellDiagnostics.graphicsReport({
+        app,
+        argv: process.argv,
+        disableGpuEnv: process.env.CHIRON_DISABLE_GPU,
+      })
+    })
+
+    ipcMain.handle('desktop:shell-process-memory', event => {
+      assertTrustedSender(event)
+      try {
+        return { ok: true, rows: shellDiagnostics.processMemoryRows(app.getAppMetrics()) }
+      } catch (err) {
+        // 还没 ready 时 getAppMetrics 可能不可用：报"没拿到"，不报原因
+        return { ok: false, rows: [], reason: err?.message || String(err) }
+      }
+    })
+
+    // ── 可配置全局快捷键（回执）────────────────────────────────────────────
+    //
+    // 设置页要能显示「当前键位」和「为什么没生效」。注册失败（组合被别的程序占用）
+    // 以前只往日志写一行 warn，用户按下去没反应只会以为功能坏了。
+    ipcMain.handle('desktop:get-global-shortcuts', event => {
+      assertTrustedSender(event)
+      return quickAskShortcutState()
+    })
+
+    ipcMain.handle('desktop:set-global-shortcut', (event, payload) => {
+      assertTrustedSender(event)
+      if (!QUICK_ASK_SHORTCUT_SUPPORTED) return { binding: '', status: 'unsupported', error: '' }
+      // 参数收敛：只认 `{ binding: string }`，其余（含超长串）交给
+      // `normalizeBinding` 判死 —— 校验规则只有一份，就在 global-shortcut.cjs。
+      const binding = typeof payload === 'string' ? payload : payload?.binding
+      if (typeof binding !== 'string') return { ...quickAskShortcutState(), error: 'not-a-string' }
+      if (!quickAskShortcut) {
+        // 首次改键位前先建状态机（正常路径下 createWindow 已经建过）。
+        registerQuickAskShortcut()
+      }
+      const state = quickAskShortcut ? quickAskShortcut.apply(binding) : quickAskShortcutState()
+      // 托盘菜单上的 accelerator 跟着改：不同步的话，用户改完键位看到的还是旧的那个。
+      if (tray) tray.setContextMenu(buildTrayMenu())
+      if (state.status === 'unavailable') {
+        logMain('warn', `quick-ask shortcut ${state.binding} rejected: already in use`)
+      } else if (state.error && state.error !== 'unavailable') {
+        logMain('warn', `quick-ask shortcut ${binding} rejected: ${state.error}`)
+      } else {
+        logMain('info', `quick-ask shortcut now ${state.status} (${state.binding || 'none'})`)
+      }
+      return state
     })
 
     /**
