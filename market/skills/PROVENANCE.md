@@ -11,11 +11,9 @@
 
 | 本地目录 | 上游目录 | 状态 |
 |---|---|---|
-| `brainstorming/` | `skills/brainstorming/` | 一致 |
 | `requesting-code-review/` | `skills/requesting-code-review/` | 一致 |
 | `systematic-debugging/` | `skills/systematic-debugging/` | `SKILL.md` 本地修改；其余一致 |
 | `test-driven-development/` | `skills/test-driven-development/` | 一致 |
-| `using-superpowers/` | `skills/using-superpowers/` | 一致 |
 | `writing-plans/` | `skills/writing-plans/` | 一致 |
 
 `systematic-debugging/SKILL.md` 的本地修改只调整了“验证完成”引用的位置，并补充

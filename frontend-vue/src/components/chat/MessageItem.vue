@@ -11,7 +11,7 @@ import { computed, ref, watch, onMounted, onUpdated, onBeforeUnmount } from 'vue
 import { Input } from 'ant-design-vue'
 import { notify } from '../../utils/notify'
 import { fileTypeBadge, splitFileName, type SplitName } from '../../utils/fileName'
-import { CopyOutlined, CheckOutlined, EditOutlined, ReloadOutlined, LikeOutlined, DislikeOutlined, LikeFilled, DislikeFilled, CommentOutlined, BarChartOutlined } from '@ant-design/icons-vue'
+import { CopyOutlined, CheckOutlined, EditOutlined, ReloadOutlined, LikeOutlined, DislikeOutlined, LikeFilled, DislikeFilled, CommentOutlined, BarChartOutlined, HistoryOutlined } from '@ant-design/icons-vue'
 import ReasoningBlock from './ReasoningBlock.vue'
 import { inkIndexFor, nextBaseChars, revealSlice } from './ink'
 import ToolCallCard from './ToolCallCard.vue'
@@ -73,6 +73,14 @@ const props = withDefaults(defineProps<{
    * 权限边界。留一个显式开关，比在模板里各写一个 `v-if` 可靠。
    */
   showKnowledgeBadge?: boolean
+  /**
+   * 是否在用户消息上给「回到这里」的入口。
+   *
+   * 由**主对话流**传 true；只读回放（参考栏、分享页）不传 —— 那里的消息不属于当前
+   * 用户可写的会话，点了只会 403。默认 false 是刻意的：新入口不该在没确认过语义的
+   * 渲染面上自动出现。
+   */
+  canRewind?: boolean
 }>(), {
   // 默认显示：不传的调用点（主对话流）行为与本项引入之前一致（那时根本没有这种 item）
   showKnowledgeBadge: true,
@@ -211,6 +219,13 @@ const emit = defineEmits<{
   (e: 'repair-session', itemId: string): void
   /** 工具结果是某个子 Agent 的返回：请求在对照栏里定位到它 */
   (e: 'open-subagent', runId: string): void
+  /**
+   * 回到这条用户消息（对话级 rewind）：截断其后的全部消息。
+   *
+   * 传的是**后端消息 id**（`item.messageId`），不是渲染用的 `item.id` —— 后者在实时
+   * 消息上是前端生成的，后端不认。
+   */
+  (e: 'rewind-to', messageId: string): void
 }>()
 
 // ── 反向定位：消息 → 来源工作台 chips（assistant metadata 驱动）──
@@ -1058,6 +1073,20 @@ watch(
             @click.stop="startEdit"
           >
             <EditOutlined />
+          </button>
+          <!-- 用户消息：回到这里（对话级 rewind）。
+               两个条件都是必要的：
+               - `canRewind` 只有主对话流传 true，只读回放不该出现；
+               - `item.messageId` 为空说明这条消息还没落库（或来自实时流），后端没有
+                 可寻址的身份，此时按钮点了必然 404 —— 直接不画。 -->
+          <button
+            v-if="canRewind && item.role === 'user' && !item.streaming && !(item as TextItem).error && item.messageId"
+            class="msg-action"
+            type="button"
+            :title="$t('chat.rewind_to_here')"
+            @click.stop="emit('rewind-to', item.messageId!)"
+          >
+            <HistoryOutlined />
           </button>
           <!-- 助手消息：重新生成（非流式、非错误态） -->
           <button

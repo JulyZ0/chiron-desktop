@@ -261,6 +261,47 @@ describe('MessageItem（消息操作）', () => {
   })
 })
 
+/**
+ * 「回到这里」是**按后端消息 id 寻址**的操作，所以它的可用条件比其它按钮严：
+ * 没有 `messageId` 就必然 404。这里钉住三个条件，尤其第一个 —— 少一个 `v-if`
+ * 的后果是用户在实时消息上点出一个必然失败的请求。
+ */
+describe('MessageItem（回到这里）', () => {
+  const userItem = (over: Partial<TextItem> = {}): ChatItem => ({
+    kind: 'text', role: 'user', content: '提问', id: 'msg_1', messageId: 'uuid-1', ...over,
+  })
+
+  it('★ 主对话流里、有后端 id 的用户消息 → 显示入口，点击吐出 messageId', async () => {
+    const wrapper = mount(MessageItem, { props: { item: userItem(), canRewind: true } })
+    const btn = wrapper.find('[title="回到这里"]')
+    expect(btn.exists()).toBe(true)
+    await btn.trigger('click')
+    expect(wrapper.emitted('rewind-to')?.[0]?.[0]).toBe('uuid-1')
+  })
+
+  it('★ 没有后端 id（实时消息/未落库）→ 不显示入口', () => {
+    const wrapper = mount(MessageItem, {
+      props: { item: userItem({ messageId: undefined, id: 'msg_abc' }), canRewind: true },
+    })
+    expect(wrapper.find('[title="回到这里"]').exists()).toBe(false)
+  })
+
+  it('只读回放面（未传 canRewind）→ 不显示入口', () => {
+    const wrapper = mount(MessageItem, { props: { item: userItem() } })
+    expect(wrapper.find('[title="回到这里"]').exists()).toBe(false)
+  })
+
+  it('助手消息不提供入口（rewind 的落点是用户提问）', () => {
+    const wrapper = mount(MessageItem, {
+      props: {
+        item: { kind: 'text', role: 'assistant', content: '回答', id: 'uuid-2', messageId: 'uuid-2' },
+        canRewind: true,
+      },
+    })
+    expect(wrapper.find('[title="回到这里"]').exists()).toBe(false)
+  })
+})
+
 describe('MessageItem（mermaid 图表）', () => {
   it('渲染前展示源码可读，渲染成功后替换为 SVG', async () => {
     const wrapper = mountText('```mermaid\ngraph TD;\nA-->B;\n```')

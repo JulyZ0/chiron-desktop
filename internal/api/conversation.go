@@ -505,7 +505,7 @@ func (h *ConversationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	if err := BroadcastSubagentSessionCancel(stopCtx, id, "session"); err != nil {
 		slog.Warn("delete session: subagent cancel broadcast failed", "session_id", id, "error", err)
 	}
-	if err := h.interruptEngineSession(stopCtx, id, claims.UserID); err != nil {
+	if err := h.interruptEngineSession(stopCtx, id, claims.UserID, "session deleted"); err != nil {
 		slog.Warn("delete session: engine interrupt failed", "session_id", id, "error", err)
 	}
 
@@ -521,12 +521,15 @@ func (h *ConversationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"status": "deleted"})
 }
 
-// interruptEngineSession 通知引擎"该会话已被删除，立即停止在跑的回合"。
+// interruptEngineSession 通知引擎"该会话的回合应当立即停止"。
+//
+// `reason` 由调用方给出：删除会话与回退会话都走这里，但写进引擎日志与中断记录的
+// 原因不同 —— 排查「为什么这一轮被中断」时，那是唯一的线索。
 //
 // 复用 `/v1/agent/interrupt`：它会把中断信号写进本地与 Redis，跨副本的 run 也能读到。
 // 与 `cancelSessionRun` 的区别是覆盖面 —— 后者只作用于本实例的 SSE 任务，
 // 引擎侧的 run 可能已经脱离请求在后台继续。
-func (h *ConversationHandler) interruptEngineSession(ctx context.Context, sessionID, userID string) error {
+func (h *ConversationHandler) interruptEngineSession(ctx context.Context, sessionID, userID, reason string) error {
 	if h.pythonClient == nil {
 		return nil
 	}
@@ -534,7 +537,7 @@ func (h *ConversationHandler) interruptEngineSession(ctx context.Context, sessio
 	return h.pythonClient.PostJSON(ctx, "/v1/agent/interrupt", map[string]string{
 		"session_id": sessionID,
 		"user_id":    userID,
-		"reason":     "session deleted",
+		"reason":     reason,
 	}, &out)
 }
 

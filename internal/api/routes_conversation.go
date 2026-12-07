@@ -23,6 +23,9 @@ func registerConversationRoutes(
 	// 不能拿 GET /v1/conversations/{id} 的消息下标当分叉点 —— 那条路径按 seq 排序，
 	// 存量数据上与复制口径可能不一致（见 conversation.go::ForkPoints）。
 	mux.Handle("GET /v1/conversations/{id}/fork-points", authMW(rlMW(http.HandlerFunc(conversationHandler.ForkPoints))))
+	// 对话级回退：把会话原地截断到第 keep 条消息，可选地先把工作区回滚到对应还原点。
+	// 与 fork-points 共用 1 基坐标，前端的同一个落点在这两个动作里指向同一条消息。
+	mux.Handle("POST /v1/conversations/{id}/rewind", authMW(rlMW(http.HandlerFunc(conversationHandler.Rewind))))
 	mux.Handle("PUT /v1/conversations/{id}", authMW(rlMW(http.HandlerFunc(conversationHandler.Update))))
 	mux.Handle("DELETE /v1/conversations/{id}", authMW(rlMW(http.HandlerFunc(conversationHandler.Delete))))
 

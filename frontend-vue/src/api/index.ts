@@ -524,6 +524,75 @@ export async function getChatSessionMessages(sessionId: string) {
   return data
 }
 
+/**
+ * 工作区回滚的结果（`POST /v1/conversations/{id}/rewind` 的 `workspace` 字段）。
+ *
+ * `applied` 与 `degraded` 必须分开看：前者说"代码真的回去了"，后者说"用户要回滚
+ * 但没找到可用还原点，于是只截断了对话"。把 degraded 当成成功显示，用户会以为
+ * 代码也回去了，接着就在被污染的代码上继续下一轮。
+ */
+export interface RewindWorkspace {
+  requested: boolean
+  checkpoint_id?: string
+  applied: boolean
+  degraded: boolean
+  reason?: string
+}
+
+/** 一次对话回退的产出。 */
+export interface RewindResult {
+  session_id: string
+  /** 回退后保留的消息条数 */
+  kept: number
+  /** 实际删除的消息条数；`already_at_or_after` 时为 0 */
+  deleted: number
+  removed_turns: number
+  removed_tool_calls: number
+  removed_folds: number
+  workspace: RewindWorkspace
+  /** 落点已在末尾：没有可删的（幂等成功，不刷新会话时间戳） */
+  already_at_or_after?: boolean
+}
+
+/** `POST /v1/conversations/{id}/rewind` 的请求体。 */
+export interface RewindRequest {
+  /**
+   * 首选落点：保留到这条消息（含），由后端换算成序号。
+   *
+   * 前端应当永远传它而不是 `keep`：聊天条目与后端消息行数**不同构**（assistant 被
+   * 拆成思考+正文、空内容被过滤），且首屏只加载最近一页，前端数不出全局序号。
+   * 传 id 才能让长会话与历史数据都不错位。
+   */
+  up_to_message_id?: string
+  /** 1 基、保留到第 keep 条（含）。仅在没有消息 id 时作为退路使用。 */
+  keep?: number
+  /** 打开时才回滚工作区代码；默认只截断对话（写磁盘不可逆，必须是显式选择）。 */
+  rollback_checkpoint?: boolean
+  /** 显式指定回滚到哪个还原点；留空则由后端按待删回合自动挑选。 */
+  checkpoint_id?: string
+  /** 以下三项原样透传给检查点回滚（语义见 `CheckpointRestoreHandler`）。 */
+  force?: boolean
+  mode?: string
+  stash_dirty?: boolean
+}
+
+/**
+ * 把会话原地截断到某个落点，可选地先把工作区回滚到对应检查点。
+ *
+ * 顺序由后端保证：停 run → （可选）回滚代码 → 截断对话。回滚失败时整体中止，
+ * 对话原样保留 —— 所以调用方在失败时**不要**在本地清空消息。
+ */
+export async function rewindConversation(
+  sessionId: string,
+  body: RewindRequest,
+): Promise<RewindResult> {
+  const { data } = await api.post(
+    `/v1/conversations/${encodeURIComponent(sessionId)}/rewind`,
+    body,
+  )
+  return (data?.data ?? data) as RewindResult
+}
+
 /** 工具调用 output 的一段原文（列表接口只给预览，全文按 offset 分段取） */
 export interface ToolOutputChunk {
   content: string

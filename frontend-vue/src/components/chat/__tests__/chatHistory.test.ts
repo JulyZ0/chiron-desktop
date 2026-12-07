@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { mergeHistory, normalizeMeta } from '../chat-history'
-import { splitThinking } from '../chat-types'
+import { splitThinking, type TextItem } from '../chat-types'
 
 const T = '2026-09-22T10:00:00Z'
 
@@ -215,4 +215,49 @@ describe('mergeHistory —— 主区域与分屏共用的历史管线', () => {
     expect(notice?.content).not.toContain('继续完成上一轮未满足的义务')
   })
 
+})
+
+/**
+ * rewind 的落点靠**后端消息 id**，而聊天条目是按"渲染单元"切分的：一条 assistant
+ * 消息可能拆成思考+正文两个条目，user 消息也可能被改写成 notice。
+ *
+ * 这里钉住的是：拆分出的**每个**条目都带上同一个 `messageId`。漏掉任何分支，那条
+ * 条目上「回到这里」的按钮就会凭空消失（因为它按 `messageId` 是否存在门控），
+ * 而这种缺失在界面上没有任何报错，只能靠这条用例发现。
+ */
+describe('mergeHistory —— 后端消息身份（rewind 落点）', () => {
+  it('★ 一条 assistant 拆出的思考与正文条目共享同一个 messageId', () => {
+    const content = '[thinking]\n内部推理\n[/thinking]\n正文结论'
+    const items = mergeHistory(
+      [{ id: 'msg-a1', role: 'assistant', content, created_at: T }],
+      [],
+    )
+    expect(items.length).toBeGreaterThan(1)
+    expect(items.every(i => i.messageId === 'msg-a1')).toBe(true)
+  })
+
+  it('user 消息带上 messageId，且与渲染 id 区分（assistant 的 id 有 :r 后缀）', () => {
+    const items = mergeHistory(
+      [
+        { id: 'msg-u1', role: 'user', content: '提问', created_at: T },
+        { id: 'msg-a2', role: 'assistant', content: '[thinking]\n想\n[/thinking]\n回答', created_at: T },
+      ],
+      [],
+    )
+    const user = items.find(i => i.kind === 'text' && i.role === 'user') as TextItem
+    expect(user.messageId).toBe('msg-u1')
+    // 渲染 id 与后端 id 相同（user 不拆分），但 reasoning 条目的 id 带后缀，
+    // 这正是不能用 `id` 当落点的原因。
+    const reasoning = items.find(i => i.kind === 'reasoning')
+    expect(reasoning?.id).toBe('msg-a2:r')
+    expect(reasoning?.messageId).toBe('msg-a2')
+  })
+
+  it('后端没给 id 时不伪造身份（宁可不给入口，也不给错入口）', () => {
+    const items = mergeHistory(
+      [{ role: 'user', content: '无 id 的消息', created_at: T }],
+      [],
+    )
+    expect(items[0].messageId).toBeUndefined()
+  })
 })

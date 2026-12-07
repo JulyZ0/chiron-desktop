@@ -173,7 +173,7 @@ func TestMarketInstall_PassesEnv(t *testing.T) {
 // 同一请求发两次：第二次 200 + already_installed=true，落点只调用一次。
 func TestMarketInstall_IdempotentRepeated(t *testing.T) {
 	env := newTestInstallEnv(t, false)
-	body := `{"source":"builtin","kind":"skill","id":"skill:brainstorming"}`
+	body := `{"source":"builtin","kind":"skill","id":"skill:ponytail"}`
 
 	first := env.doInstall(body)
 	if first.Code != http.StatusOK {
@@ -271,7 +271,7 @@ func TestMarketInstall_UpstreamFailureIs502(t *testing.T) {
 func TestMarketInstall_MissingCapabilityIs501(t *testing.T) {
 	env := newTestInstallEnv(t, false)
 	env.insts[market.KindSkill].installErr = fmt.Errorf("%w: python engine unavailable", errInstallNotImplemented)
-	rec := env.doInstall(`{"source":"builtin","kind":"skill","id":"skill:brainstorming"}`)
+	rec := env.doInstall(`{"source":"builtin","kind":"skill","id":"skill:ponytail"}`)
 	if rec.Code != http.StatusNotImplemented {
 		t.Fatalf("status = %d, want 501; body=%s", rec.Code, rec.Body.String())
 	}
@@ -354,7 +354,7 @@ func TestMarketInstallList_ReturnsItems(t *testing.T) {
 	if rec := env.doInstall(`{"source":"builtin","kind":"agent","id":"agent:code-reviewer"}`); rec.Code != http.StatusOK {
 		t.Fatalf("安装失败: %s", rec.Body.String())
 	}
-	if rec := env.doInstall(`{"source":"builtin","kind":"skill","id":"skill:brainstorming"}`); rec.Code != http.StatusOK {
+	if rec := env.doInstall(`{"source":"builtin","kind":"skill","id":"skill:ponytail"}`); rec.Code != http.StatusOK {
 		t.Fatalf("安装失败: %s", rec.Body.String())
 	}
 

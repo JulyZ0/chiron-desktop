@@ -11,7 +11,7 @@ import {
   api, createSSEConnection, submitApproval, submitAnswer, steerRun,
   getChatSessionMessages, resolveMediaUrl, listModels,
   createAgent, interruptAgentRun, registerAuthScopedReset, SSE_SILENT_TIMEOUT_MS,
-  getSessionIsolation,
+  getSessionIsolation, rewindConversation,
 } from '../api'
 import type { LlmModel, SSEHandle } from '../api'
 import { requestTurnStop, type TurnRef, type TurnStopState } from '../composables/useTurnStop'
@@ -3472,12 +3472,92 @@ function messagesAfter(itemId: string): number {
   return countItemsAfter(items.value, itemId)
 }
 
+/** 只保留到某个条目（含），其后的全部丢弃 —— 后端已确认截断后的本地同步。 */
+function truncateAfterItem(itemId: string) {
+  const idx = items.value.findIndex(i => i.id === itemId)
+  if (idx < 0) return
+  items.value = items.value.slice(0, idx + 1)
+}
+
+/**
+ * 回到某条用户消息（对话级 rewind）。
+ *
+ * 与「编辑重发 / 重新生成」的区别要分清：那两条只做**前端**截断，后端历史原样留着，
+ * 刷新就全回来了；本操作是后端真删（`POST /v1/conversations/{id}/rewind`），所以：
+ *   1. 必须确认；
+ *   2. 代码回滚是**显式开关**，默认只截断对话 —— 覆盖工作区不可逆，不能顺手做；
+ *   3. 后端降级（要回滚但没找到可用还原点）必须明确告知，否则用户会以为代码也回去了。
+ */
+async function rewindToUserMessage(messageId: string) {
+  const sessionId = activeSessionId.value
+  const idx = items.value.findIndex(i => i.messageId === messageId)
+  if (!sessionId || idx < 0) return
+  if (loading.value) {
+    // 回合还在跑：截断点会立刻被这一轮接着写入的消息越过，先停下再说。
+    notify.warning(t('chat.rewind_wait_for_turn'))
+    return
+  }
+  const itemId = items.value[idx].id
+  const removeCount = items.value.length - idx - 1
+  const rollback = { value: false }
+  const confirmed = await new Promise<boolean>((resolve) => {
+    Modal.confirm({
+      title: t('chat.rewind_confirm_title'),
+      content: h('div', [
+        h('p', t('chat.rewind_confirm_body', { n: removeCount })),
+        h(
+          Checkbox,
+          {
+            defaultChecked: false,
+            onChange: (e: { target?: { checked?: boolean } }) => {
+              rollback.value = !!e?.target?.checked
+            },
+          },
+          () => t('chat.rewind_rollback_workspace'),
+        ),
+        h('p', { class: 'rewind-hint' }, t('chat.rewind_rollback_hint')),
+      ]),
+      okText: t('chat.rewind_confirm_ok'),
+      okType: 'danger',
+      cancelText: t('common.cancel'),
+      onOk: () => resolve(true),
+      onCancel: () => resolve(false),
+    })
+  })
+  if (!confirmed) return
+  try {
+    const res = await rewindConversation(sessionId, {
+      up_to_message_id: messageId,
+      rollback_checkpoint: rollback.value,
+    })
+    // 后端已经删了，界面不该等下一次重拉才变。
+    if (itemId) truncateAfterItem(itemId)
+    if (res.already_at_or_after) {
+      notify.info(t('chat.rewind_already_at_end'))
+    } else {
+      notify.success(t('chat.rewind_done', { n: res.deleted ?? removeCount }))
+    }
+    // 降级是"要回滚但没回滚成"，与成功语义不同，必须是警告而不是成功提示。
+    if (res.workspace?.degraded) {
+      notify.warning(
+        t('chat.rewind_workspace_degraded', { reason: res.workspace.reason || '' }),
+      )
+    }
+  } catch (e) {
+    // 回滚失败时后端会整体中止、对话原样保留 ⇒ 本地什么都不要删。
+    notify.error(describeApiError(e))
+  }
+}
+
 /**
  * 删除类操作前的确认。
  *
- * `truncateFrom` 是**不可逆**的（后续消息直接从前端状态里消失，后端也没有回滚接口），
- * 而「重发 / 重新生成」是消息操作栏里的高频按钮 —— 误点一次就丢掉整段后续内容。
- * 代价为 0 时（消息已在末尾）不打扰。
+ * `truncateFrom` 本身只改前端状态（后续消息从视图里消失），但「重发 / 重新生成」
+ * 随后会把新回合写进同一个会话 —— 旧内容并没在库里消失，只是再也接不上了。
+ * 它是消息操作栏里的高频按钮，误点一次就丢掉整段后续内容，所以仍要确认。
+ *
+ * 需要**真正**删掉历史时用「回到这里」（`rewindToUserMessage`）：那条走后端
+ * `POST /v1/conversations/{id}/rewind`。代价为 0 时（消息已在末尾）不打扰。
  */
 function confirmDestructive(removeCount: number, action: string, run: () => void) {
   if (removeCount <= 0) {
@@ -4260,6 +4340,7 @@ function continueGeneration() {
             @continue="continueGeneration"
             @retry-failed="retryFailedMessage"
             @open-subagent="openSubagentDock"
+            @rewind-to="rewindToUserMessage"
           />
           <CallChainTimeline
             v-if="currentTraceId && !loading"

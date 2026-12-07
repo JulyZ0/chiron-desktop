@@ -222,6 +222,12 @@ export function mergeHistory(
           })
         }
       }
+      // 同一行的所有条目共享这条消息在后端的身份（rewind 落点等按"消息"寻址的能力要用）。
+      // 放在 return 之前统一赋值：上面的分支各自 push，漏掉哪一个都会让该条目失去
+      // 后端身份，而这种缺失在 UI 上表现为"按钮莫名其妙不可用"，很难查。
+      if (m.id) {
+        for (const it of items) it.messageId = m.id
+      }
       // created_at 缺失时 new Date('') 与原 new Date(undefined) 同为 Invalid Date（NaN），
       // 排序表现不变
       return { t: new Date(m.created_at || '').getTime(), items }

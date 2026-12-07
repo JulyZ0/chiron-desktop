@@ -128,9 +128,9 @@ func TestMarketCatalogCapsPageSize(t *testing.T) {
 // source 是必填的：同名条目在不同源是不同东西，服务端不能替调用方猜。
 func TestMarketItemRequiresSource(t *testing.T) {
 	h := newTestMarketHandler()
-	req := httptest.NewRequest(http.MethodGet, "/v1/market/items//skill:brainstorming", nil)
+	req := httptest.NewRequest(http.MethodGet, "/v1/market/items//skill:ponytail", nil)
 	req.SetPathValue("source", "")
-	req.SetPathValue("id", "skill:brainstorming")
+	req.SetPathValue("id", "skill:ponytail")
 
 	rec := httptest.NewRecorder()
 	h.Item(rec, req)

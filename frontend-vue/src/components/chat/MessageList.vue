@@ -84,6 +84,8 @@ const emit = defineEmits<{
   (e: 'quote-text', text: string): void
   /** 工具结果是某个子 Agent 的返回：请求在对照栏里定位到它 */
   (e: 'open-subagent', runId: string): void
+  /** 回到这条用户消息（对话级 rewind），参数是后端消息 id */
+  (e: 'rewind-to', messageId: string): void
 }>()
 
 const scrollRef = ref<HTMLDivElement | null>(null)
@@ -797,12 +799,14 @@ const badgeText = computed(() => (unseenCount.value > 99 ? '99+' : String(unseen
               :highlighted="highlightIndex === (node as any).row.index"
               :entering="enteringIds.has((node as any).row.item.id ?? '')"
               :can-open-subagent="props.canOpenSubagent"
+              can-rewind
               @retry-from="(id: string, text: string) => emit('retry-from', id, text)"
               @regenerate="(id: string) => emit('regenerate', id)"
               @continue="(id: string) => emit('continue', id)"
               @retry-failed="(id: string) => emit('retry-failed', id)"
               @quote="(text: string) => emit('quote-text', text)"
               @open-subagent="(runId: string) => emit('open-subagent', runId)"
+              @rewind-to="(messageId: string) => emit('rewind-to', messageId)"
             />
             <div
               v-else
