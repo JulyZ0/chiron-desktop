@@ -267,6 +267,11 @@ async def install_skill(
         metadata=metadata,
         origin=origin,
     )
+    # 技能定义可以自带默认注入策略（一次性命令型技能在 catalog payload 里写
+    # `auto_inject: false`，装完不该每轮占一份 system 上下文）。只认布尔值：
+    # 字符串 "false" 之类的脏数据交给 `skill_catalog._auto_inject` 归一，这里不猜。
+    if isinstance(data.get("auto_inject"), bool):
+        skill.auto_inject = bool(data["auto_inject"])
     if body.inert:
         # H75：外部内容装完**不注入、不执行**。两个开关一起关 ——
         # 只关 enabled 会让它继续占每轮 system 上下文，只关 auto_inject 会让它"看着装了却跑不了"，

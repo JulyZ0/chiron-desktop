@@ -120,3 +120,62 @@ async def test_glob_and_grep_are_explicitly_unsupported(backend: SkillBackend):
 
 def test_does_not_support_execution(backend: SkillBackend):
     assert backend.supports_execution() is False
+
+
+# ── 扁平载体（市场安装落成的形态） ──────────────────────────────────────
+#
+# 市场安装把条目的 `payload` 原样交给引擎，落盘是 `{name}.skill.json`（没有目录），
+# 于是 `source_dir` 为空。若读通道只认目录，"按需读正文"对每个市场技能都会失败 ——
+# 表现为"装好了却读不到"，而且和内置技能的行为完全不一致。
+
+FLAT_BODY = "# Flat 技能正文\n\n来自扁平定义。"
+
+
+@pytest.fixture
+def flat_backend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SkillBackend:
+    import json
+
+    (tmp_path / "flat_skill.skill.json").write_text(
+        json.dumps(
+            {
+                "name": "flat_skill",
+                "description": "市场安装形态",
+                "version": "0.1.0",
+                "exec": {"type": "prompt", "source": FLAT_BODY},
+                "auto_inject": False,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("app.backends.skill._store", lambda: SkillStore(root=tmp_path))
+    return SkillBackend()
+
+
+async def test_flat_skill_body_is_readable(flat_backend: SkillBackend):
+    result = await flat_backend.read("/skills/flat_skill/SKILL.md", limit=0)
+
+    assert result.error is None, result.error
+    assert FLAT_BODY in result.content
+
+
+async def test_flat_skill_lists_only_its_body(flat_backend: SkillBackend):
+    """`source_dir` 为空时不能退化成 `ls(Path(""))`（那会列出当前工作目录）。"""
+    listing = await flat_backend.ls("/skills/flat_skill/")
+
+    assert listing.error is None, listing.error
+    assert listing.entries == ["SKILL.md"]
+
+
+async def test_flat_skill_has_no_attachments(flat_backend: SkillBackend):
+    result = await flat_backend.read("/skills/flat_skill/notes.md")
+
+    assert result.error is not None and "no attachment" in result.error
+
+
+async def test_flat_skill_stat_and_bytes(flat_backend: SkillBackend):
+    info = await flat_backend.stat("/skills/flat_skill/SKILL.md")
+    raw = await flat_backend.read_bytes("/skills/flat_skill/SKILL.md")
+
+    assert info is not None and info.size > 0
+    assert raw.error is None and FLAT_BODY.encode("utf-8") in raw.data

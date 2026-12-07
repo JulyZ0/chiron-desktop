@@ -60,6 +60,20 @@ def _norm(path: str) -> str:
     return text.strip("/")
 
 
+def _is_flat(skill: Any) -> bool:
+    """扁平载体（`{name}.skill.json`）：没有目录，正文只存在定义里。"""
+    return not str(getattr(skill, "source_dir", "") or "")
+
+
+def _flat_text(skill: Any) -> str:
+    """合成扁平技能的 `SKILL.md` 正文。
+
+    只给正文、不拼 frontmatter：元数据（name / description）已经从 `skill_list` 拿到，
+    再拼一遍还要处理 YAML 转义（多行 description 会直接破坏围栏）。
+    """
+    return str(getattr(skill, "source", "") or "")
+
+
 class SkillBackend:
     """`/skills/<name>/<relative-path>` → 技能目录内的文件（只读）。"""
 
@@ -78,9 +92,7 @@ class SkillBackend:
             return None, "", f"skill store unavailable: {str(exc)[:120]}"
         if skill is None:
             return None, "", f"skill not found: {name}"
-        source_dir = str(getattr(skill, "source_dir", "") or "")
-        if not source_dir:
-            return None, "", f"skill {name!r} has no readable directory (flat .skill.json)"
+        # 扁平载体没有目录，但正文仍在定义里 —— 各读方法对它单独分支（见 `_is_flat`）。
         return skill, inner, ""
 
     def _file(self, skill: Any, inner: str) -> tuple[Path | None, str]:
@@ -105,6 +117,19 @@ class SkillBackend:
         skill, inner, error = self._resolve(path)
         if error:
             return ReadResult(path=path, error=error)
+        if _is_flat(skill):
+            # 市场安装落成扁平载体：正文在定义里，不是磁盘文件。
+            if inner.strip("/") != "SKILL.md":
+                return ReadResult(path=path, error=f"skill {skill.name!r} has no attachment {inner!r}")
+            text = _flat_text(skill)
+            if limit <= 0:
+                return ReadResult(path=path, content=text, total_lines=len(text.splitlines()))
+            lines = text.splitlines()
+            return ReadResult(
+                path=path,
+                content="\n".join(lines[offset : offset + limit]),
+                total_lines=len(lines),
+            )
         target, error = self._file(skill, inner)
         if target is None:
             return ReadResult(path=path, error=error)
@@ -126,6 +151,10 @@ class SkillBackend:
         skill, inner, error = self._resolve(path)
         if error:
             return ReadBytesResult(path=path, error=error)
+        if _is_flat(skill):
+            if inner.strip("/") != "SKILL.md":
+                return ReadBytesResult(path=path, error=f"skill {skill.name!r} has no attachment {inner!r}")
+            return ReadBytesResult(path=path, data=_flat_text(skill).encode("utf-8"))
         target, error = self._file(skill, inner)
         if target is None:
             return ReadBytesResult(path=path, error=error)
@@ -138,6 +167,11 @@ class SkillBackend:
         skill, inner, error = self._resolve(path)
         if error:
             return None
+        if _is_flat(skill):
+            if inner.strip("/") != "SKILL.md":
+                return None
+            text = _flat_text(skill)
+            return FileStat(path=path, size=len(text.encode("utf-8")), is_file=True, mtime=0.0)
         target, error = self._file(skill, inner)
         if target is None:
             return None
@@ -161,6 +195,11 @@ class SkillBackend:
         skill, inner, error = self._resolve(rel)
         if error:
             return LsResult(error=error)
+        if _is_flat(skill):
+            # 扁平载体只有一份正文，没有目录可枚举。
+            if inner.strip("/"):
+                return LsResult(error=f"not a directory: {rel}")
+            return LsResult(entries=["SKILL.md"])
         root = Path(str(getattr(skill, "source_dir", "")))
         target = (root / inner).resolve() if inner else root.resolve()
         if target != root.resolve() and root.resolve() not in target.parents:

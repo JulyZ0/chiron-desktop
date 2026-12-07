@@ -39,6 +39,12 @@ Related skills 与 Real-World Impact 两节；没有改变上游的实质流程�
 注入）与 `commands/`（各编辑器插件的斜杠命令定义）依赖具体宿主的插件机制，Chiron 不使用，
 故未引入 —— 六个技能本身是纯文档，不依赖这些 hook 即可工作。
 
+各目录里的 `.skill.json` **不是上游文件**，是本机的元数据旁挂（`auto_inject` 等开关，
+见 `python-engine/app/skill/store.py` 的 `META_FILE`）。`ponytail-audit` / `-debt` /
+`-gain` / `-help` / `-review` 是一次性命令，标了 `auto_inject: false`：不进每轮 system
+上下文，但仍在技能列表与 `/skills/<name>/SKILL.md` 里按需可见可读。升级上游时不要
+覆盖或删除这些文件。
+
 上游 frontmatter 使用 YAML 折叠块 `description: >` 写多行描述。Chiron 的 frontmatter
 解析器（`python-engine/app/skill/skillmd.py`）已支持 `>` / `|` 块标量，因此这些文件可
 **字节级原样保留**，升级上游时直接整文件替换即可。

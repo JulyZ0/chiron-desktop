@@ -218,10 +218,15 @@ def _normalize_allowed_tools(value: Any) -> list[str]:
 
 
 def _collect_attachments(skill_dir: Path) -> list[str]:
-    """收集目录内除 `SKILL.md` 之外的附件（相对路径，posix 风格），并校验单文件上限。"""
+    """收集目录内除 `SKILL.md` 与元数据旁挂文件之外的附件（相对路径，posix 风格）。
+
+    `META_FILE` 是**本机状态**（auto_inject / origin / version），不是技能内容：
+    把它列进 `attachments` 会让模型以为"这是技能的一部分"，`read_file` 读到的也是一份
+    JSON 开关而不是说明文档。
+    """
     attachments: list[str] = []
     for p in sorted(skill_dir.rglob("*")):
-        if not p.is_file() or p.name == "SKILL.md":
+        if not p.is_file() or p.name in ("SKILL.md", META_FILE):
             continue
         size = p.stat().st_size
         if size > MAX_FILE_BYTES:
