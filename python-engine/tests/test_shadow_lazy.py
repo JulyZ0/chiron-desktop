@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -138,11 +139,17 @@ def test_unmaterialized_diff_matches_full_mode(
 def test_lazy_creation_subsecond_on_large_tree(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """2410 文件规模：创建 ≤1s（此前哈希 88MB 约 3.6s）。
+    """2410 文件规模：创建路径的固定开销必须有上界（此前哈希 88MB 约 3.6s）。
 
     测试里文件内容很小（哈希本来就快），所以这条主要约束**创建路径的固定开销**
     （git worktree + read-tree + 2410 次 stat + base commit 判定）；"一次内容哈希
     都不做"由 `test_lazy_creation_skips_content_hashing` 单独保证。
+
+    阈值按平台分开：1s 这个数字是在 Linux CI 上量的，Windows 光是 git 子进程创建
+    + 2410 次 NTFS stat 的固定开销就要约 2.7s（本机串行 2.671s / 4 worker 并行
+    2.735s，多次一致），用 1s 必然失败 —— 那是平台成本，不是回归。Windows 上放宽
+    到 10s 仍能抓住本用例要抓的退化：full 模式（复制 + 哈希全部 tracked 内容）
+    在 Windows 上跑 2 分钟都未完成，与 10s 相距一个数量级以上。
     """
     root = tmp_path / "big"
     (root / "src").mkdir(parents=True)
@@ -168,7 +175,11 @@ def test_lazy_creation_subsecond_on_large_tree(
     manifest = _manifest("big")
     assert len(manifest.files) == 2410
     assert all(entry.sha256 == "" for entry in manifest.files.values())
-    assert elapsed < 1.0, f"lazy creation took {elapsed:.3f}s (target <= 1s)"
+    # Linux CI 量得 1s；Windows 的 git 子进程 + NTFS stat 固定开销约 2.7s，故放宽到 10s。
+    budget = 10.0 if sys.platform == "win32" else 1.0
+    assert elapsed < budget, (
+        f"lazy creation took {elapsed:.3f}s (target <= {budget}s on {sys.platform})"
+    )
 
 
 def test_lazy_creation_with_dirty_real_file_keeps_base_content(project: Path) -> None:
