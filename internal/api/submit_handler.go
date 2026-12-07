@@ -706,23 +706,10 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// **只在请求没带时注入**：前端 / Agent 档案的显式值优先（与 max_turns 同一优先级）；
 	// 引擎 `app/main.py` 的兜底 8192 因此只在"绕过网关直连引擎"时才生效。
 	applyMaxOutputDefault(llmConfig, maxOutputTokens)
-	llmConfig["mode"] = agentCfg.mode.Value
-	// 工具授权模式随请求下发（**不再经 Redis 往返**）：引擎在任务开始时读取一次并用于
-	// 每次工具裁决（python-engine/app/agent/runtime.py）。此前它存在 Redis 里由引擎反查，
-	// 与前端选择、runtime 状态三处并存，任一处不一致就表现为"设置存了却不生效"。
-	llmConfig["tools_mode"] = agentCfg.toolsMode.Value
-	llmConfig["model"] = agentCfg.model.Value
-	// M24：把当前模型的单价（USD / 1k tokens）下发，供引擎的 cost 预算轴换算。
-	// 此前没有任何下发方 —— 引擎恒读 0，于是"设了费用上限却永不触发"。
-	// 取值源是网关唯一的价表 `model_prices`（与 `usage_events.cost_cents` 同源），
-	// 缺价时不写：缺价是"不知道"，不是"免费"。
-	applyCostDefaults(ctx, llmConfig, agentCfg.model.Value)
-	if agentCfg.provider.Value != "" {
-		// 显式 provider：引擎从 llm_config.provider 读（main.py:1007 → AgentRuntime 的
-		// provider_hint → gateway._select 优先命中），解决多网关同名模型抢路由
-		// （如 OpenCode 与 DeepSeek 直连都提供 deepseek-*）。
-		llmConfig["provider"] = agentCfg.provider.Value
-	}
+	// mode / tools_mode / model / provider / cost_per_1k_* 的注入与统一链路共用同一处，
+	// 见 `applyResolvedLLMConfig`（`session_runtime.go`）。此前两条链路各写一份，
+	// 结果统一链路漏了 `applyCostDefaults`，"设了费用上限却永不触发"只在一个入口上。
+	applyResolvedLLMConfig(ctx, llmConfig, agentCfg)
 	pythonReq["llm_config"] = llmConfig
 	// 项目上下文注入（root_path + project + project_locator）：
 	//   - root_path：文件/git 工具必须作用在**用户选中的项目目录**上，而不是沙箱副本；

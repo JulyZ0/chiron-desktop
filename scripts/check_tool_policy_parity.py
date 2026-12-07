@@ -382,7 +382,11 @@ def main() -> int:
 
     # 已退役的检查（随 Go 侧实现一并删除，保留说明避免"为什么没有这一族"的疑问）：
     #   - 混沌实验作用面/故障类型：Go 的 ent_chaos_handler.go 已不在本分支；
-    #   - 计价字段 cost_per_1k_*：Go 网关不再下发，Python 侧仅保留对旧载荷的兼容读取；
+    #   - 计价字段 cost_per_1k_*：**曾经**是"Go 不下发、Python 只做兼容读取"，
+    #     现已反过来 —— Go 在两条提交链路（submit_handler / InjectSessionRuntime）
+    #     经 applyResolvedLLMConfig → applyCostDefaults 统一下发，Python 侧会读取。
+    #     因此这里仍不做逐字比对（两侧字段名由 llm_config 协议约束，且价格查不到时
+    #     Go 故意不写该键），但不要再按"Go 不下发"去理解缺失；
     #   - MaxHarnessSuffixChars：harness_profiles 写入口已由「人格管理」取代。
 
     # 第五族：跨语言共享的 Redis 键前缀（比对**代码形态的正则**，且先剥注释）

@@ -11,33 +11,39 @@
 # 启用后可能需要重启；之后跑 `python-engine` 的 `clone.projfs_available()` 应返回 True。
 # 是否真的要做零拷贝影子，取决于 docs/plan.md 里的 PF-1 决策 —— 在此之前只保留
 # 能力探测，四条门禁不预先验证。
+#
+# 编码约定（不要改）：本文件的**字符串字面量必须是 ASCII**。UTF-8 无 BOM 的 .ps1
+# 在 Windows PowerShell 5.1 下按 CP936 解码，中文字符的字节序列会吞掉结尾引号，
+# 导致整个脚本解析失败（scripts/check_source_encoding.py 又禁止加 BOM 来规避）。
+# 注释里的中文是安全的，前提是行尾保持 CRLF —— 裸 LF 会让中文连换行一起吞掉，
+# 下一行代码被并进注释。
 
 $ErrorActionPreference = 'Stop'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Error "需要管理员权限：请以管理员身份打开 PowerShell 后重跑本脚本。"
+    Write-Error "Administrator rights required: reopen PowerShell as Administrator and run this script again."
     exit 1
 }
 
 $feature = 'Client-ProjFS'
-Write-Host "== 查询 $feature =="
+Write-Host "== Querying $feature =="
 $state = (Get-WindowsOptionalFeature -Online -FeatureName $feature).State
-Write-Host "当前状态: $state"
+Write-Host "Current state: $state"
 
 if ($state -ne 'Enabled') {
-    Write-Host "== 启用 $feature =="
+    Write-Host "== Enabling $feature =="
     $result = Enable-WindowsOptionalFeature -Online -FeatureName $feature -All -NoRestart
-    Write-Host "返回: $($result.RestartNeeded) 需要重启"
+    Write-Host "Result: RestartNeeded=$($result.RestartNeeded)"
 } else {
-    Write-Host "已启用，无需变更"
+    Write-Host "Already enabled, nothing to change."
 }
 
 $dll = Join-Path $env:SystemRoot 'System32\ProjectedFSLib.dll'
 if (Test-Path $dll) {
-    Write-Host "OK: $dll 已就绪 —— 引擎探测会返回 projfs=true，可以进入 PoC 门禁"
+    Write-Host "OK: $dll is present - engine probe will report projfs=true"
 } else {
-    Write-Host "未就绪: $dll 还不存在。若上面提示需要重启，请重启后再验证。"
-    Write-Host "验证命令: Test-Path $dll"
+    Write-Host "Not ready: $dll does not exist yet. Reboot first if RestartNeeded=True, then verify again."
+    Write-Host "Verify with: Test-Path $dll"
 }

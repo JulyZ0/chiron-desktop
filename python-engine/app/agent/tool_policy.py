@@ -148,10 +148,24 @@ def tool_level(name: str, args: dict[str, Any] | None = None) -> str:
         if name in {"execute_python", "run_code"}:
             return DELETE
         dialect = _shell_dialect(name)
+        # 内联代码（`python -c` / `node -e` / `deno eval` / `cmd /c` / `find -exec …`）
+        # **永不降级**：它对位的是 `run_code` 那条路径 —— 代码藏在 argv 里，绕过
+        # `_SAFE_SIMPLE_EXECUTABLES` 的"只读命令"口径。执行层已按 fail-closed 拒绝，
+        # 这里同步把动作级别钉在 DELETE，保证需要人工确认 + 二次校验，而不是
+        # 靠"恰好不在安全白名单里"这一个间接原因。
+        if command and _carries_inline_code(command, dialect):
+            return DELETE
         if command and _is_safe_simple_shell_command(command, dialect=dialect):
             return WRITE
         return DELETE
     return base
+
+
+def _carries_inline_code(command: str, dialect: str) -> bool:
+    """命令是否携带内联代码（判不出来也按携带处理，见 ``InlineCodeVerdict``）。"""
+    from app.tools.terminal import command_carries_inline_code
+
+    return command_carries_inline_code(command, dialect=dialect)
 
 
 def _shell_dialect(tool_name: str) -> str:

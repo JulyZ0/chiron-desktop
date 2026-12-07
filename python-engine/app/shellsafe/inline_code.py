@@ -146,6 +146,41 @@ _STRONG_INLINE_HINTS: tuple[str, ...] = (
 #: 拆分嵌套命令串时认作"命令分隔符"的 token（``shlex`` 已保证引号内的不被拆开）。
 _COMMAND_SEPARATORS = frozenset({";", ";;", "&", "&&", "|", "||"})
 
+#: 把参数**原样当作另一条命令**执行的程序/内建：只看到它们自己，永远判不出内层
+#: 程序是什么，因此一律按"携带"处理（fail-closed），而不是当成"没有代码"。
+_INDIRECT_EXEC_BASES = frozenset({"eval", "source", ".", "xargs"})
+
+#: 包装器：只是替下一个程序做前置动作（改环境、提权、忽略挂断），
+#: 真正的程序在它们之后 —— 必须剥掉再判，否则 ``nohup python -c ...`` 整条漏过。
+_WRAPPER_BASES = frozenset({"command", "builtin", "exec", "nohup", "sudo", "env"})
+
+#: 包装器里"后面还要跟一个值"的开关（``sudo -u root`` / ``env -u NAME``）。
+_WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
+    "sudo": frozenset({"-u", "-g", "-p", "-C", "-h", "-r", "-t", "-T", "-U"}),
+    "env": frozenset({"-u", "--unset", "-C", "--chdir", "-P"}),
+    "exec": frozenset({"-a"}),
+}
+
+#: 包装器里"不带值"的开关。不在表里的短开关一律按"无法判定"处理：
+#: 猜错一个开关的语义，就等于放行一条没被看过的命令。
+_WRAPPER_FLAGS: dict[str, frozenset[str]] = {
+    "sudo": frozenset(
+        {"-E", "-H", "-n", "-S", "-b", "-i", "-s", "-k", "-K", "-A", "-B", "-P", "-N", "-M"}
+    ),
+    "env": frozenset({"-i", "--ignore-environment", "-0", "--null", "-v", "--debug"}),
+    "command": frozenset({"-p"}),
+    "exec": frozenset({"-c", "-l"}),
+    "nohup": frozenset({"--help", "--version"}),
+    "builtin": frozenset(),
+}
+
+#: ``env`` 的环境赋值前缀（``A=1`` / ``PATH=/x``）。
+_ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+#: ``find`` 里"把 argv 交给另一个程序执行"的原语。``-ok`` / ``-okdir`` 会先问人，
+#: 但问完照样执行 —— 对静态判定而言与 ``-exec`` 等价。
+_FIND_EXEC_PRIMARIES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+
 #: CPython 里"开关 + 独立的值 token"形态：漏判会把它的值误认成脚本名
 #: （与 ``sandbox._PYTHON_VALUE_OPTS`` 同口径）。
 _PY_VALUE_OPTS = frozenset({"-X", "-W", "--check-hash-based-pycs"})
@@ -322,12 +357,147 @@ def _flatten_command_string(text: str) -> tuple[list[str] | None, InlineCodeVerd
     return None, None
 
 
+def _wrapper_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
+    """剥掉 ``sudo`` / ``env`` / ``command`` / ``nohup`` … 再判它们真正运行的程序。
+
+    ``nohup python -c '…'`` 里的代码在**第二个** token 之后，只看 ``nohup`` 一个名字
+    永远判成"不携带"。剥掉包装器与其开关后递归判定，才能看到真正的解释器。
+    """
+    canonical = _canonical_base(base)
+
+    # `command -v` / `-V` 只报告名字如何解析，不执行任何程序（与 Reasonix 同口径）。
+    if canonical == "command":
+        for arg in args:
+            if arg == "--" or not arg.startswith("-"):
+                break
+            if "v" in arg[1:] or "V" in arg[1:]:
+                return InlineCodeVerdict(
+                    carries=False,
+                    interpreter=base,
+                    evidence="command -v/-V 只查询命令解析结果，不执行程序",
+                )
+
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--":
+            index += 1
+            break
+        if canonical == "env" and _ENV_ASSIGNMENT.match(arg):
+            index += 1
+            continue
+        if not arg.startswith("-") or arg == "-":
+            break
+        flag = arg.split("=", 1)[0]
+        if flag in _WRAPPER_VALUE_FLAGS.get(canonical, frozenset()):
+            index += 2
+            continue
+        if flag in _WRAPPER_FLAGS.get(canonical, frozenset()):
+            index += 1
+            continue
+        # 认不出的开关：不知道它是否吃掉了真正的程序名 ⇒ 不能判成"不携带"。
+        return InlineCodeVerdict(
+            carries=None,
+            interpreter=base,
+            evidence=f"{base} 的开关 {arg!r} 语义未知，看不到它后面真正运行的程序",
+        )
+
+    rest = args[index:]
+    if not rest:
+        return InlineCodeVerdict(
+            carries=None,
+            interpreter=base,
+            evidence=f"{base} 之后没有给出要运行的程序",
+        )
+    nested = argv_carries_inline_code(rest, _depth=depth + 1)
+    if nested.carries is False:
+        return InlineCodeVerdict(
+            carries=False,
+            interpreter=base,
+            evidence=f"{base} 包装的 {' '.join(rest)} 不携带内联代码",
+        )
+    return InlineCodeVerdict(
+        carries=nested.carries,
+        interpreter=nested.interpreter or base,
+        flag=nested.flag,
+        code=nested.code,
+        program_source=nested.program_source,
+        evidence=f"{base} 包装的命令：{nested.evidence}",
+        nested=nested.nested,
+    )
+
+
+def _find_exec_end(args: Sequence[str], start: int) -> int:
+    """``-exec`` argv 的终止符下标；找不到返回 ``-1``。
+
+    ``find`` 在第一个 ``;`` 处收尾，在 ``+`` 处收尾的前提是它前面紧挨着 ``{}``；
+    其他 ``+`` 只是普通参数。``;`` 在 shell 解析阶段会被切成命令分隔符，因此
+    argv 层通常看不到它 —— 那种情形按"无法判定"处理，而不是当成没有 ``-exec``。
+    """
+    for index in range(start, len(args)):
+        if args[index] == ";":
+            return index
+        if args[index] == "+" and index > start and args[index - 1] == "{}":
+            return index
+    return -1
+
+
+def _find_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
+    """``find -exec`` / ``-execdir`` / ``-ok`` / ``-okdir`` 会把 argv 交给别的程序执行。"""
+    for index, arg in enumerate(args):
+        if arg not in _FIND_EXEC_PRIMARIES:
+            continue
+        end = _find_exec_end(args, index + 1)
+        if end < 0:
+            return InlineCodeVerdict(
+                carries=None,
+                interpreter=base,
+                evidence=(
+                    f"find 的 {arg} 没有可识别的终止符"
+                    "（`;` 在解析阶段已被切成命令分隔符），无法判定它执行什么"
+                ),
+            )
+        inner = args[index + 1 : end]
+        if not inner:
+            return InlineCodeVerdict(
+                carries=None,
+                interpreter=base,
+                evidence=f"find 的 {arg} 后面没有程序",
+            )
+        nested = argv_carries_inline_code(inner, _depth=depth + 1)
+        if nested.treated_as_inline:
+            return InlineCodeVerdict(
+                carries=nested.carries,
+                interpreter=nested.interpreter or base,
+                flag=nested.flag,
+                code=nested.code,
+                program_source=nested.program_source,
+                evidence=f"find {arg} 执行：{nested.evidence}",
+                nested=nested.nested,
+            )
+    return InlineCodeVerdict(
+        carries=False,
+        interpreter=base,
+        evidence="find 没有把 argv 交给其他程序执行，或交给的程序不携带内联代码",
+    )
+
+
 def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict:
     """按解释器分派判定；末尾统一做"不确定"收口。"""
     canonical = _canonical_base(base)
     args = list(tail)
 
-    if canonical in _AWK_FAMILY:
+    if canonical in _INDIRECT_EXEC_BASES:
+        return InlineCodeVerdict(
+            carries=True,
+            interpreter=base,
+            evidence=f"{base!r} 把参数当作另一条命令执行，argv 里看不到真正运行的程序",
+        )
+    if canonical == "find":
+        verdict = _find_verdict(base, args, depth=depth)
+    elif canonical in _WRAPPER_BASES:
+        verdict = _wrapper_verdict(base, args, depth=depth)
+    elif canonical in _AWK_FAMILY:
         verdict = _awk_verdict(base, args)
     elif canonical in _POSIX_SHELLS:
         verdict = _posix_shell_verdict(base, args, depth=depth)
@@ -345,7 +515,12 @@ def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict
         verdict = _unknown_program_verdict(base, args)
 
     # 统一收口：只要不是**确定携带**，就得再看"程序来源本身能不能静态确定"。
-    if verdict.carries is not True:
+    #
+    # 只对"会执行参数里那个程序"的命令收口（解释器 / 包装器 / find / 间接执行）。
+    # 早先无条件收口，于是 `echo %CD%`（Windows 上极常见的取当前目录写法）里的
+    # `%CD%` 被当成"程序来源不确定"直接拦下 —— `echo` 只是把参数当数据打印，
+    # 它后面永远不会藏着要执行的程序，收口在这里是误伤。
+    if verdict.carries is not True and _takes_program_from_args(canonical):
         unresolved = _unresolved_head(args)
         if unresolved is not None:
             return InlineCodeVerdict(
@@ -357,6 +532,20 @@ def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict
                 ),
             )
     return verdict
+
+
+def _takes_program_from_args(canonical: str) -> bool:
+    """该程序是否会执行**参数里给出**的程序/代码。
+
+    只有这些程序才需要"程序来源可静态确定"的收口；``echo`` / ``grep`` / ``git``
+    这类把参数当数据或固定子命令的命令，参数里的变量不构成执行风险。
+    """
+    return (
+        canonical in _INDIRECT_EXEC_BASES
+        or canonical in _WRAPPER_BASES
+        or canonical == "find"
+        or _is_known_interpreter(canonical)
+    )
 
 
 def _unresolved_head(args: Sequence[str]) -> str | None:

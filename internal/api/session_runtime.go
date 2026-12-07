@@ -423,6 +423,30 @@ func ResolveSessionAgentConfig(
 	return h.resolveAgentConfig(userID, state, defaults, explicit)
 }
 
+// applyResolvedLLMConfig 把解析结果写进发给引擎的 `llm_config`。
+//
+// **两条提交链路（SSE `/submit` 与统一 `/v1/chat/submit`）必须共用这一处**：
+// 各自拼一份 `llm_config` 是本模块开头列出的失效模式的翻版 —— 上一次就是这么漏掉
+// 单价的：SSE 链路在 `submit_handler.go` 里调了 `applyCostDefaults`，统一链路没有，
+// 于是同一个"每日费用上限"只对一个入口生效。
+//
+// 缺价为 0 时不写 `cost_per_1k_*`：引擎侧按 `or 0.0` 兜底，cost 轴不触发 ——
+// 这是"不知道"，不是"免费"（见 `submit_cost.go` 的说明）。
+func applyResolvedLLMConfig(ctx context.Context, llmConfig map[string]interface{}, cfg agentConfig) {
+	if llmConfig == nil {
+		return
+	}
+	llmConfig["mode"] = cfg.mode.Value
+	llmConfig["tools_mode"] = cfg.toolsMode.Value
+	llmConfig["model"] = cfg.model.Value
+	applyCostDefaults(ctx, llmConfig, cfg.model.Value)
+	if cfg.provider.Value != "" {
+		// 引擎侧统一从 llm_config.provider 读取（与 SSE 链路同口径），
+		// 不再用顶层字段，避免两条链路各有一套写法。
+		llmConfig["provider"] = cfg.provider.Value
+	}
+}
+
 // InjectSessionRuntime 在代理转发前，用会话运行时状态补齐 mode / model / provider（P1-c）。
 //
 // 专用于**统一链路** `/v1/chat/submit`：该路由走通用代理，Go 侧此前完全不看 body，
@@ -491,14 +515,7 @@ func InjectSessionRuntime(w http.ResponseWriter, r *http.Request, body map[strin
 		explicit["tools_mode"] = normalizeToolsMode(v)
 	}
 	cfg := ResolveSessionAgentConfig(r.Context(), db.Redis, tenantStr(tenant), claims.UserID, sessionID, explicit)
-	llmConfig["mode"] = cfg.mode.Value
-	llmConfig["tools_mode"] = cfg.toolsMode.Value
-	llmConfig["model"] = cfg.model.Value
-	if cfg.provider.Value != "" {
-		// 引擎侧统一从 llm_config.provider 读取（与 SSE 链路同口径），
-		// 不再用顶层字段，避免两条链路各有一套写法。
-		llmConfig["provider"] = cfg.provider.Value
-	}
+	applyResolvedLLMConfig(r.Context(), llmConfig, cfg)
 	body["llm_config"] = llmConfig
 
 	// `@路径` 引用：前端只发路径 token，文件内容在这里读取并展开。

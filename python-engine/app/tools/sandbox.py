@@ -1067,7 +1067,36 @@ def _command_text_reason(program: ShellProgram) -> str | None:
             return "environment assignment is not allowed"
         if exe_name in {"python", "python3"}:
             return _python_source_reason(cmd.argv, cmd.assignments)
+        # 其余解释器（`node -e` / `bun -e` / `deno eval` / `cmd /c` / `pwsh -Command`）
+        # 以及把 argv 交给别的程序执行的形态（`find -exec sh -c …`、`nohup …`、
+        # `xargs …`）都**不在**上面的 python 分支里：可执行名白名单只看了 argv[0]，
+        # 藏在其后的代码一次都没被看过。`node` / `bun` / `deno` 在开发白名单里，
+        # 于是 `shell_exec("node -e 'require(\"child_process\").exec(...)'")` 在绑定
+        # 项目后就是现成的绕过路径。
+        #
+        # 这些语言没有对应的静态 AST 守卫（`code_guard` 只认 Python），
+        # 所以只能按"无法检查的代码不执行"处理 —— 与 `python -` 同口径，fail-closed。
+        # 判定统一走 `app.shellsafe`，与权限层、证据层读同一份证据，不再各写一套。
+        from app.shellsafe import argv_carries_inline_code
+
+        inline = argv_carries_inline_code(list(cmd.argv))
+        if inline.treated_as_inline:
+            return f"command carries inline code: {inline.evidence}"
     return None
+
+
+def _inline_code_denial(argv: tuple[str, ...]) -> str | None:
+    """非 Python 命令里"藏在 argv 中的程序"的拒绝文案；``None`` 表示放行。
+
+    与 :func:`_command_text_reason` 读同一份证据（``app.shellsafe``），
+    因此 `persistent_shell` / `shell_exec` / `run_in_background` 三条入口不会各判一套。
+    """
+    from app.shellsafe import argv_carries_inline_code
+
+    verdict = argv_carries_inline_code(list(argv))
+    if not verdict.treated_as_inline:
+        return None
+    return f"command carries inline code: {verdict.evidence}"
 
 
 def check_command_text(command: str, dialect: str | None = None) -> str | None:
@@ -1438,6 +1467,14 @@ async def _run_in_sandbox_impl(command: str, timeout: int = 120) -> dict[str, An
             block_reason = check_static(code)
             if block_reason:
                 return {"error": f"command blocked: python code rejected — {block_reason}"}
+    else:
+        # 非 Python 的解释器与间接执行形态（`node -e` / `deno eval` /
+        # `find -exec sh -c …` / `nohup …` / `xargs …`）：可执行名白名单只看了
+        # argv[0]，藏在其后的程序从来没被检查过。这些语言没有对应的静态 AST 守卫，
+        # 按"无法检查的代码不执行"处理 —— 与 `python -` 同口径（fail-closed）。
+        inline_reason = _inline_code_denial(tuple(args))
+        if inline_reason:
+            return {"error": f"command blocked: {inline_reason}"}
 
     # ── 容器挡位（H2）：命令已过逃逸/白名单/AST 检查，交给一次性容器执行 ──
     #

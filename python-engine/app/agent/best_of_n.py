@@ -1,8 +1,9 @@
 """best_of_n — **多候选 + judge 选优**（差距D）。
 
-对照实现：Reasonix `internal/runtime/bestof`（工具 `best_of_n`：2–4 个候选各在自己的
-worktree 里跑，judge 选优后只把 winner 写回）。Chiron 的形态不同 —— 工作区是用户文件区、
-不保证是 git 仓库，所以这里落实的是同一目标里**不依赖 git** 的那一半：
+对照实现：与 Reasonix 早期讨论中的「多候选 + judge 选优」目标同源。**注意**：Reasonix
+最终版 v2.61.0 的 `internal/runtime/` 下并没有 `bestof` 包，因此这里不是逐行对照实现，
+而是 Chiron 独立落地的设计（本项目在这一项上是净领先）。Chiron 的形态与设想也不同 ——
+工作区是用户文件区、不保证是 git 仓库，所以这里落实的是同一目标里**不依赖 git** 的那一半：
 
 > 让模型**并排给出多个方案**，由一个独立的 judge 按明确的判据选优，并且**只采纳一个**。
 

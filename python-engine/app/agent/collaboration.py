@@ -1,5 +1,10 @@
 """Agent 协同工作台: 多 Agent 并行执行 + 共享上下文
 
+**接线状态：未接线（2026-12-07 核实）**。本模块在 `python-engine/app` 内**没有任何
+调用方**（`grep -rn "collaboration" app/` 除了本文件自身外零命中），也不是通过
+`app/agent/__init__.py` 暴露的公共入口。保留它是为了记录设计意图，新增消费者前
+请先确认它要与哪个运行时（`engine.py` / `runtime.py`）对接，不要直接当成已启用的能力。
+
 架构设计:
 - AgentHub 作为中枢,管理多个 Agent 实例
 - 每个 Agent 独立运行 ReAct 循环

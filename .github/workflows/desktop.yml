@@ -32,6 +32,11 @@ jobs:
   build:
     name: build (${{ matrix.platform }})
     runs-on: ${{ matrix.os }}
+    # `if:` 读不到 secrets，只能读 env —— 所以两个 secret 先在这里暴露一次。
+    # 没配置 secret 的仓库里它们是空串，签名相关的 step 会整体跳过（不配也能出包）。
+    env:
+      WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+      WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
     strategy:
       fail-fast: false
       matrix:
@@ -241,11 +246,42 @@ jobs:
         working-directory: desktop-local
         run: python scripts/prepare_redis.py
 
+      # 把证书 secret 落成真实文件，让 electron-builder 与验签脚本拿到同一个路径。
+      # 为什么不在 yml 里写 `${env.WIN_CSC_LINK}` 宏：未定义时 macroExpander 抛异常
+      # （ERR_ELECTRON_BUILDER_ENV_NOT_DEFINED），「跳过签名」会变成「构建硬失败」。
+      # 未配置 secret 时 WIN_CSC_LINK 是空串，本 step 与下面的验签整体跳过 —— 不配
+      # 证书也能出包（产物未签名，仅供自用，见 docs/release-signing.md）。
+      - name: Prepare code signing certificate
+        if: ${{ env.WIN_CSC_LINK != '' }}
+        shell: pwsh
+        run: |
+          $link = $env:WIN_CSC_LINK
+          # 本地/自建 runner 可能直接给路径（sign-windows.ps1 两种形态都认）；
+          # 只有 base64 才需要落成文件。这里保持两种形态一致，免得换了形态就红。
+          if (Test-Path -LiteralPath $link -PathType Leaf) {
+            Write-Host "WIN_CSC_LINK is already a certificate file: $link"
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($link.Trim()))
+          # 写回 GITHUB_ENV 覆盖 job 级的 base64 值：后续步骤只认这一个真实路径。
+          "WIN_CSC_LINK=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "certificate written to $pfx"
+
       - name: Package desktop app
         working-directory: frontend-vue
         run: pnpm exec electron-builder --${{ matrix.platform }} --publish never
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # 出包后独立验签：抓的是「构建日志说签名成功、用户装上仍红屏」——证书链不完整
+      # 或时间戳缺失。没有证书时必然红，所以与 Prepare 同一个 if 守卫。
+      # 为什么放在 Package 之后：必须验的是 electron-builder 实际产出的字节；
+      # 脚本内部按 frontend-vue/release/*.exe 定位，所以不需要 working-directory。
+      - name: Verify installer signature
+        if: ${{ env.WIN_CSC_LINK != '' }}
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 -Mode Verify
 
       # 出包之后再断言一次：上面这些 `extraResources.from` 目录如果因为任何原因没生成，
       # electron-builder 只会 warn，产物照样"成功"。这里按**安装包里的真实路径**检查，

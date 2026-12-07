@@ -55,7 +55,10 @@ type llmProviderPreset struct {
 	// ModelPrefixes 供引擎按模型名路由（GatewayRouter._find_candidates）
 	ModelPrefixes []string `json:"model_prefixes"`
 	DocsURL       string   `json:"docs_url"`
-	// Cost 为参考成本（$/1M tokens）、Quality 为参考质量（0-1），供加权路由
+	// Cost 为参考成本（$/1M tokens）、Quality 为参考质量（0-1）。
+	// **Go 内没有读取方**：这两个值仅经 llm_provider_catalog 下发给引擎，
+	// 由 `app/gateway/router.py` 的加权路由消费。改这里只影响 Python 行为，
+	// 不会改变 Go 侧任何路由/展示逻辑（除本文件的越界测试外无读者）。
 	Cost    float64 `json:"cost"`
 	Quality float64 `json:"quality"`
 	// RequiresKey=false 表示本地/自托管端点可无 key 直接注册（key 用占位符）
