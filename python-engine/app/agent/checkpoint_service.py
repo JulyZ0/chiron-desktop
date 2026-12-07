@@ -537,8 +537,15 @@ def restore_plain_directory(
     paths: Sequence[str] | None = None,
     allow_delete: bool = False,
     fs_metadata: Sequence[gc.FsMetadata] = (),
+    precheck: bool = False,
 ) -> gc.RestoreResult:
-    """把普通目录恢复到 CAS 清单；两阶段取回/落地，默认不删除新增文件。"""
+    """把普通目录恢复到 CAS 清单；两阶段取回/落地，默认不删除新增文件。
+
+    ``precheck=True`` 时在动文件之前逐路径判定"这次恢复会不会盖掉用户手改"，
+    结果进 :attr:`gc.RestoreResult.verdicts` / ``coverage``。默认 ``False``：
+    既有调用方拿到的结果不变。判定走 :func:`gc.precheck_manifest` —— 与 git
+    路径共用同一套规则，不另写一份。
+    """
     root = Path(root)
     store = gc.UntrackedStore(Path(store_root))
     target = {_normal_manifest_path(path): str(digest) for path, digest in manifest.items() if str(digest)}
@@ -558,6 +565,11 @@ def restore_plain_directory(
         for rel, digest in target.items()
         if (wanted is None or rel in wanted) and current.get(rel) != digest
     )
+    verdicts: tuple[gc.PathVerdict, ...] = ()
+    coverage: gc.CoverageLevel = gc.COVERAGE_NONE
+    if precheck:
+        verdicts = gc.precheck_manifest(target, current, paths=todo)
+        coverage = gc.precheck_coverage(verdicts)
     written: list[str] = []
     added: list[str] = []
     failed: list[tuple[str, str]] = []
@@ -640,7 +652,72 @@ def restore_plain_directory(
         protected_removed=tuple(sorted(protected)),
         metadata_dirs=tuple(metadata_dirs),
         metadata_failed=tuple(metadata_failed),
+        verdicts=verdicts,
+        coverage=coverage,
     )
+
+
+# ---------------------------------------------------------------------------
+# 回滚意图（intent）：崩溃后可判定的"未完成回滚"
+# ---------------------------------------------------------------------------
+#
+# 本模块的契约是 **fail-open**（见模块头）：检查点失败不能阻断对话。但这条规则
+# 只适用于**建点**。回滚 intent 恰恰相反 —— 它的唯一价值是"崩溃之后还能知道
+# 自己崩过"，写不进去就意味着那个能力静默消失。因此这里的选择是：
+#
+# * 写入失败**只记日志并返回 None**（不能让回滚因为记账问题而拒绝执行 ——
+#   用户点的是"回滚"，他真正要的是文件回来）；
+# * 但返回值如实反映"记没记上"，调用方可以在意就在意。
+
+
+def begin_restore_intent(
+    state_dir: Path,
+    *,
+    checkpoint_id: str | None = None,
+    started_head: str = "",
+    root: Path | str = "",
+    target_tree: str = "",
+) -> gc.RestoreIntent | None:
+    """回滚前写 intent 记录；返回记录，写失败返回 ``None``（不抛）。
+
+    位置：``<state_dir>/restore-intent/pending.json``，原子写入（临时文件 +
+    ``os.replace``）。上层在**真正动文件之前**调一次。
+    """
+    try:
+        return gc.begin_restore_intent(
+            state_dir,
+            checkpoint_id=checkpoint_id,
+            started_head=started_head,
+            root=root,
+            target_tree=target_tree,
+        )
+    except OSError as exc:
+        logger.warning("restore intent write failed state_dir=%s: %s", state_dir, exc)
+        return None
+
+
+def finish_restore_intent(state_dir: Path) -> bool:
+    """回滚结束后清掉 intent 记录；返回是否真的删掉了。失败不抛。"""
+    try:
+        return gc.finish_restore_intent(state_dir)
+    except OSError as exc:
+        logger.warning("restore intent cleanup failed state_dir=%s: %s", state_dir, exc)
+        return False
+
+
+def pending_restore_intent(state_dir: Path) -> gc.RestoreIntent | None:
+    """探测"有没有未完成的回滚"。
+
+    供引擎启动路径调用（例如 §``checkpoint_hooks`` 里启动后的一次性自检，或
+    ``app/api/checkpoints.py`` 的 status 接口）：返回非 ``None`` 意味着**上次回滚
+    没有走到收尾**，工作区可能一半旧一半新，应当提示用户核对。
+
+    本身不抛异常，也不做任何写入 —— 它会在自检路径上跑，任何副作用都是负担。
+
+    注意它只回答问题、不做补救：真正的补偿动作（重放剩余路径 / 告知用户放弃）
+    属于策略，应交由上层决定。
+    """
+    return gc.pending_restore_intent(state_dir)
 
 
 def create_checkpoint(

@@ -42,16 +42,19 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import logging
 import os
 import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
 from typing import Literal, ParamSpec, TypeVar, cast
@@ -1889,6 +1892,201 @@ def diff(
 
 
 # ---------------------------------------------------------------------------
+# 逐路径冲突预检
+# ---------------------------------------------------------------------------
+
+#: ``PathVerdict.kind`` 的合法取值（稳定字符串，日志/前端可直接比对）。
+#:
+#: * ``externally_modified`` —— 路径两侧都在，但内容与检查点记录的不同：用户在
+#:   检查点之后手改过它，写回会**覆盖**这份手改；
+#: * ``deleted`` —— 检查点里有、当前工作区没有：恢复是**重建**，不覆盖任何东西；
+#: * ``type_changed`` —— 两侧都在但"物种"变了（文件 ↔ 符号链接 ↔ gitlink），
+#:   来自 ``diff-tree`` 的 ``T``；写回会把这个路径原本是什么整个替换掉；
+#: * ``untouched`` —— 两侧逐字节一致：恢复会写同一份内容，没有可担心的。
+PathVerdictKind = Literal["externally_modified", "deleted", "type_changed", "untouched"]
+
+PATH_EXTERNALLY_MODIFIED: PathVerdictKind = "externally_modified"
+PATH_DELETED: PathVerdictKind = "deleted"
+PATH_TYPE_CHANGED: PathVerdictKind = "type_changed"
+PATH_UNTOUCHED: PathVerdictKind = "untouched"
+
+#: 预检对"待恢复路径集合"的覆盖程度。
+#:
+#: * ``complete`` —— 每条待恢复路径都拿到了判定，风险面说清了；
+#: * ``partial`` —— 有路径无法判定（目标里是 gitlink、树读不出来、预检本身失败）。
+#:   这些路径仍会被写入，但**我们说不出**它有没有覆盖用户手改 —— 必须让用户知道；
+#: * ``none`` —— 没做预检（调用方没要求），或压根没有待恢复路径。
+CoverageLevel = Literal["complete", "partial", "none"]
+
+COVERAGE_COMPLETE: CoverageLevel = "complete"
+COVERAGE_PARTIAL: CoverageLevel = "partial"
+COVERAGE_NONE: CoverageLevel = "none"
+
+
+@dataclass(frozen=True)
+class PathVerdict:
+    """一条待恢复路径的"当前状态 vs 检查点记录"判定。
+
+    ``risky`` 回答的是**唯一那个用户会关心的问题**：这次恢复会不会盖掉我的手改？
+    它是预计算的字段而不是属性，因为判定规则集中在 :func:`precheck_restore`
+    里，调用方（前端、网关）不该各自重新推导一遍。
+    """
+
+    #: 项目根口径的相对路径（POSIX 分隔），与 :class:`DiffPlan` 同一口径。
+    path: str
+    kind: PathVerdictKind
+    #: 恢复这条路径是否会覆盖用户的手改 / 替换掉不同物种的条目。
+    risky: bool
+    #: 人类可读的补充说明（当前为空字符串时表示无需解释）。
+    detail: str = ""
+
+    @property
+    def overrides_user_edit(self) -> bool:
+        """:attr:`risky` 的同义可读别名 —— 调用方读代码时不用猜 ``risky`` 指什么。"""
+        return self.risky
+
+
+def _status_map(root: Path, current_tree: str, target_tree: str) -> dict[str, str]:
+    """``path -> status``（``A``/``M``/``T``/``D``/``R``/``C``），以 target 为"目标侧"。
+
+    这里**不新造采集**：数据源就是 :func:`diff` 用的那个 :func:`_tree_diff`。
+    两份树、一次 ``diff-tree``，与预览走的是同一条 git 调用 —— 预检与预览
+    因此不可能给出互相矛盾的说法。
+    """
+    deltas: dict[str, str] = {}
+    for status, path in _tree_diff(root, current_tree, target_tree):
+        deltas[path] = status
+    return deltas
+
+
+def _verdict_for_status(status: str | None, path: str) -> PathVerdict | None:
+    """把 ``diff-tree`` 状态翻成判定；``None`` 表示"不属于恢复覆盖范围，跳过"。
+
+    状态是 ``current_tree -> target_tree`` 的方向（见 :func:`_status_map`）：
+
+    * ``A``：目标有、当前没有 → 恢复是重建 → ``deleted``（不 risky）；
+    * ``T``：类型变化 → ``type_changed``（risky：会替换掉另一物种的条目）；
+    * ``M`` / ``R`` / ``C`` 等：内容不同 → ``externally_modified``（risky）；
+    * ``D``：当前有、目标没有 → 这是 ``removed`` 类，需要用户勾选才执行，
+      **不是**"恢复会覆盖"的对象，因此不产出判定；
+    * ``None``（两侧完全一致）→ ``untouched``。
+    """
+    if status == "D":
+        return None
+    if status == "A":
+        return PathVerdict(path=path, kind=PATH_DELETED, risky=False, detail="检查点之后被删除")
+    if status == "T":
+        return PathVerdict(path=path, kind=PATH_TYPE_CHANGED, risky=True, detail="类型与检查点不同")
+    if status is None:
+        return PathVerdict(path=path, kind=PATH_UNTOUCHED, risky=False)
+    return PathVerdict(path=path, kind=PATH_EXTERNALLY_MODIFIED, risky=True, detail="内容与检查点不同")
+
+
+def _verdict_for_identity(path: str, target: str | None, current: str | None) -> PathVerdict | None:
+    """按内容身份（sha256）判定单个路径。git 树外的路径（CAS）也走这条。
+
+    ``target`` 是检查点记录的身份，``current`` 是当前工作区的身份；``None`` 表示
+    "这一侧没有这个路径"。
+    """
+    if target is None:
+        # 只在当前存在：属于 ``removed`` 类，同 ``D`` —— 不在恢复覆盖范围。
+        return None
+    if current is None:
+        return PathVerdict(path=path, kind=PATH_DELETED, risky=False, detail="检查点之后被删除")
+    if current != target:
+        return PathVerdict(
+            path=path, kind=PATH_EXTERNALLY_MODIFIED, risky=True, detail="内容与检查点不同"
+        )
+    return PathVerdict(path=path, kind=PATH_UNTOUCHED, risky=False)
+
+
+def precheck_manifest(
+    target: Mapping[str, str],
+    current: Mapping[str, str],
+    *,
+    paths: Sequence[str] | None = None,
+) -> tuple[PathVerdict, ...]:
+    """纯清单版预检（无 git 树）：``path -> sha256`` 两侧对比。
+
+    普通目录（没有 git 仓库的项目）的整个快照就是一份清单，没有树可比 ——
+    但用户关心的那件事完全相同（"这次恢复会盖掉我哪几处手改"），所以判定规则
+    必须与 :func:`precheck_restore` 一致，**不能**另写一套。
+    """
+    tgt = {p.replace(os.sep, "/"): h for p, h in target.items()}
+    cur = {p.replace(os.sep, "/"): h for p, h in current.items()}
+    candidates = [p.replace(os.sep, "/") for p in paths] if paths is not None else sorted(tgt)
+    out: list[PathVerdict] = []
+    for path in candidates:
+        verdict = _verdict_for_identity(path, tgt.get(path), cur.get(path))
+        if verdict is not None:
+            out.append(verdict)
+    out.sort(key=lambda v: v.path)
+    return tuple(out)
+
+
+@_guarded_git
+def precheck_restore(
+    root: Path,
+    target_tree: str,
+    current_tree: str,
+    *,
+    paths: Sequence[str] | None = None,
+    target_untracked: Mapping[str, str] | None = None,
+    current_untracked: Mapping[str, str] | None = None,
+) -> tuple[PathVerdict, ...]:
+    """在真正动文件之前，逐路径回答"这一条恢复会不会盖掉用户的东西"。
+
+    ``paths`` 是**待恢复路径**（``DiffPlan.restored`` + ``added``）；``None`` 表示
+    "目标树里所有与当前不同的路径"。给出 ``paths`` 时，两侧完全一致的路径也会
+    产出一条 ``untouched`` 判定 —— 否则这类路径在 ``diff-tree`` 里根本不出现，
+    调用方会误以为"没判定 = 有风险"。
+
+    未跟踪文件（CAS 里的路径）不在任何树里，靠 ``target_untracked`` /
+    ``current_untracked``（``path -> sha256``）单独比对；两个映射都不给时这部分
+    路径不产出判定，覆盖度因此应判为 ``partial``（见 :func:`precheck_coverage`）。
+
+    ``removed`` 类路径（当前有、目标没有）**不产出判定**：它们属于"需要用户勾选
+    才执行"的那一栏，恢复默认不会碰它们。
+    """
+    deltas = _status_map(root, current_tree, target_tree)
+    tgt_untracked = {p.replace(os.sep, "/"): h for p, h in (target_untracked or {}).items()}
+    cur_untracked = {p.replace(os.sep, "/"): h for p, h in (current_untracked or {}).items()}
+
+    if paths is None:
+        candidates = [p for p, status in deltas.items() if status != "D"]
+        candidates += [p for p in tgt_untracked if p not in deltas]
+    else:
+        candidates = [p.replace(os.sep, "/") for p in paths]
+
+    out: list[PathVerdict] = []
+    for path in candidates:
+        if path in tgt_untracked or path in cur_untracked:
+            verdict = _verdict_for_identity(path, tgt_untracked.get(path), cur_untracked.get(path))
+        else:
+            verdict = _verdict_for_status(deltas.get(path), path)
+        if verdict is not None:
+            out.append(verdict)
+    out.sort(key=lambda v: v.path)
+    return tuple(out)
+
+
+def precheck_coverage(
+    verdicts: Sequence[PathVerdict], *, unverifiable: Iterable[str] = ()
+) -> CoverageLevel:
+    """预检覆盖度。
+
+    ``unverifiable`` 是"我们已知说不出话"的路径（目标里是 gitlink、超大/密钥被
+    跳过等）。它们不产出判定，却**仍会**出现在目标快照里 —— 只要非空，覆盖度
+    就只能报 ``partial``，否则用户会把"没有冲突提示"读成"切面干净"。
+    """
+    if any(True for _ in unverifiable):
+        return COVERAGE_PARTIAL
+    if not verdicts:
+        return COVERAGE_NONE
+    return COVERAGE_COMPLETE
+
+
+# ---------------------------------------------------------------------------
 # 恢复（两阶段落地）
 # ---------------------------------------------------------------------------
 
@@ -1928,10 +2126,28 @@ class RestoreResult:
     metadata_failed: tuple[tuple[str, str], ...] = ()
     #: 目标里是 gitlink 等无法恢复的内容。
     unsupported: tuple[str, ...] = ()
+    #: 逐路径冲突预检：每条待恢复路径的"当前 vs 检查点"判定。
+    #:
+    #: **空元组是默认值，也是"没做预检"的意思** —— 调用方不传 ``precheck=True``
+    #: 时这里就为空，既有调用方的行为与返回值一个字节都不变。要看风险面的调用方
+    #: （网关回滚 API）显式打开，并读 :attr:`risky_paths` / :attr:`coverage`。
+    verdicts: tuple[PathVerdict, ...] = ()
+    #: 预检覆盖度；``none`` = 没做预检。见 :func:`precheck_coverage`。
+    coverage: CoverageLevel = "none"
 
     @property
     def ok(self) -> bool:
         return not self.failed
+
+    @property
+    def risky_paths(self) -> tuple[str, ...]:
+        """会被这次恢复**覆盖掉用户手改**的路径（``risky`` 判定的子集）。"""
+        return tuple(v.path for v in self.verdicts if v.risky)
+
+    @property
+    def has_conflicts(self) -> bool:
+        """是否存在会被覆盖的手改。**不阻断恢复** —— 只用于提示与确认弹窗。"""
+        return any(v.risky for v in self.verdicts)
 
 
 def _read_blob(
@@ -2401,6 +2617,7 @@ def restore(
     protected: Sequence[str] | None = None,
     index_file: Path | None = None,
     fs_metadata: Sequence[FsMetadata] = (),
+    precheck: bool = False,
 ) -> RestoreResult:
     """把 ``paths``（默认全部）恢复成 ``target`` 的样子。
 
@@ -2410,6 +2627,12 @@ def restore(
     ``allow_delete`` 默认 ``None`` = 从 ``settings`` 解析，而解析不出来时
     **禁止删除**（D5：可自定义，但默认禁止）。``removed`` 类路径只报告不动作。
     显式传 ``True``/``False`` 时以它为准（内部 API 用）。
+
+    ``precheck=True`` 时在动任何文件**之前**做逐路径冲突预检，结果写进
+    :attr:`RestoreResult.verdicts` / :attr:`RestoreResult.coverage`。
+    默认 ``False``：既有调用方拿到的返回值与之前**完全一样**（空元组 +
+    ``coverage='none'``），不需要为一个纯诊断字段改契约。预检**不阻断**恢复 ——
+    它的用途是把"这次会覆盖你哪几处手改"说清楚，决定权仍在用户手里。
     """
     root = Path(root)
     guard = tuple(protected) if protected is not None else PROTECTED_GLOBS
@@ -2456,10 +2679,37 @@ def restore(
         mode_prefix = ""
     # sparse-checkout：cone 外的目标路径不写。写了也会被 ``sparse-checkout
     # reapply`` 删掉 —— 用户会看到"回滚成功"而文件仍不在。提前挑出来报告。
+    #
+    # 必须在**预检之前**筛：否则预检会把一条根本不会写的路径报成 risky，
+    # 用户看到的冲突清单里混着几个文件、而那几处手改其实完好无损。
     outside = cone_outside(root, todo, prefix=mode_prefix)
     sparse_skipped = tuple(p for p in todo if p in outside)
     if outside:
         todo = [p for p in todo if p not in outside]
+
+    # 预检必须在**写任何文件之前**跑：那一刻的 ``current`` 快照才代表用户的原始
+    # 工作区。放到落地之后跑，判定的就是"我们自己写过的文件"，永远 untouched。
+    verdicts: tuple[PathVerdict, ...] = ()
+    coverage: CoverageLevel = COVERAGE_NONE
+    if precheck:
+        try:
+            verdicts = precheck_restore(
+                root,
+                target.tree,
+                current.tree,
+                paths=todo,
+                target_untracked=target.untracked,
+                current_untracked=current.untracked,
+            )
+            # 目标里的 gitlink / 非常规条目既不在树里、也写不出来，预检对它们
+            # 说不出话 —— 只要非空，覆盖度就只能报 partial。
+            coverage = precheck_coverage(verdicts, unverifiable=plan.unsupported)
+        except (GitError, OSError):
+            # 预检是**诊断**，不是恢复的前置条件：它失败不能连累回滚本身。
+            # 如实报 ``coverage='partial'`` + 零判定，让调用方知道"这次没说清"。
+            logger.warning("restore precheck failed root=%s", root, exc_info=True)
+            verdicts = ()
+            coverage = COVERAGE_PARTIAL
 
     # 目标树的文件模式：新文件默认 0644，回滚 0755 脚本时必须显式 chmod。
     target_modes = _tree_modes(root, target.tree, prefix=mode_prefix)
@@ -2604,7 +2854,200 @@ def restore(
         metadata_dirs=tuple(metadata_dirs),
         metadata_failed=tuple(metadata_failed),
         unsupported=plan.unsupported,
+        verdicts=verdicts,
+        coverage=coverage,
     )
+
+
+# ---------------------------------------------------------------------------
+# 回滚意图（intent + compensation）
+# ---------------------------------------------------------------------------
+
+#: intent 记录的目录名（位于 ``state_dir`` 下）。与 ``snap-*.idx`` / ``untracked/``
+#: / ``shadow/`` 同目录：这些文件必须一起存亡，否则"blob 还在但索引没了"这类
+#: 半截状态会出现。
+RESTORE_INTENT_DIR = "restore-intent"
+
+#: 一条 intent 记录的文件名。
+RESTORE_INTENT_FILENAME = "pending.json"
+
+#: intent 记录格式版本。改动字段语义时递增，让旧文件能被识别而不是被误读。
+RESTORE_INTENT_SCHEMA = 1
+
+
+@dataclass(frozen=True)
+class RestoreIntent:
+    """一次**尚未确认完成**的回滚。
+
+    为什么需要它：回滚是"先取内容、再逐个落地、最后删多余文件"的多步写入，
+    中途崩溃（断电、OOM、用户杀进程）会留下"一半旧一半新"的工作区，而进程
+    已死、没有任何内存态能说明这件事发生过。下次启动时上层只有靠这条落盘的
+    记录才能判定"有个未完成回滚"，进而提示用户或自动补救。
+
+    记录里**只放判定所需的最小信息**：写多了等于把用户工作区内容再抄一份；
+    写少了（比如不记 ``started_head``）就没法回答"回滚期间 HEAD 是否被换过"。
+    """
+
+    #: 上层数据库里的检查点 id（字符串；``None`` 表示调用方没有这个概念）。
+    checkpoint_id: str | None
+    #: 回滚开始时的 HEAD sha；空仓库/非 git 仓库为空串。
+    started_head: str
+    #: UTC Unix 时间戳（秒，float）。用时间戳而不是格式化字符串是为了排序与
+    #: 计算"卡了多久"，展示时再格式化。
+    started_at: float
+    #: 记录写入的 UTC 时间（ISO 8601）。仅供人看与跨工具对齐。
+    created_at: str = ""
+    #: 项目根（绝对路径）。启动探测时据此判断"这条 intent 是不是我这个项目的"。
+    root: str = ""
+    #: 目标树 sha（有的话）。用于事后核对"到底想回到哪份内容"。
+    target_tree: str = ""
+    #: 记录格式版本。
+    schema: int = RESTORE_INTENT_SCHEMA
+
+    @property
+    def age_seconds(self) -> float:
+        """这条 intent 已经存在多久（秒）。时钟回拨时钳到 0，不返回负数。"""
+        return max(0.0, time.time() - self.started_at)
+
+    def to_json(self) -> dict[str, object]:
+        return {
+            "schema": self.schema,
+            "checkpoint_id": self.checkpoint_id,
+            "started_head": self.started_head,
+            "started_at": self.started_at,
+            "created_at": self.created_at,
+            "root": self.root,
+            "target_tree": self.target_tree,
+        }
+
+    @classmethod
+    def from_json(cls, raw: object) -> RestoreIntent | None:
+        """从落盘 JSON 还原；任何不合理的数据都返回 ``None``（**不抛**）。
+
+        宁可当作"没有未完成回滚"也不能让一个损坏的记录把引擎启动路径炸掉 ——
+        这条记录本来就是崩溃之后的产物，它损坏的概率并不低。
+        """
+        if not isinstance(raw, dict):
+            return None
+        schema = raw.get("schema")
+        if not isinstance(schema, int) or schema < 1:
+            return None
+        started_at = raw.get("started_at")
+        if isinstance(started_at, bool) or not isinstance(started_at, (int, float)):
+            return None
+        cid = raw.get("checkpoint_id")
+        return cls(
+            checkpoint_id=str(cid) if cid not in (None, "") else None,
+            started_head=str(raw.get("started_head") or ""),
+            started_at=float(started_at),
+            created_at=str(raw.get("created_at") or ""),
+            root=str(raw.get("root") or ""),
+            target_tree=str(raw.get("target_tree") or ""),
+            schema=schema,
+        )
+
+
+def restore_intent_path(state_dir: Path) -> Path:
+    """intent 文件位置：``<state_dir>/restore-intent/pending.json``。
+
+    只放**一条** —— 同一时刻只应有一次回滚在跑。并发回滚各自写同一个文件会
+    互相覆盖，但那种并发本身就不该发生（回滚是独占操作），而"最后写的那个
+    才是真的"比"堆一堆谁也不知道哪条有效"更可判定。
+    """
+    return Path(state_dir) / RESTORE_INTENT_DIR / RESTORE_INTENT_FILENAME
+
+
+def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
+    """临时文件 + ``os.replace`` 写 JSON。
+
+    必须原子：崩溃恰好落在"写了一半"时，留下的半截 JSON 会让下次启动的探测
+    读到语法错误 —— 于是**真的有未完成回滚**却被判成"没有"。临时文件与目标同目录
+    （同卷），``os.replace`` 才是原子的；跨盘会退化成拷贝。
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=".intent-", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2, sort_keys=True)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def begin_restore_intent(
+    state_dir: Path,
+    *,
+    checkpoint_id: str | None = None,
+    started_head: str = "",
+    root: Path | str = "",
+    target_tree: str = "",
+) -> RestoreIntent:
+    """回滚开始**之前**写下 intent 记录，返回它。
+
+    顺序是刻意的：先落盘再动文件。反过来（先动文件后写记录）在最需要它的时候
+    恰好没有记录 —— 崩溃窗口正是"动了几个文件之后"。
+
+    写失败会抛 ``OSError``：这**不是** fail-open 场景。调用方若认为回滚可以不带
+    补偿记录继续，自行 try/except；但静默吞掉会让"回滚中途崩溃"永久不可检测。
+    """
+    intent = RestoreIntent(
+        checkpoint_id=str(checkpoint_id) if checkpoint_id not in (None, "") else None,
+        started_head=started_head,
+        started_at=time.time(),
+        created_at=datetime.now(UTC).isoformat(),
+        root=str(root),
+        target_tree=target_tree,
+    )
+    _write_json_atomic(restore_intent_path(state_dir), intent.to_json())
+    return intent
+
+
+def finish_restore_intent(state_dir: Path, *, completed: bool = True) -> bool:
+    """回滚结束后清掉 intent 记录；返回是否真的删掉了东西。
+
+    ``completed=True`` 与 ``completed=False`` 都删：失败的回滚同样"结束了"，
+    留着它会让每次启动都提示一次早就过去的失败。要区分成功/失败请用日志与
+    :attr:`RestoreResult.failed` —— 那条信息属于**这次**回滚，不属于磁盘。
+    参数保留是为了让调用点的意图可读。
+    """
+    del completed
+    path = restore_intent_path(state_dir)
+    try:
+        path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def pending_restore_intent(state_dir: Path) -> RestoreIntent | None:
+    """探测"有没有未完成的回滚"；没有、读不出、或记录损坏都返回 ``None``。
+
+    供上层在**启动时**调用一次（引擎启动 / 项目打开）。返回非 ``None`` 意味着
+    上次回滚没有走到收尾：工作区可能一半旧一半新，应当提示用户核对，而不是
+    当作什么都没发生继续干活。
+
+    刻意不抛异常：这条路径在所有启动路径上，任何异常都会变成"引擎起不来"，
+    而它保护的只是一个诊断能力。
+    """
+    path = restore_intent_path(state_dir)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        logger.warning("restore intent record is corrupt: %s", path)
+        return None
+    return RestoreIntent.from_json(payload)
 
 
 # ---------------------------------------------------------------------------

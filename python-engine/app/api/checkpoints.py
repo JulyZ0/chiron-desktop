@@ -266,6 +266,15 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
 
     restore_paths = _split_paths(body.paths)
     shadow = cs.shadow_git_dir(root, state_dir)
+    # 回滚意图：写在动手之前。它唯一的用途场景是**进程被杀/断电**——那种情况下
+    # `finally` 不会执行，记录留在磁盘上，下次启动 `pending_restore_intent()` 就能
+    # 发现"上次回滚没走完"，提示用户核对工作区（可能一半旧一半新）。
+    # 正常返回与可捕获异常都会走到 `finally`，那时回滚已有结论，记录该清掉。
+    cs.begin_restore_intent(
+        state_dir,
+        checkpoint_id=str(body.checkpoint_id),
+        root=root,
+    )
     try:
         try:
             gc.resolve_layout(root)
@@ -376,6 +385,7 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                 paths=restore_paths,
                 allow_delete=body.allow_delete,
                 fs_metadata=fs_metadata,
+                precheck=True,
             )
         else:
             tree_paths, non_regular = gc._tree_entries(root, tree)
@@ -397,6 +407,7 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                 trust_filters=bool(row.get("trust_filters")),
                 index_file=index_file,
                 fs_metadata=fs_metadata,
+                precheck=True,
             )
     except gc.GitError as exc:
         logger.warning("checkpoint restore failed id=%s: %s", body.checkpoint_id, exc)
@@ -404,6 +415,11 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
     except OSError as exc:
         logger.warning("checkpoint restore io failed id=%s: %s", body.checkpoint_id, exc)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    finally:
+        # 走到这里说明回滚已有结论（成功或可捕获的失败），记录该清掉。
+        # 只有进程被杀/断电这类 `finally` 不执行的情况才会留下记录——那正是
+        # 启动时 `pending_restore_intent()` 要发现的东西。
+        cs.finish_restore_intent(state_dir)
 
     # 记账：回滚成功才记 ``applied_at``，让时间线能标出"这个点被用过"。
     # 失败**不记** —— 记了会让用户以为它已经生效。
@@ -467,6 +483,14 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
         "pre_restore": pre_restore,
         # 该项目若开着影子，回滚已让它的基线失效（非空时前端要提示"重建/丢弃影子"）。
         "shadow_stale": shadow_stale,
+        # 逐路径冲突预检：回滚**会覆盖哪些用户手改**。非空时前端必须先弹确认，
+        # 而不是等用户发现自己的改动没了才追问。
+        "conflicts": [
+            {"path": v.path, "kind": v.kind, "risky": v.risky, "detail": v.detail}
+            for v in result.verdicts
+        ],
+        "conflict_coverage": result.coverage,
+        "has_conflicts": result.has_conflicts,
     }
 
 
