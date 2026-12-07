@@ -799,6 +799,7 @@ class MCPClient:
             raise
         raw_tools = result.get("tools", [])
         self._register_tools(server, raw_tools)
+        await self._discover_prompts_and_resources(server, conn)
         logger.info("MCP server %s connected (stdio): %d tools", server.name, len(raw_tools))
 
     def _register_tools(self, server: ServerDef, raw_tools: list[dict[str, Any]]) -> None:
@@ -823,6 +824,166 @@ class MCPClient:
             )
             self._tools.append(tool)
             logger.info("MCP tool discovered: %s (%s)", tool.name, server.name)
+
+    async def _discover_prompts_and_resources(
+        self, server: ServerDef, conn: ServerConnection | HTTPSSEConnection
+    ) -> None:
+        """按 server 自述的能力补拉 prompts / resources（没声明就不问）。
+
+        为什么单独一步、而不是塞进 ``tools/list`` 之后：这三类能力各有自己的 list
+        方法，协议里也没有「一次拿全」的调用。统一放在这里调度，好处是**只有一处**
+        决定「什么条件下问哪一条」—— 否则 HTTP SSE 与 stdio 两条连接路径会各自漂移，
+        实际就发生过：stdio 分支根本没调它，于是 stdio 插件永远看不到自己的 prompt
+        与资源。
+
+        **失败一律降级，不断连**：能力表说「我有 prompts」，真去问仍可能拿到
+        ``-32601``（实现不全的 server）或超时。只要工具能用，它仍是可用的 server；
+        为一条辅助能力把整条连接拆掉得不偿失 —— 记一条 warning 继续。
+
+        判据是 server 在 ``initialize`` 答复里**自述**的能力（见
+        :func:`_server_capabilities`），不是"猜它应该有"：对只提供工具的 server
+        发 ``prompts/list`` 只会换回一个 -32601，那属于自找的噪音。
+        """
+        caps = getattr(conn, "server_capabilities", None) or {}
+        if "prompts" in caps:
+            try:
+                result = await conn.send_jsonrpc("prompts/list", None)
+                self._register_prompts(server, list(_result_dict(result).get("prompts") or []))
+            except Exception as exc:  # noqa: BLE001 - 辅助能力失败不该拆掉已建立的工具连接
+                logger.warning("MCP %s: prompts/list failed: %s", server.name, exc)
+        if "resources" in caps:
+            try:
+                result = await conn.send_jsonrpc("resources/list", None)
+                self._register_resources(server, list(_result_dict(result).get("resources") or []))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("MCP %s: resources/list failed: %s", server.name, exc)
+            try:
+                result = await conn.send_jsonrpc("resources/templates/list", None)
+                self._register_resource_templates(
+                    server, list(_result_dict(result).get("resourceTemplates") or [])
+                )
+            except Exception as exc:  # noqa: BLE001 - 模板是可选的，老 server 常常没有
+                logger.debug("MCP %s: resources/templates/list failed: %s", server.name, exc)
+
+    def _register_prompts(self, server: ServerDef, raw: list[Any]) -> None:
+        """登记 prompt 模板。
+
+        命名用 ``{server}__{prompt}``（双下划线）与工具的单下划线区分开：工具名要按
+        provider 的 ``^[a-zA-Z0-9_-]{1,64}$`` 规则走，prompt 没有这个限制，用双下划线
+        可以让「这个名字是 prompt 还是 tool」一眼可辨。
+        """
+        for i, p in enumerate(raw):
+            if not isinstance(p, dict):
+                continue
+            local = str(p.get("name") or f"unnamed_{i}")
+            raw_args = p.get("arguments")
+            args = [a for a in raw_args if isinstance(a, dict)] if isinstance(raw_args, list) else []
+            prompt = MCPPrompt(
+                name=f"{server.name}__{local}",
+                server_name=server.name,
+                local_name=local,
+                description=str(p.get("description") or ""),
+                arguments=args,
+            )
+            self._prompts.append(prompt)
+            logger.info("MCP prompt discovered: %s (%s)", prompt.name, server.name)
+
+    def _register_resources(self, server: ServerDef, raw: list[Any]) -> None:
+        """登记可读资源（``resources/list``）。"""
+        for i, r in enumerate(raw):
+            if not isinstance(r, dict):
+                continue
+            uri = str(r.get("uri") or "")
+            if not uri:
+                # 没有 uri 的资源无法读，登记了也只是个点不动的条目。
+                continue
+            resource = MCPResource(
+                server_name=server.name,
+                uri=uri,
+                name=str(r.get("name") or f"unnamed_{i}"),
+                description=str(r.get("description") or ""),
+                mime_type=str(r.get("mimeType") or ""),
+            )
+            self._resources.append(resource)
+            logger.info("MCP resource discovered: %s (%s)", resource.uri, server.name)
+
+    def _register_resource_templates(self, server: ServerDef, raw: list[Any]) -> None:
+        """登记资源模板（``resources/templates/list``）。
+
+        模板不是"现在就能读的资源"，而是"按 uri 填参数后能读"。所以单独一栏，
+        不和 :attr:`_resources` 混在一起 —— 混在一起会让调用方以为可以直接 ``read``
+        一个还带着 ``{path}`` 占位符的 uri。
+        """
+        for i, r in enumerate(raw):
+            if not isinstance(r, dict):
+                continue
+            uri_template = str(r.get("uriTemplate") or "")
+            if not uri_template:
+                continue
+            template = MCPResourceTemplate(
+                server_name=server.name,
+                uri_template=uri_template,
+                name=str(r.get("name") or f"unnamed_{i}"),
+                description=str(r.get("description") or ""),
+                mime_type=str(r.get("mimeType") or ""),
+            )
+            self._resource_templates.append(template)
+            logger.info(
+                "MCP resource template discovered: %s (%s)", template.uri_template, server.name
+            )
+
+    async def read_resource(self, uri: str, *, timeout: float = MCP_REQUEST_TIMEOUT) -> dict[str, Any]:
+        """读一个资源（``resources/read``）。
+
+        按 uri 找到所属 server 再发请求：资源 uri 是 server 域内的标识，本端拿到的
+        只是个字符串，不带 server 名（与工具不同，工具在登记时就被加了前缀）。
+        """
+        for resource in self._resources:
+            if resource.uri != uri:
+                continue
+            conn = self._conns.get(resource.server_name)
+            if conn is None:
+                return {"error": f"MCP server {resource.server_name} is not connected"}
+            try:
+                return _result_dict(await conn.send_jsonrpc("resources/read", {"uri": uri}, timeout=timeout))
+            except Exception as exc:  # noqa: BLE001 - 上层要拿到可判定的错误而不是异常栈
+                return {"error": f"resources/read failed: {exc}"}
+        return {"error": f"unknown MCP resource: {uri}"}
+
+    async def get_prompt(
+        self,
+        name: str,
+        arguments: dict[str, str] | None = None,
+        *,
+        timeout: float = MCP_REQUEST_TIMEOUT,
+    ) -> dict[str, Any]:
+        """取一个 prompt 模板（``prompts/get``），``name`` 用**带前缀**的本地名。"""
+        for prompt in self._prompts:
+            if prompt.name != name:
+                continue
+            conn = self._conns.get(prompt.server_name)
+            if conn is None:
+                return {"error": f"MCP server {prompt.server_name} is not connected"}
+            params: dict[str, Any] = {"name": prompt.local_name}
+            if arguments:
+                params["arguments"] = arguments
+            try:
+                return _result_dict(await conn.send_jsonrpc("prompts/get", params, timeout=timeout))
+            except Exception as exc:  # noqa: BLE001
+                return {"error": f"prompts/get failed: {exc}"}
+        return {"error": f"unknown MCP prompt: {name}"}
+
+    @property
+    def prompts(self) -> list[MCPPrompt]:
+        return self._prompts
+
+    @property
+    def resources(self) -> list[MCPResource]:
+        return self._resources
+
+    @property
+    def resource_templates(self) -> list[MCPResourceTemplate]:
+        return self._resource_templates
 
     @property
     def tools(self) -> list[MCPTool]:
