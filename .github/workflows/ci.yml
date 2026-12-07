@@ -231,9 +231,15 @@ jobs:
         #     自动排除 `test_chiron_client_sdk*.py`（该包在 clients/python/，本仓不含）。
         #     此前靠这里的 `--ignore-glob` 兜，但那只挡住 CI —— 本机仍会
         #     `Interrupted: 2 errors during collection`，一条用例都跑不了。
+        #   * `-n auto --dist loadfile` —— 并行执行。串行跑这个子集约 22 分钟，是
+        #     CI 最长的一段；按**文件**分发到多 worker 后降到分钟级。必须是 loadfile：
+        #     同文件的用例留在一个 worker，避免并行敏感的共享状态互相踩
+        #     （曾实测出两类：ContextVar 泄漏、以及按 `Path(".")` 快照真实仓库）。
+        #     本地已验证 5539 passed / 0 failed。
         run: >-
           python -m pytest tests -q
           -m "not live and not integration and not network"
+          -n auto --dist loadfile
 
   # ── 评测骨架（smoke 集）─────────────────────────────────────────────────
   #

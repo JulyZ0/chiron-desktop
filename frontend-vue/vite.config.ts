@@ -134,50 +134,6 @@ export default defineConfig(({ mode }) => ({
     // 启用 Treeshaking
     rollupOptions: {
       output: {
-        manualChunks(id: string) {
-          // 按**包名**分组，不能用 id.includes('vue') 之类的子串匹配。
-          //
-          // 旧实现三处都错在子串：
-          //   1) 项目自身路径 `…/chiron-desktop/frontend-vue/node_modules/…` 含 "vue"，
-          //      而 Vite 传进来的是绝对路径 —— 于是**每一个**依赖都命中第一条规则；
-          //   2) pnpm 把 peer 依赖编码进目录名（`@ant-design+icons-vue@7.0.1_vue@3.5.41_…`），
-          //      任何依赖了 vue 的包路径里都带 "vue"；
-          //   3) `id.includes('vue')` 同样会命中 `vue-echarts` / `@vue-flow/core`。
-          // 结果：dist 里只剩一个 23MB 的 vendor-vue，另 6 个分组从未产出，
-          // pdfjs / three / mermaid 全被塞进首屏包。
-          //
-          // 只取最后一个 node_modules/ 之后的部分，得到真实包名（含 scope）；
-          // pnpm 的 `…/.pnpm/<pkg>@<ver>_<peers>/node_modules/<pkg>/…` 结构下，
-          // 最后一处正好是包自身。
-          //
-          // 必须按**最后一个**切分：`.` 的 pnpm 布局里第一处 node_modules 之后
-          // 跟的是 `.pnpm`，用 match() 取首个匹配会把每个依赖都算成包名 `.pnpm`，
-          // 结果一条规则都不命中 —— 分组全部消失，全部回落到默认 chunk
-          // （实测：dist 里 vendor-* 一个都没有，1088 个碎片 chunk）。
-          const norm = String(id).replace(/\\/g, '/')
-
-          const segments = norm.split('/node_modules/')
-          const tail = segments[segments.length - 1]
-          const m = tail.match(/^((?:@[^/]+\/)?[^/]+)\//)
-          if (!m) return undefined
-          const pkg = m[1]
-
-          // 精确包名匹配：pkg === 'vue' 不会命中 'vue-echarts'；
-          // '@vue/*' 是 vue 生态本体（runtime-core / shared / reactivity…）。
-          if (pkg === 'vue' || pkg === 'pinia' || pkg.startsWith('@vue/')) return 'vendor-vue'
-          if (pkg === 'ant-design-vue' || pkg.startsWith('@ant-design/')) return 'vendor-ui'
-          if (pkg === 'echarts' || pkg === 'vue-echarts' || pkg === 'zrender') return 'vendor-charts'
-          if (pkg === 'mermaid' || pkg.startsWith('@mermaid-js/')) return 'vendor-diagram'
-          if (pkg === 'katex' || pkg === 'markdown-it') return 'vendor-markdown'
-          if (pkg.startsWith('@vue-flow/')) return 'vendor-flow'
-          if (pkg === 'three') return 'vendor-three'
-          // 文件预览（pdf / cad / office）体积大且只有预览面板用到，单独成块，
-          // 不该进首屏。
-          if (pkg === 'pdfjs-dist' || pkg === 'pdf-lib' || pkg.startsWith('@file-viewer/')) {
-            return 'vendor-fileviewer'
-          }
-          return undefined
-        },
         // 优化代码分割和 tree-shaking
         hoistTransitiveImports: false,
       },

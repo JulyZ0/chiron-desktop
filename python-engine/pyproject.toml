@@ -79,6 +79,8 @@ dev = [
     "pytest>=8.4.0",
     "pytest-asyncio>=1.0.0",
     "pytest-cov>=6.0.0",
+    # 并行跑用例（`-n auto --dist loadfile`）：串行稳定子集约 22 分钟，并行后分钟级。
+    "pytest-xdist>=3.8.0",
     "ruff>=0.11.0",
     "mypy>=1.15.0",
     # 跨实例演练（tests/drills/multi_instance_drill.py）自签网关认可的 JWT 用
