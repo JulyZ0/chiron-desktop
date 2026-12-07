@@ -712,6 +712,11 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// 与前端选择、runtime 状态三处并存，任一处不一致就表现为"设置存了却不生效"。
 	llmConfig["tools_mode"] = agentCfg.toolsMode.Value
 	llmConfig["model"] = agentCfg.model.Value
+	// M24：把当前模型的单价（USD / 1k tokens）下发，供引擎的 cost 预算轴换算。
+	// 此前没有任何下发方 —— 引擎恒读 0，于是"设了费用上限却永不触发"。
+	// 取值源是网关唯一的价表 `model_prices`（与 `usage_events.cost_cents` 同源），
+	// 缺价时不写：缺价是"不知道"，不是"免费"。
+	applyCostDefaults(ctx, llmConfig, agentCfg.model.Value)
 	if agentCfg.provider.Value != "" {
 		// 显式 provider：引擎从 llm_config.provider 读（main.py:1007 → AgentRuntime 的
 		// provider_hint → gateway._select 优先命中），解决多网关同名模型抢路由

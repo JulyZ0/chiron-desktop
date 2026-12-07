@@ -74,7 +74,16 @@ check-go:
 check-licenses:
 	python scripts/check_licenses.py
 
-check: check-go docs-check
+# 门禁存在性自检（H18）：断言 `.github/workflows/ci.yml` 里该有的 step / 独立 job
+# 一条不少（lint、-race、Windows、pageindex、sandbox-service、供应链…）。
+# 纯静态、只用 stdlib、毫秒级 —— 所以进 `check`（快检）而不是 `docs-check`：
+# 它一条文档都不查，查的是 CI 配置本身。放在 `check` 里还有一层用意：CI 里那个
+# 自检 job 一旦被删，就再没人替它说话，而本地 `make check` 仍会红。
+# 退出码只有 0/1（无 SKIP 档：纯文件断言不存在"环境不具备"）。
+check-ci-gates:
+	python scripts/check_ci_gates.py
+
+check: check-ci-gates check-go docs-check
 	@echo "check: OK（全量请用 make check-all）"
 
 check-py:
@@ -143,7 +152,7 @@ docker-run:
 
 .PHONY: all build run clean test lint fmt dev dev-up dev-up-scale dev-down hooks \
 	docs-check check-go check check-py check-web check-all smoke smoke-fast \
-	check-licenses release-ready integration integration-static \
+	check-ci-gates check-licenses release-ready integration integration-static \
 	integration integration-static verify-after-build verify-after-build-json \
 	docker-build docker-run
 

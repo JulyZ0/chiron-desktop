@@ -16,15 +16,23 @@ import logging
 import os
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from app.shellsafe import (
+    SOURCE_MODULE,
+    SOURCE_STDIN,
+    InlineCodeVerdict,
+    argv_carries_inline_code,
+)
 from app.tools.context import get_session_id
 from app.tools.git_tools import git_shell_env
 from app.tools.registry import registry
 from app.tools.sandbox import (
     _rlimit_kwargs,
     check_command_text,
+    parse_shell_program,
     sandboxed_env,
     workspace_dir,
 )
@@ -38,6 +46,192 @@ def _shell_command() -> str:
     if sys.platform == "win32":
         return os.environ.get("COMSPEC", "cmd.exe")
     return os.environ.get("SHELL", "/bin/bash")
+
+
+# ── 内联代码判定入口（供权限 / 证据 / 代码检查三层共用）─────────────────────
+#
+# 为什么判定放在 terminal 这一层而不是各调用点自己写：命令文本要先经过**同一个**
+# 词法/语法解析（`sandbox.parse_shell_program`）才能变成 argv，而"哪些 token 是代码"
+# 只有看过 argv 才知道。此前 `code_guard` 只保护 `run_code` / `execute_python`，
+# 于是 `persistent_shell("python -c 'import os; os.system(...)'")`、
+# `shell_exec("bash -c '...'")`、`cmd /c`、`node -e`、`deno eval`、`awk 'BEGIN{...}'`
+# 这些**把程序藏在 argv 里**的形态一次静态检查都不过。
+#
+# 判定规则本身（`python -c` / `node -e` / `sh -c` / `cmd /c` / `pwsh -Command` …）
+# 收在 `app/shellsafe/` 这个纯标准库包里 —— 与本模块同级复用，且不 import 任何
+# app 内模块，因此在 `CHIRON_TOOLS_SKIP_REGISTRY=1` 的沙箱子进程里也能用。
+
+#: 宿主读不到源码的程序来源（`python -` 从 stdin 读、`python -m 模块` 的源码不在
+#: 工作区）。它们**不是**"argv 里带代码"，但同样不能当"没代码"看待。
+_UNINSPECTABLE_SOURCES: frozenset[str] = frozenset({SOURCE_STDIN, SOURCE_MODULE})
+
+
+def _default_shell_dialect() -> str:
+    """默认 shell 方言 —— 与 :func:`app.tools.sandbox.check_command_text` 同口径。
+
+    Windows 上 `persistent_shell` 与 `shell_exec` 最终都经 `cmd.exe`；POSIX 部署
+    （生产镜像 alpine）上是 `/bin/sh`。两处必须一致，否则同一段文本在准入侧与
+    判定侧会被切成不同的 argv。
+    """
+    return "cmd" if sys.platform == "win32" else "posix"
+
+
+@dataclass(frozen=True)
+class InlineCodeFinding:
+    """一条命令里的一段相关 argv（内联代码，或源码不可见的程序来源）。"""
+
+    argv: tuple[str, ...]
+    verdict: InlineCodeVerdict
+
+    @property
+    def kind(self) -> str:
+        """``inline`` / ``stdin`` / ``module`` / ``unknown``，取自 ``program_source``。"""
+        return self.verdict.program_source
+
+    def rendered(self) -> str:
+        """一行可读描述（审计日志 / 报错文案用）。"""
+        return " ".join(self.argv)
+
+
+@dataclass(frozen=True)
+class InlineCodeAnalysis:
+    """一条**命令文本**的内联代码判定结果（已按 shell 语法切成逐段 argv）。
+
+    Attributes:
+        command: 原始命令文本。
+        dialect: 解析用的 shell 方言（``posix`` / ``cmd``）。
+        findings: 携带内联代码、或**判不出来**的段。
+        uninspectable: 程序来源为 stdin / ``-m`` 模块的段 —— 源码不在 argv、
+            也不在工作区，代码层无从检查。
+        error: 命令文本无法解析时的原因。**解析失败不等于没有代码**：
+            :attr:`carries` 会一并返回 ``True``。
+    """
+
+    command: str
+    dialect: str
+    findings: tuple[InlineCodeFinding, ...] = ()
+    uninspectable: tuple[InlineCodeFinding, ...] = ()
+    error: str | None = None
+
+    @property
+    def carries(self) -> bool:
+        """这条命令是否**应当**被当成携带内联代码（fail-closed）。"""
+        return bool(self.findings) or self.error is not None
+
+    @property
+    def uncertain(self) -> bool:
+        """判定里是否含"判不出来"的成分（调用方据此决定降级还是拒绝）。"""
+        return self.error is not None or any(
+            finding.verdict.carries is None for finding in self.findings
+        )
+
+    @property
+    def interpreters(self) -> tuple[str, ...]:
+        """命中的解释器名（去重，保序）。"""
+        seen: dict[str, None] = {}
+        for finding in self.findings:
+            name = finding.verdict.interpreter
+            if name:
+                seen.setdefault(name, None)
+        return tuple(seen)
+
+    def codes(self) -> tuple[str, ...]:
+        """取得到的内联代码体，按出现顺序（嵌套的也展开）。"""
+        from app.shellsafe import flatten_verdicts
+
+        bodies: list[str] = []
+        for verdict in flatten_verdicts(f.verdict for f in self.findings):
+            if verdict.code:
+                bodies.append(verdict.code)
+        return tuple(bodies)
+
+    def reason(self) -> str | None:
+        """可直接塞进 ``[blocked: …]`` 的中文理由；无需拦截时返回 ``None``。"""
+        if self.error is not None:
+            return f"无法静态判定内联代码：{self.error}"
+        if not self.findings:
+            return None
+        parts: list[str] = []
+        for finding in self.findings:
+            verdict = finding.verdict
+            if verdict.carries is None:
+                parts.append(verdict.evidence)
+            else:
+                parts.append(f"{verdict.interpreter} {verdict.flag or '操作数'}")
+        return (
+            "命令携带内联代码（"
+            + "；".join(parts)
+            + "），这类代码会绕过 run_code/execute_python 的静态守卫，不能在此执行"
+        )
+
+
+def analyse_inline_code(command: str, dialect: str | None = None) -> InlineCodeAnalysis:
+    """判断一条命令文本是否**通过命令解释器携带内联代码**。
+
+    这是 `code_guard` 在 shell 一侧的对位入口：`run_code` / `execute_python` 的代码
+    来自工具参数，会被静态 AST 守卫检查；而 `python -c '…'` / `bash -c '…'` /
+    `cmd /c …` / `node -e '…'` / `deno eval …` / `awk 'BEGIN{…}'` 把同一段程序放进了
+    **argv**，命令文本层的逃逸正则与可执行名白名单都不会命中。
+
+    解析复用 :func:`app.tools.sandbox.parse_shell_program`（与 `check_command_text`
+    同一套词法器），因此 `|` / `&&` / `;` / 分组 / 环境赋值 / 重定向都按既有规则
+    切段，不会把一整行当成单条命令。
+
+    Args:
+        command: 待判定的命令文本。
+        dialect: ``posix`` 或 ``cmd``；默认按平台取（与 sandbox 同口径）。
+
+    Returns:
+        :class:`InlineCodeAnalysis`。**任何调用方都不得把 ``carries is False``
+        理解成"这段字符串安全"** —— 它只说明"argv 里没有内联代码"，
+        代码本身是否危险仍交给 :func:`app.tools.code_guard.check_static`。
+    """
+    resolved = dialect or _default_shell_dialect()
+    if not command or not command.strip():
+        return InlineCodeAnalysis(command=command, dialect=resolved)
+
+    try:
+        program = parse_shell_program(command, dialect=resolved)
+    except ValueError as exc:
+        # 解析不了 = 判不了。fail-closed 记成"携带"，让调用方拒绝而不是放行。
+        return InlineCodeAnalysis(
+            command=command,
+            dialect=resolved,
+            error=f"invalid command syntax: {exc}",
+        )
+
+    findings: list[InlineCodeFinding] = []
+    uninspectable: list[InlineCodeFinding] = []
+    for parsed in program.commands:
+        if not parsed.argv:
+            continue
+        verdict = argv_carries_inline_code(list(parsed.argv))
+        finding = InlineCodeFinding(argv=parsed.argv, verdict=verdict)
+        if verdict.treated_as_inline:
+            findings.append(finding)
+        elif verdict.program_source in _UNINSPECTABLE_SOURCES:
+            uninspectable.append(finding)
+    return InlineCodeAnalysis(
+        command=command,
+        dialect=resolved,
+        findings=tuple(findings),
+        uninspectable=tuple(uninspectable),
+    )
+
+
+def command_carries_inline_code(command: str, dialect: str | None = None) -> bool:
+    """便捷布尔版：这条命令是否应按"携带内联代码"处置（fail-closed）。
+
+    只有**确定不携带且解析成功**时才返回 ``False``。
+    """
+    return analyse_inline_code(command, dialect=dialect).carries
+
+
+def inline_code_bodies_in_command(
+    command: str, dialect: str | None = None
+) -> tuple[str, ...]:
+    """取出命令里所有取得到的内联代码体，便于逐段交给 ``code_guard.check_static``。"""
+    return analyse_inline_code(command, dialect=dialect).codes()
 
 
 class PersistentTerminal:

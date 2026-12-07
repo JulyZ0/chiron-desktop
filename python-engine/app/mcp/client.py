@@ -14,10 +14,20 @@ from typing import Any, TypeGuard, cast
 
 import httpx
 
-MCP_PROTOCOL_VERSION = "2025-03-26"
-SUPPORTED_PROTOCOL_VERSIONS = (MCP_PROTOCOL_VERSION, "2024-11-05")
+#: 本端 initialize 首选的规范版本。2025-06-18 起 accrues elicitation / structured output，
+#: 但握手形状与 2025-03-26 相同，所以协商失败也不会退化成另一套消息格式。
+MCP_PROTOCOL_VERSION = "2025-06-18"
+#: 本端能读的全部版本（新→旧）。server 回其中任何一个都继续跑那个版本。
+SUPPORTED_PROTOCOL_VERSIONS = (MCP_PROTOCOL_VERSION, "2025-03-26", "2024-11-05")
+#: server 完全不答 protocolVersion 时的落点：早于该字段的老 server，按最老可读规范跑。
+MCP_FALLBACK_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[-1]
+#: 单次列举最多翻多少页（server 给坏 cursor 时不至于无限循环）。
+MCP_MAX_LIST_PAGES = 50
 MCP_REQUEST_TIMEOUT = 30.0
 MCP_CANCEL_TIMEOUT = 1.0
+#: 反向请求方法名（server → client）。
+SAMPLING_METHOD = "sampling/createMessage"
+ELICITATION_METHOD = "elicitation/create"
 RequestId = int | str
 MessageHandler = Callable[[dict[str, Any]], Any]
 
@@ -42,6 +52,16 @@ class MCPRequestCancelledError(RuntimeError):
     """The MCP server cancelled a pending client request."""
 
 
+class MCPElicitationUnavailableError(RuntimeError):
+    """没有人能回答一次 ``elicitation/create``。
+
+    声明了 ``elicitation`` 能力，但宿主侧（GUI/CLI 的表单、或经网关转发的提问通道）
+    没有接上：本端回一个**合法的** ``{"action": "decline"}`` 而不是 -32601。理由：
+    协议里 decline 是 server 必须处理的一个正常结果（它可以退化成用默认值继续），
+    而 method-not-found 意味着"客户端不支持这个能力" —— 那与我们声明的能力自相矛盾。
+    """
+
+
 def _valid_request_id(value: Any) -> TypeGuard[RequestId]:
     return type(value) in (int, str)
 
@@ -50,6 +70,27 @@ def _result_dict(value: Any) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise MCPProtocolError("MCP response result must be an object")
     return value
+
+
+def negotiate_protocol_version(reply: Any) -> str:
+    """读 server 的 initialize 答复，返回本次会话实际使用的版本。
+
+    三条分支各有其理由：
+
+    * **空/缺字段** = 早于 ``protocolVersion`` 的老 server。协议要求客户端按自己
+      能读的最老规范继续，而不是把一个能用的连接掐掉 —— 老 server 恰恰是最不
+      该被拒绝的那一类（它们不会因为版本号而改变消息形状）。
+    * **在支持列表里** = 双方达成了共识，原样采用（老版本 server 继续用它的）。
+    * **别的字符串** = 双方对消息格式没有共识。这里仍按协议断开：猜一个版本去读
+      一个自称不懂的消息，比连不上更难排查。
+    """
+    if reply is None or reply == "":
+        return MCP_FALLBACK_PROTOCOL_VERSION
+    if not isinstance(reply, str):
+        raise MCPProtocolError(f"Unsupported MCP protocol version: {reply!r}")
+    if reply in SUPPORTED_PROTOCOL_VERSIONS:
+        return reply
+    raise MCPProtocolError(f"Unsupported MCP protocol version: {reply!r}")
 
 
 def _is_private_ip(host: str) -> bool:
@@ -124,6 +165,42 @@ def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> Non
 
 
 @dataclass
+class MCPResource:
+    """A readable resource exposed by an MCP server (``resources/list``)."""
+
+    server_name: str
+    uri: str
+    name: str
+    description: str = ""
+    mime_type: str = ""
+
+
+@dataclass
+class MCPResourceTemplate:
+    """A templated resource uri (``resources/templates/list``)."""
+
+    server_name: str
+    uri_template: str
+    name: str
+    description: str = ""
+    mime_type: str = ""
+
+
+@dataclass
+class MCPPrompt:
+    """A prompt template exposed by an MCP server (``prompts/list``)."""
+
+    #: Namespaced: ``{server_name}__{prompt_name}`` — 与工具同为「不可撞名」口径。
+    name: str
+    server_name: str
+    #: 原始 prompt 名（``prompts/get`` 要的是这个）。
+    local_name: str
+    description: str = ""
+    #: 声明的参数（``{name, description, required}``），保持 server 的顺序。
+    arguments: list[dict[str, Any]] = field(default_factory=list)
+
+
+@dataclass
 class MCPTool:
     """A tool provided by an MCP server."""
 
@@ -160,6 +237,8 @@ class HTTPSSEConnection:
         self.url = url.rstrip("/")
         self.name = name
         self.protocol_version: str | None = None
+        #: server 在 initialize 里自述的能力（见 _server_capabilities）。
+        self.server_capabilities: dict[str, Any] = {}
         self._req_id = 0
         self._lock = asyncio.Lock()
         self._client = httpx.AsyncClient(timeout=MCP_REQUEST_TIMEOUT)
@@ -280,10 +359,13 @@ class ServerConnection:
         *,
         notification_handler: MessageHandler | None = None,
         request_handler: MessageHandler | None = None,
+        elicitation_handler: MessageHandler | None = None,
     ):
         self.proc = proc
         self.name = name
         self.protocol_version: str | None = None
+        #: server 在 initialize 里自述的能力（见 _server_capabilities）。
+        self.server_capabilities: dict[str, Any] = {}
         self._job = job
         self._req_id = 0
         self._lock = asyncio.Lock()
@@ -292,6 +374,10 @@ class ServerConnection:
         self._stderr = cast("asyncio.StreamReader", proc.stderr)
         self._notification_handler = notification_handler
         self._request_handler = request_handler
+        #: 可选的 ``elicitation/create`` 专用处理器：接了它就表明宿主真能把表单
+        #: 举到人面前（GUI / CLI / 经网关的提问通道）。未接时回 ``decline``（见
+        #: `MCPElicitationUnavailable`）。
+        self._elicitation_handler = elicitation_handler
         self._pending: dict[RequestId, asyncio.Future[dict[str, Any]]] = {}
         self._handler_tasks: set[asyncio.Task[None]] = set()
         self._closed = False
@@ -407,13 +493,24 @@ class ServerConnection:
         request_id = cast("RequestId", message["id"])
         response: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id}
         try:
-            if self._request_handler is None:
+            if message.get("method") == ELICITATION_METHOD and self._elicitation_handler is not None:
+                result = self._elicitation_handler(message)
+                if inspect.isawaitable(result):
+                    result = await result
+                response["result"] = _result_dict(result)
+            elif self._request_handler is None:
                 response["error"] = {"code": -32601, "message": "Method not found"}
             else:
                 result = self._request_handler(message)
                 if inspect.isawaitable(result):
                     result = await result
                 response["result"] = _result_dict(result)
+        except MCPElicitationUnavailableError as exc:
+            # 声明了 elicitation 却没人能回答：回一个**合法**的 decline，而不是错误。
+            # server 据此能用默认值继续（协议允许的正常结果），method-not-found 则不能。
+            logger.info("MCP %s: elicitation declined (%s)", self.name, exc)
+            response.pop("result", None)
+            response["result"] = {"action": "decline"}
         except Exception as exc:  # noqa: BLE001 - peer receives an error, reader keeps running
             logger.warning("MCP %s server request handler failed: %s", self.name, type(exc).__name__)
             response.pop("result", None)
@@ -520,24 +617,57 @@ async def _initialize_connection(
 ) -> str:
     if conn.protocol_version is not None:
         raise MCPProtocolError("MCP connection is already initialized")
-    capabilities: dict[str, Any] = {}
-    if isinstance(conn, ServerConnection) and conn._request_handler is not None:  # noqa: SLF001
-        capabilities["sampling"] = {}
     result = await conn.send_jsonrpc(
         "initialize",
         {
             "protocolVersion": MCP_PROTOCOL_VERSION,
             "clientInfo": {"name": "chiron-python", "version": "3.0.0"},
-            "capabilities": capabilities,
+            "capabilities": client_capabilities(conn),
         },
         timeout=timeout,
     )
-    version = result.get("protocolVersion")
-    if not isinstance(version, str) or version not in SUPPORTED_PROTOCOL_VERSIONS:
-        raise MCPProtocolError(f"Unsupported MCP protocol version: {version!r}")
+    version = negotiate_protocol_version(result.get("protocolVersion"))
     conn.protocol_version = version
+    # server 自述的能力：prompts/resources 「有才问」的判据（见 _negotiate_server_capabilities）。
+    conn.server_capabilities = _server_capabilities(result.get("capabilities"))
     await conn.send_notification("notifications/initialized")
     return version
+
+
+def client_capabilities(conn: ServerConnection | HTTPSSEConnection) -> dict[str, Any]:
+    """本端在 ``initialize`` 里声明的能力。
+
+    只声明**真的接得住**的那几项：
+
+    * ``sampling`` / ``elicitation`` 都是 server → client 的反向请求。它们只有在
+      这条连接确实挂了 ``request_handler`` 时才有意义 —— 声明了却回 -32601，比不声明
+      更糟（server 会按声明去用，然后拿到一个它无法处理的错误）。HTTP SSE 传输没有
+      反向请求通道（服务端只能同步回响应），所以那种连接上永远不声明这两项。
+    * ``roots`` 同理：Chiron 没有向 server 公布工作区根的实现，声明一个空的 roots
+      列表会让 server 以为"客户端有根但都没给"。
+    * ``elicitation`` 的形态跟随 2025-06-18：``{"form": {}}`` 表示支持表单式提问；
+      ``url`` 模式需要宿主能开浏览器并回跳，本端还没有，所以不声明。
+
+    协议版本的差异（2025-06-18 之后 ``elicitation`` 才存在）由 server 侧自行忽略未知
+    能力键 —— initialize 的能力表是"我支持什么"，不是"必须使用什么"。
+    """
+    capabilities: dict[str, Any] = {}
+    if isinstance(conn, ServerConnection) and conn._request_handler is not None:  # noqa: SLF001
+        capabilities["sampling"] = {}
+        capabilities["elicitation"] = {"form": {}}
+    return capabilities
+
+
+def _server_capabilities(raw: Any) -> dict[str, Any]:
+    """规范化 server 在 initialize 答复里的 ``capabilities``（坏形状按"没声明"处理）。
+
+    按"没声明就当作不支持"处理是唯一安全的方向：据此决定**要不要**发
+    ``prompts/list`` / ``resources/list``。反过来（当作支持去问）会在只有工具的
+    server 上得到 -32601，那属于自找的噪音。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    return {str(k): v for k, v in raw.items() if isinstance(k, str)}
 
 
 class MCPClient:
@@ -550,13 +680,18 @@ class MCPClient:
         role: str = "engine",
         notification_handler: MessageHandler | None = None,
         request_handler: MessageHandler | None = None,
+        elicitation_handler: MessageHandler | None = None,
     ):
         self._role = role
         self._servers = servers
         self._conns: dict[str, ServerConnection | HTTPSSEConnection] = {}
         self._tools: list[MCPTool] = []
+        self._resources: list[MCPResource] = []
+        self._resource_templates: list[MCPResourceTemplate] = []
+        self._prompts: list[MCPPrompt] = []
         self._notification_handler = notification_handler
         self._request_handler = request_handler
+        self._elicitation_handler = elicitation_handler
 
     async def start(self) -> None:
         """Connect to all configured MCP servers and discover their tools."""
@@ -602,6 +737,7 @@ class MCPClient:
             raise
         raw_tools = tools_result.get("tools", [])
         self._register_tools(server, raw_tools)
+        await self._discover_prompts_and_resources(server, conn)
         logger.info("MCP server %s connected (HTTP SSE): %d tools", server.name, len(raw_tools))
 
     async def _connect_stdio(self, server: ServerDef) -> None:

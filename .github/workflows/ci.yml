@@ -27,6 +27,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # ── 门禁存在性自检（H18）─────────────────────────────────────────────────
+  #
+  # 为什么排在最前面：H18 的失败形态是"某条检查**可以不存在**"—— lint step 被删、
+  # 跨 OS job 被删、sandbox-service / PageIndex 的 job 被删，CI 依然一片绿。
+  # 那种绿在任何一次运行里都看不出来，只有配置层核对能抓到；因此它必须是**第一个**
+  # 说话的 job：一旦有人顺手删掉某条门禁，这里 5 秒内红，而不是等下游全部跑完再绿。
+  #
+  # 纯静态（只读 `.github/workflows/ci.yml` 与 `.go-version`，不联网、不装依赖），
+  # 因此**不 pip install 任何东西**（脚本只用 stdlib）；但 Python 解释器仍显式 pin 到
+  # 与仓内其他 job 同一个 3.14 —— 依赖 runner 自带的 `python` 别名是什么版本、存不存在，
+  # 就是给这条最便宜的守卫挂一个假红源，而"会随机红的门禁"最终一定会被关掉。
+  ci-gates:
+    name: CI gates exist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.14'
+      - name: Assert required gates exist in ci.yml
+        # 退出码 0 = 全部门禁都在 / 1 = 有缺项或 jobs: 段解析失败（判据失效也算红）。
+        # 与 `make check-ci-gates` 同一条命令，本地可在提交前先跑一次。
+        run: python scripts/check_ci_gates.py
+
   # ── Go 网关 ──────────────────────────────────────────────────────────────
   go:
     name: Go gateway
