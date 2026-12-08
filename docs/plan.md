@@ -56,10 +56,9 @@
 |---|---|---|
 | ZP-3 | Office 四件套接入 | `pdf`/`documents`/`presentations`/`spreadsheets` 上游 skill 写 Proprietary、LICENSE 写 Apache-2.0；授权确认后 vendor 内容并接 `ui://` 面板 |
 | F11 | 共享会话 fork | 需 token→调用者工作区的复制接口、权限与审计；单独设计，不默认放开 |
-| H51 | 发布签名根 | 当前仅清单 SHA-512；接入签名需发布链路改造 |
+| H51 | 发布签名根 | 发布链路未接入签名根：桌面自动更新只校验 `latest.yml` 的 `sha512`（与安装包字节一致），市场侧是 `sha256` + 可选 Ed25519（`MARKET_TRUSTED_KEYS` 为空即 fail-closed），两者都依赖 HTTPS 传输层，没有离线可验的发布者身份。接入签名根需改造发布链路 |
 | H19/H22 | ACP 完整协议 / 构造性只读子 Agent | 待产品决策（当前建议暂缓） |
 | CP-3 | 设备侧 ACL/硬链接协议 | 设备代理目前已回传 mtime/mode；ACL/ADS/硬链接仍需读安全描述符/建链接的协议支持 |
-| CP-4 | `project_checkpoints.branch_before` 列 | 仅为审计直查方便；现有 `head_before + branch_from + transition` 已够用 |
 | BG-3 | 定时/周期后台任务（cron 语义） | 当前 `run_in_background` 只负责立即执行；周期调度需要持久化、时区、错过补偿与并发策略，单独设计后再开工 |
 | BG-4 | 作业历史跨重启/长期保留 | 目前结果与索引 24h TTL；若要长期可查，需要落库与 retention 口径，和现有 GC 一起设计 |
 | EXT-2 | 内置包 `sha256` 全量强校验 | 引擎侧已就绪（`load_packages(verify=True)` + `tree_hash`），有路径但缺摘要或摘要不符时**拒绝加载**。仅 `pdf`/`documents`/`presentations`/`spreadsheets` 四条为 `sha256: null`，它们是 `license_status: blocked` 且无 `path`，本就不加载、不会被执行 —— 保留描述供 UI 展示拒绝原因。需在 Office 四件套解禁、补内容目录时同步补摘要 |
