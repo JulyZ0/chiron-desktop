@@ -1,6 +1,7 @@
 # #9 进程外扩展运行时：清单契约盘点与设计
 
-> 状态：**设计稿，未实施**。本文只记录事实与方案，不含代码改动。
+> 状态：**P0 已实施**（`9e02098`），P1/P2 仍是设计。下文「一、三种清单」记录的是实施前的
+> 事实，保留原样便于对照；P0 的落地形态以「四、分阶段」内的实施注记为准。
 
 ## 一、三种清单，互不相通（代码事实）
 
@@ -63,6 +64,28 @@ id, version, source, provides[], entry, integrity{sha256,signature}, requires{}
 
 **验收**：新增一个诊断端点/函数，能列出全部已加载扩展的 `ExtensionDescriptor`，
 三处来源在同一张表里，且 `source` 与 `provides` 与实际注册结果一致。
+
+**实施注记（P0 已落地）**：
+
+| 层 | 文件 | 承担什么 |
+|---|---|---|
+| 契约（Python） | `app/plugins/descriptor.py` | `ExtensionDescriptor` / `ExtensionIntegrity` / `ExtensionRequires`，未知 `source` 或 `provides` 在构造期即拒 |
+| 契约（Go） | `internal/market/descriptor.go` | 同名字段与常量；catalog 条目由 `DescriptorsFromItems` 映射 |
+| 登记（Python） | `app/plugins/extension_registry.py` | 部署级（由 `LoadReport.descriptors` 反推）+ 内置包两份来源的汇总 |
+| 端点（引擎） | `app/api/internal_diagnostics.py` → `GET /internal/diagnostics/extensions` | 回吐描述 + 两侧能力白名单，读不到以 `detail` 降级 |
+| 端点（网关） | `internal/api/extensions_diagnostic.go` → `GET /v1/admin/diagnostics/extensions` | 引擎描述与市场目录合成一张表（`platformReadMW`，与 `diagnostics/summary` 同口径） |
+
+三条实现取舍：
+
+- **`provides` 只由注册结果反推**，从不读清单声明。内置包目录被删 ⇒ 没有 `skill`；
+  重复命令被丢弃 ⇒ 只计存活的；后端工厂返回 nil ⇒ 没有 `route`。
+- **catalog 条目恒为 `executable=false`**。它是分发元数据，引擎不会加载它；
+  把它标成可执行正是"装了却没出现"这类误报的来源。
+- **引擎不可达不是 5xx**：缺掉引擎那一半时市场目录仍给结论，并明确 `reachable=false`
+  + `detail`，避免"没读到"被读成"没有扩展"。
+
+双侧枚举的一致性由 `scripts/check_tool_policy_parity.py` 的第十个家族断言
+（`Sources` / `KnownProvides` / `ExecutableProvides`），不靠自觉。
 
 ### P1：`provides` 校验
 

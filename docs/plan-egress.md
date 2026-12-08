@@ -1,6 +1,7 @@
 # #1 出网传输层约束：设计与现状盘点
 
-> 状态：**设计稿，未实施**。本文只记录事实与方案，不含代码改动。
+> 状态：**P0 已实施**（`9e02098`），P1/P2 仍是设计。下文「现状」一节记录的是实施前的事实，
+> 保留原样以便对照；P0 的落地形态以「四、分阶段」内的实施注记为准。
 > 参照物：`tmp/deepseek-reasonix/internal/safety/egress/`（已停维护，仅供设计借鉴）。
 
 ## 一、现状（代码事实）
@@ -61,9 +62,23 @@
   让子进程内的 `env_is_offline()` 能读到真实值，兜底判定不再是 "undetermined"。
 - 在子进程环境的 allow 集合里补上代理类变量（为 P1 铺路；当前无代理时为空，行为不变）。
 - 能力探测：启动时确定「本机能否真正断网」（`container` 档可用？Docker/Kiri 在？），
-  结果通过 `GET /v1/system/isolation` 暴露，前端据此显示「强制 / 协作式」而非笼统的「离线」。
+  结果通过隔离状态接口暴露，前端据此显示「强制 / 协作式」而非笼统的「离线」。
 
 **验收**：`network=offline` 且仅有协作式能力时，状态接口返回的能力等级不是「强制」。
+
+**实施注记（P0 已落地）**：原稿写的 `GET /v1/system/isolation` 在实施时**已不存在**，
+端点按实际存在的两条挂：
+
+| 落点 | 位置 | 读者 |
+|---|---|---|
+| `GET /v1/system/egress-capability` | `python-engine/app/api/system.py` → `app/isolation/__init__.py::egress_capability()` | 引擎自己（本机能力快照，无租户维度） |
+| `egress` 字段 | `internal/api/isolation_settings.go` 的 `GET /v1/system/workspace-isolation`（admin） | 管理端设置页 |
+| `egress` 字段 | 同上，`GET /v1/system/pulse`（任意用户） | 首页 |
+
+等级判定只有三档：`container` ⇒ `enforced`；`none`/`job`/`low_il` ⇒ `cooperative`；
+引擎读不到 ⇒ `unknown`。**`unknown` 绝不兜底成 `enforced`** —— 那正是本项要消除的承诺。
+`network=default` 时等级照实回吐，但前端不应把它当告警（`egressPolicyActive`）：
+"配置没开"和"能力不足"是两件事。
 
 ### P1：协作式出口代理（跨平台，本项目的现实选择）
 
