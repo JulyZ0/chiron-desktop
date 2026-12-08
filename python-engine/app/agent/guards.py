@@ -99,6 +99,33 @@ SESSION_MODE_AUTO = "auto"
 SESSION_MODE_YOLO = "yolo"
 _VALID_SESSION_MODES = frozenset({SESSION_MODE_ASK, SESSION_MODE_AUTO, SESSION_MODE_YOLO})
 
+# ── 计划阶段（plan-mode 只读门）────────────────────────────────────────────
+#
+# 与上面的 tools_mode **语义不同，不要混为一谈**：
+# - ``tools_mode`` 是**前端的实时状态**：服务端不存储，随每次提交透传；
+# - ``plan_phase`` 是**服务端的会话状态**：由 Go 侧持久化（刷新不能丢），
+#   经 llm_config 下发到这里。
+# 正因如此，plan_phase 的取值不能由前端"临时改一下"就绕过 —— 除非法它由 host 写入。
+PLAN_PHASE_PLANNING = "planning"
+PLAN_PHASE_AWAITING_APPROVAL = "awaiting_approval"
+PLAN_PHASE_EXECUTING = "executing"
+PLAN_PHASE_DONE = "done"
+_VALID_PLAN_PHASES = frozenset(
+    {
+        PLAN_PHASE_PLANNING,
+        PLAN_PHASE_AWAITING_APPROVAL,
+        PLAN_PHASE_EXECUTING,
+        PLAN_PHASE_DONE,
+    }
+)
+
+#: planning 阶段唯一放行的**写侧**动作。
+#:
+#: ``todo_write`` 不在 ``tool_policy`` 的分级表里（未声明一律 fail-closed 到 write），
+#: 但它只改本轮清单、不碰文件也不触外网 —— 计划阶段恰恰最需要它来列步骤。
+#: 这是**白名单**而非按名字放行一批工具：多登记一个就等于多一条写入路径。
+_PLAN_READONLY_ALLOW: frozenset[str] = frozenset({"todo_write"})
+
 # ask 模式下需要用户确认的「写类工具」：执行类 + 文件写 + git 写 + 浏览器/网络访问类。
 # ⚠️ 同为历史名单（口径比 DANGEROUS_TOOLS 更宽）。判定已改用 tool_policy 的动作分级。
 WRITE_TOOLS: frozenset[str] = frozenset(
@@ -167,6 +194,7 @@ class ToolGuard:
         tool_name: str,
         args: dict[str, Any],
         mode: str = SESSION_MODE_YOLO,
+        plan_phase: str = "",
     ) -> ToolVerdict:
         # 1. secret 参数 → 直接拒绝（与模式无关）
         for key, value in (args or {}).items():
@@ -199,9 +227,33 @@ class ToolGuard:
         # `shell_exec` 既能 `ls` 也能 `rm -rf`，用名字表达策略必然漏；名字本身也随插件变化。
         # 未声明的工具在那边按 write 处理（fail-closed）；yolo 的"全放行"语义由
         # requires_confirmation 内部保持。
-        from app.agent.tool_policy import requires_confirmation, requires_second_check, tool_level
+        from app.agent.tool_policy import READ, requires_confirmation, requires_second_check, tool_level
 
         level = tool_level(tool_name, args)
+
+        # 3.5 计划阶段只读门（**独立于 mode，yolo 不得覆盖**）。
+        #
+        # 为什么必须放在 mode 判定**之前**：yolo 的语义是"不用问用户"，而 plan 的语义是
+        # "这个阶段不允许改东西"。两者不是同一维度的宽严，yolo 不能把 plan 门的 block
+        # 降级成 allow —— 一旦降级，planning 阶段就能直接落盘，"先出计划再动手"的产品约束
+        # 形同虚设。这是本设计里最容易被改坏的一点，改动前请先看
+        # `tests/test_plan_mode_gate.py`。
+        #
+        # fail-closed：`resolve_plan_phase` 把"非空但未知"的取值当 planning 处理；
+        # 空串表示**不是 plan 会话**，正常放行（普通对话不应被误伤）。
+        effective_phase = resolve_plan_phase(plan_phase)
+        if effective_phase == PLAN_PHASE_PLANNING and level != READ and tool_name not in _PLAN_READONLY_ALLOW:
+            return ToolVerdict(
+                "block",
+                reason=(
+                    f"tool '{tool_name}' changes state but the session is still in the "
+                    f"planning phase (level={level}); finish the plan and get it approved first"
+                ),
+                risk_level="high",
+                level=level,
+                second_check=requires_second_check(level),
+            )
+
         if not requires_confirmation(level, mode):
             # second_check 在 allow 路径上**也要带上**：Broker 授权对所有 delete / external
             # 生效（与模式无关）。它现在只表达"这个动作不可逆/触达外部，服务端要判一次
@@ -366,3 +418,29 @@ def resolve_tools_mode(raw: object) -> str:
         return SESSION_MODE_YOLO
     logger.warning("tools_mode %r invalid -> auto (fail-closed)", raw)
     return SESSION_MODE_AUTO
+
+
+def resolve_plan_phase(raw: object) -> str:
+    """归一化会话的计划阶段（``llm_config.plan_phase``）。
+
+    与 ``resolve_tools_mode`` 的**空值语义不同**，不要照抄：
+
+    - **空值 ⇒ ``""``（不是 plan 会话）**：绝大多数普通对话没有计划阶段，
+      必须原样放行；把空值当 planning 会让所有人一提交就被禁写。
+    - **非空但未知 ⇒ ``planning``（fail-closed）**：这不是"没选"，而是"给了一个
+      认不出的阶段"（旧客户端、拼错的枚举、被篡改的请求）。认不出时就按最严的
+      阶段处理 —— 与 tools_mode 把非法值收缩到 auto 是同一条纪律。
+
+    合法值（``planning`` / ``awaiting_approval`` / ``executing`` / ``done``）原样返回。
+    """
+    if isinstance(raw, str):
+        if raw in _VALID_PLAN_PHASES:
+            return raw
+        if raw == "":
+            return ""
+        logger.warning("plan_phase %r invalid -> planning (fail-closed)", raw)
+        return PLAN_PHASE_PLANNING
+    if raw is None:
+        return ""
+    logger.warning("plan_phase %r invalid -> planning (fail-closed)", raw)
+    return PLAN_PHASE_PLANNING

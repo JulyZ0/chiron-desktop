@@ -144,7 +144,12 @@ async def guarded_execute_tool(
     # 必须无条件执行（不能藏在下面某个分支里）。
     from app.agent.guards import SESSION_MODE_ASK, ToolVerdict
 
-    verdict = runtime._tool_guard.evaluate(tool_name, targs or {}, runtime._current_mode)
+    verdict = runtime._tool_guard.evaluate(
+        tool_name,
+        targs or {},
+        runtime._current_mode,
+        getattr(runtime, "_current_plan_phase", ""),
+    )
 
     # ── 服务端授权（Tool Broker）：危险工具的判定权威在服务端 ──
     #

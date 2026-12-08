@@ -52,6 +52,12 @@ GO_CATALOG_FILE = ROOT / "internal" / "api" / "llm_providers.go"
 PY_CATALOG_FILE = ROOT / "python-engine" / "app" / "providers" / "catalog.py"
 GO_TOOLS_MODE_FILE = ROOT / "internal" / "api" / "mode.go"
 PY_TOOLS_MODE_FILE = ROOT / "python-engine" / "app" / "agent" / "guards.py"
+#: 第九族：**计划阶段（plan-mode 只读门）**。Go 是 `plan_mode.go` 的 `validPlanPhases`，
+#: 引擎是 `guards.py` 的 `_VALID_PLAN_PHASES`。
+#:
+#: 漂移的代价是**门默默失效**：Go 侧多一个引擎不认的阶段 ⇒ `resolve_plan_phase`
+#: fail-closed 收缩成 `planning`，用户以为自己在执行阶段却被禁写；反过来引擎少一个
+#: 合法阶段 ⇒ 那个阶段下写入门形同虚设。两侧必须同集，且**权威在 Go**（阶段由 host 写）。
 #: 第七族（工具执行模式）**只剩 Go ↔ Python 两侧**：对话设置已移除"询问/自动/全自动"
 #: 选择（2026-11），前端不再携带 `tools_mode`，因此没有 TS 侧可取。``ask`` / ``auto``
 #: 仍保留在协议里供旧客户端与无人值守策略使用，两侧仍必须同集。
@@ -61,6 +67,10 @@ GO_TERMINAL_FILE = ROOT / "internal" / "api" / "subagent_cancel.go"
 PY_TERMINAL_FILE = ROOT / "python-engine" / "app" / "subagent" / "store.py"
 #: 引擎侧第二处终态集合（"哪些终态要回传给父会话"），与 `_TERMINAL_STATUSES` 必须同集。
 PY_REPORT_FILE = ROOT / "python-engine" / "app" / "subagent" / "reporting.py"
+#: 第九族：**计划阶段**. Go 是 `plan_mode.go` 的 `validPlanPhases`，
+#: 引擎是 `guards.py` 的 `_VALID_PLAN_PHASES`（权威在 Go：阶段由 host 写入并持久化）。
+GO_PLAN_PHASE_FILE = ROOT / "internal" / "api" / "plan_mode.go"
+PY_PLAN_PHASE_FILE = ROOT / "python-engine" / "app" / "agent" / "guards.py"
 
 #: **跨语言共享的 Redis 键前缀**。两侧各写一份字面量，且**各自都有测试钉住自己的那一份** ——
 #: 危险正在这里：改了 Go 侧、被自己的测试拦下、顺手把 Go 的测试也改了，**Python 侧却忘了改**
@@ -290,6 +300,35 @@ def parse_py_session_modes(text: str) -> set[str]:
     }
 
 
+def parse_go_plan_phases(text: str) -> set[str]:
+    """解析 ``plan_mode.go``：``PlanPhaseX = "value"`` 常量 + ``validPlanPhases`` 的键。
+
+    与 ``parse_go_tools_modes`` 同理：map 的键是**常量名**而不是字面量，
+    所以要先建常量到取值的映射，再把键翻译成取值。
+    """
+    consts = dict(re.findall(r'(?m)^\s*(PlanPhase[A-Za-z0-9_]*)\s*=\s*"([a-z_]+)"', text))
+    block = re.search(r"validPlanPhases\s*=\s*map\[string\]bool\{(.*?)\}", text, re.S)
+    if not block:
+        return set()
+    return {
+        consts.get(key, key)
+        for key in re.findall(r"([A-Za-z0-9_]+)\s*:\s*true", block.group(1))
+    }
+
+
+def parse_py_plan_phases(text: str) -> set[str]:
+    """解析 ``guards.py``：``PLAN_PHASE_X = "value"`` 常量 + ``_VALID_PLAN_PHASES`` 的成员。"""
+    # 常量名里含下划线（PLAN_PHASE_AWAITING_APPROVAL），所以字符类是 [A-Z0-9_]+ 而不是 [A-Z]+。
+    consts = dict(re.findall(r'(?m)^(PLAN_PHASE_[A-Z0-9_]+)\s*=\s*"([a-z_]+)"', text))
+    block = re.search(r"_VALID_PLAN_PHASES\s*=\s*frozenset\(\s*\{(.*?)\}\s*\)", text, re.S)
+    if not block:
+        return set()
+    return {
+        consts.get(name, name)
+        for name in re.findall(r"([A-Z][A-Z0-9_]*)", block.group(1))
+    }
+
+
 # 前端不再暴露工具执行模式，故不再有 TS 侧解析器（见 TS_TOOLS_MODE_FILE 处的说明）。
 
 
@@ -488,6 +527,37 @@ def main() -> int:
         )
 
     total = sum(len(v) for v in go_table.values())
+    # 第九族：**计划阶段（plan-mode 只读门）** —— Go `plan_mode.go` ↔ 引擎 `guards.py`。
+    #
+    # 与第七族（tools_mode）同样用**集合比对**，理由也一样：只在一侧新增一个阶段
+    # 正是最需要拦的方向。但两族的**权威侧相反** —— tools_mode 的取值是前端/请求带来的，
+    # 引擎与 Go 都得认；plan_phase 由 host 写入并持久化，所以**权威在 Go**。
+    #
+    # 漂移后果：Go 多一个引擎不认的阶段 ⇒ 引擎 fail-closed 收缩成 planning，
+    # 用户以为在 executing 却被禁写；引擎少一个 ⇒ 那个阶段的写入门形同虚设。
+    go_plan = (
+        parse_go_plan_phases(GO_PLAN_PHASE_FILE.read_text(encoding="utf-8"))
+        if GO_PLAN_PHASE_FILE.exists()
+        else set()
+    )
+    py_plan = (
+        parse_py_plan_phases(PY_PLAN_PHASE_FILE.read_text(encoding="utf-8"))
+        if PY_PLAN_PHASE_FILE.exists()
+        else set()
+    )
+    if not go_plan or not py_plan:
+        problems.append(
+            f"PLAN_PHASE: 解析为空（Go {sorted(go_plan) or '—'} / Python {sorted(py_plan) or '—'}）"
+            " —— 表名或文件位置变了，请更新本脚本的解析规则"
+        )
+    elif go_plan != py_plan:
+        problems.append(
+            f"PLAN_PHASE: 两侧不一致 —— 只在 Go {sorted(go_plan - py_plan) or '-'}；"
+            f"只在 Python {sorted(py_plan - go_plan) or '-'}"
+            "（Go 多一个: 引擎收缩成 planning 把用户卡住；Python 少一个: 该阶段写入门失效）"
+            " —— 本族**权威在 Go**（阶段由 host 写入并持久化）"
+        )
+
     if problems:
         print("FAIL: Go 与 Python 的判定/目录/键约定已漂移（两侧必须同构）：")
         for problem in problems:
@@ -501,7 +571,8 @@ def main() -> int:
         f"（{'/'.join(sorted(go_modes))}），提供商目录 {len(go_catalog)} 条，"
         f"共享键前缀 {len(SHARED_REDIS_KEY_PREFIXES)} 个，共享常量 {len(SHARED_CONSTANTS)} 个，"
         f"工具执行模式 {len(go_tm)} 个（{'/'.join(sorted(go_tm))}，Go/Python 一致），"
-        f"子 Agent 终态 {len(go_term)} 个（{'/'.join(sorted(go_term))}）。"
+        f"子 Agent 终态 {len(go_term)} 个（{'/'.join(sorted(go_term))}），"
+        f"计划阶段 {len(go_plan)} 个（{'/'.join(sorted(go_plan))}，Go/Python 一致）。"
     )
     return 0
 

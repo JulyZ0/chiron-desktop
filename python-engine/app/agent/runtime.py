@@ -2677,10 +2677,16 @@ class AgentRuntime:
         # 服务端不再有任何存储可查（曾存 Redis，由 /v1/mode 写）。
         # 缺失或取值非法时 fail-safe 到 auto —— 既不按 yolo 静默放开全部工具，
         # 也不会像 ask 那样把每个写操作都拦下来（见 guards.resolve_tools_mode）。
-        from app.agent.guards import resolve_tools_mode
+        from app.agent.guards import resolve_plan_phase, resolve_tools_mode
 
         self._current_mode = resolve_tools_mode(
             (task.llm_config or {}).get("tools_mode")
+        )
+        # 计划阶段：与 tools_mode 走**同一通道**下发，但语义相反 —— 它是服务端持久化的
+        # 会话状态（Go 侧写 Redis，刷新不丢），不是前端实时状态。空值表示"不是 plan 会话"，
+        # 引擎照常放行；非空但未知时 resolve_plan_phase 收缩到 planning（fail-closed）。
+        self._current_plan_phase = resolve_plan_phase(
+            (task.llm_config or {}).get("plan_phase")
         )
 
         # ── 0.4b 任务预算（五轴）────────────────────────────────────────────

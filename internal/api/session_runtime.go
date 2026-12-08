@@ -87,6 +87,12 @@ type runtimeView struct {
 	Provider   string         `json:"provider,omitempty"`
 	Compaction map[string]any `json:"compaction,omitempty"`
 	Context    map[string]any `json:"context,omitempty"`
+	// PlanPhase 是计划阶段（planning / awaiting_approval / executing / done），空 = 普通对话。
+	//
+	// **它与 tools_mode 的存放位置刻意不同**：tools_mode 是前端实时状态，服务端不存；
+	// plan_phase 是 host 会话状态，必须持久化 —— 刷新页面、换标签页、重连都不能让
+	// "还在 planning 不许改文件"的约束消失。取值与校验见 plan_mode.go。
+	PlanPhase string `json:"plan_phase,omitempty"`
 	// ContextSnapshot 是**最近一轮**的上下文构成（used/limit/breakdown/largest/…）。
 	//
 	// 为什么必须落在这里：它原本只活在浏览器内存的 per-session run state 里 ——
@@ -158,6 +164,19 @@ func (h *SessionRuntimeHandler) PutRuntime(w http.ResponseWriter, r *http.Reques
 		var payload map[string]any
 		if json.Unmarshal(raw, &payload) != nil {
 			BadRequest(w, "invalid context_snapshot: must be an object")
+			return
+		}
+	}
+	// 计划阶段：非法值直接拒绝，**不**静默收缩（收缩会把认不出的值持久化，
+	// 让用户卡在一个自己没选过的阶段里）。空串 = 结束 plan 会话，合法。
+	if raw, ok := patch["plan_phase"]; ok && len(raw) > 0 && string(raw) != "null" {
+		var v string
+		if json.Unmarshal(raw, &v) != nil {
+			BadRequest(w, "invalid plan_phase: must be a string")
+			return
+		}
+		if _, valid := normalizePlanPhase(strings.TrimSpace(v)); !valid {
+			BadRequest(w, "invalid plan_phase")
 			return
 		}
 	}
@@ -312,6 +331,7 @@ func (h *SessionRuntimeHandler) saveRuntime(ctx context.Context, tenant, session
 		args := []any{"HSET", key}
 		for _, pair := range [][2]string{
 			{"model", state.Model}, {"provider", state.Provider},
+			{"plan_phase", state.PlanPhase},
 			{"updated_at", state.UpdatedAt}, {"updated_by", state.UpdatedBy},
 		} {
 			args = append(args, pair[0], pair[1])
@@ -375,6 +395,12 @@ type agentConfig struct {
 	toolsMode resolvedValue
 	model     resolvedValue
 	provider  resolvedValue
+	// planPhase **不参与优先级链**，直接取会话状态（空 = 普通对话）。
+	//
+	// 为什么单独一格而不走 `pick`：pick 的第一优先级是 explicit（请求体），
+	// 而 plan_phase 恰恰**不能**由前端在提交时改写 —— 否则 planning 的只读约束
+	// 只要换一次请求参数就绕过了。它只能由 PATCH /runtime 或 host 自己推进。
+	planPhase string
 }
 
 // resolveAgentConfig 是**唯一**的解析实现。两条提交链路都必须调用它。
@@ -405,6 +431,10 @@ func (h *SessionRuntimeHandler) resolveAgentConfig(userID string, state *runtime
 	}
 	if cfg.provider.Value == "" {
 		cfg.provider.Source = "auto"
+	}
+	// 计划阶段直接取会话状态，不走 explicit：它必须由 host 控制（见 agentConfig 注释）。
+	if state != nil {
+		cfg.planPhase = state.PlanPhase
 	}
 	return cfg
 }
@@ -438,6 +468,12 @@ func applyResolvedLLMConfig(ctx context.Context, llmConfig map[string]interface{
 	}
 	llmConfig["mode"] = cfg.mode.Value
 	llmConfig["tools_mode"] = cfg.toolsMode.Value
+	// plan_phase 只在**确实处于某个阶段**时下发：空值不写，引擎侧按"普通对话"处理。
+	// 写空串虽然等价（resolve_plan_phase 对空串返回 ""），但会让 llm_config 多出一个
+	// 无意义的键，排查时容易被误读成"这个会话处于某个未命名阶段"。
+	if cfg.planPhase != "" {
+		llmConfig["plan_phase"] = cfg.planPhase
+	}
 	llmConfig["model"] = cfg.model.Value
 	applyCostDefaults(ctx, llmConfig, cfg.model.Value)
 	if cfg.provider.Value != "" {
@@ -556,6 +592,10 @@ func applyRuntimePatch(state *runtimeView, patch map[string]json.RawMessage, use
 	if raw, ok := patch["provider"]; ok {
 		assign(raw, &state.Provider)
 	}
+	if raw, ok := patch["plan_phase"]; ok {
+		// 取值校验在 PutRuntime 里完成（非法值直接 400，不写状态）。
+		assign(raw, &state.PlanPhase)
+	}
 	if raw, ok := patch["compaction"]; ok {
 		if len(raw) == 0 || string(raw) == "null" {
 			state.Compaction = nil
@@ -603,6 +643,10 @@ func mergeRuntime(view *runtimeView, pairs map[string]string) {
 			if value != "" {
 				view.Provider = value
 			}
+		case "plan_phase":
+			// 空值表示"已结束 plan 会话"：不要把它当成"Redis 没写"而忽略，
+			// 否则 DB 里残留的旧阶段会复活。
+			view.PlanPhase = value
 		case "compaction":
 			var m map[string]any
 			if json.Unmarshal([]byte(value), &m) == nil {
