@@ -35,19 +35,16 @@
  *    **不要**为了提高覆盖率把整个项目改回全部隔离。
  */
 
-/** 不碰 DOM 的纯逻辑用例：node 环境 + 复用模块图（90 个）。 */
+/** 不碰 DOM 的纯逻辑用例：node 环境 + 复用模块图（87 个）。 */
 export const NODE_ENV_TESTS: readonly string[] = [
   'src/api/__tests__/deps.spec.ts',
   'src/api/__tests__/knowledgeStatus.spec.ts',
   'src/api/__tests__/listModels.spec.ts',
-  'src/api/__tests__/localDeviceToken.spec.ts',
   'src/api/__tests__/memoryOrganize.spec.ts',
-  'src/api/__tests__/sseConnection.spec.ts',
   'src/components/__tests__/accountMenu.spec.ts',
   'src/components/chat/__tests__/chat-types.spec.ts',
   'src/components/chat/__tests__/chatHistory.test.ts',
   'src/components/chat/__tests__/chatLayout.spec.ts',
-  'src/components/chat/__tests__/chatPrefill.spec.ts',
   'src/components/chat/__tests__/contextChips.spec.ts',
   'src/components/chat/__tests__/diffParse.spec.ts',
   'src/components/chat/__tests__/effort.spec.ts',
@@ -143,6 +140,7 @@ export const SHARED_DOM_TESTS: readonly string[] = [
   'src/components/chat/__tests__/ChatHealthPanel.spec.ts',
   'src/components/chat/__tests__/ChatReferenceDock.spec.ts',
   'src/components/chat/__tests__/ChatStatusBar.spec.ts',
+  'src/components/chat/__tests__/chatPrefill.spec.ts',
   'src/components/chat/__tests__/ContextLayers.spec.ts',
   'src/components/chat/__tests__/ContextRing.spec.ts',
   'src/components/chat/__tests__/KnowledgeBadge.spec.ts',

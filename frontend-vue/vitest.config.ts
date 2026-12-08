@@ -76,7 +76,10 @@ export default defineConfig({
           setupFiles: ['src/test-setup.ts'],
           include: ['src/**/*.{test,spec}.ts'],
           exclude: ['node_modules/**', 'dist/**', ...NODE_ENV_TESTS, ...SHARED_DOM_TESTS],
-          isolate: false,
+          // 必须是 true：这组收容所有 `vi.mock` / `vi.resetModules` / `enableAutoUnmount`
+          // 用例，三者都与共享模块图机制冲突（写 false 会让它们在同 worker 内互相污染，
+          // 典型症状是 `enableAutoUnmount cannot be called more than once` 与串味 mock）。
+          isolate: true,
           pool: 'forks',
           testTimeout: 15_000,
           hookTimeout: 20_000,
