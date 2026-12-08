@@ -775,6 +775,17 @@ html[data-theme^='zcode-'] .settings-header {
     min-height: 48px;
 }
 
+/* Home 页两块卡片自己写了圆角：`.command-bar` 16px、`.panel` 14px，都绕过了
+   `--sig-radius-card`（ZCode 下 12px）。不收口的话，同一套皮肤里 Home 的卡片
+   比聊天页圆一圈，且换主题时其它卡片跟着变、这两处不变。
+   只改圆角、不改间距与阴影：那两项 Home 有意比聊天页更松，属于页面密度而非
+   主题性格，收进 token 反而会让首页失去呼吸感。 */
+html[data-theme^='zcode-'] .command-bar,
+html[data-theme^='zcode-'] .home-main .panel,
+html[data-theme^='zcode-'] .home-aside .panel {
+    border-radius: var(--sig-radius-card);
+}
+
 /* ── 空会话首屏：去掉衬线渐变，回到 ZCode 的平面标题 ───────── */
 
 html[data-theme^='zcode-'] .hero-aurora {
