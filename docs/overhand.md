@@ -128,11 +128,26 @@ Go：`internal/api/plugin_oauth.go` + `routes_plugin.go` 的四条路由
 否则前端每次保存都让 `plugins.json` 抖动。回归：`plugin_oauth_test.go`、
 `plugin_oauth_update_test.go`、`tests/test_mcp_oauth.py`、`tests/test_mcp_oauth_flow.py`。
 
-**#5 Host 侧判定权（推荐下一项）**
-`agentgoal.Evaluate` / `evidence.Collector` 已接在 `internal/api/submit_handler.go`
-（`agentgoal` 在 393/432 行真实调用）。**剩余缺口**：计划审批与修订 diff、
-plan-mode 只读门、回合 verify 冻结、验收证据报告。这是「Agent 可信度」问题的根本，
-值得单独立项。
+**#5 Host 侧判定权（已完成 P0→P3）**
+设计见 `docs/plan-host-adjudication.md`，四块全部落地：
+
+| 块 | 提交 | 内容 |
+|---|---|---|
+| P0 | `abfa6a6` | 回合 verify 冻结：改而未验的路径跨轮累计，第 2 轮仍无验证即拒绝收尾 |
+| P1 | `fb61573` | 验收证据报告：`Acceptance(goalBefore, report, collector)` 纯投影，未验证项显式披露 |
+| P2 | `6b0ed44` | plan-mode 只读门：`planning` 阶段禁写，门在模式判定**之前**（yolo 不可覆盖），未知 phase fail-closed |
+| P3 | `e94c221` | 计划审批与修订 diff：Redis `plan:{sid}`，Lua CAS 审批，改稿即失效，stale epoch 由 broker 拒 |
+
+三条贯穿性原则（改动时别破坏）：
+- **判定权在 host**：引擎只上报自己持有的凭据，不读存储、不自授权。
+- **失效方向按语义定**：`goal` 读不到 fail-soft（重跑一轮），`plan` 读不到 fail-closed
+  （拒绝 `executing`）—— 因为 plan 是「允许改代码」的授权。
+- **裸 `GET`+`SET` 不叫 CAS**：审批走单条 Lua `Eval`，否则并发下两个请求都读到旧
+  revision、「revision 不匹配即 409」形同虚设。
+
+**已知遗留**（不影响后端可用性）：前端尚无计划批准/驳回 UI 与 diff 展示入口，
+目前只能经 API 使用；`chat-history.ts` 的历史留痕只存 outcome/reasons，不含
+`acceptance.unverified`（实时可见、刷新后不可见）。
 
 **#1 出网传输层约束（工作量大，高风险）**
 `network=offline` 只是工具级拦截（`NETWORK_TOOL_NAMES`，见 `app/isolation_policy.py`），
@@ -206,10 +221,9 @@ MCP 四个测试文件，正好绕过了 `test_plugins.py`。
 
 ## 七、下一步
 
-1. **#5** 剩余子项已有设计：`docs/plan-host-adjudication.md`（P0 回合 verify 冻结 →
-   P1 验收证据报告 → P2 plan-mode 只读门 → P3 计划审批与修订 diff）。建议**单独从 P0 开工**：
-   纯 Go、复用 `evidence.UnverifiedMutations()` 与 `goalEnforcePromptFor`，是唯一能立刻兑现
-   「Agent 可信度」的最小切片。实施前需确认设计文档第四节的三点产品决策。
+1. **#5 已闭环**（P0→P3 全部提交，见第三节）。剩余的是**前端入口**：计划批准/驳回
+   UI 与修订 diff 展示——后端四个端点已就绪，但用户在界面上还点不到。另需补
+   `chat-history.ts` 的 `acceptance.unverified` 历史留痕。
 2. **#1** / **#9** 工作量大、风险高，设计先行，不要顺手改。
 3. **#10** 已闭环，剩可选的打磨：OAuth `state` 目前存本地文件（多副本部署下不共享，
    需要粘性会话或改 Redis）；token 撤销只删本地，未调授权服务器的 revocation 端点。
