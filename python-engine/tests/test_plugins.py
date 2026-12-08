@@ -233,10 +233,17 @@ async def test_registry_owner_isolation():
 # ── 连接池：配置去重共享 + 用户释放 ──────────────────────────────────────
 
 class _FakeMCPClient:
-    """替代 MCPClient：start 后提供固定工具。"""
+    """替代 MCPClient：start 后提供固定工具。
 
-    def __init__(self, servers):
+    `MCPClient` 的构造签名会随功能演进（如 OAuth 的 `oauth_user_id`）。替身若把
+    参数逐字钉死，生产代码每加一个可选参数就整片用例崩掉，且报错是 TypeError 而非
+    断言失败，容易被误读成"功能坏了"。这里显式接住测试真正关心的那两个，其余吞掉。
+    """
+
+    def __init__(self, servers, *, role="engine", oauth_user_id="", **_kwargs):
         self._servers = servers
+        #: 池按**用户**建连接，OAuth 凭据因此不串号 —— 留作断言点。
+        self.oauth_user_id = oauth_user_id
         self.tools = []
         self.closed = False
 
