@@ -767,6 +767,14 @@ html[data-theme^='zcode-'] .login-title {
     letter-spacing: 0;
 }
 
+/* 系统设置页自己写了 `<header class="settings-header">`，**没有**走 `AdminPage`，
+   所以上面的 `.admin-page-header` 也命中不了它。它的 h1 已是 `--fs-2xl` /
+   `--fw-semibold`，缺的只是 48px 高度。间距由它自己的 `margin-block-end` 提供
+   （父级 `.settings` 只有 padding、没有 gap），这里不再加 margin。 */
+html[data-theme^='zcode-'] .settings-header {
+    min-height: 48px;
+}
+
 /* ── 空会话首屏：去掉衬线渐变，回到 ZCode 的平面标题 ───────── */
 
 html[data-theme^='zcode-'] .hero-aurora {
