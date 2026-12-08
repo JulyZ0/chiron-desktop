@@ -75,6 +75,12 @@ type MCPPlugin struct {
 	// 能读到的进程里"。只能对确定不含写/删/外部副作用、且不持有高权限凭据的 server 声明
 	// （例如 xerj 这类只读检索服务）。审计见 app/plugins/audit.py。
 	ReadOnly bool `json:"read_only,omitempty"`
+	// OAuth：插件级的 OAuth 客户端配置（见 plugin_oauth.go）。
+	//
+	// 为什么放在插件条目上而不是全局配置：每个 MCP server 的授权服务器与 client
+	// 注册各不相同，全局一份无法表达。它属于「执行输入」——换 client 等于换身份，
+	// 所以计入审批摘要（v3），改动会重置 `approved`。
+	OAuth *PluginOAuth `json:"oauth,omitempty"`
 }
 
 // pluginsFile is the on-disk structure of plugins.json.
@@ -192,9 +198,14 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Description string            `json:"description"`
 		Version     string            `json:"version"`
 		ReadOnly    bool              `json:"read_only,omitempty"`
+		OAuth       *PluginOAuth      `json:"oauth,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	if err := validatePluginOAuth(body.OAuth, body.Transport); err != nil {
+		BadRequest(w, err.Error())
 		return
 	}
 	// 传输方式决定必填字段：stdio 要 command、http_sse 要 url，两者互斥。
@@ -204,7 +215,7 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Name: name, Transport: body.Transport, Command: body.Command,
 		Args: body.Args, Env: body.Env, URL: body.URL,
 		Description: body.Description, Version: body.Version,
-		Status: "active", ReadOnly: body.ReadOnly,
+		Status: "active", ReadOnly: body.ReadOnly, OAuth: normalizePluginOAuth(body.OAuth),
 	}
 	if err := validatePluginTransportShape(candidate); err != nil {
 		BadRequest(w, err.Error())
@@ -244,7 +255,7 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Name: name, Transport: candidate.Transport, Command: body.Command,
 		Args: body.Args, Env: body.Env, URL: body.URL,
 		Description: body.Description, Version: body.Version, Status: "active",
-		ReadOnly: body.ReadOnly,
+		ReadOnly: body.ReadOnly, OAuth: candidate.OAuth,
 	}
 	plugins = append(plugins, plugin)
 
@@ -333,10 +344,33 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Version     *string            `json:"version,omitempty"`
 		Status      *string            `json:"status,omitempty"`
 		ReadOnly    *bool              `json:"read_only,omitempty"`
+		// OAuth 用 RawMessage：*PluginOAuth 分不清「未提供」与「显式置空」，
+		// 而清空 OAuth 配置（传 null）是合法操作。nil 表示未提供。
+		OAuth json.RawMessage `json:"oauth,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)
 		return
+	}
+	var oauthProvided bool
+	var oauthValue *PluginOAuth
+	// client_secret 在列表接口里是脱敏值（`redacted`），前端拿不到原值。因此
+	// 「字段缺席」必须理解为**保持原值**，只有显式给空串才视为清空 —— 否则用户
+	// 只改 scopes 保存一次，就会把机密客户端的 secret 悄悄抹掉。
+	var oauthSecretProvided bool
+	if len(body.OAuth) > 0 {
+		oauthProvided = true
+		if strings.TrimSpace(string(body.OAuth)) != "null" {
+			if err := json.Unmarshal(body.OAuth, &oauthValue); err != nil {
+				BadRequest(w, "invalid oauth config")
+				return
+			}
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(body.OAuth, &fields); err == nil {
+				_, oauthSecretProvided = fields["client_secret"]
+			}
+		}
+		oauthValue = normalizePluginOAuth(oauthValue)
 	}
 	if body.Status != nil && *body.Status != "active" && *body.Status != "inactive" {
 		BadRequest(w, "status must be active or inactive")
@@ -344,7 +378,7 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Transport == nil && body.Command == nil && body.Args == nil && body.Env == nil &&
 		body.URL == nil && body.Description == nil && body.Version == nil &&
-		body.Status == nil && body.ReadOnly == nil {
+		body.Status == nil && body.ReadOnly == nil && !oauthProvided {
 		BadRequest(w, "nothing to update")
 		return
 	}
@@ -394,6 +428,13 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		if body.ReadOnly != nil {
 			plugins[i].ReadOnly = *body.ReadOnly
 		}
+		if oauthProvided {
+			// secret 缺席 ⇒ 沿用已存值；显式空串 ⇒ 清空。
+			if oauthValue != nil && !oauthSecretProvided && plugins[i].OAuth != nil {
+				oauthValue.ClientSecret = plugins[i].OAuth.ClientSecret
+			}
+			plugins[i].OAuth = oauthValue
+		}
 		if err := validatePluginTransportShape(plugins[i]); err != nil {
 			BadRequest(w, err.Error())
 			return
@@ -405,6 +446,12 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if err := validatePluginOAuth(plugins[i].OAuth, transportOf(plugins[i])); err != nil {
+			BadRequest(w, err.Error())
+			return
+		}
+		// 上面 normalize 过一次，这里落盘的是归一化后的形状（全空 ⇒ nil）。
+		plugins[i].OAuth = normalizePluginOAuth(plugins[i].OAuth)
 		// H24：**任何影响"到底执行什么"的改动都要让旧授权失效**。
 		//
 		// 旧实现只对 `Command` 重置 `Approved`：于是把 `args` 从 `["--read-only"]` 改成
@@ -430,7 +477,11 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, p := range plugins {
 		if p.Name == name {
-			OK(w, p)
+			// 与列表接口同口径：`client_secret` 是凭据，读接口一律脱敏。
+			// 写接口若回明文，用户每保存一次浏览器/日志里就多一份 secret。
+			view := []MCPPlugin{p}
+			maskSensitiveEnv(view)
+			OK(w, view[0])
 			return
 		}
 	}

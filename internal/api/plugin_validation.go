@@ -284,6 +284,10 @@ func maskSensitiveEnv(plugins []MCPPlugin) {
 			}
 		}
 		plugins[i].URL = maskPluginURL(plugins[i].URL)
+		if o := plugins[i].OAuth; o != nil && o.ClientSecret != "" {
+			// client_secret 与 env 里的 token 同一性质：列表回显即泄漏。
+			o.ClientSecret = "redacted"
+		}
 	}
 }
 

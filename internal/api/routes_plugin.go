@@ -22,4 +22,14 @@ func registerPluginRoutes(mux *http.ServeMux, pluginHandler *PluginHandler, auth
 	mux.Handle("PUT /v1/plugins/{name}", authMW(rlMW(http.HandlerFunc(pluginHandler.Update))))
 	mux.Handle("POST /v1/plugins/{name}/test", authMW(rlMW(http.HandlerFunc(pluginHandler.Test))))
 	mux.Handle("DELETE /v1/plugins/{name}", authMW(rlMW(http.HandlerFunc(pluginHandler.Uninstall))))
+
+	// ── #10 MCP OAuth ──
+	// 发起授权 / 查状态 / 撤销：都要求登录（归属由 authMW 的 claims 决定）。
+	mux.Handle("POST /v1/plugins/{name}/oauth/begin", authMW(rlMW(http.HandlerFunc(pluginHandler.BeginOAuth))))
+	mux.Handle("GET /v1/plugins/{name}/oauth/status", authMW(rlMW(http.HandlerFunc(pluginHandler.OAuthStatus))))
+	mux.Handle("DELETE /v1/plugins/{name}/oauth", authMW(rlMW(http.HandlerFunc(pluginHandler.RevokeOAuth))))
+	// 回调**必须公开**：浏览器从第三方授权服务器 302 回来时带不了 Authorization 头。
+	// 认证靠一次性 state（10 分钟、用后即删，见 plugin_oauth.go），并且只做
+	// "按 state 反查归属用户 → 转交引擎换 token → 302 回前端"，不回显任何凭据。
+	mux.Handle("GET /v1/plugins/oauth/callback", rlMW(http.HandlerFunc(pluginHandler.OAuthCallback)))
 }

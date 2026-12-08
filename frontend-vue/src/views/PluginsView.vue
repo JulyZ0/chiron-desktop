@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, markRaw } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, markRaw } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   Button, Input, Modal, Switch, Tag, Popconfirm, Tabs, TabPane, message, Select,
@@ -40,6 +40,13 @@ interface Plugin {
   status: string
   /** 用户级「每插件一次性授权」：是否已被本用户确认可执行（后端 plugins.json 的 approved）。 */
   approved?: boolean
+  /** 插件级 OAuth 客户端配置（仅 http_sse 有意义）。client_secret 列表返回时已脱敏。 */
+  oauth?: {
+    client_id?: string
+    client_secret?: string
+    scopes?: string
+    redirect_uri?: string
+  }
 }
 
 const router = useRouter()
@@ -132,6 +139,8 @@ const form = ref({
   command: '', argsText: '', envText: '',
   url: '',
   description: '', version: '1.0.0',
+  /** OAuth（仅 http_sse）：这些字段属于插件条目，不是全局配置。 */
+  oauthClientId: '', oauthClientSecret: '', oauthScopes: '', oauthRedirectUri: '',
 })
 /** 当前编辑的是否为 HTTP 传输（决定显示 command/args 还是 url）。 */
 const isHttp = computed(() => form.value.transport === 'http_sse')
@@ -185,7 +194,21 @@ onMounted(() => {
   loadAuthorization()
   loadZcodePackages()
   loadBuiltinPlugins()
+  // OAuth 授权在**系统浏览器**里完成（第三方域名不留在应用内）。用户切回来时
+  // 窗口重新获得焦点，正是刷新授权状态的时机 —— 否则徽标会一直停在「需授权」，
+  // 让人以为授权没成功。
+  window.addEventListener('focus', refreshOAuthStatus)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('focus', refreshOAuthStatus)
+})
+
+/** 窗口回到前台时刷新 OAuth 状态（失败静默，同 loadOAuthStatus）。 */
+function refreshOAuthStatus() {
+  if (!plugins.value.length) return
+  void loadOAuthStatus(plugins.value)
+}
 
 
 const filtered = computed(() => {
@@ -201,11 +224,89 @@ async function loadPlugins() {
   try {
     const res = await api.get('/v1/plugins')
     plugins.value = res.data?.data || []
+    await loadOAuthStatus(plugins.value)
   } catch {
     error.value = true
     message.error(t('errors.failed_to_fetch_plugin_list'))
   } finally {
     loading.value = false
+  }
+}
+
+// ── #10 MCP OAuth：授权状态 / 发起 / 撤销 ──
+//
+// 与上面的「授权插件执行」（approved）是**两件事**：
+//   approved  = 用户同意在这台机器上运行该 server（本地闸）；
+//   oauth     = server 的远端要求 OAuth，浏览器跳一次第三方同意（远端闸）。
+// 顺序固定：先 approved，才能发起 oauth（后端 begin 会 409）。
+interface OAuthStatus {
+  authorized: boolean
+  scope?: string
+  expired?: boolean
+}
+
+const oauthStatus = ref<Record<string, OAuthStatus>>({})
+const oauthBusy = ref('')
+
+/**
+ * 拉取 http_sse 插件的授权状态。
+ *
+ * 失败**静默**：状态只是个徽标，引擎未就绪时不该让整个插件页报错。
+ */
+async function loadOAuthStatus(list: Plugin[]) {
+  // 只查真正配了 OAuth 的插件：没配 client_id 的 server 不涉及远端授权，
+  // 给它显示「需授权」会误导用户去点一个用不上的按钮。
+  const oauthPlugins = list.filter(p => p.transport === 'http_sse' && p.oauth?.client_id)
+  await Promise.all(oauthPlugins.map(async (p) => {
+    try {
+      const res = await api.get(`/v1/plugins/${encodeURIComponent(p.name)}/oauth/status`)
+      oauthStatus.value[p.name] = res.data?.data || { authorized: false }
+    } catch {
+      oauthStatus.value[p.name] = { authorized: false }
+    }
+  }))
+}
+
+/** 该插件是否走远端 OAuth（决定徽标/按钮是否出现）。 */
+function hasOAuth(p: Plugin): boolean {
+  return p.transport === 'http_sse' && !!p.oauth?.client_id
+}
+
+/**
+ * 发起 OAuth：后端返回授权地址，交给系统浏览器打开。
+ *
+ * 用 `window.open` 而不是应用内跳转：授权服务器是第三方域名，主进程的
+ * `setWindowOpenHandler` 会把它交给系统浏览器（见 AboutPanel 的注释），
+ * 会话不会离开本应用。
+ */
+async function authorizeOAuth(p: Plugin) {
+  oauthBusy.value = p.name
+  try {
+    const res = await api.post(`/v1/plugins/${encodeURIComponent(p.name)}/oauth/begin`, {})
+    const authorizeUrl = res.data?.data?.authorize_url
+    if (!authorizeUrl) {
+      message.error(t('errors.operation_failed'))
+      return
+    }
+    window.open(String(authorizeUrl), '_blank', 'noopener')
+    message.info(t('common.mcp_oauth_browser_hint'))
+  } catch (e) {
+    message.error(serverErrorMessage(e, t('errors.operation_failed')))
+  } finally {
+    oauthBusy.value = ''
+  }
+}
+
+async function revokeOAuth(p: Plugin) {
+  oauthBusy.value = p.name
+  try {
+    await api.delete(`/v1/plugins/${encodeURIComponent(p.name)}/oauth`)
+    oauthStatus.value[p.name] = { authorized: false }
+    message.success(t('common.mcp_oauth_revoked'))
+  } catch (e) {
+    message.error(serverErrorMessage(e, t('errors.operation_failed')))
+  } finally {
+    oauthBusy.value = ''
   }
 }
 
@@ -294,6 +395,11 @@ function openEdit(p: Plugin) {
     url: p.url || '',
     description: p.description || '',
     version: p.version || '1.0.0',
+    oauthClientId: p.oauth?.client_id || '',
+    // 列表返回的是脱敏值（`redacted`）；不回填它，否则用户一保存就把真实 secret 覆盖成占位符。
+    oauthClientSecret: '',
+    oauthScopes: p.oauth?.scopes || '',
+    oauthRedirectUri: p.oauth?.redirect_uri || '',
   }
   editorOpen.value = true
 }
@@ -334,9 +440,21 @@ async function savePlugin() {
   saving.value = true
   try {
     // 只有编辑路径：新建入口已撤下，编辑器只由 openEdit 打开；名称不可改
+    //
+    // oauth 只在 http_sse 下提交；secret 留空表示「保持原值」（后端按 provided 覆盖，
+    // 空串会清掉它 —— 所以这里显式传 undefined 让字段缺席）。
+    const oauth = isHttp.value && form.value.oauthClientId.trim()
+      ? {
+          client_id: form.value.oauthClientId.trim(),
+          client_secret: form.value.oauthClientSecret.trim() || undefined,
+          scopes: form.value.oauthScopes.trim(),
+          redirect_uri: form.value.oauthRedirectUri.trim(),
+        }
+      : null
     await api.put(`/v1/plugins/${encodeURIComponent(editingName.value)}`, {
       transport: body.transport, command: body.command, args: body.args, env: body.env,
       url: body.url, description: body.description, version: body.version,
+      oauth,
     })
     message.success(t('common.saved'))
     editorOpen.value = false
@@ -560,6 +678,13 @@ async function testPlugin(p: Plugin) {
               </Tag>
               <Tag>v{{ p.version || '1.0.0' }}</Tag>
               <span class="card-command">{{ p.command }}</span>
+              <!-- #10：OAuth 状态徽标（只对 http_sse 有意义）。 -->
+              <Tag
+                v-if="hasOAuth(p)"
+                :color="oauthStatus[p.name]?.authorized ? 'green' : 'orange'"
+              >
+                {{ oauthStatus[p.name]?.authorized ? $t('common.mcp_oauth_authorized') : $t('common.mcp_oauth_needs_auth') }}
+              </Tag>
               <Tag
                 v-if="usageLabel(p.name)"
                 color="blue"
@@ -586,6 +711,22 @@ async function testPlugin(p: Plugin) {
                   <ExperimentOutlined />
                 </template>
                 {{ $t('common.test_connection') }}
+              </Button>
+              <!-- #10：OAuth 授权（仅 http_sse）。未授权执行时按钮置灰并提示顺序。 -->
+              <Button
+                v-if="hasOAuth(p)"
+                size="small"
+                :type="oauthStatus[p.name]?.authorized ? 'default' : 'primary'"
+                :loading="oauthBusy === p.name"
+                :disabled="!p.approved"
+                :title="!p.approved
+                  ? $t('common.mcp_oauth_approve_first')
+                  : $t('common.mcp_oauth_authorize_hint')"
+                @click="oauthStatus[p.name]?.authorized ? revokeOAuth(p) : authorizeOAuth(p)"
+              >
+                {{ oauthStatus[p.name]?.authorized
+                  ? $t('common.mcp_oauth_revoke')
+                  : $t('common.mcp_oauth_authorize') }}
               </Button>
               <Button
                 size="small"
@@ -854,6 +995,34 @@ async function testPlugin(p: Plugin) {
           />
           <div class="form-hint">{{ $t('common.mcp_endpoint_url_hint') }}</div>
         </div>
+        <!-- OAuth 客户端：只有 http_sse 才有意义；留空 client_id 即"不使用 OAuth"。 -->
+        <template v-if="isHttp">
+          <div class="form-row">
+            <label class="form-label">{{ $t('common.mcp_oauth_client_id') }}</label>
+            <Input
+              v-model:value="form.oauthClientId"
+              placeholder="chiron-desktop"
+              class="mono-input"
+            />
+            <div class="form-hint">{{ $t('common.mcp_oauth_hint') }}</div>
+          </div>
+          <div class="form-row">
+            <label class="form-label">{{ $t('common.mcp_oauth_client_secret') }}</label>
+            <Input.Password
+              v-model:value="form.oauthClientSecret"
+              :placeholder="$t('common.mcp_oauth_secret_placeholder')"
+              class="mono-input"
+            />
+          </div>
+          <div class="form-row">
+            <label class="form-label">{{ $t('common.mcp_oauth_scopes') }}</label>
+            <Input
+              v-model:value="form.oauthScopes"
+              placeholder="mcp.read mcp.write"
+              class="mono-input"
+            />
+          </div>
+        </template>
         <div class="form-row">
           <label class="form-label">{{ $t('common.env_one_key_value_per_line') }}</label>
           <Input.TextArea

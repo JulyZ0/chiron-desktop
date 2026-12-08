@@ -35,8 +35,17 @@ func pluginApprovalDigest(p MCPPlugin) string {
 	// 空串 = stdio（老数据没有该字段），摘要里先归一化：
 	// 否则"未写 transport"与"显式写 stdio"会算出两个摘要，老授权被无谓作废。
 	transport := transportOf(p)
+	// oauth 归一化成固定形状：nil 与「四个字段全空」必须算出同一个摘要，
+	// 否则前端把空对象回传一次就会作废刚生效的授权。
+	oauthPayload := map[string]string{"client_id": "", "client_secret": "", "scopes": "", "redirect_uri": ""}
+	if p.OAuth != nil {
+		oauthPayload["client_id"] = strings.TrimSpace(p.OAuth.ClientID)
+		oauthPayload["client_secret"] = p.OAuth.ClientSecret
+		oauthPayload["scopes"] = normalizeScopes(p.OAuth.Scopes)
+		oauthPayload["redirect_uri"] = strings.TrimSpace(p.OAuth.RedirectURI)
+	}
 	payload := map[string]interface{}{
-		"version":   2, // v1 → v2：新增 transport/url，旧摘要一律视为"未授权"，需重按同意
+		"version":   3, // v2 → v3：新增 oauth（client 身份），旧摘要一律视为"未授权"
 		"name":      p.Name,
 		"transport": transport,
 		"command":   strings.TrimSpace(p.Command),
@@ -44,6 +53,7 @@ func pluginApprovalDigest(p MCPPlugin) string {
 		"env":       sortedEnvPairs(p.Env),
 		"url":       strings.TrimSpace(p.URL),
 		"read_only": p.ReadOnly,
+		"oauth":     oauthPayload,
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -58,6 +68,31 @@ func pluginApprovalDigest(p MCPPlugin) string {
 // pluginApprovalInput 返回用于**比较是否变化**的规范化字符串。
 func pluginApprovalInput(p MCPPlugin) string {
 	return pluginApprovalDigest(p)
+}
+
+// normalizeScopes 把 scope 串归一化成「排序后的逗号分隔列表」。
+//
+// 为什么需要：scope 是**集合**而非有序串 —— 用户把 `mcp.read,mcp.write` 改成
+// ` mcp.write , mcp.read ` 并没有改变授权范围，不该因此作废一次已完成的授权。
+// 分割同时接受逗号与空白（OAuth 的 scope 语法两者都合法）。
+func normalizeScopes(raw string) string {
+	fields := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	})
+	if len(fields) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(fields))
+	out := make([]string, 0, len(fields))
+	for _, f := range fields {
+		if _, dup := seen[f]; dup {
+			continue
+		}
+		seen[f] = struct{}{}
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return strings.Join(out, ",")
 }
 
 // sortedEnvPairs 把 env 展开成排序后的 "k=v" 列表（map 迭代顺序随机，必须先排序）。
