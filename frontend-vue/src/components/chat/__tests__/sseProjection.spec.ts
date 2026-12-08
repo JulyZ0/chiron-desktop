@@ -113,7 +113,10 @@ describe('SSE 纯投影', () => {
     // 没有未验证项时不挂空数组，免得渲染层凭空多一个空 <ul>。
     const clean: ChatItem[] = []
     projectCompletion(clean, JSON.stringify({ outcome: 'incomplete', reasons: ['x'] }), () => '摘要', () => 2001)
-    expect(clean[0].unverified).toBeUndefined()
+    const cleanNotice = clean[0]
+    expect(cleanNotice.kind).toBe('notice')
+    if (cleanNotice.kind !== 'notice') throw new Error('未完成判定应插一条 notice')
+    expect(cleanNotice.unverified).toBeUndefined()
   })
 
   it('usage 累加到同一条 turn_stats（零用量不建行）', () => {

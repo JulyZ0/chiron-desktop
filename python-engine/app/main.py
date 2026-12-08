@@ -965,11 +965,11 @@ def _start_deployment_extensions() -> None:
     只经 `set_default_backend` 产生进程级副作用，**不返回句柄**：扩展登记的工具与路由都落在
     全局注册表 / 默认后端里，后续的关闭段无需再持有 `deploy_extensions`。
     """
+    from app.plugins.extension_registry import record_deployment_descriptors
     from app.plugins.extensions import (
         DeploymentExtensions,
         load_deployment_extensions_from_settings,
     )
-    from app.plugins.extension_registry import record_deployment_descriptors
     from app.tools.registry import registry as tool_registry
 
     deploy_extensions = DeploymentExtensions()

@@ -42,9 +42,9 @@ from app.plugins.descriptor import (
     KNOWN_PROVIDES,
     PROVIDE_ROUTE,
     PROVIDE_TOOL,
-    SOURCE_DEPLOYMENT as _DESCRIPTOR_SOURCE_DEPLOYMENT,
     ExtensionDescriptor,
 )
+from app.plugins.descriptor import SOURCE_DEPLOYMENT as _DESCRIPTOR_SOURCE_DEPLOYMENT
 
 #: 引擎认得、但**没有登记点**的能力：``provider`` 是 parity 脚本断言的静态常量、
 #: ``interceptor`` 挂在信任边界内、``theme`` 属前端。这三者都缺可插拔的登记入口。

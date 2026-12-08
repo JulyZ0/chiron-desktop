@@ -32,12 +32,11 @@ function deps(over: Partial<PlanApprovalDeps> = {}): PlanApprovalDeps {
 
 describe('usePlanApproval', () => {
   it('load 把计划与 diff 放进状态', async () => {
-    const d = deps({
-      getPlan: vi.fn(async () => ({
-        plan: plan({ revision: 2 }),
-        diff: { lines: [{ kind: 'add', text: '新行' }], added: 1, removed: 0, truncated: false },
-      })),
-    })
+    const loaded: PlanView = {
+      plan: plan({ revision: 2 }),
+      diff: { lines: [{ kind: 'add', text: '新行' }], added: 1, removed: 0, truncated: false },
+    }
+    const d = deps({ getPlan: vi.fn(async () => loaded) })
     const sut = usePlanApproval(d)
     await sut.load('s-1')
 
