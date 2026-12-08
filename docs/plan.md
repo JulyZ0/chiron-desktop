@@ -32,7 +32,7 @@
 | ID | 状态 | 任务 | 验收判据 | 依赖 |
 |---|---|---|---|---|
 | ZP-2 | 待开始 | 资源市场插件条目：新增 `plugin` kind（或 bundle 安装器），把技能/命令/MCP/UI 作为一个插件安装、启停、卸载；userConfig 表单 | 安装/卸载幂等；blocked 包拒绝安装并显示原因；启停即时生效；前端市场/插件页有测试 | `internal/market/`、`internal/api/plugin_handler.go`、`PluginsView.vue` |
-| UI-4 | 待开始 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高 | 与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 前端 |
+| UI-4 | 待环境 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高。**代码侧已收口**：三处页头（admin / settings / login 标题字重）、Home 的 `.command-bar` 与 `.panel` 圆角收进 `--sig-radius-card`。空状态与列表行高经核查**无硬编码缺口** —— `EmptyState.vue` 全走 token，`AdminTable.vue` 是 antd `Table size="middle"` 薄封装，没有可收口的裸高度 | 打包后逐项截图比对；与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 桌面端；无后端也可看 |
 | EG-1 | 待开始 | `network=offline` 的**协作式**出口代理（#1 P1）：新增 `python-engine/app/tools/egress/proxy.py`，`asyncio` 起 loopback HTTP 代理（`CONNECT` + 绝对 URL），监听 `127.0.0.1:0`；allow/deny 模式列表（支持 `*.example.com`，deny 优先）；每次 `shell_exec` 生成随机 token，代理只接受带该 token 的请求，无 token 一律拒；拒绝回执 `X-Proxy-Error: blocked-by-allowlist`；目标地址复用 `app/tools/ssrf.py` 的 `_is_blocked`，拒绝 loopback/链路本地/元数据地址；`sandboxed_env()` 注入带 token 的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 与 `NO_PROXY=localhost,127.0.0.1` | 守规矩的客户端（pip/npm/curl/git/httpx）在 offline 下走代理、越界主机被拒；无 token 请求被拒；代理自身不可被当作 SSRF 跳板；`network=default` 行为一个字节不变；界面与文档**不得**称其“已隔离”，只能说协作式（直接 `socket.connect()` 绕得过去） | 无外部主机；逐条询问交互（参考实现的 `Ask`）默认不做，只做静态列表 |
 | EXT-1 | 待开始 | 进程外扩展运行时（#9 P2）：开工前须先有结论回答三问 —— 进程外扩展如何贡献 `tool`（IPC 协议）、如何拿到 workspace（路径授权）、如何被 host 判定证据（`agentgoal`）。三问没有答案，写出来也是空壳 | 三问各有书面结论并经确认；最小切片（一个 IPC 工具）能端到端跑通，其工具事件能进 `agentgoal` 判定 | EG-1 落地，否则等于给扩展开一条无策略的出口 |
 
