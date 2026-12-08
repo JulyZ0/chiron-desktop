@@ -230,12 +230,20 @@ Windows 上写 `container` 会让所有命令 fail-closed（表面"隔离更强"
 目标卷而不是复制算法。默认策略是**串行复制 + 顺手哈希**；线程池/块克隆只做探测，不静默
 启用（块克隆仅 ReFS 且小文件反而更慢）。
 
-**零拷贝（ProjFS）未实施**，只保留能力探测：`status.volume.projfs` 表示
-`System32\ProjectedFSLib.dll` 是否存在（不需要提权），不代表已接 provider。四条门禁
-（≤0.5 s / ≤1 MB 创建、git 正常、manifest 语义不变、provider 生命周期干净）尚未验证。
-决策顺序：先回答“典型回合跑不跑构建”——跑构建 ⇒ 不做 ProjFS（水合会退化成全量复制）；
-不跑构建 ⇒ 先做懒拷贝延迟哈希，再决定是否投 PoC。启用脚本 `scripts/projfs_enable.ps1`
-（管理员）仅用于准备环境，不代表产品支持。
+**零拷贝（ProjFS）已决策：不做**，只保留能力探测：`status.volume.projfs` 表示
+`System32\ProjectedFSLib.dll` 是否存在（不需要提权），不代表已接 provider。
+
+结论与理由（PF-1 已关闭，不要再排期）：判据是「典型回合跑不跑构建」。
+
+* **跑构建** ⇒ 不做：水合会把零拷贝退化成全量复制，成本只会更高；
+* **不跑构建** ⇒ 懒拷贝已经够用：`CHIRON_SHADOW_LAZY=1` 实测把创建从
+  5.29 s / 90.1 MB 降到 3.64 s / 1.5 MB，而 ProjFS 的四条门禁
+  （≤0.5 s / ≤1 MB 创建、git 正常、manifest 语义不变、provider 生命周期干净）
+  一条都未验证，本机也没有 ProjFS DLL。为一个收益未证实的方案引入系统可选功能
+  与签名原生 provider，不划算。
+
+启用脚本 `scripts/projfs_enable.ps1`（管理员）仅用于准备环境，不代表产品支持。
+若将来真实使用数据表明"创建耗时"重新成为瓶颈，再拿实测数据重开这个话题。
 
 ### 懒拷贝（`CHIRON_SHADOW_LAZY=1`）
 

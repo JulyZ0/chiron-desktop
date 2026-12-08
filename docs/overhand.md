@@ -76,7 +76,7 @@
 三种互不相通的清单（部署级 `extensions.json`、内置 `manifest.json`、市场 catalog item），
 部署扩展是进程内 `import`，插件无法贡献 tool/provider/interceptor/theme。
 
-**设计已归档**：P0/P1 已落地，剩余 P2 与两个待决策见 [`plan.md`](plan.md) 的 EXT-1 / EXT-2 / EXT-3。要点：
+**设计已归档**：P0/P1 已落地；EXT-3（部署级 `version` 语义）已决策为「部署级无版本是刻意选择」而关闭，剩余 P2 与 EXT-1 / EXT-2 见 [`plan.md`](plan.md)。要点：
 
 - 三种清单的差异是**结构差异**不是措辞差异：部署级无版本概念、内置用版本化目录 +
   `sha256`、市场 `Version` 只是展示字段。只有部署级会**执行代码**（`extensions.py:136`）。
