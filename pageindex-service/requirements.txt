@@ -7,7 +7,7 @@
 # 版本**锁死**（不用 >=）：SDK 迭代以小时计（0.4.3 → 0.4.4 同日发布），API 面会漂移
 # （如 0.4.4 引入 enable_citations / optimize），索引文件格式也可能变。升级必须是一次
 # 显式动作：改这里 → 跑 tests/test_sdk_contract.py → 按 docs 的升级 checklist 重建索引。
-pageindex==0.4.4
+pageindex==0.8.4
 
 # 服务与 worker 共用的最小依赖（不引引擎的任何东西）
 fastapi==0.143.0
