@@ -56,8 +56,20 @@
 
 `network=offline` 只是工具级拦截（`NETWORK_TOOL_NAMES`，见 `app/isolation_policy.py`），
 沙箱内子进程**没有出网边界** —— `python -c "urllib.request.urlopen(...)"` 是现成绕过路径。
-Reasonix 的做法是 `internal/safety/egress/`：带随机 token 的本地代理 + 策略 + 拒绝回执。
-**先出设计，不要顺手改。**
+
+**设计已出**：`docs/plan-egress.md`（现状盘点 + P0/P1/P2 方案 + 三条待决策）。要点：
+
+- 现状证据：`sandboxed_env()`（`sandbox.py:218`）的 allow 集合既不含代理变量，也不含
+  `isolation_network_policy` ⇒ 子进程里 `env_is_offline()` 恒为 False，兜底判定永远
+  "undetermined"。隔离档位中只有 `container` 有 `--network none`，而它是**完全断网**、
+  没有白名单通路；`low_il` 只管写不管网络。
+- 参考实现的强制力来自「OS 沙箱只留 loopback 一个出口」，**本项目没有这个前提**。
+  所以 Windows 上能做的是**协作式**出口代理（P1），必须明说它绕得过去，不能用
+  「已隔离」措辞。
+- 动代码前需先定：默认方向（拒绝优先 vs 放行优先）、是否接受「Windows 只有协作式」、
+  是否需要逐条询问。
+
+**先确认设计，不要顺手改。**
 
 ### #9 进程外扩展运行时（工作量大，单独立项）
 
