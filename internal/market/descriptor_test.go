@@ -93,7 +93,7 @@ func TestExecutableProvidesSubsetOfKnown(t *testing.T) {
 		}
 	}
 	// 有登记点的能力只有 tool / route（provider / interceptor / theme 在引擎里没有
-	// 可插拔入口，见 docs/plan-extensions.md）。
+	// 可插拔入口）。
 	if len(ExecutableProvides) != 2 {
 		t.Fatalf("可执行能力应只有 tool/route，实际 %v", ExecutableProvides)
 	}

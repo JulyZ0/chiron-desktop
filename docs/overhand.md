@@ -5,7 +5,7 @@
 
 本文件**只记未完成项**。已完成的部分（#2 内联代码、#4 签名、#5 P0→P3 含前端审批入口、
 #6 成本下发、#8 rewind、#10 OAuth 主链路、HTTP MCP 传输批次）均已提交，细节看代码与
-`git log`；#5 的设计在 `docs/plan-host-adjudication.md`。
+`git log`；#5 的未落地项为零，此后新增工作一律记在 [`plan.md`](plan.md)。
 
 ## 一、硬约束（接手先读）
 
@@ -57,7 +57,7 @@
 `network=offline` 只是工具级拦截（`NETWORK_TOOL_NAMES`，见 `app/isolation_policy.py`），
 沙箱内子进程**没有出网边界** —— `python -c "urllib.request.urlopen(...)"` 是现成绕过路径。
 
-**设计已出**：`docs/plan-egress.md`（现状盘点 + P0/P1/P2 方案 + 三条待决策）。要点：
+**设计已归档**：P0 已落地（`9e02098`），剩余 P1/P2 见 [`plan.md`](plan.md) 的 EG-1 / EG-2。要点：
 
 - 现状证据：`sandboxed_env()`（`sandbox.py:218`）的 allow 集合既不含代理变量，也不含
   `isolation_network_policy` ⇒ 子进程里 `env_is_offline()` 恒为 False，兜底判定永远
@@ -76,7 +76,7 @@
 三种互不相通的清单（部署级 `extensions.json`、内置 `manifest.json`、市场 catalog item），
 部署扩展是进程内 `import`，插件无法贡献 tool/provider/interceptor/theme。
 
-**设计已出**：`docs/plan-extensions.md`。要点：
+**设计已归档**：P0/P1 已落地，剩余 P2 与两个待决策见 [`plan.md`](plan.md) 的 EXT-1 / EXT-2 / EXT-3。要点：
 
 - 三种清单的差异是**结构差异**不是措辞差异：部署级无版本概念、内置用版本化目录 +
   `sha256`、市场 `Version` 只是展示字段。只有部署级会**执行代码**（`extensions.py:136`）。

@@ -46,8 +46,8 @@ from app.plugins.descriptor import (
     ExtensionDescriptor,
 )
 
-#: 设计稿点名、但引擎**没有登记点**的能力：``provider`` 是 parity 脚本断言的静态常量、
-#: ``interceptor`` 挂在信任边界内、``theme`` 属前端（见 ``docs/plan-extensions.md`` 二、三节）。
+#: 引擎认得、但**没有登记点**的能力：``provider`` 是 parity 脚本断言的静态常量、
+#: ``interceptor`` 挂在信任边界内、``theme`` 属前端。这三者都缺可插拔的登记入口。
 #:
 #: 单独成集合而不是并入 ``KNOWN_PROVIDES``：后者与 Go 侧 ``KnownProvides`` 由
 #: ``scripts/check_tool_policy_parity.py`` 断言同构，扩它会改变两侧契约；而这里只是

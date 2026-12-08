@@ -34,6 +34,8 @@
 | ZP-2 | 待开始 | 资源市场插件条目：新增 `plugin` kind（或 bundle 安装器），把技能/命令/MCP/UI 作为一个插件安装、启停、卸载；userConfig 表单 | 安装/卸载幂等；blocked 包拒绝安装并显示原因；启停即时生效；前端市场/插件页有测试 | `internal/market/`、`internal/api/plugin_handler.go`、`PluginsView.vue` |
 | UI-4 | 待开始 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高 | 与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 前端 |
 | PF-1 | 待决策 | ProjFS 零拷贝影子决策：只保留能力探测（`status.volume.projfs`），四条门禁未验证，本机无 ProjFS DLL | 先回答“典型回合跑不跑构建”：跑构建 ⇒ 不做；不跑构建 ⇒ 维持懒拷贝即可 | 产品 + Windows 主机 |
+| EG-1 | 待开始 | `network=offline` 的**协作式**出口代理（#1 P1）：新增 `python-engine/app/tools/egress/proxy.py`，`asyncio` 起 loopback HTTP 代理（`CONNECT` + 绝对 URL），监听 `127.0.0.1:0`；allow/deny 模式列表（支持 `*.example.com`，deny 优先）；每次 `shell_exec` 生成随机 token，代理只接受带该 token 的请求，无 token 一律拒；拒绝回执 `X-Proxy-Error: blocked-by-allowlist`；目标地址复用 `app/tools/ssrf.py` 的 `_is_blocked`，拒绝 loopback/链路本地/元数据地址；`sandboxed_env()` 注入带 token 的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 与 `NO_PROXY=localhost,127.0.0.1` | 守规矩的客户端（pip/npm/curl/git/httpx）在 offline 下走代理、越界主机被拒；无 token 请求被拒；代理自身不可被当作 SSRF 跳板；`network=default` 行为一个字节不变；界面与文档**不得**称其“已隔离”，只能说协作式（直接 `socket.connect()` 绕得过去） | 无外部主机；逐条询问交互（参考实现的 `Ask`）默认不做，只做静态列表 |
+| EXT-1 | 待开始 | 进程外扩展运行时（#9 P2）：开工前须先有结论回答三问 —— 进程外扩展如何贡献 `tool`（IPC 协议）、如何拿到 workspace（路径授权）、如何被 host 判定证据（`agentgoal`）。三问没有答案，写出来也是空壳 | 三问各有书面结论并经确认；最小切片（一个 IPC 工具）能端到端跑通，其工具事件能进 `agentgoal` 判定 | EG-1 落地，否则等于给扩展开一条无策略的出口 |
 
 ## P2：需要主机/环境
 
@@ -47,6 +49,7 @@
 | C1b | 影子工作区真机 E2E | Git 项目创建影子、diff/apply/discard 与漂移中止均通过；lazy 模式物化后 shell 恢复 | Windows 主机 |
 | C2 | 多实例验证 | 两副本下 run 锁、SSE 重放、队列围栏、撤销校验均正确 | 两台实例 + 共享 PG/Redis |
 | C3 | 租户删除与观测走查 | 删除租户后无残留数据；关键面板指标齐全 | 团队主机 |
+| EG-2 | 强制式出网边界（#1 P2）：在 `container` 档 `--network none` 之上加一条出路 —— 容器只挂内部网络，出口是本机代理（沙箱命名空间到不了宿主 loopback，需 Unix socket 一类通路） | 容器档内 `socket.connect()` 直连外网被拒、经代理的请求按策略放行；本机无 Docker/Kiri 时该档位保持完全断网，**不得降级成 EG-1 冒充强制** | Docker/Kiri |
 
 ## P3 / 待决策
 
@@ -60,6 +63,8 @@
 | CP-4 | `project_checkpoints.branch_before` 列 | 仅为审计直查方便；现有 `head_before + branch_from + transition` 已够用 |
 | BG-3 | 定时/周期后台任务（cron 语义） | 当前 `run_in_background` 只负责立即执行；周期调度需要持久化、时区、错过补偿与并发策略，单独设计后再开工 |
 | BG-4 | 作业历史跨重启/长期保留 | 目前结果与索引 24h TTL；若要长期可查，需要落库与 retention 口径，和现有 GC 一起设计 |
+| EXT-2 | 内置包 `sha256` 全量强校验 | 引擎侧 `load_packages(verify=True)` 已就绪，但 `bundled/zcode-plugins/manifest.json` 有若干条目 `sha256: null`，这些包等于没校验。需补齐摘要，并决定 null 是拒绝还是仅告警 |
+| EXT-3 | 部署级扩展的 `version` 语义 | 部署目录就地覆盖，升级无迹可查。要么引入版本字段并记录当前安装版本，要么在文档里明确「部署级扩展无版本」是刻意选择 |
 
 ## 明确不做
 
