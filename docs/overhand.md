@@ -206,7 +206,10 @@ MCP 四个测试文件，正好绕过了 `test_plugins.py`。
 
 ## 七、下一步
 
-1. **#5** 剩余子项（计划审批、plan-mode 只读门、回合 verify 冻结）单独立项，先出设计。
+1. **#5** 剩余子项已有设计：`docs/plan-host-adjudication.md`（P0 回合 verify 冻结 →
+   P1 验收证据报告 → P2 plan-mode 只读门 → P3 计划审批与修订 diff）。建议**单独从 P0 开工**：
+   纯 Go、复用 `evidence.UnverifiedMutations()` 与 `goalEnforcePromptFor`，是唯一能立刻兑现
+   「Agent 可信度」的最小切片。实施前需确认设计文档第四节的三点产品决策。
 2. **#1** / **#9** 工作量大、风险高，设计先行，不要顺手改。
 3. **#10** 已闭环，剩可选的打磨：OAuth `state` 目前存本地文件（多副本部署下不共享，
    需要粘性会话或改 Redis）；token 撤销只删本地，未调授权服务器的 revocation 端点。
