@@ -746,6 +746,18 @@ html[data-theme^='zcode-'] .page-title-sm {
     letter-spacing: 0;
 }
 
+/* 管理端页头用的是 `.admin-page-header`，不在 `.page-header` 体系内 —— 上面那条选择器
+   命中不了它，所以 12 个管理视图此前没有 48px 页头。这里只补高度与字重层级：
+   间距由 `.admin-page` 的 flex `gap` 提供，**不能**再给 margin-bottom，否则叠成 32px。 */
+html[data-theme^='zcode-'] .admin-page-header {
+    min-height: 48px;
+}
+
+html[data-theme^='zcode-'] .admin-page-title {
+    font-weight: var(--fw-semibold);
+    letter-spacing: 0;
+}
+
 /* ── 空会话首屏：去掉衬线渐变，回到 ZCode 的平面标题 ───────── */
 
 html[data-theme^='zcode-'] .hero-aurora {
