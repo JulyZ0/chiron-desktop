@@ -128,7 +128,7 @@ LGPL-3.0 text is in `licenses/LGPL-3.0.txt`.
 | Component | Version | License | Notes |
 |---|---|---|---|
 | Playwright Chromium | Playwright 1.65.3 | Apache-2.0 (Playwright) + Chromium's BSD-style licenses | Bundled by `desktop-local/scripts/prepare_browsers.py`; browser tools fall back to system Chrome/Edge |
-| Xerj (node + MCP) | 1.0.0-RC.102 (pinned) | Apache-2.0 | Bundled by `desktop-local/scripts/prepare_xerj.py` from `github.com/xerj-org/xerj` releases (8 targets, SHA-256 verified). Redistribution is allowed under Apache-2.0; keep the upstream LICENSE/NOTICE files with the binary. |
+| Xerj (node + MCP) | 1.0.0-rc.105 (pinned) | Apache-2.0 | Bundled by `desktop-local/scripts/prepare_xerj.py` from `github.com/xerj-org/xerj` releases (8 targets, SHA-256 verified). Redistribution is allowed under Apache-2.0; keep the upstream LICENSE/NOTICE files with the binary. |
 
 ## Bundled WebAssembly assets
 

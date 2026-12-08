@@ -38,8 +38,12 @@ FRONTEND_VUE = REPO_ROOT / "frontend-vue"
 XERJ_ASSETS_DIR = FRONTEND_VUE / "assets" / "xerj"
 
 REPO = "xerj-org/xerj"
-#: 与 xerj.org 文档页一致（V1.0.0-RC.102）。可用 --version / XERJ_VERSION 覆盖。
-DEFAULT_VERSION = "1.0.0-RC.102"
+#: 必须是上游 release tag 的**原文**（去掉前导 ``v``）：GitHub 的 tag 区分大小写，
+#: 上游一直是小写 ``rc``。这里写 ``1.0.0-RC.102`` 时拼出的 ``v1.0.0-RC.102`` 既
+#: 大小写不匹配、该版本也从未发布 —— 打包 job 直接 404。
+#: 升级版本时照抄 release 页的 tag（例：``v1.0.0-rc.105`` → 这里写 ``1.0.0-rc.105``），
+#: 并同步 ``THIRD_PARTY_NOTICES.md`` 的版本列。
+DEFAULT_VERSION = "1.0.0-rc.105"
 
 
 def host_cpu() -> str:
