@@ -13,6 +13,7 @@ func registerConversationRoutes(
 	mux *http.ServeMux,
 	conversationHandler *ConversationHandler,
 	shareHandler *ShareHandler,
+	planHandler *PlanHandler,
 	authMW, rlMW routeMiddleware,
 ) {
 	// Conversations (auth + rate limited)
@@ -38,6 +39,21 @@ func registerConversationRoutes(
 	// 全文由这里取（见 internal/api/tool_output.go 与 session.GetToolCallOutput）。
 	mux.Handle("GET /v1/chat/sessions/{id}/tool-calls/{tcID}/output",
 		authMW(rlMW(http.HandlerFunc(conversationHandler.ToolOutput))))
+
+	// 计划审批（P3）。状态在 Redis（与 goal 同构），没有表也没有 migration。
+	//
+	// 「改稿」用 POST /plan 而不是 PUT：它不是幂等覆盖，而是一次**产生新稿次**的
+	// 事件 —— 每调用一次 revision+1，旧批准立即失效。用 PUT 会让重试变成"又改了一稿"。
+	// GET 无计划时返回 200 + plan:null（不是 404），理由见 plan_handler.go。
+	if planHandler != nil {
+		mux.Handle("GET /v1/conversations/{id}/plan", authMW(rlMW(http.HandlerFunc(planHandler.GetPlan))))
+		mux.Handle("POST /v1/conversations/{id}/plan", authMW(rlMW(http.HandlerFunc(planHandler.RevisePlan))))
+		// 审批必须带 plan_id：它把「批的是哪份计划」写进 URL，于是 409/404 的语义
+		// 不依赖请求体里的可选字段。revision 在体内，因为它是"用户看到的那一版"。
+		mux.Handle("POST /v1/conversations/{id}/plan/{plan_id}/decide", authMW(rlMW(http.HandlerFunc(planHandler.DecidePlan))))
+		// 有效执行 epoch（只读）：执行链与前端用它确认"当前批准到哪一版"。
+		mux.Handle("GET /v1/conversations/{id}/plan/epoch", authMW(rlMW(http.HandlerFunc(planHandler.PlanApprovalEpoch))))
+	}
 
 	// Conversation shares (auth + rate limited; public GET in registerPublicEndpoints)
 	mux.Handle("POST /v1/conversations/{id}/share", authMW(rlMW(http.HandlerFunc(shareHandler.Create))))

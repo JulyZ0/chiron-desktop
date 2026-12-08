@@ -723,6 +723,8 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// 见 `applyResolvedLLMConfig`（`session_runtime.go`）。此前两条链路各写一份，
 	// 结果统一链路漏了 `applyCostDefaults`，"设了费用上限却永不触发"只在一个入口上。
 	applyResolvedLLMConfig(ctx, llmConfig, agentCfg)
+	// 已批准计划的执行 epoch（P3）：与统一链路同一处语义，见 applyPlanEpoch。
+	applyPlanEpoch(ctx, db.Redis, llmConfig, sessionID)
 	pythonReq["llm_config"] = llmConfig
 	// 项目上下文注入（root_path + project + project_locator）：
 	//   - root_path：文件/git 工具必须作用在**用户选中的项目目录**上，而不是沙箱副本；

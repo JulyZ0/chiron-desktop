@@ -1,8 +1,11 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"net"
 	"net/http"
@@ -84,6 +87,13 @@ type toolAuthorizeRequest struct {
 	ToolName   string          `json:"tool_name"`
 	Arguments  json.RawMessage `json:"arguments"`
 	ToolsMode  string          `json:"tools_mode"`
+	// PlanPhase / PlanEpoch 是**引擎当前持有的**计划凭据（P3）。
+	//
+	// 引擎收到的 epoch 来自 lm_config，它可能是**旧的**：用户在上一次批准之后又
+	// 批准了新一版，而这一回合的工具调用还拿着旧值。判断"旧还是不旧"必须在
+	// 服务端做 —— 引擎自己无法知道最新 epoch（它不读存储，也不该读）。
+	PlanPhase string `json:"plan_phase"`
+	PlanEpoch int    `json:"plan_epoch"`
 }
 
 type toolAuthorizeResponse struct {
@@ -115,6 +125,20 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 	mode := strings.TrimSpace(body.ToolsMode)
 	if mode == "" {
 		mode = DefaultToolsMode // 产品默认：全自动（见 mode.go）
+	}
+
+	// ── P3：executing 阶段的计划凭据（stale epoch）──────────────────────────
+	if verdict := checkPlanCredential(body.PlanPhase, level, body.PlanEpoch, body.SessionID, r.Context()); !verdict.Allowed {
+		slog.Warn("plan credential rejected",
+			"session", body.SessionID, "tool", body.ToolName,
+			"engine_epoch", body.PlanEpoch, "reason", verdict.Reason)
+		OK(w, toolAuthorizeResponse{
+			Allowed:  false,
+			Level:    level,
+			Enforced: verdict.Enforced,
+			Reason:   verdict.Reason,
+		})
+		return
 	}
 
 	resp := toolAuthorizeResponse{
@@ -156,6 +180,59 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	OK(w, resp)
+}
+
+// planCredentialVerdict 是 executing 阶段计划凭据的判定结果。
+type planCredentialVerdict struct {
+	Allowed bool
+	// Enforced 区分"版本已更新"与"根本没有授权"两种拒绝，前端据此给不同提示
+	// （前者应提示重新批准，后者应提示先出计划）。
+	Enforced bool
+	Reason   string
+}
+
+// judgePlanCredential 是凭据校验的**纯判定**：只依据已读出的计划做决定，不碰存储。
+//
+// 抽成纯函数的目的是让三个 fail-closed 分支都能用普通单测覆盖 —— 存储读取本身
+// 由 live 用例守（见 plan_store_live_test.go），两者合起来才是完整链路。
+//
+// 只在 executing 阶段校验：
+//   - planning 由引擎侧的只读门挡住（P2）；
+//   - 普通对话没有计划（phase 为空），要求凭据只会误伤；
+//   - done 已收尾，此时拒绝也不会改变任何状态。
+//
+// 只校验写类：读取在已批准的计划里总是允许的，凭据过期不该让 agent 连文件都读不了。
+func judgePlanCredential(phase string, level ToolLevel, engineEpoch int, plan *Plan, planErr error) planCredentialVerdict {
+	if phase != PlanPhaseExecuting || level == ToolLevelRead {
+		return planCredentialVerdict{Allowed: true}
+	}
+	switch {
+	case planErr != nil && !errors.Is(planErr, errPlanNotFound):
+		// 存储读不到 ⇒ 无法确认这版批准还在，视为失效。
+		// 反过来（读不到就放行）等于"Redis 抖一下，旧授权永久有效"。
+		return planCredentialVerdict{Reason: "plan authorization unavailable, please retry"}
+	case plan == nil || !plan.Approved:
+		return planCredentialVerdict{Reason: "no approved plan for this session; re-approve before changing state"}
+	case engineEpoch != plan.Epoch:
+		return planCredentialVerdict{
+			Enforced: true,
+			Reason:   "plan was revised and re-approved; this tool call holds a stale epoch",
+		}
+	}
+	return planCredentialVerdict{Allowed: true}
+}
+
+// checkPlanCredential 读取计划后交给纯判定；读失败同样 fail-closed。
+func checkPlanCredential(phase string, level ToolLevel, engineEpoch int, sessionID string, ctx context.Context) planCredentialVerdict {
+	if phase != PlanPhaseExecuting || level == ToolLevelRead {
+		return planCredentialVerdict{Allowed: true}
+	}
+	plan, err := loadPlan(ctx, db.Redis, sessionID)
+	if err != nil && !errors.Is(err, errPlanNotFound) {
+		slog.Error("plan credential check failed; refusing state change",
+			"session", sessionID, "error", err)
+	}
+	return judgePlanCredential(phase, level, engineEpoch, plan, err)
 }
 
 // toolArgsMap 解析引擎上报的参数；解析不了按"无参数"处理 ——

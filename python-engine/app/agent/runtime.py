@@ -2677,7 +2677,7 @@ class AgentRuntime:
         # 服务端不再有任何存储可查（曾存 Redis，由 /v1/mode 写）。
         # 缺失或取值非法时 fail-safe 到 auto —— 既不按 yolo 静默放开全部工具，
         # 也不会像 ask 那样把每个写操作都拦下来（见 guards.resolve_tools_mode）。
-        from app.agent.guards import resolve_plan_phase, resolve_tools_mode
+        from app.agent.guards import resolve_plan_epoch, resolve_plan_phase, resolve_tools_mode
 
         self._current_mode = resolve_tools_mode(
             (task.llm_config or {}).get("tools_mode")
@@ -2687,6 +2687,13 @@ class AgentRuntime:
         # 引擎照常放行；非空但未知时 resolve_plan_phase 收缩到 planning（fail-closed）。
         self._current_plan_phase = resolve_plan_phase(
             (task.llm_config or {}).get("plan_phase")
+        )
+        # 已批准计划的执行 epoch（P3）：与 plan_phase 同一通道下发，但它只是**凭据**，
+        # 不是阶段判定。本回合持有的是快照 —— 用户中途批准了新一版，这里的值就变旧，
+        # 由服务端 broker 比对后拒绝（判定权在 host，引擎不读存储、也不该读）。
+        # 缺失/非法一律 0：0 永远匹配不上任何已批准计划，因此 fail-closed。
+        self._current_plan_epoch = resolve_plan_epoch(
+            (task.llm_config or {}).get("plan_epoch")
         )
 
         # ── 0.4b 任务预算（五轴）────────────────────────────────────────────

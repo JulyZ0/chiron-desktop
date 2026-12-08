@@ -176,6 +176,10 @@ async def guarded_execute_tool(
                 session_id=getattr(task, "session_id", ""),
                 tool_call_id=tool_call.get("id") or tool_name,
                 tools_mode=runtime._current_mode,
+                # 本回合**持有的**计划凭据（P3）。stale 与否由服务端比对 ——
+                # 引擎拿不到最新 epoch，也不该去读存储（判定权在 host）。
+                plan_phase=getattr(runtime, "_current_plan_phase", ""),
+                plan_epoch=getattr(runtime, "_current_plan_epoch", 0),
             )
         except Exception as exc:  # noqa: BLE001 - 拿不到授权就不执行
             logger.error("tool broker unavailable, refusing %s: %s", tool_name, exc)

@@ -420,6 +420,28 @@ def resolve_tools_mode(raw: object) -> str:
     return SESSION_MODE_AUTO
 
 
+def resolve_plan_epoch(raw: object) -> int:
+    """归一化客户端下发的执行 epoch（``llm_config.plan_epoch``，P3）。
+
+    与 ``resolve_plan_phase`` 的**失效方向相同**：认不出/缺失一律 ``0``，而 ``0``
+    永远匹配不上任何已批准计划，于是 executing 阶段的写操作会被拒绝（fail-closed）。
+
+    **不要**把它收缩成一个"合理"的默认值（比如 1）：那会让一个没有凭据的回合
+    恰好通过第一版计划的校验，正是这条设计要防的事。
+    """
+    if isinstance(raw, bool):  # bool 是 int 的子类，必须先排除
+        return 0
+    if isinstance(raw, int):
+        return raw if raw > 0 else 0
+    if isinstance(raw, str):
+        try:
+            value = int(raw.strip())
+        except (TypeError, ValueError):
+            return 0
+        return value if value > 0 else 0
+    return 0
+
+
 def resolve_plan_phase(raw: object) -> str:
     """归一化会话的计划阶段（``llm_config.plan_phase``）。
 

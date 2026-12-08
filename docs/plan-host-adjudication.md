@@ -84,9 +84,26 @@ yolo + planning 仍然 block。
 
 ### P3 · 计划审批与修订 diff（最大，最后做）
 
+**存储：Redis，不建 `plans` 表**（决策改为 2026-12-08，原写「存 PG 冷层」有事实错误 ——
+`goal` 本身就在 Redis，见 `submit_handler.go:367` 的 `goalKeyPrefix` / `goalTTL`）。
+
+理由：同属「host 判定权」的两个状态（`goal` 与 `plan`）应当同构，否则同一个模块里
+两套生命周期、两套清理逻辑，早晚不一致。plan 的变更频率也支撑得起：一个会话同一
+时刻只有一个在议的计划。
+
+但**失效方向与 goal 相反**，这是本项最容易改错的一点：
+
+| | `goal` | `plan` |
+|---|---|---|
+| Redis 读不到 | fail-soft：当作没有目标，重来 | **fail-closed**：当作没有已批准计划，拒绝 `executing` |
+| 反着做的后果 | 无（最多重跑一轮） | 丢数据 = 旧授权自动复活 |
+
 **设计要点**：
 - `Plan` 记录：`plan_id` / `session_id` / `turn_id` / `revision` / `content` /
-  `approved` / `epoch`，存 PG 冷层（与 goal 同库）。
+  `approved` / `epoch`，存 Redis hash `plan:{session_id}`（会话级唯一在议计划）。
+- 审批必须是**原子 CAS**：`GET` + `SET` 两步在并发下会让「revision 不匹配即 409」
+  失效（两个请求都读到旧 revision，都通过）。用 `Eval` 一条 Lua 完成
+  「比较 revision → 写 approved → 递增 epoch」，返回码区分 404 / 409 / 成功。
 - 审批 API：`POST /v1/conversations/{id}/plan/{plan_id}/decide`
   body `{revision, action: approve|reject}`；**revision 不匹配即 409**（防止批准的是旧稿）。
 - **修订 diff**：计划被模型改写时，host 计算旧稿 vs 新稿 diff 返回前端确认 ——
@@ -120,8 +137,10 @@ P0 是**唯一能立刻兑现「Agent 可信度」的最小切片**，建议单�
 
 3. **P1 报告是否阻塞收尾**：建议只有 `incomplete` 阻塞，`completed` 不阻塞 ——
    报告是**披露**，不是额外闸门。
-4. **P3 计划存储位置**：建议仅 PG 起步，不引入 Redis 热层：plan 变更频率低，
-   不值得多一份需要同步的状态。
+4. **P3 计划存储位置：Redis**（已定，2026-12-08）。与 `goal` 同构、同前缀风格、
+   同 fail-soft/fail-closed 纪律；不建 `plans` 表、不加 migration。代价是 TTL 到期
+   会丢授权 —— 因此 TTL 按「会话闲置」而非「24h」计，且读不到时 fail-closed
+   （用户看到「计划已失效，请重新批准」，而不是静默继续执行）。
 
 ## 四之二、实施记录
 

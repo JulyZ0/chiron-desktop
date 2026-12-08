@@ -18,6 +18,7 @@ from app.agent.guards import (
     SESSION_MODE_AUTO,
     SESSION_MODE_YOLO,
     ToolGuard,
+    resolve_plan_epoch,
     resolve_plan_phase,
 )
 
@@ -56,6 +57,20 @@ class TestResolvePlanPhase:
     def test_unknown_value_fails_closed_to_planning(self, raw):
         # 认不出的值不是"没选"，而是"给了个不认识的东西" ⇒ 按最严阶段处理。
         assert resolve_plan_phase(raw) == PLAN_PHASE_PLANNING
+
+
+class TestResolvePlanEpoch:
+    """执行 epoch 的归一化：认不出一律 0，而 0 永远匹配不上任何已批准计划。"""
+
+    @pytest.mark.parametrize("raw", [None, "", "abc", 0, -1, -5, 1.5, [], {}, True, False])
+    def test_unusable_values_become_zero(self, raw):
+        # 关键不变量：这些值**不能**被"修正"成 1（比如收缩到"第一版"）——
+        # 那会让一个没有凭据的回合恰好通过第一版计划的校验。
+        assert resolve_plan_epoch(raw) == 0
+
+    @pytest.mark.parametrize("raw,expected", [(1, 1), (7, 7), ("3", 3), (" 12 ", 12)])
+    def test_positive_values_pass_through(self, raw, expected):
+        assert resolve_plan_epoch(raw) == expected
 
 
 class TestPlanningGate:

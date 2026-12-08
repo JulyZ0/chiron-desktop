@@ -31,11 +31,17 @@ async def authorize(
     session_id: str,
     tool_call_id: str,
     tools_mode: str,
+    plan_phase: str = "",
+    plan_epoch: int = 0,
 ) -> dict[str, Any]:
     """向服务端 Broker 请求授权。
 
     返回服务端的判定：``{allowed, level, requires_user_approval, requires_second_check,
     rollback, enforced, reason}``。
+
+    ``plan_phase`` / ``plan_epoch`` 是本回合**持有的**计划凭据（P3）。引擎只上报自己
+    拿到的值 —— 它不知道最新 epoch，也不该去读存储。是否 stale 由服务端比对，
+    因为判定权在 host（与 P2 的 plan 门同一口径）。
 
     **不吞异常**：网络失败、非 200、载荷异常一律抛出，由调用方 fail-closed（拒绝执行）。
     """
@@ -60,6 +66,10 @@ async def authorize(
         "tool_name": tool_name,
         "arguments": args or {},
         "tools_mode": tools_mode,
+        # 计划凭据：服务端据此判 stale epoch（P3）。空值/0 表示"本回合没有已批准的计划"，
+        # 服务端只在 executing 阶段校验，其余阶段忽略。
+        "plan_phase": plan_phase,
+        "plan_epoch": plan_epoch,
     }
     async with aiohttp.ClientSession() as client:
         async with client.post(

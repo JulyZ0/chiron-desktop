@@ -307,6 +307,8 @@ func NewGatewayRouter(
 	// Conversation
 	conversationHandler := NewConversationHandler(authenticator, sessionMgr, pythonClient)
 	shareHandler := NewShareHandler(authenticator, sessionMgr, cfg)
+	// 计划审批（P3）：状态存 Redis，与 goal 同构（见 plan_store.go 的文件头）。
+	planHandler := NewPlanHandler(db.Redis, sessionMgr)
 
 	// Tool (proxies to Python)
 	toolHandler := NewToolHandler(pythonClient, authenticator)
@@ -399,7 +401,7 @@ func NewGatewayRouter(
 	mux.Handle("GET /v1/activities", authMW(rlMW(http.HandlerFunc(handleActivities))))
 	// 通知中心：只读 + 标已读（写入来自网关内部事件，见 notifications.go）
 	NewNotificationHandler().RegisterRoutes(mux, authMW, rlMW)
-	registerConversationRoutes(mux, conversationHandler, shareHandler, authMW, rlMW)
+	registerConversationRoutes(mux, conversationHandler, shareHandler, planHandler, authMW, rlMW)
 	registerMediaRoutes(mux, mediaHandler, authMW, rlMW, cfg.StorageRoot)
 	registerPluginRoutes(mux, pluginHandler, authMW, rlMW)
 	zcodePluginsHandler.RegisterRoutes(mux, authMW, rlMW)

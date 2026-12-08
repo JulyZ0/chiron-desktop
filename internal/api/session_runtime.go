@@ -552,6 +552,9 @@ func InjectSessionRuntime(w http.ResponseWriter, r *http.Request, body map[strin
 	}
 	cfg := ResolveSessionAgentConfig(r.Context(), db.Redis, tenantStr(tenant), claims.UserID, sessionID, explicit)
 	applyResolvedLLMConfig(r.Context(), llmConfig, cfg)
+	// 已批准计划的执行 epoch：executing 阶段的写操作凭它判定"是不是当前那一版批准"。
+	// 读不到就不写，引擎侧会 fail-closed（见 plan_store.go 的 applyPlanEpoch）。
+	applyPlanEpoch(r.Context(), db.Redis, llmConfig, sessionID)
 	body["llm_config"] = llmConfig
 
 	// `@路径` 引用：前端只发路径 token，文件内容在这里读取并展开。
