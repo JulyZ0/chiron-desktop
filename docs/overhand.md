@@ -42,10 +42,15 @@
 会让并发回调都读到同一 state，等于一次 code 可用两次）。Redis 故障时 fail-closed 并告警，
 不伪装成「state 无效」。回归：`internal/api/plugin_oauth_state_test.go`。
 
-**剩余（未做，多副本部署才需要）**：Python 侧 `mcp_oauth_pending.json`
-（`app/mcp/oauth_flow.py` 的 `PendingStore`）仍存本地 —— 它带 `code_verifier` /
-`client_secret`，且是同步接口而 Redis 客户端是 async，改造需异步化或走 Go 内部端点，
-属于独立一项。
+**已完成（pending 存储）**：Python 侧 `mcp_oauth_pending.json` 同样改为可插拔后端
+（`app/mcp/oauth_flow.py`）：配了 `redis_url` 走 `RedisPendingStore`，否则沿用文件实现。
+两个要点与 Go 侧一致：`take` 用 Lua 单命令 GET+DEL 原子消费；过期交给 Redis 的 `EX`，
+不再依赖「下次写入时扫全量清理」（多副本下每台只清理自己写过的那份，漏清的恰是最常见
+路径 —— 用户点了授权却不回跳）。键为 `oauth:pending:{user_id}:{state}`，经 `rkey()` 加前缀。
+回归：`tests/test_mcp_oauth_flow.py`（用 fakeredis 覆盖跨实例可见、原子消费、TTL、字段往返）。
+
+要点：整条 OAuth 链路本就是同步的（`oauth.py` 用 `httpx.Client`、路由是同步 `def`），
+所以直接用同步 `redis.Redis` 即可，**不需要异步化**。
 
 ### #1 出网传输层约束（工作量大，高风险，单独立项）
 

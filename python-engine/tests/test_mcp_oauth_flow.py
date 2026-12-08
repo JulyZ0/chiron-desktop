@@ -110,6 +110,90 @@ def test_pending_put_prunes_expired(tmp_path) -> None:
     assert set(data) == {"new"}, "过期的 pending 应在下次写入时被清掉"
 
 
+# ── RedisPendingStore ───────────────────────────────────────────────────
+#
+# 多副本部署下 pending 记录必须跨副本可见，且 take 必须原子。本机没有 Redis，
+# 用 fakeredis 覆盖这些语义。
+
+
+def _fake_redis():
+    fakeredis = pytest.importorskip("fakeredis")
+    return fakeredis.FakeRedis(decode_responses=True)
+
+
+def _pending(**kwargs) -> PendingAuth:
+    base = {
+        "server": "srv",
+        "code_verifier": "v",
+        "redirect_uri": "http://127.0.0.1:1/cb",
+        "client_id": "chiron",
+        "token_endpoint": "https://as.example.com/token",
+        "expires_at": time.time() + 60,
+    }
+    base.update(kwargs)
+    return PendingAuth(**base)
+
+
+def test_redis_pending_take_is_one_shot() -> None:
+    st = oauth_flow.RedisPendingStore(_fake_redis())
+    st.put("u1", "st-1", _pending())
+    assert st.take("u1", "st-1") is not None
+    assert st.take("u1", "st-1") is None, "state 只能消费一次"
+
+
+def test_redis_pending_key_is_deleted_on_take() -> None:
+    client = _fake_redis()
+    st = oauth_flow.RedisPendingStore(client)
+    st.put("u1", "st-1", _pending())
+    st.take("u1", "st-1")
+    assert client.get(oauth_flow._pending_redis_key("u1", "st-1")) is None
+
+
+def test_redis_pending_expiry_is_delegated_to_redis() -> None:
+    """过期交给 Redis 的 EX，而不是靠下次写入时扫全量。"""
+    client = _fake_redis()
+    oauth_flow.RedisPendingStore(client).put("u1", "st-1", _pending())
+    ttl = client.ttl(oauth_flow._pending_redis_key("u1", "st-1"))
+    assert 0 < ttl <= oauth_flow.PENDING_TTL_SECONDS
+
+
+def test_redis_pending_is_visible_across_store_instances() -> None:
+    """两个 store 实例（模拟两台副本）共享同一份 Redis。"""
+    client = _fake_redis()
+    oauth_flow.RedisPendingStore(client).put("u1", "st-1", _pending())
+    assert oauth_flow.RedisPendingStore(client).take("u1", "st-1") is not None
+
+
+def test_redis_pending_round_trips_all_fields() -> None:
+    """字段不能在 Redis 往返中丢失 —— 尤其是 revocation_endpoint。"""
+    st = oauth_flow.RedisPendingStore(_fake_redis())
+    st.put(
+        "u1",
+        "st-1",
+        _pending(client_secret="s3cret", revocation_endpoint="https://as.example.com/revoke"),
+    )
+    got = st.take("u1", "st-1")
+    assert got is not None
+    assert got.server == "srv"
+    assert got.client_secret == "s3cret"
+    assert got.revocation_endpoint == "https://as.example.com/revoke"
+
+
+def test_redis_pending_ignores_malformed_payload() -> None:
+    """脏数据只能拒绝，不能构造出半个 PendingAuth。"""
+    client = _fake_redis()
+    client.set(oauth_flow._pending_redis_key("u1", "st-1"), "not-json")
+    assert oauth_flow.RedisPendingStore(client).take("u1", "st-1") is None
+
+
+def test_default_pending_store_falls_back_to_file_without_redis(monkeypatch) -> None:
+    """没配 Redis 的单机部署必须继续用文件 —— 换后端不能让既有安装功能倒退。"""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "redis_url", "")
+    assert isinstance(oauth_flow.default_pending_store(), PendingStore)
+
+
 # ── begin ───────────────────────────────────────────────────────────────
 
 

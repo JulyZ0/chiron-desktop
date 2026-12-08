@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,43 @@ PENDING_TTL_SECONDS = 600
 
 class OAuthFlowError(oauth.OAuthError):
     """授权会话失败（消息可直接展示给用户，不含凭据）。"""
+
+
+def _pending_to_dict(pending: PendingAuth) -> dict[str, Any]:
+    """PendingAuth → 可 JSON 序列化的字段表（两种后端共用，避免字段各写一份）。"""
+    return {
+        "server": pending.server,
+        "code_verifier": pending.code_verifier,
+        "redirect_uri": pending.redirect_uri,
+        "client_id": pending.client_id,
+        "token_endpoint": pending.token_endpoint,
+        "resource": pending.resource,
+        "scope": pending.scope,
+        "client_secret": pending.client_secret,
+        "revocation_endpoint": pending.revocation_endpoint,
+        "expires_at": pending.expires_at,
+    }
+
+
+def _dict_to_pending(raw: Any) -> PendingAuth | None:
+    """字段表 → PendingAuth；结构不对或数值非法都返回 None（拒绝而不是放行）。"""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return PendingAuth(
+            server=str(raw.get("server", "")),
+            code_verifier=str(raw.get("code_verifier", "")),
+            redirect_uri=str(raw.get("redirect_uri", "")),
+            client_id=str(raw.get("client_id", "")),
+            token_endpoint=str(raw.get("token_endpoint", "")),
+            resource=str(raw.get("resource", "")),
+            scope=str(raw.get("scope", "")),
+            client_secret=str(raw.get("client_secret", "")),
+            revocation_endpoint=str(raw.get("revocation_endpoint", "")),
+            expires_at=float(raw.get("expires_at", 0) or 0),
+        )
+    except (TypeError, ValueError):
+        return None
 
 
 @dataclass
@@ -104,18 +142,7 @@ class PendingStore:
             for k, v in data.items()
             if isinstance(v, dict) and float(v.get("expires_at", 0) or 0) > now
         }
-        data[state] = {
-            "server": pending.server,
-            "code_verifier": pending.code_verifier,
-            "redirect_uri": pending.redirect_uri,
-            "client_id": pending.client_id,
-            "token_endpoint": pending.token_endpoint,
-            "resource": pending.resource,
-            "scope": pending.scope,
-            "client_secret": pending.client_secret,
-            "revocation_endpoint": pending.revocation_endpoint,
-            "expires_at": pending.expires_at,
-        }
+        data[state] = _pending_to_dict(pending)
         self._write(user_id, data)
 
     def take(self, user_id: str, state: str) -> PendingAuth | None:
@@ -125,23 +152,90 @@ class PendingStore:
         # 即使记录非法也要写回（删除动作本身是语义的一部分）。
         if raw is not None:
             self._write(user_id, data)
-        if not isinstance(raw, dict):
+        return _dict_to_pending(raw)
+
+
+def _pending_redis_key(user_id: str, state: str) -> str:
+    from app.redis_keys import rkey
+
+    return rkey(f"oauth:pending:{user_id}:{state}")
+
+
+class RedisPendingStore:
+    """Redis 实现：一个 state 一个键 + TTL，天然跨副本。
+
+    与文件实现的两点实质差别：
+
+    * **过期交给 Redis**（``EX``），而不是每次写入时扫全量清理。文件实现必须靠
+      「下次写入顺手清理」，而多副本下每台副本只清理自己写过的那份 —— 漏清理的
+      恰恰是主流路径（用户点了授权却不回跳）。
+    * **``take`` 用 Lua 单命令 GET+DEL 原子消费**。裸 GET+DEL 会让并发回调都读到
+      同一条记录，等于把一次 code 变成两次可用。
+
+    依赖注入 ``client`` 而不是在内部建连：测试用 fakeredis，生产用
+    :func:`_sync_redis_client`（同步客户端）—— 整条 OAuth 链路本就是同步的
+    （``oauth.py`` 用 ``httpx.Client``、路由是同步 ``def``），不需要异步化。
+    """
+
+    _TAKE_SCRIPT = """
+local v = redis.call('GET', KEYS[1])
+if v then redis.call('DEL', KEYS[1]) end
+return v
+"""
+
+    def __init__(self, client: Any) -> None:
+        self._client = client
+
+    def put(self, user_id: str, state: str, pending: PendingAuth) -> None:
+        payload = json.dumps(_pending_to_dict(pending), ensure_ascii=False)
+        self._client.set(_pending_redis_key(user_id, state), payload, ex=PENDING_TTL_SECONDS)
+
+    def take(self, user_id: str, state: str) -> PendingAuth | None:
+        raw = self._client.eval(self._TAKE_SCRIPT, 1, _pending_redis_key(user_id, state))
+        if raw is None:
             return None
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
         try:
-            return PendingAuth(
-                server=str(raw.get("server", "")),
-                code_verifier=str(raw.get("code_verifier", "")),
-                redirect_uri=str(raw.get("redirect_uri", "")),
-                client_id=str(raw.get("client_id", "")),
-                token_endpoint=str(raw.get("token_endpoint", "")),
-                resource=str(raw.get("resource", "")),
-                scope=str(raw.get("scope", "")),
-                client_secret=str(raw.get("client_secret", "")),
-                revocation_endpoint=str(raw.get("revocation_endpoint", "")),
-                expires_at=float(raw.get("expires_at", 0) or 0),
-            )
+            data = json.loads(raw)
         except (TypeError, ValueError):
             return None
+        return _dict_to_pending(data)
+
+
+_sync_redis_client_instance: Any = None
+_sync_redis_lock = threading.Lock()
+
+
+def _sync_redis_client() -> Any:
+    """进程内单例的**同步** Redis 客户端（与 ``app/redis_client`` 的异步客户端互不相干）。"""
+    global _sync_redis_client_instance
+    with _sync_redis_lock:
+        if _sync_redis_client_instance is None:
+            import redis
+
+            from app.config import settings
+
+            _sync_redis_client_instance = redis.Redis.from_url(
+                settings.redis_url,
+                decode_responses=True,
+                socket_timeout=5,
+                socket_connect_timeout=3,
+            )
+        return _sync_redis_client_instance
+
+
+def default_pending_store() -> PendingStore | RedisPendingStore:
+    """按部署形态选后端：配了 ``redis_url`` 就走 Redis（跨副本），否则沿用文件。
+
+    镜像 Go 侧 ``stateStore()`` 的取舍 —— 单机部署无 Redis 是常态，不能在没配
+    Redis 时把授权功能整个拒掉。
+    """
+    from app.config import settings
+
+    if not settings.redis_url:
+        return PendingStore()
+    return RedisPendingStore(_sync_redis_client())
 
 
 def begin(
@@ -157,7 +251,7 @@ def begin(
     client: Any = None,
 ) -> dict[str, str]:
     """探测授权服务器并生成授权 URL，把 ``state``/``code_verifier`` 存起来。"""
-    st = store or PendingStore()
+    st = store or default_pending_store()
     ts = token_store or oauth.OAuthStore()
     if not client_id:
         raise OAuthFlowError("该 server 未配置 OAuth client_id，无法发起授权")
@@ -209,7 +303,7 @@ def complete(
     ``state`` 必须存在、未过期、且与发起时的 ``server`` 一致（见模块头）。返回
     的字典**不含 token 本身**——调用方（网关）不需要它。
     """
-    st = store or PendingStore()
+    st = store or default_pending_store()
     ts = token_store or oauth.OAuthStore()
     if not state:
         raise OAuthFlowError("回调缺少 state")
@@ -340,6 +434,8 @@ __all__ = [
     "PENDING_TTL_SECONDS",
     "PendingAuth",
     "PendingStore",
+    "RedisPendingStore",
+    "default_pending_store",
     "begin",
     "complete",
     "revoke",
