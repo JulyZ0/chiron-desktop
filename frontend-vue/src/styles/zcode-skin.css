@@ -796,6 +796,18 @@ html[data-theme^='zcode-'] .hero-greeting-text {
     color: var(--text-primary);
 }
 
+/* 首页与聊天首屏是同一个位置上的两块「首屏问候」，但两者规则并不一致：
+   `.greeting-title` 是 `clamp(24px, 3vw, var(--fs-4xl))` + semibold，
+   而聊天首屏在 ZCode 下是固定的 `--fs-3xl` + `--fw-medium`。
+   同一个位置出现两种字号与字重，切换页面时标题会“跳”一下 —— 这里对齐聊天首屏。
+   注意是**覆盖 clamp**：宽屏下 `3vw` 曾让它长到 `--fs-4xl`(28px)，收口后不再跟着视口走。 */
+html[data-theme^='zcode-'] .greeting-title {
+    font-size: var(--fs-3xl);
+    font-weight: var(--fw-medium);
+    line-height: 1.2;
+    letter-spacing: 0;
+}
+
 html[data-theme^='zcode-'] .hero-quote {
     margin-top: 12px;
     padding: 6px 12px;
