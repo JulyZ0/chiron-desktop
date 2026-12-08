@@ -1249,7 +1249,7 @@ watch(
 /* 未验证目标逐条列出：等宽字体以免路径里的字符宽度错位，允许在任意字符处折行，
    否则长 Windows 路径会把卡片撑出容器。 */
 .notice-unverified {
-  margin: 0; padding-left: 16px;
+  margin: 0; padding-inline-start: 16px;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: var(--fs-xs);
   word-break: break-all;

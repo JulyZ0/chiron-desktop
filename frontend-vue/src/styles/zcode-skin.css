@@ -758,6 +758,15 @@ html[data-theme^='zcode-'] .admin-page-title {
     letter-spacing: 0;
 }
 
+/* 登录页标题与 `.page-title` 同为 `--fs-3xl`，但 `.login-title` 自己的 scoped 规则
+   只给了字号，没有字重 —— 于是 `h1` 落到浏览器默认的 bold(700)，在 ZCode 的平面
+   灰阶里比同一屏的按钮和副标题重出一截。这里对齐 `.page-title` 的 semibold。
+   只补字重与字距：字号已是 `--fs-3xl`，再写一遍等于把同一个 token 抄两份。 */
+html[data-theme^='zcode-'] .login-title {
+    font-weight: var(--fw-semibold);
+    letter-spacing: 0;
+}
+
 /* ── 空会话首屏：去掉衬线渐变，回到 ZCode 的平面标题 ───────── */
 
 html[data-theme^='zcode-'] .hero-aurora {
