@@ -22,20 +22,27 @@ import (
 // pluginApprovalDigest 把"这组执行参数"折叠成稳定摘要。
 //
 // 覆盖所有会改变**实际执行内容**的字段：
+//   - transport（stdio 拉起本地进程 vs http_sse 连远端：完全是两种执行面）
 //   - command（要跑什么）
 //   - args（同一命令的不同参数往往是完全不同的行为）
 //   - env（凭据/端点在 env 里；换 env 等于换身份）
+//   - url（http_sse 的连接目标；它可能带 userinfo/query 凭据）
 //   - read_only（决定直连还是走 broker：执行面不同）
 //
 // 刻意**不**包含 description / version / status：它们不影响执行语义，改了不该
 // 逼用户重新授权（否则每次改备注都要点一次同意，用户很快就会闭眼点）。
 func pluginApprovalDigest(p MCPPlugin) string {
+	// 空串 = stdio（老数据没有该字段），摘要里先归一化：
+	// 否则"未写 transport"与"显式写 stdio"会算出两个摘要，老授权被无谓作废。
+	transport := transportOf(p)
 	payload := map[string]interface{}{
-		"version":   1,
+		"version":   2, // v1 → v2：新增 transport/url，旧摘要一律视为"未授权"，需重按同意
 		"name":      p.Name,
+		"transport": transport,
 		"command":   strings.TrimSpace(p.Command),
 		"args":      append([]string{}, p.Args...),
 		"env":       sortedEnvPairs(p.Env),
+		"url":       strings.TrimSpace(p.URL),
 		"read_only": p.ReadOnly,
 	}
 	encoded, err := json.Marshal(payload)

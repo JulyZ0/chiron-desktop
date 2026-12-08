@@ -83,6 +83,29 @@ def _check_token(token: str | None) -> None:
         raise HTTPException(status_code=401, detail="invalid internal token")
 
 
+def _broker_servers(user_id: str, store: Any = None) -> list[Any]:
+    """broker 该为用户连哪些 server（纯函数，便于测试）。
+
+    两条过滤缺一不可：
+
+    * **只取已授权的**（``active_servers``）：此前用的是 ``PluginStore().load()``，
+      等于绕过了 H24 的「总开关 + 逐条授权」闸门 —— broker 会拿着凭据去连一个
+      用户从没同意过的 server。stdio 时代这条只是权限越界，HTTP 时代端点里就写着
+      凭据/令牌，必须收口到同一套判据。
+    * **只取非只读的**：只读 server 由引擎直连（池子的 read_only 分支），
+      broker 再连一份只会重复持有凭据、重复占连接预算。
+    """
+    from app.plugins.pool import _server_to_def
+    from app.plugins.store import PluginStore
+
+    store = store if store is not None else PluginStore()
+    return [
+        _server_to_def(server)
+        for server in store.active_servers(user_id)
+        if not getattr(server, "read_only", False)
+    ]
+
+
 async def _client_for(user_id: str):
     """按用户懒加载 MCPClient（双检锁：并发首调只建一条连接）。
 
@@ -105,11 +128,11 @@ async def _client_for(user_id: str):
                 return client
 
         from app.mcp.client import MCPClient
-        from app.plugins.pool import _server_to_def
-        from app.plugins.store import PluginStore
 
-        servers = [_server_to_def(server) for server in PluginStore().load(user_id)]
-        client = MCPClient(servers, role="broker")
+        servers = _broker_servers(user_id)
+        # broker 持有凭据，也必须是**这个用户**的 token：同一 server 不同用户
+        # 的授权互不相同，交给全局上下文猜会串号。
+        client = MCPClient(servers, role="broker", oauth_user_id=user_id)
         await client.start()
 
         evicted: list[Any] = []

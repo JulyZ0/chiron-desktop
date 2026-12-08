@@ -40,9 +40,16 @@ class ServerConfig:
     """MCP 服务器配置（与 Go plugins.json 结构一致）。"""
 
     name: str
-    command: str
+    #: 传输方式：``"stdio"``（默认）或 ``"http_sse"``。空串按 stdio 对待 ——
+    #: 与 Go 侧 `pluginTransport` 的归一化口径一致，历史配置无需迁移。
+    transport: str = "stdio"
+    #: stdio 传输要拉起的命令；http_sse 传输下为空。
+    command: str = ""
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
+    #: http_sse 传输的 MCP 端点（base url，客户端会拼 ``/messages``）。
+    #: 可能带 userinfo/query 凭据，与 ``env`` 同属敏感字段。
+    url: str = ""
     description: str = ""
     version: str = ""
     status: str = "active"
@@ -52,6 +59,14 @@ class ServerConfig:
     #: 只读声明：引擎只直连 read_only 的 MCP server（见 app/mcp/client.py 的连接守卫）。
     #: 未声明 = False = **不直连** —— 宁可工具不可用，也不把高权限凭据留在 agent 可触达处。
     read_only: bool = False
+
+    def __post_init__(self) -> None:
+        # 归一化放在这里，而不是每个读取点各自判断：`transport` 为 ``""`` 的
+        # 老配置若漏归一化，`_server_to_def` 会把它当未知传输而抛 ValueError。
+        if not self.transport or not str(self.transport).strip():
+            self.transport = "stdio"
+        else:
+            self.transport = str(self.transport).strip()
 
 
 class PluginStore:
@@ -83,9 +98,14 @@ class PluginStore:
                 servers.append(
                     ServerConfig(
                         name=s["name"],
-                        command=s["command"],
+                        # transport/url 是后加字段：老配置没有它们，`http_sse` 条目
+                        # 又没有 command —— 用 get 取默认值，否则 KeyError 会把整条
+                        # 配置**静默丢弃**（表现为"插件列表里有、引擎永远连不上"）。
+                        transport=s.get("transport", "") or "",
+                        command=s.get("command", "") or "",
                         args=s.get("args", []) or [],
                         env=s.get("env", {}) or {},
+                        url=s.get("url", "") or "",
                         description=s.get("description", ""),
                         version=s.get("version", ""),
                         status=s.get("status", "active"),

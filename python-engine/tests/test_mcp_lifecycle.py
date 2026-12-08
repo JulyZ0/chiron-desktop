@@ -376,7 +376,9 @@ async def test_http_initialize_notification_and_session_header(monkeypatch) -> N
     server = ServerDef(name="http", command="", transport="http_sse", url=conn.url, read_only=True)
     client = MCPClient([server])
     client._conns[server.name] = conn  # noqa: SLF001
-    monkeypatch.setattr(client_module, "HTTPSSEConnection", lambda url, name: conn)
+    monkeypatch.setattr(
+        client_module, "HTTPSSEConnection", lambda url, name, **kwargs: conn
+    )
     try:
         await client._connect_http_sse(server)  # noqa: SLF001
         assert [request["method"] for request in requests] == [

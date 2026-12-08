@@ -233,9 +233,12 @@ def is_tool_destructive(tool: MCPTool) -> bool:
 class HTTPSSEConnection:
     """Connection to an MCP server over HTTP SSE transport."""
 
-    def __init__(self, url: str, name: str):
+    def __init__(self, url: str, name: str, *, access_token: str = ""):
         self.url = url.rstrip("/")
         self.name = name
+        #: OAuth 的 bearer token（为空表示该 server 不需要授权）。
+        #: 由 `_connect_http_sse` 从 `app.mcp.oauth` 取来注入，本类不碰存储。
+        self._access_token = access_token
         self.protocol_version: str | None = None
         #: server 在 initialize 里自述的能力（见 _server_capabilities）。
         self.server_capabilities: dict[str, Any] = {}
@@ -257,6 +260,9 @@ class HTTPSSEConnection:
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
+        if self._access_token:
+            # 就绪即带：每次请求都重读 self._access_token，刷新后无需重建连接。
+            headers["Authorization"] = f"Bearer {self._access_token}"
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
         return headers
@@ -681,9 +687,14 @@ class MCPClient:
         notification_handler: MessageHandler | None = None,
         request_handler: MessageHandler | None = None,
         elicitation_handler: MessageHandler | None = None,
+        oauth_user_id: str = "",
     ):
         self._role = role
         self._servers = servers
+        #: 读 OAuth token 归谁（空 = 不查 OAuth，HTTP server 只能靠 URL 里的凭据）。
+        #: 故意做成构造参数而不是全局：同一个进程会给多个用户连同一个 server，
+        #: 凭据必须按用户隔离，不能靠"当前上下文"猜。
+        self._oauth_user_id = oauth_user_id
         self._conns: dict[str, ServerConnection | HTTPSSEConnection] = {}
         self._tools: list[MCPTool] = []
         self._resources: list[MCPResource] = []
@@ -726,7 +737,18 @@ class MCPClient:
         """Connect to an MCP server via HTTP SSE."""
         if not server.url:
             raise ValueError("HTTP SSE transport requires 'url' in ServerDef")
-        conn = HTTPSSEConnection(server.url, server.name)
+        # OAuth：有授权就带 Bearer。取不到 token 不是错误 —— 不带 Authorization
+        # 让 server 回 401，用户据 WWW-Authenticate 去授权；直接失败会把
+        # "还没授权"和"server 挂了"混成同一个错误。
+        token = ""
+        if self._oauth_user_id:
+            from app.mcp.oauth import access_token
+
+            try:
+                token = access_token(self._oauth_user_id, server.name)
+            except Exception as e:  # noqa: BLE001 — 取 token 失败不该阻断连接
+                logger.warning("MCP OAuth: 读取 %s 的 token 失败: %s", server.name, e)
+        conn = HTTPSSEConnection(server.url, server.name, access_token=token)
         self._conns[server.name] = conn
         try:
             await _initialize_connection(conn)

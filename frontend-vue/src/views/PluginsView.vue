@@ -2,7 +2,7 @@
 import { ref, computed, onMounted, markRaw } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  Button, Input, Modal, Switch, Tag, Popconfirm, Tabs, TabPane, message,
+  Button, Input, Modal, Switch, Tag, Popconfirm, Tabs, TabPane, message, Select,
 } from 'ant-design-vue'
 import {
   ThunderboltOutlined, DeleteOutlined, SearchOutlined,
@@ -28,9 +28,13 @@ import { errorMessageText, errorStatus } from '../utils/apiError'
 const { t } = useI18n()
 interface Plugin {
   name: string
+  /** 传输方式：空串 = stdio（与后端 `pluginTransport` 的归一化口径一致）。 */
+  transport?: string
   command: string
   args?: string[]
   env?: Record<string, string>
+  /** http_sse 传输的 MCP 端点；可能与 command 互斥。 */
+  url?: string
   description?: string
   version?: string
   status: string
@@ -122,8 +126,15 @@ function usageTitle(name: string): string {
 const editorOpen = ref(false)
 const editingName = ref('')
 const form = ref({
-  name: '', command: '', argsText: '', envText: '', description: '', version: '1.0.0',
+  name: '',
+  /** "" = stdio；"http_sse" = HTTP 端点。与后端 `pluginTransport` 的归一化一致。 */
+  transport: '',
+  command: '', argsText: '', envText: '',
+  url: '',
+  description: '', version: '1.0.0',
 })
+/** 当前编辑的是否为 HTTP 传输（决定显示 command/args 还是 url）。 */
+const isHttp = computed(() => form.value.transport === 'http_sse')
 const saving = ref(false)
 
 // 测试
@@ -276,9 +287,11 @@ function openEdit(p: Plugin) {
   editingName.value = p.name
   form.value = {
     name: p.name,
+    transport: p.transport || '',
     command: p.command || '',
     argsText: (p.args || []).join('\n'),
     envText: Object.entries(p.env || {}).map(([k, v]) => `${k}=${v}`).join('\n'),
+    url: p.url || '',
     description: p.description || '',
     version: p.version || '1.0.0',
   }
@@ -300,12 +313,21 @@ function parseEnv(text: string): Record<string, string> {
 
 async function savePlugin() {
   if (!form.value.name.trim()) { message.warning(t('common.please_enter_a_name')); return }
-  if (!form.value.command.trim()) { message.warning(t('common.please_enter_command')); return }
+  // 传输方式决定必填字段：stdio 要 command、http_sse 要 url，二者互斥。
+  // 与后端 `validatePluginTransportShape` 同口径 —— 前端先挡一次，避免白跑往返。
+  if (isHttp.value) {
+    if (!form.value.url.trim()) { message.warning(t('common.please_enter_url')); return }
+  } else if (!form.value.command.trim()) {
+    message.warning(t('common.please_enter_command'))
+    return
+  }
   const body = {
     name: form.value.name.trim(),
+    transport: form.value.transport,
     command: form.value.command.trim(),
     args: parseLines(form.value.argsText),
     env: parseEnv(form.value.envText),
+    url: form.value.url.trim(),
     description: form.value.description,
     version: form.value.version || '1.0.0',
   }
@@ -313,8 +335,8 @@ async function savePlugin() {
   try {
     // 只有编辑路径：新建入口已撤下，编辑器只由 openEdit 打开；名称不可改
     await api.put(`/v1/plugins/${encodeURIComponent(editingName.value)}`, {
-      command: body.command, args: body.args, env: body.env,
-      description: body.description, version: body.version,
+      transport: body.transport, command: body.command, args: body.args, env: body.env,
+      url: body.url, description: body.description, version: body.version,
     })
     message.success(t('common.saved'))
     editorOpen.value = false
@@ -798,20 +820,39 @@ async function testPlugin(p: Plugin) {
           />
         </div>
         <div class="form-row">
-          <label class="form-label">Command *</label>
-          <Input
-            v-model:value="form.command"
-            :placeholder="$t('agent.mcp_server_start_command_e_g_npx_python_path_to_server')"
-          />
+          <label class="form-label">{{ $t('common.transport') }}</label>
+          <Select v-model:value="form.transport" style="width: 100%">
+            <Select.Option value="">{{ $t('common.transport_stdio') }}</Select.Option>
+            <Select.Option value="http_sse">{{ $t('common.transport_http_sse') }}</Select.Option>
+          </Select>
         </div>
-        <div class="form-row">
-          <label class="form-label">{{ $t('common.args_one_per_line') }}</label>
-          <Input.TextArea
-            v-model:value="form.argsText"
-            :rows="3"
-            placeholder="-y&#10;@modelcontextprotocol/server-github"
+        <!-- stdio：要 command + args；http_sse：要 url。两者互斥，按传输方式切换。 -->
+        <template v-if="!isHttp">
+          <div class="form-row">
+            <label class="form-label">Command *</label>
+            <Input
+              v-model:value="form.command"
+              :placeholder="$t('agent.mcp_server_start_command_e_g_npx_python_path_to_server')"
+            />
+          </div>
+          <div class="form-row">
+            <label class="form-label">{{ $t('common.args_one_per_line') }}</label>
+            <Input.TextArea
+              v-model:value="form.argsText"
+              :rows="3"
+              placeholder="-y&#10;@modelcontextprotocol/server-github"
+              class="mono-input"
+            />
+          </div>
+        </template>
+        <div v-else class="form-row">
+          <label class="form-label">{{ $t('common.mcp_endpoint_url') }} *</label>
+          <Input
+            v-model:value="form.url"
+            placeholder="https://mcp.example.com/mcp"
             class="mono-input"
           />
+          <div class="form-hint">{{ $t('common.mcp_endpoint_url_hint') }}</div>
         </div>
         <div class="form-row">
           <label class="form-label">{{ $t('common.env_one_key_value_per_line') }}</label>

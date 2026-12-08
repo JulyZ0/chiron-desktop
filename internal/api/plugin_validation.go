@@ -5,6 +5,7 @@ package api
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 
@@ -122,20 +123,28 @@ func checkOperatorAllowlist(command string, cfg *config.Config) error {
 	return nil
 }
 
-// checkPluginExecutionAllowed 是**执行**插件前的完整闸门（deny-by-default，四层）：
+// checkPluginExecutionAllowed 是**执行**插件前的完整闸门（deny-by-default）：
 //
-//  1. 命令形态合法（validatePluginCommandShape）；
-//  2. 放行名单命中（checkOperatorAllowlist，env ∪ 后台白名单，两侧都没配即不限制）；
+//  1. 传输相关的形态合法 —— stdio：命令形态（validatePluginCommandShape）；
+//     http_sse：url 形态（validatePluginURL）；
+//  2. 放行名单命中（checkOperatorAllowlist，env ∪ 后台白名单，两侧都没配即不限制）——
+//     **只对 stdio 有意义**：HTTP 传输没有要拉起的本地进程；
 //  3. 用户级总开关 commands_enabled 已开启；
 //  4. 该插件已被用户**一次性授权**（approved）。
 //
 // 创建/更新插件**不**走这里 —— 允许保存配置（未授权状态），只有真正执行才需全部通过。
 func checkPluginExecutionAllowed(plugin MCPPlugin, commandsEnabled bool, cfg *config.Config) error {
-	if err := validatePluginCommandShape(plugin.Command); err != nil {
-		return err
-	}
-	if err := checkOperatorAllowlist(plugin.Command, cfg); err != nil {
-		return err
+	if transportOf(plugin) == TransportHTTPSSE {
+		if err := validatePluginURL(plugin.URL); err != nil {
+			return err
+		}
+	} else {
+		if err := validatePluginCommandShape(plugin.Command); err != nil {
+			return err
+		}
+		if err := checkOperatorAllowlist(plugin.Command, cfg); err != nil {
+			return err
+		}
 	}
 	if !commandsEnabled {
 		return fmt.Errorf("plugin command execution is disabled for this user: " +
@@ -166,20 +175,153 @@ func checkPluginArgsAllowed(args []string) error {
 	return nil
 }
 
-// maskSensitiveEnv 对 MCPPlugin.Env 中疑似敏感字段做脱敏处理
+// ── 传输方式（stdio / http_sse）──
+
+// TransportStdio / TransportHTTPSSE 是 MCPPlugin.Transport 的合法取值。
+//
+// 空串按 stdio 对待（见 `pluginTransport`）：`plugins.json` 是网关与引擎共同读写的
+// 既有文件，历史条目都没有这个字段，不能因为新增字段就让老配置失效。
+const (
+	TransportStdio   = "stdio"
+	TransportHTTPSSE = "http_sse"
+)
+
+// pluginTransport 把存储/请求里的传输方式归一化成两个取值。
+//
+// 返回的 error 只表示"给了个不认识的值"，调用方必须拒绝——把未知传输当成 stdio
+// 会让一个本该走 HTTP 的 server 被当成命令去执行（空 command 时表现为诡异的
+// 启动失败），不如在写入时就说清楚。
+func pluginTransport(p MCPPlugin) (string, error) {
+	switch strings.TrimSpace(p.Transport) {
+	case "", TransportStdio:
+		return TransportStdio, nil
+	case TransportHTTPSSE:
+		return TransportHTTPSSE, nil
+	default:
+		return "", fmt.Errorf("unsupported plugin transport %q (want %q or %q)",
+			p.Transport, TransportStdio, TransportHTTPSSE)
+	}
+}
+
+// transportOf 是不带错误版的 pluginTransport（老数据里不该出现非法值；
+// 出现时按 stdio 处理，读取路径不该因此整片失败）。
+func transportOf(p MCPPlugin) string {
+	t, err := pluginTransport(p)
+	if err != nil {
+		return TransportStdio
+	}
+	return t
+}
+
+// validatePluginTransportShape 校验传输方式与 url/command 的组合是否自洽。
+//
+// 两种传输的必填/互斥字段不同：
+//   - stdio    ⇒ command 必填（形态校验另有 validatePluginCommandShape），url 必须为空；
+//   - http_sse ⇒ url 必填且必须是 http/https，command 必须为空（否则用户以为两端都在跑）。
+func validatePluginTransportShape(p MCPPlugin) error {
+	transport, err := pluginTransport(p)
+	if err != nil {
+		return err
+	}
+	if transport == TransportHTTPSSE {
+		if strings.TrimSpace(p.URL) == "" {
+			return fmt.Errorf("url is required for %s transport", TransportHTTPSSE)
+		}
+		if err := validatePluginURL(p.URL); err != nil {
+			return err
+		}
+		if strings.TrimSpace(p.Command) != "" {
+			return fmt.Errorf("command must be empty for %s transport", TransportHTTPSSE)
+		}
+		return nil
+	}
+	if strings.TrimSpace(p.URL) != "" {
+		return fmt.Errorf("url is only valid for %s transport", TransportHTTPSSE)
+	}
+	return validatePluginCommandShape(p.Command)
+}
+
+// validatePluginURL 校验 MCP HTTP 端点：只接受 http/https，且必须带主机名。
+//
+// ⚠ 与 Python 侧 `app/mcp/client.py` 的 `_is_private_ip`（SSRF 防护）不是同一条
+// 规则：这里是**形态**校验（拒绝 file://、相对路径、空 host），私网地址在引擎侧
+// 连接时再拦——因为网关进程解析出的私网判断与引擎进程不一定相同，只有真正建连
+// 的那一侧才能可靠地拒。
+func validatePluginURL(raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("invalid url: %v", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("url scheme must be http or https, got %q", u.Scheme)
+	}
+	if strings.TrimSpace(u.Host) == "" {
+		return fmt.Errorf("url must include a host")
+	}
+	return nil
+}
+
+// pluginSensitiveKeyMarkers 是"看起来像凭据"的字段名片段（env 键名与 URL query 键名共用）。
+var pluginSensitiveKeyMarkers = []string{"key", "secret", "token", "password", "api_key", "apikey"}
+
+// maskSensitiveEnv 对 MCPPlugin.Env 中疑似敏感字段做脱敏处理，
+// 并对 URL 里的 userinfo / 敏感 query 做同等处理。
+//
+// 为什么要连 URL 一起脱敏：MCP 的 HTTP 端点常把 token 直接放在
+// `https://user:token@host/mcp` 或 `?api_key=…` 上。列表接口返回原文等于把凭据
+// 回显给前端与日志，与 env 里漏一个 token 是同一类问题。
 func maskSensitiveEnv(plugins []MCPPlugin) {
-	sensitiveKeys := []string{"key", "secret", "token", "password", "api_key", "apikey"}
 	for i := range plugins {
 		for k, v := range plugins[i].Env {
 			if len(v) <= 4 {
 				continue
 			}
-			for _, sk := range sensitiveKeys {
+			for _, sk := range pluginSensitiveKeyMarkers {
 				if strings.Contains(strings.ToLower(k), sk) {
 					plugins[i].Env[k] = v[:2] + "***" + v[len(v)-2:]
 					break
 				}
 			}
 		}
+		plugins[i].URL = maskPluginURL(plugins[i].URL)
 	}
+}
+
+// maskPluginURL 抹掉 URL 中的 userinfo 密码与敏感 query 值；解析失败时整体打码。
+func maskPluginURL(raw string) string {
+	if strings.TrimSpace(raw) == "" {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "[redacted]"
+	}
+	if u.User != nil {
+		if _, hasPassword := u.User.Password(); hasPassword {
+			// 占位符只用字母：`url.UserPassword` 会做百分号编码，`***` 会变成
+			// `%2A%2A%2A`，用户读起来像坏掉的 URL。
+			u.User = url.UserPassword(u.User.Username(), "redacted")
+		}
+	}
+	if q := u.Query(); len(q) > 0 {
+		changed := false
+		for k, vals := range q {
+			lk := strings.ToLower(k)
+			for _, sk := range pluginSensitiveKeyMarkers {
+				if strings.Contains(lk, sk) {
+					for j := range vals {
+						// 同 userinfo：`q.Encode()` 会百分号编码 `***`，只读面板里
+						// 显示成 `%2A%2A%2A` 反而让人以为 URL 坏了。
+						vals[j] = "redacted"
+					}
+					changed = true
+					break
+				}
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
+		}
+	}
+	return u.String()
 }

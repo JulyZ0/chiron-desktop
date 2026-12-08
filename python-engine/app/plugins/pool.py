@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from dataclasses import dataclass, field
@@ -35,11 +36,17 @@ POLL_INTERVAL = 25  # 秒
 
 
 def _fingerprint(server: ServerConfig) -> str:
-    """配置指纹：name/command/args/env 的规范化 JSON。"""
+    """配置指纹：name/transport/command/args/env/url 的规范化 JSON。
+
+    ``url`` 必须参与指纹：不同端点就是不同的 server，若指纹相同，两个
+    ``http_sse`` 配置会共享同一条连接，工具与凭据就串了。
+    """
     payload = {
+        "transport": getattr(server, "transport", "stdio") or "stdio",
         "command": server.command,
         "args": server.args,
         "env": server.env,
+        "url": getattr(server, "url", "") or "",
     }
     return json.dumps(payload, ensure_ascii=False, sort_keys=True)
 
@@ -51,6 +58,20 @@ class _SharedConnection:
     key: str
     client: MCPClient
     users: set[str] = field(default_factory=set)
+    #: 日志用标识（不含凭据）。`key` 现在包含 `url`，而 url 可能带 userinfo/query
+    #: 凭据 —— 指纹可以进内存字典，不能进日志。
+    label: str = ""
+
+
+def _log_label(server: ServerConfig) -> str:
+    """给日志的短标识：`name (scheme://host/path)#<指纹前 8 位>`。
+
+    同时保留可读名字与去重依据：多个同名 server 指向不同端点时，日志仍能区分。
+    """
+    from app.mcp.credential_projection import safe_label
+
+    digest = hashlib.sha256(_fingerprint(server).encode("utf-8")).hexdigest()[:8]
+    return f"{safe_label(server)}#{digest}"
 
 
 _SELF_INSTANCE_ID: str | None = None
@@ -401,7 +422,7 @@ class MCPClientPool:
                     # read_only server 等价，但凭据不落在 agent 能读到的进程里。
                     await _register_broker_tools(uid, server_def.name, self._user_tools[uid])
                     continue
-                client = MCPClient([server_def])
+                client = MCPClient([server_def], oauth_user_id=uid)
                 try:
                     await client.start()
                 except Exception as e:  # 单个服务器失败不阻塞其余
@@ -409,9 +430,9 @@ class MCPClientPool:
                         "mcp connect %s failed for user %s: %s", server.name, uid, e
                     )
                     continue
-                shared = _SharedConnection(key=key, client=client)
+                shared = _SharedConnection(key=key, client=client, label=_log_label(server))
                 self._conns[key] = shared
-                logger.info("mcp shared connection created: %s", key)
+                logger.info("mcp shared connection created: %s", shared.label)
             shared.users.add(uid)
             self._user_conns[uid].add(key)
             for tool in shared.client.tools:
@@ -556,6 +577,10 @@ def _server_to_def(server: ServerConfig) -> Any:
         command=server.command,
         args=server.args,
         env=server.env,
+        # 传输方式与端点必须一起透传：漏传 transport 会让 http_sse 配置被
+        # `_connect_server` 当成未知传输，漏传 url 则会以空端点连出去。
+        transport=getattr(server, "transport", "stdio") or "stdio",
+        url=getattr(server, "url", "") or "",
         # 只读声明**必须透传**：漏传会让已声明的 read-only server 也被连接守卫挡住
         # （表现为"MCP 插件明明标了只读却连不上"）。
         read_only=getattr(server, "read_only", False),

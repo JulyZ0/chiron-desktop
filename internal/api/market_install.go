@@ -940,9 +940,14 @@ func (agentMarketInstaller) SetEnabled(ctx context.Context, item market.Item, re
 type mcpMarketInstaller struct{ plugins *PluginHandler }
 
 // mcpPayload 是市场 mcp 条目的 payload 形状（见 internal/market/catalog/mcp.json）。
+//
+// Transport/URL 是可选扩展：老条目只有 command，等价于 stdio；新条目可以声明
+// `transport: "http_sse"` + `url`，安装后与插件页手工配的 HTTP server 同构。
 type mcpPayload struct {
+	Transport   string   `json:"transport,omitempty"`
 	Command     string   `json:"command"`
 	Args        []string `json:"args"`
+	URL         string   `json:"url,omitempty"`
 	Description string   `json:"description"`
 	Version     string   `json:"version"`
 	ReadOnly    bool     `json:"read_only"`
@@ -970,15 +975,19 @@ func (m mcpMarketInstaller) Install(ctx context.Context, item market.Item, env m
 			return nil, fmt.Errorf("%w: invalid mcp payload: %v", market.ErrBadRequest, err)
 		}
 	}
-	if p.Command == "" {
-		return nil, fmt.Errorf("%w: mcp payload missing command", market.ErrBadRequest)
+	candidate := MCPPlugin{
+		Name: name, Transport: p.Transport, Command: p.Command,
+		Args: p.Args, URL: p.URL, ReadOnly: p.ReadOnly,
 	}
-	// 与插件页 Install 同一套校验：命令形态 + 运维可选上界。
-	if err := validatePluginCommandShape(p.Command); err != nil {
+	// 与插件页 Install 同一套形态校验：stdio 要有 command、http_sse 要有 url。
+	if err := validatePluginTransportShape(candidate); err != nil {
 		return nil, fmt.Errorf("%w: %v", market.ErrBadRequest, err)
 	}
-	if err := checkOperatorAllowlist(p.Command, m.plugins.cfg); err != nil {
-		return nil, fmt.Errorf("%w: %v", market.ErrBadRequest, err)
+	// 命令形态与运维可选上界只对 stdio 有意义（HTTP 传输没有命令可管）。
+	if transportOf(candidate) == TransportStdio {
+		if err := checkOperatorAllowlist(p.Command, m.plugins.cfg); err != nil {
+			return nil, fmt.Errorf("%w: %v", market.ErrBadRequest, err)
+		}
 	}
 	if err := checkPluginArgsAllowed(p.Args); err != nil {
 		return nil, fmt.Errorf("%w: %v", market.ErrBadRequest, err)
@@ -1009,9 +1018,11 @@ func (m mcpMarketInstaller) Install(ctx context.Context, item market.Item, env m
 	}
 	pf.MCPServers = append(pf.MCPServers, MCPPlugin{
 		Name:        name,
+		Transport:   p.Transport,
 		Command:     p.Command,
 		Args:        p.Args,
 		Env:         env,
+		URL:         p.URL,
 		Description: firstNonEmpty(p.Description, item.Description),
 		Version:     firstNonEmpty(p.Version, item.Version),
 		Status:      status,

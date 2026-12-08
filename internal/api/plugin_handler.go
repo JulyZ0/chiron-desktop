@@ -34,14 +34,26 @@ type PluginHandler struct {
 
 // MCPPlugin represents an MCP server configuration entry.
 type MCPPlugin struct {
-	Name        string            `json:"name"`
-	Command     string            `json:"command"`
-	Args        []string          `json:"args,omitempty"`
-	Env         map[string]string `json:"env,omitempty"`
-	Description string            `json:"description,omitempty"`
-	Version     string            `json:"version,omitempty"`
-	Status      string            `json:"status"`
-	Source      string            `json:"source,omitempty"` // "market" = 市场授权叠加项（非用户本地配置）
+	Name string `json:"name"`
+	// Transport：传输方式。空串 = "stdio"（老数据/新建默认），可选 "http_sse"。
+	//
+	// 之所以用**空串代表 stdio** 而不是 `omitempty` 的显式默认：`plugins.json` 是
+	// 网关与引擎共同读写的既有文件，历史上所有条目都没有这个字段。加一层"空 =
+	// stdio"的归一化（`pluginTransport`），老配置无需迁移即可继续工作。
+	Transport string `json:"transport,omitempty"`
+	// Command：stdio 传输要拉起的可执行文件。http_sse 传输下必须为空。
+	Command string            `json:"command"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// URL：http_sse 传输的 MCP 端点。stdio 传输下必须为空。
+	//
+	// 凭据可能出现在 userinfo 或 query 里（部分 server 这样传 token），所以这条
+	// 字段与 Env 一样按**敏感**对待：列表返回时脱敏，并且计入审批摘要。
+	URL         string `json:"url,omitempty"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Status      string `json:"status"`
+	Source      string `json:"source,omitempty"` // "market" = 市场授权叠加项（非用户本地配置）
 	// Approved：**用户级**「每插件一次性授权」——该插件是否已被用户确认可以执行。
 	// 默认 false（未授权，不可执行）。
 	//
@@ -172,9 +184,11 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
+		Transport   string            `json:"transport,omitempty"`
 		Command     string            `json:"command"`
 		Args        []string          `json:"args,omitempty"`
 		Env         map[string]string `json:"env,omitempty"`
+		URL         string            `json:"url,omitempty"`
 		Description string            `json:"description"`
 		Version     string            `json:"version"`
 		ReadOnly    bool              `json:"read_only,omitempty"`
@@ -183,19 +197,27 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, ErrInvalidReq)
 		return
 	}
-	if body.Command == "" {
-		BadRequest(w, "command is required")
+	// 传输方式决定必填字段：stdio 要 command、http_sse 要 url，两者互斥。
+	// 这里的校验是**形态**校验（是否自洽），与"能否执行"无关 —— 允许先存下来，
+	// 执行时再由用户级闸（总开关 + 每插件授权）决定。
+	candidate := MCPPlugin{
+		Name: name, Transport: body.Transport, Command: body.Command,
+		Args: body.Args, Env: body.Env, URL: body.URL,
+		Description: body.Description, Version: body.Version,
+		Status: "active", ReadOnly: body.ReadOnly,
+	}
+	if err := validatePluginTransportShape(candidate); err != nil {
+		BadRequest(w, err.Error())
 		return
 	}
 	// 创建**不再**要求命中运维白名单（那是可选上界）：只校验命令**形态**，允许先把插件存
 	// 下来；能否执行由**用户级**闸（总开关 + 每插件授权）在真正执行时决定。
-	if err := validatePluginCommandShape(body.Command); err != nil {
-		Forbidden(w, "plugin command not allowed")
-		return
-	}
-	if err := checkOperatorAllowlist(body.Command, h.cfg); err != nil {
-		Forbidden(w, "plugin command not allowed")
-		return
+	// HTTP 传输没有命令可管，跳过命令白名单（url 的形态已在上一步校验）。
+	if transportOf(candidate) == TransportStdio {
+		if err := checkOperatorAllowlist(body.Command, h.cfg); err != nil {
+			Forbidden(w, "plugin command not allowed")
+			return
+		}
 	}
 
 	h.mu.Lock()
@@ -219,7 +241,8 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	}
 
 	plugin := MCPPlugin{
-		Name: name, Command: body.Command, Args: body.Args, Env: body.Env,
+		Name: name, Transport: candidate.Transport, Command: body.Command,
+		Args: body.Args, Env: body.Env, URL: body.URL,
 		Description: body.Description, Version: body.Version, Status: "active",
 		ReadOnly: body.ReadOnly,
 	}
@@ -301,9 +324,11 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
+		Transport   *string            `json:"transport,omitempty"`
 		Command     *string            `json:"command"`
 		Args        *[]string          `json:"args,omitempty"`
 		Env         *map[string]string `json:"env,omitempty"`
+		URL         *string            `json:"url,omitempty"`
 		Description *string            `json:"description,omitempty"`
 		Version     *string            `json:"version,omitempty"`
 		Status      *string            `json:"status,omitempty"`
@@ -317,9 +342,9 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "status must be active or inactive")
 		return
 	}
-	if body.Command == nil && body.Args == nil && body.Env == nil &&
-		body.Description == nil && body.Version == nil && body.Status == nil &&
-		body.ReadOnly == nil {
+	if body.Transport == nil && body.Command == nil && body.Args == nil && body.Env == nil &&
+		body.URL == nil && body.Description == nil && body.Version == nil &&
+		body.Status == nil && body.ReadOnly == nil {
 		BadRequest(w, "nothing to update")
 		return
 	}
@@ -339,24 +364,13 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		// 授权输入快照：比较的是"用户当初批准的那组执行参数"。
 		before := pluginApprovalInput(plugins[i])
+		// 先把本次要改的字段全部应用，再统一做**组合**校验 —— 传输方式与
+		// command/url 是互斥关系，逐字段校验会把"同时把 transport 改成 http_sse
+		// 并清空 command"这种合法更新判成非法。
+		if body.Transport != nil {
+			plugins[i].Transport = *body.Transport
+		}
 		if body.Command != nil {
-			if strings.TrimSpace(*body.Command) == "" {
-				BadRequest(w, "command must not be empty")
-				return
-			}
-			// 同 Install：只校验形态 + 可选运维上界；未配白名单不再拒绝。
-			if err := validatePluginCommandShape(*body.Command); err != nil {
-				Forbidden(w, "plugin command not allowed")
-				return
-			}
-			if err := checkOperatorAllowlist(*body.Command, h.cfg); err != nil {
-				Forbidden(w, "plugin command not allowed")
-				return
-			}
-			// 命令变了 ⇒ 旧的**一次性授权**不再适用，重置为未授权。
-			if plugins[i].Command != *body.Command {
-				plugins[i].Approved = false
-			}
 			plugins[i].Command = *body.Command
 		}
 		if body.Args != nil {
@@ -364,6 +378,9 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.Env != nil {
 			plugins[i].Env = *body.Env
+		}
+		if body.URL != nil {
+			plugins[i].URL = *body.URL
 		}
 		if body.Description != nil {
 			plugins[i].Description = *body.Description
@@ -376,6 +393,17 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 		if body.ReadOnly != nil {
 			plugins[i].ReadOnly = *body.ReadOnly
+		}
+		if err := validatePluginTransportShape(plugins[i]); err != nil {
+			BadRequest(w, err.Error())
+			return
+		}
+		// 命令形态/运维白名单只对 stdio 有意义；HTTP 传输没有命令可管。
+		if transportOf(plugins[i]) == TransportStdio {
+			if err := checkOperatorAllowlist(plugins[i].Command, h.cfg); err != nil {
+				Forbidden(w, "plugin command not allowed")
+				return
+			}
 		}
 		// H24：**任何影响"到底执行什么"的改动都要让旧授权失效**。
 		//
@@ -474,6 +502,17 @@ func (h *PluginHandler) Test(w http.ResponseWriter, r *http.Request) {
 	if err := checkPluginArgsAllowed(plugin.Args); err != nil {
 		OK(w, map[string]interface{}{
 			"ok": false, "message": "plugin args rejected: " + err.Error(),
+			"duration_ms": time.Since(start).Milliseconds(),
+		})
+		return
+	}
+
+	// HTTP（SSE）传输没有进程可拉：发一次 initialize 探测端点是否可用。
+	// 放在这里的理由同工：前面的授权闸对两种传输**同样**适用，只有"怎么建连"不同。
+	if transportOf(*plugin) == TransportHTTPSSE {
+		ok, msg := probeMCPHTTPServer(ctx, *plugin)
+		OK(w, map[string]interface{}{
+			"ok": ok, "message": msg, "transport": TransportHTTPSSE,
 			"duration_ms": time.Since(start).Milliseconds(),
 		})
 		return
