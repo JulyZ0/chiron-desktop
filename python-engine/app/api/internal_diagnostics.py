@@ -72,3 +72,49 @@ async def diagnostics_tables() -> dict[str, Any]:
         "missing_count": len(missing),
         "detail": "" if not missing else "缺少必需表，请执行 alembic upgrade head",
     }
+
+
+@router.get(
+    "/internal/diagnostics/extensions",
+    dependencies=[Depends(require_internal_token)],
+)
+async def diagnostics_extensions() -> dict[str, Any]:
+    """已加载扩展的统一描述（部署级 + 内置包），只读。
+
+    为什么由引擎回答而不是网关自己拼：``provides`` 必须来自**实际注册结果**
+    （工具进了注册表、路由挂进了 CompositeBackend、技能挂进了技能源），而只有引擎
+    知道这些。网关复制一份判断等于让"配了但没生效"重新变得不可见。
+
+    三个刻意的选择：
+
+    1. **失败不 500**：任何一侧读不出来都只影响对应条目集合，``detail`` 说明原因。
+       诊断页的价值是"立刻给结论"，把整页打挂等于连能看到的那些也丢掉了。
+    2. **回吐能力白名单**：``known_provides`` / ``executable_provides`` 让网关能
+       当场发现"引擎提供了一个网关不认识的词"，而不是静默不显示。
+    3. **不返回本地绝对路径**：``entry`` 对部署级是清单里的相对引用，对内置包是
+       相对包目录。绝对路径进 API 等于泄露部署机目录结构。
+    """
+    from app.plugins import descriptor
+    from app.plugins.extension_registry import all_descriptors
+
+    detail = ""
+    try:
+        descriptors = [d.to_dict() for d in all_descriptors()]
+    except Exception as exc:  # noqa: BLE001 - 诊断端点不因单侧异常整体失败
+        logger.warning("diagnostics: read extension descriptors failed: %s", exc)
+        descriptors = []
+        detail = f"读取扩展描述失败: {exc}"
+
+    by_source: dict[str, int] = {}
+    for item in descriptors:
+        source = str(item.get("source") or "")
+        by_source[source] = by_source.get(source, 0) + 1
+
+    return {
+        "extensions": descriptors,
+        "count": len(descriptors),
+        "by_source": by_source,
+        "known_provides": sorted(descriptor.KNOWN_PROVIDES),
+        "executable_provides": sorted(descriptor.EXECUTABLE_PROVIDES),
+        "detail": detail,
+    }

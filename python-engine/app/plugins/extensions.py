@@ -34,6 +34,12 @@ from typing import TYPE_CHECKING, Any, cast
 from app.backends.composite import CompositeBackend
 from app.backends.protocol import BackendProtocol
 from app.config import settings
+from app.plugins.descriptor import (
+    PROVIDE_ROUTE,
+    PROVIDE_TOOL,
+    SOURCE_DEPLOYMENT as _DESCRIPTOR_SOURCE_DEPLOYMENT,
+    ExtensionDescriptor,
+)
 
 if TYPE_CHECKING:
     from app.tools.registry import ToolRegistry
@@ -70,6 +76,9 @@ class LoadReport:
     loaded_tools: list[str] = field(default_factory=list)
     loaded_routes: list[str] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
+    #: 与 ``loaded_tools`` / ``loaded_routes`` **同源**的统一描述（每个实际注册成功的
+    #: 条目一条）。它由注册结果反推，不读清单的 ``provides`` —— 前者才是事实。
+    descriptors: list[ExtensionDescriptor] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
@@ -199,6 +208,17 @@ def _load_tools(
         )
         registry.register(name, description, parameters, handler, source=SOURCE_DEPLOYMENT)
         report.loaded_tools.append(name)
+        # 描述符在**注册成功之后**才追加：`provides` 是事实而非声明。
+        # `version` 留空是如实反映部署目录没有版本概念（就地覆盖，升级无迹可查）。
+        report.descriptors.append(
+            ExtensionDescriptor(
+                id=name,
+                version="",
+                source=_DESCRIPTOR_SOURCE_DEPLOYMENT,
+                provides=(PROVIDE_TOOL,),
+                entry=str(item.get("handler") or ""),
+            )
+        )
 
 
 def _load_backend_routes(
@@ -227,7 +247,19 @@ def _load_backend_routes(
             report.errors.append(f"backend route {mount!r}: factory returned None")
             continue
         extensions.register_backend_route(mount, backend)
-        report.loaded_routes.append(_normalize_mount(mount))
+        normalized = _normalize_mount(mount)
+        report.loaded_routes.append(normalized)
+        # id 用**归一化后**的挂载点：诊断表与 CompositeBackend.mounts 必须能对上，
+        # 否则 `/artifacts` 与 `/artifacts/` 会被当成两个扩展。
+        report.descriptors.append(
+            ExtensionDescriptor(
+                id=normalized,
+                version="",
+                source=_DESCRIPTOR_SOURCE_DEPLOYMENT,
+                provides=(PROVIDE_ROUTE,),
+                entry=str(item.get("factory") or ""),
+            )
+        )
 
 
 def load_deployment_extensions(

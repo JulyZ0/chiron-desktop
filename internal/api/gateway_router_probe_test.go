@@ -133,6 +133,8 @@ func TestAdminDatastoreRoutesAreExposed(t *testing.T) {
 		{http.MethodGet, "/v1/admin/users"},
 		{http.MethodGet, "/v1/admin/system"},
 		{http.MethodGet, "/v1/admin/diagnostics"},
+		{http.MethodGet, "/v1/admin/diagnostics/summary"},
+		{http.MethodGet, "/v1/admin/diagnostics/extensions"},
 		{http.MethodGet, "/v1/admin/models"},
 		{http.MethodPost, "/v1/admin/models"},
 		{http.MethodGet, "/v1/admin/settings"},

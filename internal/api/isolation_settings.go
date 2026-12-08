@@ -18,6 +18,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
@@ -266,10 +268,97 @@ func isolationContext(cfg isolationConfig) map[string]interface{} {
 type IsolationHandler struct {
 	python *engine.PythonClient
 	store  *settings.Store
+
+	// egress 能力判定来自引擎（只有它知道生效档位），但用它的是**每次**首页刷新
+	// 都会打的 pulse ⇒ 必须缓存，否则一个 UI 轮询就变成一串跨进程请求。
+	egressMu    sync.Mutex
+	egressCache egressCapability
+	egressAt    time.Time
 }
 
 func NewIsolationHandler(python *engine.PythonClient, store *settings.Store) *IsolationHandler {
 	return &IsolationHandler{python: python, store: store}
+}
+
+// egressCapability 是「禁网有多少强制力」的对外形状，字段与引擎
+// `app/isolation/__init__.py::egress_capability()` 一一对应。
+//
+// Level 只有三个取值：
+//   - "enforced"    —— 生效档位是 container（`--network none`，内核层边界）；
+//   - "cooperative" —— 其余档位：只有工具闸门 + 子进程环境，直接 socket 绕得过去；
+//   - "unknown"     —— 引擎不可达/应答异常。
+//
+// **不能把 unknown 兜底成 enforced**：那正好是本项要消除的错误承诺。读不到就如实说读不到。
+type egressCapability struct {
+	Level              string `json:"level"`
+	EffectiveIsolation string `json:"effective_isolation"`
+	ContainerAvailable bool   `json:"container_available"`
+	Reason             string `json:"reason"`
+	Limitation         string `json:"limitation,omitempty"`
+	// Source 说明这个结论从哪来：engine / unreachable / no-engine。
+	// 排查"为什么界面显示协作式"时，这一栏比 reason 更快定位。
+	Source string `json:"source"`
+	// Cached 表示这是一次 TTL 内的缓存值（探测本身要起子进程/连 socket）。
+	Cached bool `json:"cached"`
+	// Detail 只给管理端点：引擎错误原文可能含内部地址与路径，
+	// 普通用户可读的 pulse 不该把它们带出去。
+	Detail string `json:"-"`
+}
+
+const (
+	egressCapabilityTTL = 30 * time.Second
+	// 能力探测要起子进程/连 socket，但 pulse 是热点路径：宁可回答 unknown，
+	// 也不能让首页被一个慢探测拖住。
+	egressCapabilityTimeout = 3 * time.Second
+)
+
+// egressPolicyActive 回答"这个能力等级此刻是否真的约束着用户"。
+//
+// `network=default` 时谈不上"禁网被削弱"，前端不该把协作式当告警展示；
+// 但等级本身仍如实回吐 —— 把"配置没开"混进"能力不足"会让用户误以为开了就安全。
+func egressPolicyActive(networkPolicy string) bool {
+	return networkPolicy == NetworkPolicyOffline
+}
+
+// egressState 取当前能力判定（带缓存；引擎不可达时如实返回 unknown）。
+func (h *IsolationHandler) egressState(ctx context.Context) egressCapability {
+	if h == nil || h.python == nil {
+		return egressCapability{
+			Level:  "unknown",
+			Reason: "网关未配置引擎客户端，无法读取生效隔离档位",
+			Source: "no-engine",
+		}
+	}
+	h.egressMu.Lock()
+	cached := h.egressCache
+	fresh := cached.Level != "" && time.Since(h.egressAt) < egressCapabilityTTL
+	h.egressMu.Unlock()
+	if fresh {
+		// 只标"这是缓存"，**不改** Source：它记录的是结论出处（engine / no-engine），
+		// 覆盖成 "cache" 会让"为什么显示协作式"的排查少一环。
+		cached.Cached = true
+		return cached
+	}
+
+	var out egressCapability
+	err := h.python.GetJSON(ctx, "/v1/system/egress-capability", &out,
+		engine.WithRequestTimeout(egressCapabilityTimeout), engine.WithoutRetry())
+	if err != nil {
+		return egressCapability{
+			Level:  "unknown",
+			Reason: "读不到引擎的隔离能力判定：" + err.Error(),
+			Source: "unreachable",
+		}
+	}
+	if out.Level == "" {
+		out.Level = "unknown"
+	}
+	out.Source = "engine"
+	h.egressMu.Lock()
+	h.egressCache = out
+	h.egressAt = time.Now()
+	h.egressMu.Unlock()
+	return out
 }
 
 func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
@@ -310,25 +399,59 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 //
 // 为什么单独开一个端点而不是放宽 /workspace-isolation 的权限：那个端点还负责
 // 写入（PUT）与影子根管理，把它们一起放开等于让任何账号都能读部署路径。
+//
+// `egress` 一并回吐：用户被"禁网"约束着的时候，有权知道这条约束到底有多硬。
+// 这里只给等级与可操作原因；引擎错误原文（含内部地址/路径）只走管理端点。
 func (h *IsolationHandler) Pulse(w http.ResponseWriter, r *http.Request) {
 	cfg := loadGlobalIsolation(r.Context())
+	egress := h.egressState(r.Context())
 	OK(w, map[string]interface{}{
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
 		"git_network":       cfg.GitNetwork,
+		"egress":            publicEgress(egress, cfg.NetworkPolicy),
 	})
+}
+
+// publicEgress 把能力判定裁剪到"普通用户该看到的部分"：
+//   - 去掉引擎错误原文（可能含内部地址/路径）；
+//   - 补上 `enforced` 与 `applicable` 两个派生布尔，前端不必再解释 level 字符串。
+//
+// `applicable` 区分"能力不足"与"配置没开"：network=default 时协作式不是告警。
+func publicEgress(cap egressCapability, networkPolicy string) map[string]interface{} {
+	if cap.Source == "unreachable" {
+		cap.Reason = "暂时读不到本机隔离能力判定"
+	}
+	return map[string]interface{}{
+		"level":               cap.Level,
+		"enforced":            cap.Level == "enforced",
+		"applicable":          egressPolicyActive(networkPolicy),
+		"effective_isolation": cap.EffectiveIsolation,
+		"container_available": cap.ContainerAvailable,
+		"reason":              cap.Reason,
+		"limitation":          cap.Limitation,
+		"source":              cap.Source,
+		"cached":              cap.Cached,
+	}
 }
 
 func (h *IsolationHandler) GetGlobal(w http.ResponseWriter, r *http.Request) {
 	cfg := loadGlobalIsolation(r.Context())
-	OK(w, map[string]interface{}{
+	egress := h.egressState(r.Context())
+	body := map[string]interface{}{
 		"workspace_mode":    cfg.WorkspaceMode,
 		"network_policy":    cfg.NetworkPolicy,
 		"credential_policy": cfg.CredentialPolicy,
 		"git_network":       cfg.GitNetwork,
 		"shadow_root":       cfg.ShadowRoot,
-	})
+		"egress":            publicEgress(egress, cfg.NetworkPolicy),
+	}
+	// 管理端点额外带诊断信息：排查"为什么这台机器显示协作式"要看引擎怎么答的。
+	if egress.Source == "unreachable" || egress.Level == "unknown" {
+		body["egress_detail"] = egress.Reason
+	}
+	OK(w, body)
 }
 
 func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {

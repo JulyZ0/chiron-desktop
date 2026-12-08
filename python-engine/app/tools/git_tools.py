@@ -8,7 +8,11 @@ import os
 import time
 from typing import Any
 
-from app.isolation_policy import GitNetworkPolicy, policy_from_context
+from app.isolation_policy import (
+    NETWORK_ENV_KEY,
+    GitNetworkPolicy,
+    policy_from_context,
+)
 from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
@@ -61,7 +65,19 @@ def git_safe_config(
         *((f"protocol.{name}.allow", "always") for name in GIT_NETWORK_PROTOCOLS),
     )
     return base + overrides
-_GIT_ENV_KEYS = frozenset({"PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP"})
+_GIT_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "TEMP",
+        "TMP",
+        # 出网策略必须一路传到 git 子进程：`sandboxed_env()` 已注入，但这里白名单
+        # 过滤会把它丢掉，于是 git 起的 credential helper / ssh 看不到禁网策略。
+        NETWORK_ENV_KEY,
+    }
+)
 
 #: 模型给出的 git 参数里，这几个能**把安全配置重新打开**（或换一个仓库/一套配置来跑）——
 #: 一律拒绝，而不是"先放行再看仓库配置探测"：`-c filter.x.clean=evil` 会覆盖掉我们

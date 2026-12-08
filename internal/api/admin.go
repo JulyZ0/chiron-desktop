@@ -80,6 +80,10 @@ func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
 	// P0-1：同一问题的**聚合清单**（schema / 必需表 / 知识库 / 检查点 / 依赖）。
 	// 与上面是两条独立端点：逐项体检与"五行待办"的判据不同，混在一起会互相拉扯。
 	r.HandleFunc("GET /diagnostics/summary", h.GetDiagnosticsSummary)
+	// #9 P0：扩展的统一诊断表（部署级 / 内置 / 市场目录同表）。
+	// 与上面两条是不同问题：那两条问"配置与依赖对不对"，这条问
+	// "装了什么、从哪来、实际贡献了什么能力"。
+	r.HandleFunc("GET /diagnostics/extensions", h.GetExtensionsDiagnostic)
 	// 新用户引导漏斗：逐步完成/跳过/待办计数（供管理端看完成率与流失点）。
 	r.HandleFunc("GET /onboarding/funnel", h.GetOnboardingFunnel)
 	r.HandleFunc("POST /maintenance", h.TriggerMaintenance)

@@ -75,6 +75,22 @@ async def get_current_log_level() -> dict[str, Any]:
     }
 
 
+@router.get("/egress-capability")
+async def egress_capability() -> dict[str, Any]:
+    """「禁网」在本机到底有多强的强制力（网关的 workspace-isolation / pulse 读它）。
+
+    为什么不让网关自己判断：判据是**生效隔离档位**，而那只有引擎知道 ——
+    `container` 档是内核层边界（`--network none`），其余档位都不管网络。
+    网关若按"配了 offline 就算强制"回答，正是本项要消除的错误承诺。
+
+    为什么挂在 `/v1/system`：它与 `/browser-status` 同类，是"本机能力快照"，
+    没有租户/用户维度，也不改任何状态（内部探测结果有缓存）。
+    """
+    from app.isolation import egress_capability as _capability
+
+    return _capability()
+
+
 @router.post("/price-sync")
 async def trigger_price_sync() -> dict[str, Any]:
     """立即执行一轮模型价格同步（手动触发）。

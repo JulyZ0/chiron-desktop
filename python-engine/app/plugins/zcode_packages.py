@@ -52,6 +52,9 @@ class ZcodePackage:
     sha256: str | None
     blocked_reason: str = ""
     load_error: str = ""
+    #: manifest 里的相对包目录（``visualize/0.1.2``）。诊断/描述用它可以不返回
+    #: 本地绝对路径 —— 绝对路径进 API 等于泄露部署机目录结构。
+    relative_path: str = ""
 
     @property
     def loadable(self) -> bool:
@@ -192,6 +195,7 @@ def _parse_package(raw: Any, root: Path, *, verify: bool) -> ZcodePackage | None
         sha256=expected_hash or None,
         blocked_reason=str(raw.get("blocked_reason") or ""),
         load_error=load_error,
+        relative_path=raw_path,
     )
 
 

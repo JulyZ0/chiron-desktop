@@ -25,6 +25,24 @@ logger = logging.getLogger(__name__)
 #: 沙箱根环境变量名（多副本部署必须指向共享卷；启动校验见 app.main.verify_sandbox_root）
 SANDBOX_ROOT_ENV = "SANDBOX_ROOT"
 
+#: 代理类环境变量：**永不从宿主继承**，只能由出口策略显式注入。
+#:
+#: 为什么不直接把它们列进 `sandboxed_env()` 的 allow 集合：那样宿主 shell 里
+#: 一个 `HTTP_PROXY` 就会被原样带进沙箱子进程 —— 既让"禁网的会话"多出一条现成
+#: 出口，也让行为随机器环境漂移（开发机有代理、CI 没有）。
+#: 它们出现在这里，是因为 P1 的协作式出口代理要经由同一份子进程环境下发；
+#: 在 P1 落地前这份名单只用于**剔除宿主值**。
+_PROXY_ENV_KEYS: tuple[str, ...] = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+)
+
 #: Windows 下用 cmd /c 包裹执行前，拦截参数中的 shell 元字符
 #: （这些字符经 shlex.split 保留后传给 cmd /c 会被解释为 shell 语法，绕过白名单）
 _SHELL_META = re.compile(r"[|&;`$()<>#\n]")
@@ -215,6 +233,40 @@ def raise_if_outside(base: Path, target: Path, shown: str) -> None:
     raise ValueError(f"path escapes sandbox: {shown}")
 
 
+def _egress_env_overrides() -> dict[str, str]:
+    """把**出网策略**写进子进程环境（`isolation_network_policy`）。
+
+    为什么必须注入：子进程里的 ``env_is_offline()``（``app/isolation_policy.py``）
+    只读进程环境变量。父进程此前从不设置它，于是子进程恒读到"未设置" ⇒ 兜底判定
+    永远落到 "undetermined" 分支，"已禁网"在进程层面是一个空承诺。
+
+    取值优先级（三层，逐层回退）：
+
+    1. 本回合的工具上下文（引擎父进程的正常路径，Go 网关注入的生效值）；
+    2. 当前进程已有的同名环境变量 —— 这是**子进程再起子进程**的情形：
+       沙箱 worker 里没有工具上下文，若直接用默认值覆盖，父进程注入的
+       ``offline`` 会被悄悄降级成 ``default``，禁网在第二层就失效；
+    3. 都没有 ⇒ ``default``（与历史行为一致，不吓到没开禁网的会话）。
+
+    只有策略读取**抛异常**时才 fail-closed 写 ``offline`` —— 与
+    ``fail_closed_network_denial`` 的约定一致：判定不可用不等于用户允许联网。
+    """
+    from app.isolation_policy import NETWORK_ENV_KEY, NetworkPolicy, policy_from_context
+
+    # 延迟导入：`app.tools.context` 会在导入期拉起工具包，本模块是更底层的依赖。
+    from app.tools.context import get_tool_context
+
+    raw = get_tool_context("isolation")
+    if isinstance(raw, dict):
+        try:
+            return {NETWORK_ENV_KEY: policy_from_context().network.value}
+        except Exception as exc:  # noqa: BLE001 — 见 docstring：判定崩溃即 fail-closed
+            logger.warning("sandboxed_env: isolation policy unreadable, failing closed: %s", exc)
+            return {NETWORK_ENV_KEY: NetworkPolicy.OFFLINE.value}
+    inherited = os.environ.get(NETWORK_ENV_KEY, "").strip()
+    return {NETWORK_ENV_KEY: inherited or NetworkPolicy.DEFAULT.value}
+
+
 def sandboxed_env() -> dict[str, str]:
     """执行环境：清理敏感/宿主变量，仅保留基础 PATH，并把用户目录变量
     重定向到沙箱内，防止 `$HOME`/`~` 泄漏宿主路径（S 安全修复）。
@@ -237,6 +289,14 @@ def sandboxed_env() -> dict[str, str]:
     env.pop("PYTHONPATH", None)
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONSTARTUP", None)
+    # 代理变量**不从宿主继承**：它们不在 allow 集合里，这里再显式剔除一次，
+    # 是为了让"宿主有代理"和"宿主没有"跑出同一条路径（见 `_PROXY_ENV_KEYS`）。
+    # P1 的协作式出口代理会在这一层之上注入，而不是让宿主值漏进来。
+    for key in _PROXY_ENV_KEYS:
+        env.pop(key, None)
+    # 出网策略必须下发：子进程里的 `env_is_offline()` 只读环境变量，
+    # 不注入就等于"禁网"只管得住父进程里的工具名（见 `_egress_env_overrides`）。
+    env.update(_egress_env_overrides())
     env["HOME"] = str(workspace_dir())
     env["USERPROFILE"] = str(workspace_dir())
     # TEMP/TMP 必须落在 **workspace 内部**，不能用 `get_sandbox_dir()`。

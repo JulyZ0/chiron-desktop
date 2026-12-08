@@ -810,6 +810,60 @@ def _container_status() -> dict[str, Any]:
         }
 
 
+def egress_capability(decision: IsolationDecision | None = None) -> dict[str, Any]:
+    """本机对"禁网"这件事**实际**有多少强制力。
+
+    为什么要单独回答：`network=offline` 的语义在文档与界面里一直是"已禁网"，但真正
+    能挡住出网的只有一种情况 —— 生效档位是 `container`（`--network none` 是内核层的
+    边界）。`none` / `job` / `low_il` 三者都不管网络：`job` 收进程树与内存，`low_il`
+    管的是**写**。此时"禁网"只由工具名闸门 + 子进程环境里的策略构成，绕得过去
+    （直接 `socket.connect()` 不读环境变量）。把这两种情况共用"已隔离"措辞，
+    正是本项要消除的错误承诺。
+
+    所以只有两个等级，且 `enforced` 的判据是**生效档位**而不是"本机装没装容器运行时"：
+
+    * 装了 Kiri 但配置是 `low_il` ⇒ 仍然是 `cooperative`。用户没选那个档位，
+      就不该被告知"已强制"。
+    * `container_available` 单独回吐，UI 才能给出"想要强制请切到容器档"这种可操作的话。
+
+    `unknown` 由调用方（Go 侧读不到引擎时）使用，这里不产生。
+    """
+    if decision is None:
+        decision = resolve_level()
+    enforced = decision.effective is Level.CONTAINER
+    container_available = _probe_safely(
+        lambda: _level_executable(Level.CONTAINER), "container"
+    )
+    if enforced:
+        return {
+            "level": "enforced",
+            "effective_isolation": decision.effective.value,
+            "container_available": container_available,
+            "reason": "生效档位是 container：命令在 --network none 的一次性容器里执行",
+        }
+    if container_available:
+        reason = (
+            f"生效档位是 {decision.effective.value}，它不管网络；"
+            "本机可用 container 档（切过去才有内核层边界）"
+        )
+    else:
+        reason = (
+            f"生效档位是 {decision.effective.value}，它不管网络；"
+            "本机也没有可用的 container 档"
+        )
+    return {
+        "level": "cooperative",
+        "effective_isolation": decision.effective.value,
+        "container_available": container_available,
+        "reason": reason,
+        #: 协作式的**准确**局限：说清"谁能绕过去"，比笼统的"可能不严"有用。
+        "limitation": (
+            "只约束通过工具闸门与子进程环境进行的联网"
+            "（pip / npm / curl / git 等读环境变量的客户端）；直接 socket 连接不受限制"
+        ),
+    }
+
+
 def status() -> dict[str, Any]:
     """`python -m app.isolation status` 的输出。"""
     caps = win.capability_report()
@@ -854,6 +908,10 @@ def status() -> dict[str, Any]:
         #: 容器挡位的运行时快照（是否装了 Kiri、socket、可下载资产、安装命令）。
         #: 前端据此显示"未安装/可下载/已就绪"，而不是只给一个灰掉的档位。
         "container": _container_status(),
+        #: "禁网"这件事本机有多少强制力：enforced（container 档）或 cooperative
+        #: （其余档位，只靠工具闸门与子进程环境）。`network=offline` 的文案必须
+        #: 按它分档，不能一律写"已隔离"—— 见 `egress_capability()`。
+        "egress": egress_capability(decision),
     }
 
 

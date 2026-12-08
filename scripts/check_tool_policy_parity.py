@@ -347,6 +347,81 @@ def _code_lines(text: str) -> str:
     return "\n".join(keep)
 
 
+#: 第十族：**扩展描述符契约**。Go `internal/market/descriptor.go` ↔ 引擎
+#: `app/plugins/descriptor.py`。
+#:
+#: 两侧各写一份「来源 / 能力」枚举，且**两侧都有测试钉住自己那一份** —— 与共享常量
+#: 是同一个陷阱：只改一侧时两边测试都绿。而诊断端点按 Go 侧的枚举解释引擎送来的
+#: 字符串，漂移的表现是 ``provides`` 里出现网关不认识的词，页面静默不显示。
+#:
+#: `SourceBuiltin` 定义在 `catalog.go`（它同时是市场目录的源 id），因此 Go 侧要把
+#: 那个文件也读进来才能解析出完整来源集合。
+GO_DESCRIPTOR_FILE = ROOT / "internal" / "market" / "descriptor.go"
+GO_MARKET_CONST_FILE = ROOT / "internal" / "market" / "catalog.go"
+PY_DESCRIPTOR_FILE = ROOT / "python-engine" / "app" / "plugins" / "descriptor.py"
+
+
+def _go_string_consts(text: str) -> dict[str, str]:
+    """解析 Go 里 ``Name = "value"`` 形态的字符串常量（含 ``const Name = ...`` 单行）。"""
+    return dict(
+        re.findall(r'(?m)^\s*(?:const\s+)?([A-Z][A-Za-z0-9_]*)\s*=\s*"([a-z_]+)"', text)
+    )
+
+
+def _go_string_slice(text: str, name: str, consts: dict[str, str]) -> set[str]:
+    """解析 ``var <name> = []string{...}``，把常量名翻译成取值（容忍多行与字面量）。"""
+    block = re.search(rf"var\s+{name}\s*=\s*\[\]string\{{(.*?)\}}", text, re.S)
+    if not block:
+        return set()
+    return {
+        consts.get(item, item)
+        for item in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", block.group(1))
+    }
+
+
+def parse_go_descriptor(text: str) -> dict[str, set[str]]:
+    """解析 Go 描述符契约：来源 / 已知能力 / 有登记点的能力。"""
+    code = _code_lines(text)
+    consts = _go_string_consts(code)
+    return {
+        "sources": _go_string_slice(code, "Sources", consts),
+        "provides": _go_string_slice(code, "KnownProvides", consts),
+        "executable": _go_string_slice(code, "ExecutableProvides", consts),
+    }
+
+
+def _py_string_consts(text: str) -> dict[str, str]:
+    return dict(re.findall(r'(?m)^([A-Z][A-Z0-9_]*)\s*=\s*"([a-z_]+)"', text))
+
+
+def _py_name_set(text: str, pattern: str, consts: dict[str, str]) -> set[str]:
+    """从一段代码里收集大写名字并翻译成取值（用于 frozenset / tuple 字面量）。"""
+    block = re.search(pattern, text, re.S)
+    if not block:
+        return set()
+    return {
+        consts.get(item, item)
+        for item in re.findall(r"[A-Z][A-Z0-9_]*", block.group(1))
+    }
+
+
+def parse_py_descriptor(text: str) -> dict[str, set[str]]:
+    """解析引擎描述符契约：`SOURCES` / `KNOWN_PROVIDES` / `EXECUTABLE_PROVIDES`。"""
+    code = _code_lines(text)
+    consts = _py_string_consts(code)
+    return {
+        "sources": _py_name_set(code, r"(?m)^SOURCES[^=\n]*=\s*\((.*?)\)", consts),
+        # 两个能力表都带类型注解（`KNOWN_PROVIDES: frozenset[str] = ...`），
+        # 所以 `=` 之前要允许任意非等号字符，不能假设 `名字 =` 紧贴。
+        "provides": _py_name_set(
+            code, r"KNOWN_PROVIDES[^=\n]*=\s*frozenset\(\s*\{(.*?)\}\s*\)", consts
+        ),
+        "executable": _py_name_set(
+            code, r"EXECUTABLE_PROVIDES[^=\n]*=\s*frozenset\(\s*\{(.*?)\}\s*\)", consts
+        ),
+    }
+
+
 def main() -> int:
     if not GO_FILE.exists() or not PY_FILE.exists():
         print(f"FAIL: 找不到策略表文件（{GO_FILE} / {PY_FILE}）", file=sys.stderr)
@@ -557,6 +632,56 @@ def main() -> int:
             "（Go 多一个: 引擎收缩成 planning 把用户卡住；Python 少一个: 该阶段写入门失效）"
             " —— 本族**权威在 Go**（阶段由 host 写入并持久化）"
         )
+
+    # 第十族：扩展描述符契约（来源 / 已知能力 / 有登记点的能力）。
+    #
+    # 三张表都参与比对，理由不同：
+    # * sources —— 诊断表按 `source` 分组，多一个取值就多一组没人解释的记录；
+    # * provides —— P1 的校验白名单两侧共用，Go 多一个会让引擎拒掉合法声明；
+    # * executable —— 决定"声明了是否真的接上"，少一个就是一次静默失效。
+    go_desc: dict[str, set[str]] = {"sources": set(), "provides": set(), "executable": set()}
+    if GO_DESCRIPTOR_FILE.exists():
+        go_desc = parse_go_descriptor(
+            GO_DESCRIPTOR_FILE.read_text(encoding="utf-8")
+            + "\n"
+            + (
+                GO_MARKET_CONST_FILE.read_text(encoding="utf-8")
+                if GO_MARKET_CONST_FILE.exists()
+                else ""
+            )
+        )
+    py_desc: dict[str, set[str]] = {"sources": set(), "provides": set(), "executable": set()}
+    if PY_DESCRIPTOR_FILE.exists():
+        py_desc = parse_py_descriptor(PY_DESCRIPTOR_FILE.read_text(encoding="utf-8"))
+
+    if not all(go_desc.values()) or not all(py_desc.values()):
+        problems.append(
+            f"EXTENSION_DESCRIPTOR: 解析为空（Go {go_desc} / Python {py_desc}）"
+            " —— 表名或文件位置变了，请更新本脚本的解析规则"
+        )
+    else:
+        for key, label in (
+            ("sources", "来源"),
+            ("provides", "已知能力"),
+            ("executable", "可执行能力"),
+        ):
+            if go_desc[key] != py_desc[key]:
+                problems.append(
+                    f"EXTENSION_DESCRIPTOR[{key}]: {label}两侧不一致 —— "
+                    f"只在 Go {sorted(go_desc[key] - py_desc[key]) or '-'}；"
+                    f"只在 Python {sorted(py_desc[key] - go_desc[key]) or '-'}"
+                )
+        # provides 必须是 executable 的超集：有登记点的能力一定属于已知能力。
+        if not go_desc["executable"] <= go_desc["provides"]:
+            problems.append(
+                "EXTENSION_DESCRIPTOR: Go 的 ExecutableProvides 不在 KnownProvides 内："
+                f"{sorted(go_desc['executable'] - go_desc['provides'])}"
+            )
+        if not py_desc["executable"] <= py_desc["provides"]:
+            problems.append(
+                "EXTENSION_DESCRIPTOR: Python 的 EXECUTABLE_PROVIDES 不在 KNOWN_PROVIDES 内："
+                f"{sorted(py_desc['executable'] - py_desc['provides'])}"
+            )
 
     if problems:
         print("FAIL: Go 与 Python 的判定/目录/键约定已漂移（两侧必须同构）：")

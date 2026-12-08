@@ -964,6 +964,7 @@ def _start_deployment_extensions() -> None:
         DeploymentExtensions,
         load_deployment_extensions_from_settings,
     )
+    from app.plugins.extension_registry import record_deployment_descriptors
     from app.tools.registry import registry as tool_registry
 
     deploy_extensions = DeploymentExtensions()
@@ -971,6 +972,9 @@ def _start_deployment_extensions() -> None:
         tool_registry, extensions=deploy_extensions
     )
     if deploy_report is not None:
+        # 诊断端点读的是这份登记（`LoadReport.descriptors` 只在注册成功后才有条目），
+        # 所以必须在日志之前登记 —— 否则"加载成功但表里没有"会误导排查。
+        record_deployment_descriptors(deploy_report.descriptors)
         if deploy_report.ok:
             logger.info(
                 "deployment extensions loaded: tools=%s",

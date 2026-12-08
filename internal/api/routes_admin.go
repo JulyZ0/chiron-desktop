@@ -71,6 +71,9 @@ func registerAdminRoutes(
 	// 它一次回全平台的 schema 版本、必需表、检查点健康（可能跨租户汇总）与引擎状态，
 	// 属平台级运行事实；租户 admin 的 `admin:read` 不该看到别家租户的检查点统计。
 	mux.Handle("GET /v1/admin/diagnostics/summary", authMW(rlMW(platformReadMW(adminStrip))))
+	// #9 P0：扩展的统一诊断表（部署级 / 内置 / 市场目录同表）。与它上面那条同口径 ——
+	// 部署目录与内置包是全平台共享的运行事实，租户 admin 的 `admin:read` 不该看到别处的安装面。
+	mux.Handle("GET /v1/admin/diagnostics/extensions", authMW(rlMW(platformReadMW(adminStrip))))
 
 	// D3：用量目录（只读）—— 与其它 admin 读端点同一权限口径。
 	mux.Handle("GET /v1/admin/usage/catalog", authMW(rlMW(adminReadMW(adminStrip))))
