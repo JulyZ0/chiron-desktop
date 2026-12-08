@@ -732,4 +732,21 @@ export default {
   rewind_done: '已回到这里，删除了 {n} 条消息',
   rewind_already_at_end: '这条消息已在对话末尾，没有需要删除的内容',
   rewind_workspace_degraded: '对话已回退，但工作区没能回滚：{reason}',
+  // ── #5 P3：计划审批 ──
+  // 措辞强调「你看到的是哪一版」：批准永远绑定 revision，改稿即失效。
+  plan_awaiting_tag: '待批准的计划',
+  plan_revision: '第 {n} 版',
+  plan_diff_label: '本次改稿的差异',
+  plan_diff_truncated: '改动过大，已按整份重写处理',
+  plan_show_draft: '查看全文',
+  plan_hide_draft: '收起全文',
+  plan_already_approved: '这一版已批准',
+  plan_approve: '批准并开始执行',
+  plan_reject: '驳回',
+  plan_approved_toast: '已批准，开始执行计划',
+  plan_rejected_toast: '已驳回这份计划',
+  plan_approve_failed: '批准失败：{error}',
+  plan_reject_failed: '驳回失败：{error}',
+  plan_revision_changed: '计划已被改稿，请重新确认这一版',
+  plan_store_unavailable: '计划服务暂时不可用，请稍后重试',
 }

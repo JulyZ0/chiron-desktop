@@ -34,6 +34,14 @@ export interface SessionRuntime {
    * 切过 8 个以上会话后旧会话的 run state 也会被淘汰，切回来就没得显示了。
    */
   context_snapshot?: Record<string, unknown>
+  /**
+   * 计划阶段：`planning` / `awaiting_approval` / `executing` / `done`，空 = 普通对话。
+   *
+   * 由 **host** 写入（见 internal/api/session_runtime.go）。前端只读它来决定要不要
+   * 显示计划审批卡：`awaiting_approval` 时拉一次 `GET .../plan` 即可，不必另开事件流。
+   * 绝不要在提交时自己改写它 —— planning 的只读约束就靠这一条不可被前端覆盖。
+   */
+  plan_phase?: string
   updated_at?: string
   updated_by?: string
 }

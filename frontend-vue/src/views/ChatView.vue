@@ -95,6 +95,7 @@ import { useNewUserOnboarding, markFirstMessageDone } from '../composables/useNe
 import { TOUR_ANCHORS, type TourReason } from '../composables/useOnboardingTour'
 import { useChatShare } from '../composables/useChatShare'
 import { useApprovalEdit, type PendingApproval } from '../composables/useApprovalEdit'
+import { usePlanApproval } from '../composables/usePlanApproval'
 import {
   claimTicket,
   createInteractionScope,
@@ -128,6 +129,7 @@ import ChatStatusBar from '../components/chat/ChatStatusBar.vue'
 import ChatDisplaySettings from '../components/chat/ChatDisplaySettings.vue'
 import AskCard from '../components/chat/AskCard.vue'
 import ChatAttentionTray from '../components/chat/ChatAttentionTray.vue'
+import PlanApprovalCard from '../components/chat/PlanApprovalCard.vue'
 import InteractionInbox from '../components/chat/InteractionInbox.vue'
 import InteractionBadge from '../components/chat/InteractionBadge.vue'
 import SessionIsolationMenu from '../components/chat/SessionIsolationMenu.vue'
@@ -1304,6 +1306,52 @@ const {
   clearApprovalEdit,
   submitApprovalEdit,
 } = useApprovalEdit({ resolveApproval })
+
+// ── #5 P3：计划审批 ──────────────────────────────────────────────────
+// 状态与请求在 composable 里（可单测），卡片纯展示。触发源是 host 写入的
+// `plan_phase === 'awaiting_approval'`（见 session_runtime.go）—— 前端不自己
+// 推断"该不该批准"，也不在提交时改写这个阶段。
+const {
+  plan: currentPlan,
+  diff: planDiff,
+  busy: planBusy,
+  load: loadPlan,
+  decide: decidePlanAction,
+  reset: resetPlan,
+} = usePlanApproval()
+
+async function onPlanDecide(action: 'approve' | 'reject') {
+  const outcome = await decidePlanAction(action)
+  if (outcome.kind === 'approved') {
+    notify.success(t('chat.plan_approved_toast'))
+    // 阶段由 host 持有：批准后重拉运行时，让界面跟上真实的 plan_phase。
+    void refreshPlanPhase()
+  } else if (outcome.kind === 'rejected') {
+    notify.info(t('chat.plan_rejected_toast'))
+    void refreshPlanPhase()
+  } else if (outcome.kind === 'revised') {
+    // 409 是「稿子变了」，不是失败：卡片已换成最新稿，用户重新确认即可。
+    notify.info(t('chat.plan_revision_changed'))
+  } else {
+    const key = action === 'approve' ? 'chat.plan_approve_failed' : 'chat.plan_reject_failed'
+    notify.error(t(key, { error: describeApiError(outcome.error) }))
+  }
+}
+
+/** 重拉运行时阶段；批准/驳回后阶段可能已变（host 侧写入）。 */
+async function refreshPlanPhase() {
+  const id = activeSessionId.value
+  if (!id) return
+  try {
+    const rt = (await getSessionRuntime(id)).runtime
+    if (activeSessionId.value !== id) return
+    if (rt?.plan_phase === 'awaiting_approval') {
+      await loadPlan(id)
+    } else {
+      resetPlan()
+    }
+  } catch { /* 运行时不可用时保留当前卡片，下一次切换再对账 */ }
+}
 
 // ── 结构化提问（ask_user 工具）────────────────────────────────────────────
 // 与审批卡的分工：审批回传布尔（允许/拒绝），提问回传**答案文本**（选项值或自由输入），
@@ -3048,6 +3096,14 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
     try {
       rt = (await getSessionRuntime(id)).runtime
     } catch { /* 不可用时静默回落 llm_config */ }
+    // #5 P3：计划审批卡的触发源。`plan_phase` 是 host 持有的状态，前端只读它决定
+    // 要不要去拉计划 —— 不自己推断"该不该批准"，也不在提交时改写它。
+    // 拉取失败不阻断会话加载：卡片这次不出现，下次切换/收尾时再对账。
+    if (rt?.plan_phase === 'awaiting_approval') {
+      void loadPlan(id).catch(() => { /* 存储暂不可用；保留界面现状 */ })
+    } else {
+      resetPlan()
+    }
     // 上下文构成回填：它只由引擎的 `done` 帧产生，历史接口不返回。不回填的话
     // "切个会话、上下文构成就空了"—— 而内存里的 run state 刷新即丢、越过淘汰上限也没了。
     // 只在**当前没有实时快照**时填：正在跑的会话刚收到新 `done` 时，内存那份比落盘的新。
@@ -4363,6 +4419,17 @@ function continueGeneration() {
         @answer="answerQuestion"
         @decline="declineQuestion"
         @drafting="(q, active) => { q.drafting = active }"
+      />
+
+      <!-- #5 P3：计划审批。只在 host 的 plan_phase 处于 awaiting_approval 且拿到计划时出现。
+           放在注意区下方：它与工具审批同属"会阻塞执行链、必须你点头"的票据。 -->
+      <PlanApprovalCard
+        v-if="currentPlan"
+        :plan="currentPlan"
+        :diff="planDiff"
+        :busy="planBusy"
+        @approve="onPlanDecide('approve')"
+        @reject="onPlanDecide('reject')"
       />
 
       <!-- 人工介入待办：只在有跨进程遗留的待答项时出现（列表为空即整块不渲染）。

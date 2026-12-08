@@ -728,4 +728,22 @@ export default {
   rewind_done: 'Rewound: {n} messages deleted',
   rewind_already_at_end: 'This message is already at the end of the conversation, nothing to delete',
   rewind_workspace_degraded: 'Conversation rewound, but the workspace could not be rolled back: {reason}',
+  // ── #5 P3: plan approval ──
+  // Wording stresses *which revision* you are looking at: approval binds to revision,
+  // and any revision immediately invalidates it.
+  plan_awaiting_tag: 'Plan awaiting approval',
+  plan_revision: 'Revision {n}',
+  plan_diff_label: 'Changes in this revision',
+  plan_diff_truncated: 'Too large to diff, treated as a full rewrite',
+  plan_show_draft: 'Show full draft',
+  plan_hide_draft: 'Hide full draft',
+  plan_already_approved: 'This revision is already approved',
+  plan_approve: 'Approve and start',
+  plan_reject: 'Reject',
+  plan_approved_toast: 'Approved — starting the plan',
+  plan_rejected_toast: 'Plan rejected',
+  plan_approve_failed: 'Approval failed: {error}',
+  plan_reject_failed: 'Rejection failed: {error}',
+  plan_revision_changed: 'The plan was revised; please review this new revision',
+  plan_store_unavailable: 'Plan service is temporarily unavailable, please retry',
 }
