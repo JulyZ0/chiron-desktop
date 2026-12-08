@@ -24,19 +24,20 @@ function stubWidths(host: Element, content: Element, hostWidth: number, contentW
 }
 
 function stubMatchMedia(matches: boolean): void {
-  Object.defineProperty(window, 'matchMedia', {
-    configurable: true,
-    value: vi.fn((query: string) => ({
-      matches,
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    })),
-  })
+  // 必须走 `vi.stubGlobal`，不能用 `Object.defineProperty`：后者装的属性缺省只读，
+  // 且 `afterEach` 的 `unstubAllGlobals()` 还原不了它。shared 组复用同一个 jsdom，
+  // 残留的只读 + `matches: true` 会打到后续文件上 —— 赋值抛 `Cannot assign to read
+  // only property 'matchMedia'`，或让别的用例误判成窄屏（「单跑绿、全量红」）。
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })))
 }
 
 beforeEach(() => {
