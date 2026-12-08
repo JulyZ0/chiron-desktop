@@ -15,7 +15,7 @@
 | ID | 状态 | 任务 | 验收判据 | 主要区域 / 依赖 |
 |---|---|---|---|---|
 | BC-1 | 进行中 | 浏览器 / 桌面控制真实链路收口：组件安装状态展示与系统 Chrome/Edge 回退已落地；剩余 `browser_*`、`computer_*` 在真实 Agent 回合中的 E2E | 真实回合能完成 navigate/read/click/type/screenshot；Windows 上 `computer_*` 能观察窗口并完成一次点击/输入；按 `tenant:user` 隔离 context；offline / `credential=isolated` 下被明确拒绝；100%/125%/150% DPI 与多显示器有记录 | `python-engine/app/tools/browser.py`、`computer.py`、组件安装器、桌面端 E2E |
-| PK-1 | 进行中 | 桌面打包产物的存在性验收：两个 prepare 脚本已补单测（各 11 条），`verify-after-build` 已加产物断言项 `g`（探 `resources/xerj/<platform>/xerj` 与 `resources/playwright-browsers/<platform>/chromium-*`，排在 `/ready` 之前，缺件给 FAIL + 原因）。剩余：打包后用 `--resources <安装目录>/resources` 实跑一遍 | 两个 prepare 脚本各有单测（源缺失、已存在跳过、平台键错误三条路径）；`verify-after-build` 增加一项，从 `resources/` 断言 xerj 二进制与 `playwright-browsers/<platform>/chromium-*` 存在且可执行；缺产物时报告给出明确原因而不是只报引擎不可用 | `desktop-local/scripts/prepare_{xerj,browsers}.py`、`frontend-vue/electron-builder.yml`、`scripts/verify_after_build_lib.py` |
+| PK-1 | 进行中 | 桌面打包产物的存在性验收：两个 prepare 脚本已补单测（`test_prepare_browsers` 11 条 / `test_prepare_xerj` 13 条），`verify-after-build` 已加产物断言项 `g`（探 `resources/xerj/<platform>/xerj` 与 `resources/playwright-browsers/<platform>/chromium-*`，排在 `/ready` 之前，缺件给 FAIL + 原因）。剩余：打包后用 `--resources <安装目录>/resources` 实跑一遍；CI 修复尚未在真实 runner 上验证 | 两个 prepare 脚本各有单测（源缺失、已存在跳过、平台键错误三条路径）；`verify-after-build` 增加一项，从 `resources/` 断言 xerj 二进制与 `playwright-browsers/<platform>/chromium-*` 存在且可执行；缺产物时报告给出明确原因而不是只报引擎不可用 | `desktop-local/scripts/prepare_{xerj,browsers}.py`、`frontend-vue/electron-builder.yml`、`scripts/verify_after_build_lib.py` |
 
 ### 验收（实现已落地，需真机/真实链路）
 
@@ -33,7 +33,7 @@
 |---|---|---|---|---|
 | ZP-2 | 待开始 | 资源市场插件条目：新增 `plugin` kind（或 bundle 安装器），把技能/命令/MCP/UI 作为一个插件安装、启停、卸载；userConfig 表单 | 安装/卸载幂等；blocked 包拒绝安装并显示原因；启停即时生效；前端市场/插件页有测试 | `internal/market/`、`internal/api/plugin_handler.go`、`PluginsView.vue` |
 | UI-4 | 待环境 | ZCode 其余页面视觉收口：Home / Login / Settings / Admin 的 48px 页头、卡片圆角、空状态与列表行高。**代码侧已收口**：三处页头（admin / settings / login 标题字重）、Home 的 `.command-bar` 与 `.panel` 圆角收进 `--sig-radius-card`。空状态与列表行高经核查**无硬编码缺口** —— `EmptyState.vue` 全走 token，`AdminTable.vue` 是 antd `Table size="middle"` 薄封装，没有可收口的裸高度 | 打包后逐项截图比对；与聊天页同一套 token 和密度；不引入新的硬编码色/字号 | 桌面端；无后端也可看 |
-| EG-1 | 待开始 | `network=offline` 的**协作式**出口代理（#1 P1）：新增 `python-engine/app/tools/egress/proxy.py`，`asyncio` 起 loopback HTTP 代理（`CONNECT` + 绝对 URL），监听 `127.0.0.1:0`；allow/deny 模式列表（支持 `*.example.com`，deny 优先）；每次 `shell_exec` 生成随机 token，代理只接受带该 token 的请求，无 token 一律拒；拒绝回执 `X-Proxy-Error: blocked-by-allowlist`；目标地址复用 `app/tools/ssrf.py` 的 `_is_blocked`，拒绝 loopback/链路本地/元数据地址；`sandboxed_env()` 注入带 token 的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 与 `NO_PROXY=localhost,127.0.0.1` | 守规矩的客户端（pip/npm/curl/git/httpx）在 offline 下走代理、越界主机被拒；无 token 请求被拒；代理自身不可被当作 SSRF 跳板；`network=default` 行为一个字节不变；界面与文档**不得**称其“已隔离”，只能说协作式（直接 `socket.connect()` 绕得过去） | 无外部主机；逐条询问交互（参考实现的 `Ask`）默认不做，只做静态列表 |
+| EG-1 | 进行中 | `network=offline` 的**协作式**出口代理（#1 P1）。**已落地第一步**：`sandboxed_env()` 把生效的出网策略写进子进程环境（`isolation_network_policy`），三层取值（工具上下文 → 继承的进程值 → `default`），策略读取抛异常时 fail-closed 写 `offline`；`_PROXY_ENV_KEYS` 显式剔除宿主代理变量，不继承上游。**剩余**：新增 `python-engine/app/tools/egress/proxy.py`，`asyncio` 起 loopback HTTP 代理（`CONNECT` + 绝对 URL），监听 `127.0.0.1:0`；allow/deny 模式列表（支持 `*.example.com`，deny 优先）；每次 `shell_exec` 生成随机 token，代理只接受带该 token 的请求，无 token 一律拒；拒绝回执 `X-Proxy-Error: blocked-by-allowlist`；目标地址复用 `app/tools/ssrf.py` 的 `_is_blocked`，拒绝 loopback/链路本地/元数据地址；`sandboxed_env()` 在已成型的策略下发之上再注入带 token 的 `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` 与 `NO_PROXY=localhost,127.0.0.1` | 守规矩的客户端（pip/npm/curl/git/httpx）在 offline 下走代理、越界主机被拒；无 token 请求被拒；代理自身不可被当作 SSRF 跳板；`network=default` 行为一个字节不变；界面与文档**不得**称其“已隔离”，只能说协作式（直接 `socket.connect()` 绕得过去） | 无外部主机；逐条询问交互（参考实现的 `Ask`）默认不做，只做静态列表 |
 | EXT-1 | 待开始 | 进程外扩展运行时（#9 P2）：开工前须先有结论回答三问 —— 进程外扩展如何贡献 `tool`（IPC 协议）、如何拿到 workspace（路径授权）、如何被 host 判定证据（`agentgoal`）。三问没有答案，写出来也是空壳 | 三问各有书面结论并经确认；最小切片（一个 IPC 工具）能端到端跑通，其工具事件能进 `agentgoal` 判定 | EG-1 落地，否则等于给扩展开一条无策略的出口 |
 
 ## P2：需要主机/环境
@@ -61,7 +61,7 @@
 | CP-3 | 设备侧 ACL/硬链接协议 | 设备代理目前已回传 mtime/mode；ACL/ADS/硬链接仍需读安全描述符/建链接的协议支持 |
 | BG-3 | 定时/周期后台任务（cron 语义） | 当前 `run_in_background` 只负责立即执行；周期调度需要持久化、时区、错过补偿与并发策略，单独设计后再开工 |
 | BG-4 | 作业历史跨重启/长期保留 | 目前结果与索引 24h TTL；若要长期可查，需要落库与 retention 口径，和现有 GC 一起设计 |
-| EXT-2 | 内置包 `sha256` 全量强校验 | 引擎侧已就绪（`load_packages(verify=True)` + `tree_hash`），有路径但缺摘要或摘要不符时**拒绝加载**。仅 `pdf`/`documents`/`presentations`/`spreadsheets` 四条为 `sha256: null`，它们是 `license_status: blocked` 且无 `path`，本就不加载、不会被执行 —— 保留描述供 UI 展示拒绝原因。需在 Office 四件套解禁、补内容目录时同步补摘要 |
+| EXT-2 | 内置包 `sha256` 校验口径 | 引擎侧 `load_packages(verify=True)` + `tree_hash` 已就绪，两种情形**处理方式不同**：有内容目录且摘要**不符** ⇒ 写 `load_error`、拒绝加载；有内容目录但**缺摘要** ⇒ 只 `logger.warning`、照常加载 —— 这是 EXT-2 的已决策语义（null 仅告警），因为拒绝会让包从插件列表里消失，UI 连「为什么没启用」都没法展示。当前仅 `pdf`/`documents`/`presentations`/`spreadsheets` 四条为 `sha256: null`，且都是 `license_status: blocked`、无 `path`，本就不加载。需在 Office 四件套解禁、补内容目录时同步补摘要 |
 
 ## 明确不做
 
@@ -75,9 +75,10 @@
 1. 收 BC-1：把已落地的 `browser_*`/`computer_*` 放进真实 Agent 回合跑 E2E，补 DPI/多显示器记录。
 2. 补 PK-1：给两个 prepare 脚本补单测，并在 `verify-after-build` 里断言产物落地 —— 它不需要真机，
    应与 BC-1 并行做完，否则打包问题会被误判成“引擎不可用”。
-3. 窗口可用时做 UI-1/BG-1/N8-1 三项真机验收。
-4. P1 按 ZP-2 → UI-4 → EG-1 → EXT-1 推进。
-   EG-1 是 `network=offline` 下唯一不依赖外部主机、可独立完成的出网约束；EXT-1 依赖它。
+3. 窗口可用时做 UI-1/UI-4/BG-1/N8-1 四项真机验收（UI-4 的代码侧已收口，只差打包后人眼比对）。
+4. P1 按 ZP-2 → EG-1 → EXT-1 推进。
+   EG-1 是 `network=offline` 下唯一不依赖外部主机、可独立完成的出网约束，策略下发已落地，
+   剩代理本体；EXT-1 依赖它。
 5. 有主机后并行做 L26/L28，再排 OPS-1/OPS-2；C1/C1b/C2/C3 按可用性插入，不阻塞 P0。
 6. 合入后：从本文件删除对应行；不需要保留“已完成”清单（git 历史即记录）。
 
