@@ -104,6 +104,8 @@ class OAuthToken:
     client_id: str = ""
     client_secret: str = ""
     token_endpoint: str = ""
+    #: 撤销端点（RFC 7009）。空串 = 该 server 未声明，撤销只能删本地。
+    revocation_endpoint: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
 
     def expired(self, *, skew: float = REFRESH_SKEW_SECONDS) -> bool:
@@ -195,6 +197,7 @@ class OAuthStore:
                 client_id=plain.get("client_id", "") or "",
                 client_secret=plain.get("client_secret", "") or "",
                 token_endpoint=plain.get("token_endpoint", "") or "",
+                revocation_endpoint=plain.get("revocation_endpoint", "") or "",
                 extra=plain.get("extra", {}) or {},
             )
         except (TypeError, ValueError):
@@ -212,6 +215,7 @@ class OAuthStore:
             "client_id": token.client_id,
             "client_secret": token.client_secret,
             "token_endpoint": token.token_endpoint,
+            "revocation_endpoint": token.revocation_endpoint,
             "extra": token.extra,
         }
         data[token.server] = _seal(record)
@@ -278,6 +282,8 @@ class AuthorizationServer:
     authorization_endpoint: str
     token_endpoint: str
     scopes_supported: list[str] = field(default_factory=list)
+    #: RFC 7009 撤销端点。RFC 8414 允许缺省 —— 缺省即"只能撤销本地"。
+    revocation_endpoint: str = ""
 
 
 def _metadata_url(base: str, suffix: str) -> str:
@@ -340,12 +346,19 @@ def discover(server_url: str, *, client: Any = None) -> AuthorizationServer | No
             return None
         _assert_public_https(auth_ep)
         _assert_public_https(token_ep)
+        # 撤销端点是**可选**的：缺省不等于配置错误，只意味着"撤销只能删本地"。
+        # 但既然要拿它发请求，就必须过同一套 SSRF 检查 —— 否则它变成内网探测入口。
+        rev_ep = meta.get("revocation_endpoint")
+        rev_ep = rev_ep if isinstance(rev_ep, str) and rev_ep else ""
+        if rev_ep:
+            _assert_public_https(rev_ep)
         scopes = meta.get("scopes_supported")
         return AuthorizationServer(
             issuer=str(meta.get("issuer") or issuer),
             authorization_endpoint=auth_ep,
             token_endpoint=token_ep,
             scopes_supported=[s for s in scopes if isinstance(s, str)] if isinstance(scopes, list) else [],
+            revocation_endpoint=rev_ep,
         )
     finally:
         if owns_client:
@@ -481,6 +494,8 @@ def refresh(
     fresh.client_id = token.client_id
     fresh.client_secret = token.client_secret
     fresh.token_endpoint = endpoint
+    # 撤销端点来自 discovery，刷新不会重新发现 —— 必须继承，否则刷新后撤销能力丢失。
+    fresh.revocation_endpoint = token.revocation_endpoint
     if not fresh.refresh_token:
         fresh.refresh_token = token.refresh_token
     if not fresh.scope:
@@ -511,6 +526,69 @@ def _post_form(endpoint: str, form: dict[str, str], *, client: Any = None) -> di
         desc = payload.get("error_description")
         raise OAuthError(f"token request failed: {err}" + (f" ({desc})" if desc else ""))
     return payload
+
+
+def revoke_token(
+    *,
+    revocation_endpoint: str,
+    token: str,
+    token_type_hint: str = "",
+    client_id: str = "",
+    client_secret: str = "",
+    client: Any = None,
+) -> None:
+    """按 RFC 7009 在授权服务器上撤销一个 token。
+
+    ## 为什么不复用 ``_post_form``
+
+    RFC 7009 §2.2：撤销成功时服务器返回 **200 且响应体为空**。``_post_form`` 强制
+    解析 JSON，会把正常成功当成"token endpoint returned non-JSON"—— 于是撤销明明
+    生效了，用户却看到报错。这里只按状态码判定。
+
+    ## 各状态码的含义
+
+    * ``200``：已撤销。
+    * ``400``（``unsupported_token_type`` 等）：服务器认为这个 token 本来就没法撤销。
+      对调用方而言「远端已无该授权」与成功同义，**不当作错误**。
+    * 其它 4xx/5xx：真失败（网络、认证、服务器故障），抛错让调用方保留本地记录。
+
+    ``client_secret`` 只在机密客户端时给（与 token 交换一致）。
+    """
+    if not token:
+        raise OAuthError("no token to revoke")
+    _assert_public_https(revocation_endpoint)
+    form = {"token": token}
+    if token_type_hint:
+        form["token_type_hint"] = token_type_hint
+    if client_id:
+        form["client_id"] = client_id
+    if client_secret:
+        form["client_secret"] = client_secret
+    owns = client is None
+    if owns:
+        import httpx
+
+        client = httpx.Client(timeout=OAUTH_HTTP_TIMEOUT, follow_redirects=False)
+    try:
+        # 不用 Accept: application/json —— 规范只承诺空体，要求 JSON 会让部分实现回 406。
+        resp = client.post(
+            revocation_endpoint,
+            data=form,
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+    except Exception as e:  # noqa: BLE001 — 网络故障要能被调用方区分
+        raise OAuthError(f"revocation request failed: {type(e).__name__}") from None
+    finally:
+        if owns:
+            client.close()
+    if resp.status_code == 200:
+        return
+    if resp.status_code == 400:
+        # RFC 7009 允许服务器用 400 表示 unsupported_token_type；远端已无该授权。
+        logger.info("MCP OAuth: 撤销返回 400（服务器不支持该 token 类型），按已失效处理")
+        return
+    # 不回显响应体：里面可能有 server 侧细节，但不该进日志/界面。
+    raise OAuthError(f"revocation request failed: status={resp.status_code}")
 
 
 # ── 供 HTTPSSEConnection 使用 ───────────────────────────────────────────
@@ -567,4 +645,5 @@ __all__ = [
     "new_code_verifier",
     "new_state",
     "refresh",
+    "revoke_token",
 ]

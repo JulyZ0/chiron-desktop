@@ -22,6 +22,7 @@ from app.mcp.oauth import (
     exchange_code,
     new_code_verifier,
     refresh,
+    revoke_token,
 )
 
 SECRET = "dev-only-please-change-0123456789abcdef"
@@ -337,3 +338,64 @@ def test_connect_http_sse_injects_stored_token(tmp_path, monkeypatch) -> None:
 
     asyncio.run(_run())
     assert captured["token"] == "from-store"
+
+
+# ── 撤销（RFC 7009）─────────────────────────────────────────────────────
+
+REVOKE_ENDPOINT = "https://as.example.com/revoke"
+
+
+def test_revoke_token_accepts_empty_200_body() -> None:
+    """RFC 7009 §2.2：成功是 200 + **空**响应体，不能按 JSON 解析。"""
+    seen: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.update(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200)
+
+    revoke_token(
+        revocation_endpoint=REVOKE_ENDPOINT,
+        token="at-1",
+        token_type_hint="access_token",
+        client_id="chiron",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+    assert seen["token"] == "at-1"
+    assert seen["token_type_hint"] == "access_token"
+    assert seen["client_id"] == "chiron"
+
+
+def test_revoke_token_treats_400_as_already_gone() -> None:
+    """400（unsupported_token_type）意味着远端已无该授权，不该当成失败。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": "unsupported_token_type"})
+
+    revoke_token(
+        revocation_endpoint=REVOKE_ENDPOINT,
+        token="at-1",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+
+def test_revoke_token_raises_on_server_error() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, text="upstream down")
+
+    with pytest.raises(OAuthError, match="status=503"):
+        revoke_token(
+            revocation_endpoint=REVOKE_ENDPOINT,
+            token="at-1",
+            client=httpx.Client(transport=httpx.MockTransport(handler)),
+        )
+
+
+def test_revoke_token_rejects_private_endpoint() -> None:
+    """端点必须过 SSRF 检查 —— 否则撤销端点会变成内网探测入口。"""
+    with pytest.raises(OAuthError):
+        revoke_token(revocation_endpoint="https://127.0.0.1/revoke", token="at-1")
+
+
+def test_revoke_token_requires_token() -> None:
+    with pytest.raises(OAuthError):
+        revoke_token(revocation_endpoint=REVOKE_ENDPOINT, token="")

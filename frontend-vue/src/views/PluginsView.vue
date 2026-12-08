@@ -300,9 +300,18 @@ async function authorizeOAuth(p: Plugin) {
 async function revokeOAuth(p: Plugin) {
   oauthBusy.value = p.name
   try {
-    await api.delete(`/v1/plugins/${encodeURIComponent(p.name)}/oauth`)
+    const res = await api.delete(`/v1/plugins/${encodeURIComponent(p.name)}/oauth`)
     oauthStatus.value[p.name] = { authorized: false }
-    message.success(t('common.mcp_oauth_revoked'))
+    // 引擎返回 remote 三态：远端撤销成功 / 该 server 未声明撤销端点 / 远端失败。
+    // 后两种都不能说成「已撤销」—— 用户会以为第三方那边也没了。
+    const remote = res.data?.data?.remote
+    if (remote === 'remote_failed') {
+      message.warning(t('common.mcp_oauth_revoked_local_only'))
+    } else if (remote === 'local_only') {
+      message.info(t('common.mcp_oauth_revoked_local_only'))
+    } else {
+      message.success(t('common.mcp_oauth_revoked'))
+    }
   } catch (e) {
     message.error(serverErrorMessage(e, t('errors.operation_failed')))
   } finally {

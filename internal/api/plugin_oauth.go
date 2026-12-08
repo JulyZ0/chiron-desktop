@@ -354,7 +354,9 @@ func (h *PluginHandler) OAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// RevokeOAuth 删除本地 token（不向授权服务器撤销：那只影响本地，用户可再走一次）。
+// RevokeOAuth 撤销授权：引擎会先尽力在授权服务器上按 RFC 7009 撤销，再删本地 token。
+// 返回值里的 `remote` 区分三态（revoked / local_only / remote_failed）——
+// 远端失败时本地仍已删除，前端据此提示用户「第三方侧可能仍需手动撤销」。
 func (h *PluginHandler) RevokeOAuth(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
 	if userID == "" {

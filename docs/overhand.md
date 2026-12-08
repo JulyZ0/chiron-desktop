@@ -27,15 +27,18 @@
 #5（Host 侧判定权 P0→P3 + 前端审批入口 + 未验证目标的实时/历史留痕）已全部落地。
 以下三项彼此独立，按风险与工作量排序。
 
-### #10 打磨：OAuth 的两处已知局限（可选）
+### #10 打磨：OAuth 的一处已知局限（可选）
 
-链路已通（Python `app/mcp/oauth*.py` + Go `internal/api/plugin_oauth.go` + 前端徽标），
-剩两点：
+链路已通（Python `app/mcp/oauth*.py` + Go `internal/api/plugin_oauth.go` + 前端徽标）。
+
+**已完成**：撤销时按 RFC 7009 调授权服务器的 revocation 端点（access + refresh 都撤），
+再删本地；远端失败也删本地，并用 `remote` 三态（`revoked` / `local_only` /
+`remote_failed`）如实告知前端 —— 不再出现「本地说撤销了、第三方还活着」的误导。
+
+剩一点：
 
 - **`oauth_state.json` 存在本地文件**（0600，10 分钟过期、用后即删）：多副本部署下不共享，
   需要粘性会话或改 Redis。单机部署无影响。
-- **token 撤销只删本地**，未调授权服务器的 revocation 端点 —— 用户「撤销」后，
-  第三方侧的授权仍然存在，直到用户自己去撤销。
 
 ### #1 出网传输层约束（工作量大，高风险，单独立项）
 

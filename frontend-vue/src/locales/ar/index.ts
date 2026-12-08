@@ -699,6 +699,7 @@ export default {
     mcp_oauth_approve_first: "أذن بتشغيل هذا الملحق أولًا، ثم ابدأ تفويض OAuth",
     mcp_oauth_revoke: "إلغاء تفويض OAuth",
     mcp_oauth_revoked: "تم إلغاء تفويض OAuth",
+    mcp_oauth_revoked_local_only: "تم حذف التفويض المحلي؛ لا يوفّر هذا الخادم نقطة إلغاء، وقد تحتاج إلى إلغائه من جهة المزوّد",
     mcp_oauth_browser_hint: "فُتحت صفحة التفويض في المتصفح؛ عُد إلى هذه الصفحة بعد الانتهاء وسيُحدَّث الحالة تلقائيًا.",
     please_enter_confirm_to_confirm_execution: "يرجى إدخال confirm لتأكيد التنفيذ",
     please_enter_a_sql_query: "يرجى إدخال استعلام SQL",

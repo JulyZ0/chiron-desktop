@@ -54,6 +54,8 @@ class PendingAuth:
     resource: str = ""
     scope: str = ""
     client_secret: str = ""
+    #: RFC 7009 撤销端点（discovery 得到）。空串 = 该 server 未声明。
+    revocation_endpoint: str = ""
     expires_at: float = 0.0
 
     def expired(self, *, now: float | None = None) -> bool:
@@ -111,6 +113,7 @@ class PendingStore:
             "resource": pending.resource,
             "scope": pending.scope,
             "client_secret": pending.client_secret,
+            "revocation_endpoint": pending.revocation_endpoint,
             "expires_at": pending.expires_at,
         }
         self._write(user_id, data)
@@ -134,6 +137,7 @@ class PendingStore:
                 resource=str(raw.get("resource", "")),
                 scope=str(raw.get("scope", "")),
                 client_secret=str(raw.get("client_secret", "")),
+                revocation_endpoint=str(raw.get("revocation_endpoint", "")),
                 expires_at=float(raw.get("expires_at", 0) or 0),
             )
         except (TypeError, ValueError):
@@ -183,6 +187,7 @@ def begin(
             resource=server_url,
             scope=scope,
             client_secret=client_secret,
+            revocation_endpoint=as_meta.revocation_endpoint,
             expires_at=time.time() + PENDING_TTL_SECONDS,
         ),
     )
@@ -227,6 +232,7 @@ def complete(
         client=client,
     )
     token.server = pending.server
+    token.revocation_endpoint = pending.revocation_endpoint
     if not token.scope:
         token.scope = pending.scope
     ts.save(user_id, token)
@@ -252,12 +258,81 @@ def status(
 
 
 def revoke(
-    user_id: str, server_name: str, *, token_store: oauth.OAuthStore | None = None
+    user_id: str,
+    server_name: str,
+    *,
+    token_store: oauth.OAuthStore | None = None,
+    client: Any = None,
 ) -> dict[str, Any]:
+    """撤销授权：先尽力在授权服务器上撤销，再删本地。
+
+    ## 为什么要调远端
+
+    只删本地文件的话，第三方那边的授权**依然有效** —— 用户以为「撤销了」，实际
+    只是这台机器忘了 token；同一 client 在别处仍可继续用。RFC 7009 提供的就是这一步。
+
+    ## 失败也删本地
+
+    远端撤销失败（网络、server 故障）时**仍然删掉本地 token**：用户的意图是「不再
+    让这台机器使用它」，本地必须立刻生效，否则点了按钮界面毫无变化。远端失败作为
+    ``remote`` 状态如实返回，由 UI 告知「本地已撤销，第三方侧可能仍需手动撤销」——
+    这正是本函数返回值要区分三态的原因。
+
+    ## 三态
+
+    * ``revoked``：远端已撤销（本地也已删除）。
+    * ``local_only``：该 server 未声明 revocation 端点，只删了本地。
+    * ``remote_failed``：远端调用失败，本地仍已删除；``error`` 给出原因。
+    """
     ts = token_store or oauth.OAuthStore()
+    token = ts.load(user_id, server_name)
+    if token is None or not token.access_token:
+        # 没授权过：先删掉可能存在的残缺记录，行为与「已撤销」一致（幂等）。
+        ts.delete(user_id, server_name)
+        return {"revoked": True, "remote": "local_only"}
+
+    endpoint = token.revocation_endpoint
+    if not endpoint:
+        ts.delete(user_id, server_name)
+        logger.info("MCP OAuth: 已撤销 %s 的本地授权（server 未声明撤销端点）", server_name)
+        return {"revoked": True, "remote": "local_only"}
+
+    try:
+        # 优先撤 access_token；很多 server 只认这一种。
+        oauth.revoke_token(
+            revocation_endpoint=endpoint,
+            token=token.access_token,
+            token_type_hint="access_token",
+            client_id=token.client_id,
+            client_secret=token.client_secret,
+            client=client,
+        )
+        # refresh_token 一并撤销：只撤 access 的话，刷新端点仍能换出新 token。
+        if token.refresh_token:
+            try:
+                oauth.revoke_token(
+                    revocation_endpoint=endpoint,
+                    token=token.refresh_token,
+                    token_type_hint="refresh_token",
+                    client_id=token.client_id,
+                    client_secret=token.client_secret,
+                    client=client,
+                )
+            except oauth.OAuthError as e:
+                # access 已撤、refresh 未撤：远端结果不完整，但不该阻断本地删除。
+                ts.delete(user_id, server_name)
+                logger.warning(
+                    "MCP OAuth: %s 的 refresh_token 撤销失败（%s），本地已删除", server_name, e
+                )
+                return {"revoked": True, "remote": "remote_failed", "error": str(e)}
+    except oauth.OAuthError as e:
+        ts.delete(user_id, server_name)
+        logger.warning("MCP OAuth: %s 的远端撤销失败（%s），本地已删除", server_name, e)
+        return {"revoked": True, "remote": "remote_failed", "error": str(e)}
+
     ts.delete(user_id, server_name)
-    logger.info("MCP OAuth: 已撤销 %s 的授权", server_name)
-    return {"revoked": True}
+    logger.info("MCP OAuth: 已在授权服务器撤销 %s 的授权", server_name)
+    return {"revoked": True, "remote": "revoked"}
 
 
 __all__ = [

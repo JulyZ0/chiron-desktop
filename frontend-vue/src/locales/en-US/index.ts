@@ -697,6 +697,7 @@ export default {
     mcp_oauth_approve_first: "Authorize running this plugin first, then start OAuth authorization",
     mcp_oauth_revoke: "Revoke OAuth",
     mcp_oauth_revoked: "OAuth authorization revoked",
+    mcp_oauth_revoked_local_only: "Local authorization removed; this server offers no revocation endpoint, so you may still need to revoke it on the provider side",
     mcp_oauth_browser_hint: "The authorization page is open in your browser; come back after finishing and the status will refresh.",
     please_enter_confirm_to_confirm_execution: "Please enter confirm to confirm execution",
     please_enter_a_sql_query: "Please enter a SQL query",

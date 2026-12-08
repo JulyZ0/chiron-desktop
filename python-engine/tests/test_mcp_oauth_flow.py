@@ -294,5 +294,79 @@ def test_status_expired_with_refresh_stays_usable(tmp_path) -> None:
 def test_revoke_deletes_token(tmp_path) -> None:
     ts = _token_store(tmp_path)
     ts.save("u1", OAuthToken(server="srv", access_token="at"))
-    assert oauth_flow.revoke("u1", "srv", token_store=ts) == {"revoked": True}
+    # server 未声明 revocation 端点 ⇒ 只删本地，返回 local_only。
+    out = oauth_flow.revoke("u1", "srv", token_store=ts)
+    assert out["revoked"] is True
+    assert out["remote"] == "local_only"
     assert ts.load("u1", "srv") is None
+
+
+def _token_with_revocation(tmp_path, **kwargs) -> OAuthStore:
+    ts = _token_store(tmp_path)
+    ts.save(
+        "u1",
+        OAuthToken(
+            server="srv",
+            access_token="at",
+            revocation_endpoint="https://as.example.com/revoke",
+            **kwargs,
+        ),
+    )
+    return ts
+
+
+def test_revoke_calls_remote_when_endpoint_known(tmp_path) -> None:
+    """有端点就必须真去撤 —— 否则用户以为撤销了，第三方那边还活着。"""
+    ts = _token_with_revocation(tmp_path)
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200)
+
+    out = oauth_flow.revoke(
+        "u1", "srv", token_store=ts, client=_mock_client(handler)
+    )
+    assert out["remote"] == "revoked"
+    assert ts.load("u1", "srv") is None
+    assert [s["token"] for s in seen] == ["at"]
+
+
+def test_revoke_also_revokes_refresh_token(tmp_path) -> None:
+    """只撤 access_token 的话，刷新端点仍能换出新 token —— 必须两个都撤。"""
+    ts = _token_with_revocation(tmp_path, refresh_token="rt")
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200)
+
+    out = oauth_flow.revoke(
+        "u1", "srv", token_store=ts, client=_mock_client(handler)
+    )
+    assert out["remote"] == "revoked"
+    assert [s["token"] for s in seen] == ["at", "rt"]
+    assert [s["token_type_hint"] for s in seen] == ["access_token", "refresh_token"]
+
+
+def test_revoke_deletes_locally_even_if_remote_fails(tmp_path) -> None:
+    """远端失败也要删本地：用户点了按钮，界面必须立刻生效。"""
+    ts = _token_with_revocation(tmp_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503)
+
+    out = oauth_flow.revoke(
+        "u1", "srv", token_store=ts, client=_mock_client(handler)
+    )
+    assert out["revoked"] is True
+    assert out["remote"] == "remote_failed"
+    assert "status=503" in out["error"]
+    assert ts.load("u1", "srv") is None, "远端失败也不能把本地留着"
+
+
+def test_revoke_is_idempotent_without_token(tmp_path) -> None:
+    ts = _token_store(tmp_path)
+    out = oauth_flow.revoke("u1", "srv", token_store=ts)
+    assert out["revoked"] is True
+    assert out["remote"] == "local_only"

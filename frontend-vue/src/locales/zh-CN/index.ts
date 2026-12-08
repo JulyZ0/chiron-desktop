@@ -712,6 +712,7 @@ export default {
     mcp_oauth_approve_first: "请先点「授权」确认运行该插件，再发起 OAuth 授权",
     mcp_oauth_revoke: "撤销 OAuth",
     mcp_oauth_revoked: "已撤销 OAuth 授权",
+    mcp_oauth_revoked_local_only: "已删除本地授权；该服务器未提供撤销端点，第三方侧可能仍需手动撤销",
     mcp_oauth_browser_hint: "已在浏览器打开授权页；完成后回到本页，状态会自动刷新。",
     please_enter_confirm_to_confirm_execution: "请输入 confirm 以确认执行",
     please_enter_a_sql_query: "请输入 SQL 查询语句",
