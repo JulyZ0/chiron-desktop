@@ -88,12 +88,14 @@ def test_integrity_omits_absent_fields() -> None:
 def test_deployment_descriptors_match_what_was_actually_registered(tmp_path):
     (tmp_path / "handlers.py").write_text(HANDLER_SRC, encoding="utf-8")
     (tmp_path / "backends.py").write_text(BACKEND_SRC, encoding="utf-8")
-    # 清单**故意**声明了引擎没有登记点的能力，并自称属于内置源。
+    # 清单**故意**自称属于内置源、且只声明 route（实际也注册了 tool）——用来证明
+    # 描述符不照抄声明：source 由载体决定，provides 由注册结果反推。
+    # 不能写 "provider" 这类引擎没有登记点的能力：#9 P1 起它在加载期就 fail-closed。
     (tmp_path / "extensions.json").write_text(
         json.dumps(
             {
                 "source": "builtin",
-                "provides": ["provider"],
+                "provides": ["route"],
                 "tools": [
                     {"name": "deploy_echo", "handler": "handlers.py:echo"}
                 ],
@@ -116,7 +118,7 @@ def test_deployment_descriptors_match_what_was_actually_registered(tmp_path):
 
     tool = by_id["deploy_echo"]
     assert tool.source == SOURCE_DEPLOYMENT  # 清单自称 builtin，被忽略
-    assert tool.provides == (PROVIDE_TOOL,)  # 清单自称 provider，被忽略
+    assert tool.provides == (PROVIDE_TOOL,)  # 清单没声明 tool，但注册了 ⇒ 事实说了算
     assert tool.executable is True
     assert tool.entry == "handlers.py:echo"
 

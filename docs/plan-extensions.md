@@ -1,7 +1,7 @@
 # #9 进程外扩展运行时：清单契约盘点与设计
 
-> 状态：**P0 已实施**（`9e02098`），P1/P2 仍是设计。下文「一、三种清单」记录的是实施前的
-> 事实，保留原样便于对照；P0 的落地形态以「四、分阶段」内的实施注记为准。
+> 状态：**P0 已实施**（`9e02098`），**P1 已实施**，P2 仍是设计。下文「一、三种清单」记录的是实施前的
+> 事实，保留原样便于对照；P0/P1 的落地形态以「四、分阶段」内的实施注记为准。
 
 ## 一、三种清单，互不相通（代码事实）
 
@@ -87,15 +87,36 @@ id, version, source, provides[], entry, integrity{sha256,signature}, requires{}
 双侧枚举的一致性由 `scripts/check_tool_policy_parity.py` 的第十个家族断言
 （`Sources` / `KnownProvides` / `ExecutableProvides`），不靠自觉。
 
-### P1：`provides` 校验
+### P1：`provides` 校验（已实施）
 
-引擎侧只接受 `{tool, route}`。声明 `provider`/`interceptor`/`theme` 时：
-- 引擎支持 → 接入；
-- 引擎不支持 → **启动期 `ExtensionError`**（沿用 `extensions.py:59` 的错误类型），
-  错误信息写明「该能力尚无登记点」。
+引擎侧在部署级清单里只接受 `{tool, route}`。清单可选地写一行顶层 `provides`：
+
+| 声明 | 结果 |
+| --- | --- |
+| 不写 | 零行为变化：能力按条目形状推导（`tools` ⇒ `tool`、`backends` ⇒ `route`） |
+| `[tool]` / `[route]` / 两者 | 照常加载；描述符的 `provides` 仍由**实际注册结果**反推，不照抄声明 |
+| `[provider]` / `[interceptor]` / `[theme]` | **启动期抛 `UnsupportedProvideError`**，错误信息写「该能力尚无登记点」 |
+| `[skill]` / `[command]` / `[mcp]` / `[ui]` | 同上，但措辞指出「引擎认得该能力，部署级清单没有它的登记点」（这类由内置包声明，不走 `extensions.json`） |
+| 拼错的名字 | 同上，措辞指出「未知能力名」并列出引擎已知能力 |
+| 非列表 / 空白条目 | 同上（清单格式错误，不是能力问题） |
+
+`UnsupportedProvideError` 继承 `ExtensionError`，但**刻意不被加载器吞掉**：
+
+- `load_deployment_extensions` 的既有契约是 **fail-soft**（条目级故障记进
+  `report.errors` 后继续）。P1 没有推翻它，而是在它之上加了一层**契约级** fail-closed。
+  分界是「能不能靠改这一条修好」：handler 路径写错、工厂返回 `None` 能改 ⇒ 跳过该条；
+  要求了引擎根本不提供的能力不能改 ⇒ 必须启动失败。
+- 三层调用链（`load_deployment_extensions` → `..._from_settings` → `main.py` 的
+  `_start_deployment_extensions` → `lifespan`）都不捕获它，所以它真的会让进程起不来。
+  `test_settings_path_propagates_unsupported_provide` 钉住这一点。
 
 **不做的理由要写进文档**：静默忽略会让扩展作者以为部署成功（这与 `oauth_flow` 里
-「实现了一半的适配层」是同一类缺陷）。
+「实现了一半的适配层」是同一类缺陷）。跳过一条声明了 `provider` 的清单，等于替作者
+做了「这个能力你不需要」的决定，而他明明写了。
+
+**为什么 `provider`/`interceptor`/`theme` 不并入 `KNOWN_PROVIDES`**：后者的两侧同构由
+`scripts/check_tool_policy_parity.py` 第十个家族断言，扩它会改动 Go/Python 的共享契约；
+而这三类在这里只用于**报错措辞分组**（`_NO_REGISTRATION_POINT`），不改变任何能力集合。
 
 ### P2：进程外运行时（前置依赖齐全后单独立项）
 

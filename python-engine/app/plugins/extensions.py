@@ -16,8 +16,11 @@ MCP server（外部进程）或插件（``plugin_runner.py`` 子进程沙箱）�
 
 部署级的"校验来源"落在 ``_resolve_within_root``：清单引用的任何 Python 模块都必须
 **落在部署目录内**，越界（``../`` 逃逸 / 绝对路径）一律拒绝 —— 否则这份清单本身
-就变成了"任意文件读取/执行"的原语。加载失败一律 **fail-soft**（记日志 + 收集
-``errors``），绝不拖垮引擎启动。
+就变成了"任意文件读取/执行"的原语。
+
+失败方向有两层：**条目级**故障 fail-soft（记日志 + 收集 ``errors``，跳过该条继续加载）；
+**契约级**非法（清单 ``provides`` 要求了引擎没有登记点的能力）fail-closed，抛
+``UnsupportedProvideError`` 让启动失败 —— 跳过它只会让扩展作者以为部署成功。
 """
 
 from __future__ import annotations
@@ -35,11 +38,21 @@ from app.backends.composite import CompositeBackend
 from app.backends.protocol import BackendProtocol
 from app.config import settings
 from app.plugins.descriptor import (
+    EXECUTABLE_PROVIDES,
+    KNOWN_PROVIDES,
     PROVIDE_ROUTE,
     PROVIDE_TOOL,
     SOURCE_DEPLOYMENT as _DESCRIPTOR_SOURCE_DEPLOYMENT,
     ExtensionDescriptor,
 )
+
+#: 设计稿点名、但引擎**没有登记点**的能力：``provider`` 是 parity 脚本断言的静态常量、
+#: ``interceptor`` 挂在信任边界内、``theme`` 属前端（见 ``docs/plan-extensions.md`` 二、三节）。
+#:
+#: 单独成集合而不是并入 ``KNOWN_PROVIDES``：后者与 Go 侧 ``KnownProvides`` 由
+#: ``scripts/check_tool_policy_parity.py`` 断言同构，扩它会改变两侧契约；而这里只是
+#: **报错措辞**的分组，用来把「能力缺口」与「拼写错误」分开 —— 前者要改设计，后者改清单即可。
+_NO_REGISTRATION_POINT: frozenset[str] = frozenset({"provider", "interceptor", "theme"})
 
 if TYPE_CHECKING:
     from app.tools.registry import ToolRegistry
@@ -66,12 +79,29 @@ class TenantExtensionError(Exception):
     """租户级配置非法（含可执行对象）或试图注册代码。"""
 
 
+class UnsupportedProvideError(ExtensionError):
+    """清单要求了引擎**没有登记点**的能力（``provides`` 越界）。
+
+    与普通 ``ExtensionError`` 是子类关系，但**语义不同、处理方式也不同**：
+
+    - 普通 ``ExtensionError`` 是**单条目**故障（handler 找不到、路径越界、工厂返回
+      None）—— 跳过这一条、其余照常加载，引擎照常启动。
+    - 本异常是**清单契约级**非法：引擎永远做不到这件事，没有"下次就能成功"的可能。
+      静默跳过只会让扩展作者以为部署成功（与 #9 的「缺失即拒绝」原则冲突），
+      所以加载器**不吞它**，让它冒泡到启动流程，由调用方 fail-closed。
+    """
+
+
 # ── 部署清单的加载结果 ────────────────────────────────────────────────────
 
 
 @dataclass
 class LoadReport:
-    """一次部署级加载的结果（fail-soft：部分成功也返回，错误逐条列出）。"""
+    """一次部署级加载的结果（**条目级** fail-soft：部分成功也返回，错误逐条列出）。
+
+    契约级非法（``provides`` 越界）不走这里 —— 那种情况直接抛
+    ``UnsupportedProvideError``，因为清单不存在可用的子集。
+    """
 
     loaded_tools: list[str] = field(default_factory=list)
     loaded_routes: list[str] = field(default_factory=list)
@@ -181,6 +211,58 @@ def _as_list(value: Any) -> list[Any]:
     return list(value) if isinstance(value, list) else []
 
 
+def _check_manifest_provides(data: dict[str, Any], manifest: Path) -> None:
+    """校验清单顶层 ``provides``：只接受引擎有登记点的能力。
+
+    为什么这条要**在加载器里抛异常**（而不是记一条 ``report.errors`` 后接着跑）：
+    其余条目级错误是"这一条坏了，跳过它"，而这里是"这份清单要求了引擎不存在的东西"。
+    清单本身没有可用的子集 —— 扩展作者声明 ``provider``，说明他预期它会被接入；
+    我们跳过它却仍然启动，等于让他以为部署成功。这与 #9 的「缺失即拒绝」直接冲突。
+
+    ``provides`` 是**可选**的：不写表示按条目形状推导（``tools`` ⇒ tool、
+    ``backends`` ⇒ route），P0 与既有清单零行为变化。
+
+    未声明但条目确实用到的能力不在此校验：那种情况下 ``provides`` 是事实，
+    由注册结果反推，诊断表照常反映。
+    """
+    declared = data.get("provides")
+    if declared is None:
+        return
+    if not isinstance(declared, list):
+        raise UnsupportedProvideError(
+            f"deployment manifest {manifest}: 'provides' must be a list of capability names, "
+            f"got {type(declared).__name__}"
+        )
+    for raw in declared:
+        if not isinstance(raw, str) or not raw.strip():
+            raise UnsupportedProvideError(
+                f"deployment manifest {manifest}: 'provides' contains a non-string or empty entry: "
+                f"{raw!r}"
+            )
+        capability = raw.strip()
+        if capability not in EXECUTABLE_PROVIDES:
+            # 三类措辞分开，因为对作者的修法完全不同：
+            #  - 设计稿点名但引擎没有登记点（provider/interceptor/theme）⇒ 要改设计，不是改清单；
+            #  - 引擎认得、只是部署清单这条路接不上（skill/command/mcp/ui 由内置包提供）⇒ 换个载体；
+            #  - 两边都不认识 ⇒ 多半是拼写错误。
+            if capability in _NO_REGISTRATION_POINT:
+                why = (
+                    "该能力尚无登记点（引擎在部署级清单里只接了 "
+                    f"{sorted(EXECUTABLE_PROVIDES)}）"
+                )
+            elif capability in KNOWN_PROVIDES:
+                why = (
+                    "引擎认得该能力，但部署级清单没有它的登记点（这类能力由内置包声明，"
+                    f"不走 extensions.json；此处只能接 {sorted(EXECUTABLE_PROVIDES)}）"
+                )
+            else:
+                why = f"未知能力名（引擎已知能力：{sorted(KNOWN_PROVIDES)}）"
+            raise UnsupportedProvideError(
+                f"deployment manifest {manifest}: provides {capability!r} is not supported by the "
+                f"engine — {why}；声明了就说明预期它被接入，静默忽略会让你以为部署成功"
+            )
+
+
 def _load_tools(
     entries: list[Any], root: Path, registry: ToolRegistry, report: LoadReport
 ) -> None:
@@ -271,8 +353,14 @@ def load_deployment_extensions(
 ) -> LoadReport:
     """从部署目录加载部署级扩展（工具 + 后端虚拟路由），**fail-soft**。
 
-    契约：任何失败都变成 ``report.errors`` 里的一条，**不抛异常** —— 引擎启动不能被
+    契约：**条目级**失败都变成 ``report.errors`` 里的一条，不抛异常 —— 引擎启动不能被
     一份写坏的扩展清单拖垮。调用方按 ``report.ok`` 决定是否告警。
+
+    唯一的例外是清单**契约级**非法（``provides`` 声明了引擎没有登记点的能力）：
+    那种情况下抛 ``UnsupportedProvideError``，且**故意不吞**。区分标准是"这一条能不能
+    靠改一条条目修好"：
+    - 能（handler 路径写错、工厂返回 None）⇒ 跳过该条，其余照常；
+    - 不能（要求了引擎根本不提供的能力）⇒ 跳过只会让作者以为部署成功，必须启动失败。
 
     只有部署者能走到这里：``root`` 是部署目录（只读、不进用户上传通道），清单里引用的
     模块必须落在该目录内。
@@ -289,6 +377,10 @@ def load_deployment_extensions(
     if not isinstance(data, dict):
         report.errors.append(f"deployment manifest {manifest} must be a JSON object")
         return report
+    # 契约级校验放在**最前**：声明了引擎没有的能力时，后面的条目加载得再成功也没有
+    # 意义（作者预期的那个能力永远不会接上）。它抛 UnsupportedProvideError，不落进
+    # report.errors —— 见函数 docstring 的 fail-soft / fail-closed 分界。
+    _check_manifest_provides(data, manifest)
     _load_tools(_as_list(data.get("tools")), root_path, registry, report)
     _load_backend_routes(_as_list(data.get("backends")), root_path, extensions, report)
     return report
@@ -306,6 +398,9 @@ def load_deployment_extensions_from_settings(
 
     两个设置项需要 ``app/config.py`` 新增（见交付说明的接线项）；此处用 ``getattr``
     兜底，**字段尚未接线时引擎照常启动**，不会因缺配置而崩溃。
+
+    注意这里**不捕获** ``UnsupportedProvideError``：它必须一路冒到 lifespan，
+    否则"声明了引擎没有的能力"就退化成了启动成功 + 一条日志。
     """
     if not getattr(settings, "deploy_extensions_enabled", False):
         return None
@@ -434,6 +529,7 @@ __all__ = [
     "TenantCapabilities",
     "TenantExtensionError",
     "TenantExtensions",
+    "UnsupportedProvideError",
     "interpret_tenant_config",
     "load_deployment_extensions",
     "load_deployment_extensions_from_settings",

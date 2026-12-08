@@ -955,7 +955,12 @@ def _start_deployment_extensions() -> None:
     **默认关**：`deploy_extensions_enabled=false` 时 `load_*_from_settings` 直接返回
     `None`，连后端都不触碰 —— 零行为变化。开启时从**部署目录**读 `extensions.json`：
     工具登记进注册表，后端虚拟路由装配进默认后端（**重启生效**，不做热切换）。
-    任何失败都 fail-soft：记日志、绝不拖垮引擎启动。
+
+    失败方向分两层：**条目级**故障（handler 路径写错、工厂返回 None）fail-soft ——
+    记日志、跳过该条、引擎照常启动；**契约级**非法（清单 ``provides`` 要求了引擎
+    没有登记点的能力）fail-closed —— `UnsupportedProvideError` 直接冒泡到 lifespan，
+    让启动失败。理由是后者没有"跳过就没问题"的子集：作者预期那个能力会被接入，
+    静默跳过只会让他以为部署成功。
 
     只经 `set_default_backend` 产生进程级副作用，**不返回句柄**：扩展登记的工具与路由都落在
     全局注册表 / 默认后端里，后续的关闭段无需再持有 `deploy_extensions`。

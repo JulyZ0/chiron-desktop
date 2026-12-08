@@ -32,6 +32,7 @@ from app.plugins.extensions import (
     DeploymentExtensions,
     TenantExtensionError,
     TenantExtensions,
+    UnsupportedProvideError,
     interpret_tenant_config,
     load_deployment_extensions,
     load_deployment_extensions_from_settings,
@@ -355,3 +356,156 @@ def test_settings_enabled_loads_tool_and_backend_route(tmp_path, monkeypatch):
     assert report.ok, report.errors
     assert registry.get("deploy_echo") is not None
     assert "/artifacts/" in extensions.routes
+
+
+# ── ⑤ 清单 provides 声明（#9 P1） ─────────────────────────────────────────
+
+
+def test_manifest_provides_accepts_executable_capabilities(tmp_path):
+    """声明引擎有登记点的能力：照常加载，且声明不覆盖事实。"""
+    (tmp_path / "handlers.py").write_text(HANDLER_SRC, encoding="utf-8")
+    _write_manifest(
+        tmp_path,
+        {
+            "provides": ["tool"],
+            "tools": [{"name": "deploy_echo", "handler": "handlers.py:echo"}],
+        },
+    )
+
+    registry = ToolRegistry()
+    report = load_deployment_extensions(
+        tmp_path, registry=registry, extensions=DeploymentExtensions()
+    )
+
+    assert report.ok, report.errors
+    assert report.loaded_tools == ["deploy_echo"]
+    # 描述符的 provides 由注册结果反推，不是照抄清单声明。
+    assert [d.provides for d in report.descriptors] == [("tool",)]
+
+
+def test_manifest_provides_rejects_capability_without_registration_point(tmp_path):
+    """``provider`` 是引擎认得的能力名，但**没有登记点** ⇒ 启动期失败。
+
+    静默忽略会让扩展作者以为部署成功 —— 这正是 P1 要消除的那类缺陷，
+    所以这里要求异常**冒泡**，而不是落进 ``report.errors``。
+    """
+    (tmp_path / "handlers.py").write_text(HANDLER_SRC, encoding="utf-8")
+    _write_manifest(
+        tmp_path,
+        {
+            "provides": ["tool", "provider"],
+            "tools": [{"name": "deploy_echo", "handler": "handlers.py:echo"}],
+        },
+    )
+
+    with pytest.raises(UnsupportedProvideError) as excinfo:
+        load_deployment_extensions(
+            tmp_path, registry=ToolRegistry(), extensions=DeploymentExtensions()
+        )
+
+    message = str(excinfo.value)
+    assert "provider" in message
+    # 报错要指出「没有登记点」，而不是笼统说"不支持"——两者对作者的修法不同。
+    assert "尚无登记点" in message
+
+
+def test_manifest_provides_rejects_unknown_capability_name(tmp_path):
+    """拼错的能力名与"能力缺口"分开报：前者是笔误，后者要改设计。"""
+    _write_manifest(tmp_path, {"provides": ["providerr"]})
+
+    with pytest.raises(UnsupportedProvideError) as excinfo:
+        load_deployment_extensions(
+            tmp_path, registry=ToolRegistry(), extensions=DeploymentExtensions()
+        )
+
+    assert "未知能力名" in str(excinfo.value)
+
+
+def test_manifest_provides_must_be_a_list(tmp_path):
+    _write_manifest(tmp_path, {"provides": "tool"})
+
+    with pytest.raises(UnsupportedProvideError):
+        load_deployment_extensions(
+            tmp_path, registry=ToolRegistry(), extensions=DeploymentExtensions()
+        )
+
+
+def test_manifest_without_provides_is_unchanged(tmp_path):
+    """不声明 ``provides`` 是常态：既有清单零行为变化（P0 契约未收紧）。"""
+    (tmp_path / "handlers.py").write_text(HANDLER_SRC, encoding="utf-8")
+    _write_manifest(tmp_path, {"tools": [{"name": "deploy_echo", "handler": "handlers.py:echo"}]})
+
+    registry = ToolRegistry()
+    report = load_deployment_extensions(
+        tmp_path, registry=registry, extensions=DeploymentExtensions()
+    )
+
+    assert report.ok, report.errors
+    assert report.loaded_tools == ["deploy_echo"]
+
+
+def test_entry_level_failure_stays_fail_soft(tmp_path):
+    """条目级故障仍 fail-soft：坏条目跳过，好条目照常加载。
+
+    这是与 ``provides`` 校验的关键对照 —— 边界是"能不能靠改这一条修好"。
+    """
+    (tmp_path / "handlers.py").write_text(HANDLER_SRC, encoding="utf-8")
+    _write_manifest(
+        tmp_path,
+        {
+            "tools": [
+                {"name": "broken", "handler": "handlers.py:missing"},
+                {"name": "deploy_echo", "handler": "handlers.py:echo"},
+            ]
+        },
+    )
+
+    registry = ToolRegistry()
+    report = load_deployment_extensions(
+        tmp_path, registry=registry, extensions=DeploymentExtensions()
+    )
+
+    assert not report.ok, "坏条目应记进 errors"
+    assert report.loaded_tools == ["deploy_echo"], "好条目不应被连坐"
+    assert registry.get("deploy_echo") is not None
+
+
+@pytest.mark.parametrize("capability", ["provider", "interceptor", "theme"])
+def test_manifest_provides_rejects_every_capability_without_registration_point(
+    tmp_path, capability
+):
+    """设计稿点名的三类都必须是「尚无登记点」，不能有一类被报成"拼写错误"。"""
+    _write_manifest(tmp_path, {"provides": [capability]})
+
+    with pytest.raises(UnsupportedProvideError) as excinfo:
+        load_deployment_extensions(
+            tmp_path, registry=ToolRegistry(), extensions=DeploymentExtensions()
+        )
+
+    assert "尚无登记点" in str(excinfo.value)
+
+
+def test_manifest_provides_rejects_blank_entry(tmp_path):
+    """空串 / 纯空白不是能力名，应在校验处被拒而不是流到后面。"""
+    _write_manifest(tmp_path, {"provides": ["  "]})
+
+    with pytest.raises(UnsupportedProvideError):
+        load_deployment_extensions(
+            tmp_path, registry=ToolRegistry(), extensions=DeploymentExtensions()
+        )
+
+
+def test_settings_path_propagates_unsupported_provide(tmp_path, monkeypatch):
+    """启动路径必须 fail-closed：``from_settings`` 不吞 ``UnsupportedProvideError``。
+
+    这是 P1 的核心断言。若这里被吞成「返回部分成功的 report」，那么"声明了引擎
+    没有的能力"就退化成启动成功 + 一条日志 —— 正是设计稿要消除的静默失败。
+    """
+    _write_manifest(tmp_path, {"provides": ["provider"]})
+    monkeypatch.setattr(settings, "deploy_extensions_enabled", True)
+    monkeypatch.setattr(settings, "deploy_extensions_dir", str(tmp_path))
+
+    with pytest.raises(UnsupportedProvideError):
+        load_deployment_extensions_from_settings(
+            ToolRegistry(), extensions=DeploymentExtensions()
+        )
