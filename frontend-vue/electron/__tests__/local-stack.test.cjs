@@ -445,6 +445,96 @@ test('buildEngineEnv 让显式 env 覆盖 CHIRON_RESOURCES_DIR（单测/运维�
   assert.equal(env.CHIRON_RESOURCES_DIR, 'D:\\pinned\\resources')
 })
 
+/** 随包资产的平台键：与 `local-stack.cjs` 的 `resourcePlatformKey` 同口径。 */
+function bundledPlatformKey() {
+  if (process.platform === 'win32') return 'win32-x64'
+  if (process.platform === 'darwin') return process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64'
+  return 'linux-x64'
+}
+
+/**
+ * ★ 随包 Chromium 的注入路径必须带平台键。
+ *
+ * 这是三处约定里的一处：`prepare_browsers.py` 把浏览器装到
+ * `assets/playwright-browsers/<key>/chromium-*`、`electron-builder.yml` 原样搬到
+ * `resources/playwright-browsers/<key>/`，引擎再从本函数注入的
+ * `PLAYWRIGHT_BROWSERS_PATH` 找过去。三个 `<key>` 里任意一个缺了或拼错，
+ * 引擎就看不到内置浏览器 —— 表现为"浏览器工具能用但走系统 Chrome"。
+ */
+test('★ buildEngineEnv 注入随包 Chromium 路径，且带平台键', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'chiron-browsers-'))
+  try {
+    const keyed = path.join(base, 'playwright-browsers', bundledPlatformKey(), 'chromium-1255')
+    fs.mkdirSync(keyed, { recursive: true })
+
+    const env = stack.buildEngineEnv(
+      { pgDsn: 'postgresql://x', redisAddr: '' },
+      { appSecret: VALID_SECRET, port: 9100, env: {}, resourcesDir: base },
+    )
+
+    assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, path.join(base, 'playwright-browsers', bundledPlatformKey()))
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('buildEngineEnv 不注入缺平台键的旧布局（那会让引擎找错地方）', () => {
+  // 目录存在但不是 Playwright 期望的布局：注入它比不注入更糟 —— 引擎会"配了却用不上"，
+  // 静默回退系统 Chrome，而构建期一切正常。
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'chiron-browsers-flat-'))
+  try {
+    fs.mkdirSync(path.join(base, 'playwright-browsers', 'chromium-1255'), { recursive: true })
+
+    const env = stack.buildEngineEnv(
+      { pgDsn: 'postgresql://x', redisAddr: '' },
+      { appSecret: VALID_SECRET, port: 9100, env: {}, resourcesDir: base },
+    )
+
+    assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, undefined)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('buildEngineEnv 没有随包浏览器时不注入 PLAYWRIGHT_BROWSERS_PATH', () => {
+  // 开发态（无 resources/playwright-browsers）不写这一项：留给 Playwright 的默认缓存，
+  // 与引入内置浏览器之前的行为一致。
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'chiron-browsers-none-'))
+  try {
+    const env = stack.buildEngineEnv(
+      { pgDsn: 'postgresql://x', redisAddr: '' },
+      { appSecret: VALID_SECRET, port: 9100, env: {}, resourcesDir: base },
+    )
+
+    assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, undefined)
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
+test('buildEngineEnv 让显式 env 覆盖 PLAYWRIGHT_BROWSERS_PATH', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'chiron-browsers-pin-'))
+  try {
+    fs.mkdirSync(path.join(base, 'playwright-browsers', bundledPlatformKey(), 'chromium-1255'), {
+      recursive: true,
+    })
+
+    const env = stack.buildEngineEnv(
+      { pgDsn: 'postgresql://x', redisAddr: '' },
+      {
+        appSecret: VALID_SECRET,
+        port: 9100,
+        env: { PLAYWRIGHT_BROWSERS_PATH: '/pinned/browsers' },
+        resourcesDir: base,
+      },
+    )
+
+    assert.equal(env.PLAYWRIGHT_BROWSERS_PATH, '/pinned/browsers')
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 /**
  * ★ 引擎功能开关必须真的进 spawn 的 env。
  *

@@ -1186,13 +1186,21 @@ function buildEngineEnv(info, options = {}) {
     env.SANDBOX_ISOLATION_ALLOW_DOWNGRADE = 'true'
   }
 
-  // 安装包内置的 Playwright Chromium：路径必须与 electron-builder 的
-  // extraResources（assets/playwright-browsers → resources/playwright-browsers）一致。
+  // 安装包内置的 Playwright Chromium：布局与 `desktop-local/scripts/prepare_browsers.py`
+  // 的产物一致 —— `<dest>/<key>/chromium-*`，打包后即
+  // `resources/playwright-browsers/<key>/chromium-*`。
+  //
+  // **必须带平台键**：uv / CPython / Xerj 全都按 `resources/<area>/<key>/` 布局，这里同
+  // 口径；少了这一层，prepare 脚本的幂等检查与 CI 产物断言都找不到它（历史上正是如此，
+  // 于是每次打包都重下约 150 MB，出包校验还会失败）。
   // 开发态没有该目录时**不注入**，让 Playwright 走默认缓存/系统浏览器回退。
   if ((options.env || {}).PLAYWRIGHT_BROWSERS_PATH === undefined) {
-    const resourcesPath = String(process.resourcesPath || '')
+    // 与 CHIRON_RESOURCES_DIR 同一份口径：options.resourcesDir 优先，其次
+    // process.resourcesPath。两处各拼一次就会有"单测/运维钉了 resourcesDir、
+    // 浏览器却仍按另一处找"的分叉。
+    const resourcesPath = resolveResourcesDir(options)
     if (resourcesPath) {
-      const bundledBrowsers = path.join(resourcesPath, 'playwright-browsers')
+      const bundledBrowsers = path.join(resourcesPath, 'playwright-browsers', resourcePlatformKey())
       if (fs.existsSync(bundledBrowsers)) env.PLAYWRIGHT_BROWSERS_PATH = bundledBrowsers
     }
   }
@@ -2448,7 +2456,7 @@ ${tail}` : ''}`,
 // 绝不能阻断引擎/网关。端口固定沿用 xerj.toml 的 9200（ES-compat），与
 // python-engine 的 `xerj_mcp_url` 默认值一致。
 
-function xerjPlatformKey() {
+function resourcePlatformKey() {
   if (process.platform === 'win32') return 'win32-x64'
   if (process.platform === 'darwin') return process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64'
   return 'linux-x64'
@@ -2458,7 +2466,7 @@ function resolveXerjExe(options = {}) {
   const resources = resolveResourcesDir(options)
   if (!resources) return ''
   const exe = process.platform === 'win32' ? 'xerj.exe' : 'xerj'
-  const bundled = path.join(resources, 'xerj', xerjPlatformKey(), exe)
+  const bundled = path.join(resources, 'xerj', resourcePlatformKey(), exe)
   return fs.existsSync(bundled) ? bundled : ''
 }
 

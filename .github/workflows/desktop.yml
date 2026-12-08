@@ -386,7 +386,11 @@ jobs:
             echo "ok  ${uv_bin#"$root/"}"
           fi
 
-          py_bin=$(ls "$root"/python-runtime/"${{ matrix.runtime_platform }}"/cpython-*/python.exe 2>/dev/null | head -1)
+          # `2>/dev/null | head -1 || true`：set -e -o pipefail 下，glob 无匹配时 ls 返回 2，
+          # 命令替换的退出码会直接中止脚本 —— 于是 CI 只看到"exit code 2"，脚本里
+          # ::error:: 的真实原因一句都打不出来。`|| true` 把"没找到"变成正常的空串，
+          # 由下面的 if 判定并给出可读报错。
+          py_bin=$(ls "$root"/python-runtime/"${{ matrix.runtime_platform }}"/cpython-*/python.exe 2>/dev/null | head -1 || true)
           if [[ -z "$py_bin" || ! -e "$py_bin" ]]; then
             echo "::error::缺少随包 CPython（$root/python-runtime/${{ matrix.runtime_platform }}/cpython-*/）—— 首启建环境会直接失败"
             ls -la "$root/python-runtime" 2>/dev/null || true
@@ -426,9 +430,13 @@ jobs:
           # 平台键下必须有 chromium-*（Playwright 在部分平台放在
           # chromium_headless_shell-*，所以两种前缀都认，与 prepare_browsers.py 同口径）。
           browsers_root="$root/playwright-browsers/${{ matrix.runtime_platform }}"
-          chromium=$(ls -d "$browsers_root"/chromium-* "$browsers_root"/chromium_headless_shell-* 2>/dev/null | head -1)
+          # 同样要 `|| true`：glob 无匹配时 ls 退出 2，pipefail + set -e 会让整个步骤
+          # 以 2 中止，把"缺 chromium"报成一条没有上下文的 exit code。
+          chromium=$(ls -d "$browsers_root"/chromium-* "$browsers_root"/chromium_headless_shell-* 2>/dev/null | head -1 || true)
           if [[ -z "$chromium" ]]; then
             echo "::error::缺少 $browsers_root/chromium-*（或 chromium_headless_shell-*）"
+            # 把实际布局打出来：真实产物是 <key>/chromium-*，若只有一层或完全没有，
+            # 这条 ls 就是定位"是没装、还是装错层级"的唯一线索。
             ls -la "$root/playwright-browsers" 2>/dev/null || true
             fail=1
           else
