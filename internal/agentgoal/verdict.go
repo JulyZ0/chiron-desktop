@@ -112,6 +112,14 @@ type Report struct {
 	BudgetAxis string `json:"budget_axis,omitempty"`
 	// Pending 原样带出未完成的清单项，供续跑指令点名"还剩哪几件事"。
 	Pending []string `json:"pending,omitempty"`
+	// Unverified 是**改动了却没有成功验证跟随**的目标（文件路径 / 命令摘要），已去重排序。
+	//
+	// 它有两个用途，都只消费、不判定：
+	//   - 续跑指令据此点名"哪几处还没验"，比一句"有改动未验证"可执行得多；
+	//   - Goal FSM 据此累计**跨轮**冻结次数（`Advance`），把"观测到"变成"有约束力"。
+	//
+	// 判定本身仍是 `judge` 的事：这里只做转述，不参与 satisfed/owed 的裁决。
+	Unverified []string `json:"unverified,omitempty"`
 }
 
 // Complete 是给调用方的便捷判定：是否可以正常收尾（不被强制继续）。
@@ -142,6 +150,10 @@ func Evaluate(e *evidence.Collector, sig Signals) Report {
 				"truncated: the turn hit the per-turn deadline; the workspace may hold unverified changes",
 			},
 			Pending: append([]string(nil), sig.Pending...),
+			// 截断同样如实转述"改了没验"的现场：这一段被掐断并不代表那些改动
+			// 已经被证明，下一段仍应先验证它们。不给这一项，冻结计数就会在
+			// 截断轮被误判成"没有未验证改动"而归零。
+			Unverified: unverifiedTargets(e),
 		}
 	}
 	obligations := derive(e, sig)
@@ -178,7 +190,34 @@ func Evaluate(e *evidence.Collector, sig Signals) Report {
 		// 之外的任何东西。回灌层需要这两项才能把"为什么继续、还要做什么"说具体。
 		BudgetAxis: sig.BudgetAxis,
 		Pending:    append([]string(nil), sig.Pending...),
+		Unverified: unverifiedTargets(e),
 	}
+}
+
+// unverifiedTargets 汇总"改了没验"的目标，去重并按字典序排序。
+//
+// 排序是为了让报告可测、可读：同一组改动无论工具调用顺序如何，输出一致 ——
+// 这与判定层"相同输入给相同结果"的纪律同源。没有目标（例如只给了点不开路径的
+// 工具）时返回空切片而非 `[]string{""}`，避免把空字符串渲染成一项待办。
+func unverifiedTargets(e *evidence.Collector) []string {
+	if e == nil {
+		return nil
+	}
+	seen := make(map[string]struct{})
+	var out []string
+	for _, r := range e.UnverifiedMutations() {
+		target := strings.TrimSpace(r.Target)
+		if target == "" {
+			continue
+		}
+		if _, ok := seen[target]; ok {
+			continue
+		}
+		seen[target] = struct{}{}
+		out = append(out, target)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // derive 由 host **自己**派生出义务集 —— 这是"host 拥有型"的关键：

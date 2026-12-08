@@ -78,7 +78,27 @@ type Goal struct {
 	// 就判 blocked，并如实告诉用户"要提额，不是再等等"。换一个轴（或某轮没撞墙）
 	// 从零重新计：那说明任务在推进，只是卡在另一处。
 	BudgetWalls int `json:"budget_walls,omitempty"`
+	// VerifyFrozen 是**连续**因为"改了没验"而被冻结的回合数（host 计数，模型不能改）。
+	//
+	// 这是 P0 的强制力所在：`judge` 观测到"改动未验证"只把回合判成 Incomplete，
+	// 模型下一轮照样可以继续改文件而不验。把这一观测**跨轮累计**，到
+	// MaxVerifyFreezes 就判 blocked —— 观测因此长出约束力。
+	//
+	// 为什么必须跨轮：单轮里"改了没验"可能只是还没来得及（改完下一步就是跑测试）。
+	// 连续多轮都没验，才说明模型在持续回避验证，此时续跑只会重复同一段轨迹。
+	// 一旦出现**成功验证**或那一轮没有改动，计数归零：任务在推进，不惩罚。
+	VerifyFrozen int `json:"verify_frozen,omitempty"`
+	// VerifyFrozenTargets 是最近一次冻结时点名过的"改了没验"目标（给用户看）。
+	VerifyFrozenTargets []string `json:"verify_frozen_targets,omitempty"`
 }
+
+// MaxVerifyFreezes 是"改了没验"连续被判 Incomplete 的上限：**给两次机会**。
+//
+// 一次不够：改完到跑验证之间天然有一轮间隔（模型先批量改、再统一验），一上来就
+// blocked 会误伤正常节奏。两次以上没有意义：第三轮往往只会重复第二轮的改动，
+// 而验证一条没跑 —— 此时继续跑就是白烧 token 并扩大未验证的改动面。到顶判 blocked
+// 并点名未验证目标，让用户或下一次输入介入。
+const MaxVerifyFreezes = 2
 
 // MaxBudgetWalls 是同轴连续撞墙的上限：**给两次机会**。
 //
@@ -261,6 +281,29 @@ func Advance(g Goal, report Report, now int64) (Goal, bool) {
 	case Incomplete:
 		g.RoundsUsed++
 		g.TotalRounds++
+		// P0 冻结闸门：本回合有"改了没验"的目标 ⇒ 累计一次冻结。
+		//
+		// 位置在撞墙闸门**之前**：冻结是"模型回避验证"的直接证据，比预算更该先判 ——
+		// 撞墙只是额度用完（换一段还有机会），而连续不验证说明续跑只会重复同一轨迹，
+		// 且会持续扩大未验证的改动面。两者同时成立时，先说清"你没验"，用户才知道
+		// 真正卡在哪里。
+		//
+		// 一旦本回合无未验证改动（模型补上了验证，或压根没改），计数归零：
+		// 这只惩罚"连续回避"，不惩罚"改得多"。
+		if len(report.Unverified) > 0 {
+			g.VerifyFrozen++
+			g.VerifyFrozenTargets = append([]string(nil), report.Unverified...)
+			if g.VerifyFrozen >= MaxVerifyFreezes {
+				g.Status = GoalBlocked
+				g.LastReason = fmt.Sprintf(
+					"%d change(s) were still unverified after %d consecutive round(s): %s; run a verification before continuing",
+					len(report.Unverified), g.VerifyFrozen, strings.Join(report.Unverified, ", "))
+				return g, false
+			}
+		} else {
+			g.VerifyFrozen = 0
+			g.VerifyFrozenTargets = nil
+		}
 		// 同轴连续撞墙闸门：段级预算判 Incomplete 是为了"下一段接着跑"，前提是下一段
 		// 真有额度。同一档额度下每轮都立刻撞墙时（例如历史已撑满上下文窗口），续跑
 		// 不会有任何进展 —— 那就不该继续，而是如实说"要提额"。

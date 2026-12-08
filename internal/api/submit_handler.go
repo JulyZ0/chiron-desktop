@@ -1357,6 +1357,29 @@ func goalEnforcePromptFor(g agentgoal.Goal, prev *agentgoal.Report) string {
 		b.WriteString("推进这些条目时，每完成一条就把它的 `status` 改成 `completed`；全部完成才算这一轮做完。\n")
 	}
 
+	// P0：改了没验 —— 必须点名到具体目标，否则模型只知道"欠证据"，不知道欠哪几处。
+	// 与 `verified-changes` 义务同源，但那条只说"有 N 处未验证"；这里给出路径清单，
+	// 模型才能直接对它们跑验证，而不是重读整个仓库去找"哪里改了"。
+	if prev != nil && len(prev.Unverified) > 0 {
+		b.WriteString("\n以下改动**还没有成功验证跟在后面**：\n")
+		for _, u := range prev.Unverified {
+			b.WriteString("- ")
+			b.WriteString(u)
+			b.WriteString("\n")
+		}
+		// 冻结计数让"再拖一轮"变成模型可见的代价。`g.VerifyFrozen` 是**本轮累计后**的
+		// 值（调用点在 Advance 之后），所以第一轮冻结时说"还剩 1 次"是准确表述。
+		left := agentgoal.MaxVerifyFreezes - g.VerifyFrozen
+		if left < 0 {
+			left = 0
+		}
+		if left > 0 {
+			fmt.Fprintf(&b, "先对上述改动运行验证命令并让它通过，不要先做新的改动。再有一轮未验证，这条任务就会被判为未完成并停止续跑（还剩 %d 次机会）。\n", left)
+		} else {
+			b.WriteString("先对上述改动运行验证命令并让它通过，不要先做新的改动。\n")
+		}
+	}
+
 	// 剩余机会：把预算从"看不见的天花板"变成模型能据此排优先级的信息。
 	if g.Status == agentgoal.GoalActive {
 		left := g.EffectiveMaxRounds() - g.RoundsUsed

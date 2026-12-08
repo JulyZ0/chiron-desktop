@@ -268,3 +268,38 @@ func TestPrevTurnItemsKeepTheJudgementHonest(t *testing.T) {
 		t.Fatalf("a finished checklist must not block completion, got %s", rep.Outcome)
 	}
 }
+
+// TestGoalEnforcePromptNamesUnverifiedTargets 是 P0 冻结的"可执行性"断言。
+//
+// 只说"欠 verified-changes"时，模型知道欠证据却不知道欠哪几处，往往重读整个仓库去
+// 找"哪里改了"；点名路径后它才能直接对这几处跑验证。同时必须让"再拖一轮"的代价
+// 可见 —— 否则冻结闸门对模型是个看不见的天花板，它只会觉得莫名其妙被停。
+func TestGoalEnforcePromptNamesUnverifiedTargets(t *testing.T) {
+	rep := &agentgoal.Report{
+		Outcome:    agentgoal.Incomplete,
+		Unverified: []string{"a.go", "b.go"},
+	}
+	g := agentgoal.NewGoal("g1", "s1", "d", 0)
+	g.VerifyFrozen = 1
+	p := goalEnforcePromptFor(g, rep)
+
+	for _, want := range []string{
+		"a.go",     // 逐条点名，不许只提一个
+		"b.go",     //
+		"还没有成功验证",  // 说清欠的是什么
+		"还剩 1 次机会", // 冻结上限对模型可见（MaxVerifyFreezes=2，已用 1）
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt must carry %q; got:\n%s", want, p)
+		}
+	}
+}
+
+// TestGoalEnforcePromptOmitsUnverifiedSectionWhenClean：没有未验证改动时不许出现
+// 这一节的空标题 —— 那会让模型以为"有改动没验"，去做一次并不需要的验证。
+func TestGoalEnforcePromptOmitsUnverifiedSectionWhenClean(t *testing.T) {
+	p := goalEnforcePromptFor(agentgoal.NewGoal("g1", "s1", "d", 0), &agentgoal.Report{Outcome: agentgoal.Incomplete})
+	if strings.Contains(p, "还没有成功验证") {
+		t.Fatalf("prompt must not claim unverified changes when there are none; got:\n%s", p)
+	}
+}
