@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import type { ChatItem } from '../chat-types'
 import {
+  completionNotice,
   projectCompletion,
   projectSteerNotice,
   projectTodoEvent,
@@ -66,6 +67,53 @@ describe('SSE 纯投影', () => {
       content: '未完成：缺少测试',
       id: 'completion:1000',
     })
+  })
+
+  it('completionNotice 把未验证目标也说出来（即便本轮判 completed）', () => {
+    const t = (key: string, params?: Record<string, unknown>) =>
+      `${key}:${JSON.stringify(params ?? {})}`
+
+    // 未完成 + 未验证：两段都要出现，合成一条 notice。
+    const both = completionNotice(
+      JSON.stringify({
+        outcome: 'incomplete',
+        reasons: ['没跑测试'],
+        acceptance: { unverified: ['a.go', 'b.go'] },
+      }),
+      t,
+    )
+    expect(both).toContain('chat.turn_incomplete_reasons')
+    expect(both).toContain('chat.turn_unverified_targets')
+    expect(both).toContain('a.go')
+
+    // 判定 completed 但仍有未验证改动：不能静默 —— 这正是"不能宣称完成"的依据。
+    const onlyUnverified = completionNotice(
+      JSON.stringify({ outcome: 'completed', acceptance: { unverified: ['c.go'] } }),
+      t,
+    )
+    expect(onlyUnverified).toContain('chat.turn_unverified_targets')
+    expect(onlyUnverified).not.toContain('chat.turn_incomplete_reasons')
+
+    // 干净的一轮：不插行。
+    expect(completionNotice(JSON.stringify({ outcome: 'completed' }), t)).toBe('')
+  })
+
+  it('projectCompletion 把未验证目标以结构化清单带出（不压进文案）', () => {
+    const items: ChatItem[] = []
+    projectCompletion(
+      items,
+      JSON.stringify({ outcome: 'incomplete', acceptance: { unverified: ['src/a.go', 'src/b.go'] } }),
+      () => '摘要',
+      () => 2000,
+    )
+    expect(items).toHaveLength(1)
+    // 完整清单不能被文案的"只列前 3 条"截断逻辑牵连。
+    expect(items[0]).toMatchObject({ kind: 'notice', unverified: ['src/a.go', 'src/b.go'] })
+
+    // 没有未验证项时不挂空数组，免得渲染层凭空多一个空 <ul>。
+    const clean: ChatItem[] = []
+    projectCompletion(clean, JSON.stringify({ outcome: 'incomplete', reasons: ['x'] }), () => '摘要', () => 2001)
+    expect(clean[0].unverified).toBeUndefined()
   })
 
   it('usage 累加到同一条 turn_stats（零用量不建行）', () => {

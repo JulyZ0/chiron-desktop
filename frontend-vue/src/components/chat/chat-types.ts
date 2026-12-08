@@ -174,6 +174,14 @@ export interface NoticeItem extends ChatItemBase {
    */
   noticeKey?: string
   noticeParams?: Record<string, unknown>
+  /**
+   * 改了却没有成功验证跟随的目标（`completion.acceptance.unverified`）。
+   *
+   * 为什么单列一个字段而不是压进 `content`：这些路径是"不能宣称完成"的**直接依据**，
+   * 用户会逐条对照去补验证。压成一句话里的顿号分隔串，长路径会被截断、也不可逐行读。
+   * 有值时渲染层必须显式列出（见 `MessageItem.vue` 的 notice 分支）。
+   */
+  unverified?: string[]
 }
 
 /**

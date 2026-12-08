@@ -260,4 +260,50 @@ describe('mergeHistory —— 后端消息身份（rewind 落点）', () => {
     )
     expect(items[0].messageId).toBeUndefined()
   })
+
+  /**
+   * 验收留痕（P1）：`goal_incomplete` 的载荷还带 `unverified[]`。
+   *
+   * 这一项必须**刷新后仍可见** —— 它比 reasons 更直接地告诉用户下一步该干什么
+   * （"把这几处验了"）。实时 notice 早被虚拟列表回收，留痕是唯一的二次入口。
+   */
+  it('★ 未完成留痕带 unverified：刷新后仍逐条可见', () => {
+    const items = mergeHistory(
+      [],
+      [{
+        id: 'gi_1',
+        tool_name: 'goal_incomplete',
+        input: JSON.stringify({
+          outcome: 'incomplete',
+          reasons: ['changes were not verified'],
+          unverified: ['src/a.go', 'src/b.go'],
+        }),
+        output: '',
+        is_error: false,
+        created_at: T,
+      }],
+    )
+    const notice = items.find(i => i.kind === 'notice') as any
+    expect(notice?.tone).toBe('warning')
+    expect(notice?.unverified).toEqual(['src/a.go', 'src/b.go'])
+    expect(notice?.content).toContain('changes were not verified')
+  })
+
+  it('只有 unverified、没有 reasons 的留痕也要插行', () => {
+    const items = mergeHistory(
+      [],
+      [{
+        id: 'gi_2',
+        tool_name: 'goal_incomplete',
+        input: JSON.stringify({ outcome: 'incomplete', unverified: ['x.go'] }),
+        output: '',
+        is_error: false,
+        created_at: T,
+      }],
+    )
+    const notice = items.find(i => i.kind === 'notice') as any
+    // 文案退化为未验证目标摘要，但绝不静默丢弃这轮留痕。
+    expect(notice?.content).toBeTruthy()
+    expect(notice?.unverified).toEqual(['x.go'])
+  })
 })

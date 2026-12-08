@@ -107,29 +107,39 @@ function interruptedKey(input: string): string {
 }
 
 /**
- * 完成判定留痕的文案：载荷是 host 证据判定的报告 `{"outcome":"…","reasons":[…]}`。
+ * 完成判定留痕的载荷：host 证据判定的报告
+ * `{"outcome":"…","reasons":[…],"unverified":[…]}`。
  *
  * 它回答"这一轮**为什么不算做完**"。在此之前，**未完成与正常结束在界面上没有任何区别** ——
  * 用户只看到回复停了下来（P1 把"完成"从模型自报改成 host 证据，但界面一直没展示结论）。
- * 理由逐条列出（最多 3 条，其余折叠成计数）；解析不出返回空串 ⇒ 调用方**不插行**。
+ * 理由逐条列出（最多 3 条，其余折叠成计数）；`unverified` 单独返回，交给渲染层逐条列出 ——
+ * 它与实时 notice 必须一致，否则刷新一下关键信息就消失了。
+ * 两段都空返回 `text: ''` ⇒ 调用方**不插行**。
  */
-function goalIncompleteText(input: string): string {
+function goalIncompletePayload(input: string): { text: string; unverified?: string[] } {
   try {
     const report = JSON.parse((input || '').trim() || '{}') as {
       outcome?: unknown
       reasons?: unknown
+      unverified?: unknown
     }
     const reasons = Array.isArray(report.reasons)
       ? report.reasons.filter((r): r is string => typeof r === 'string' && r.trim() !== '')
       : []
-    if (!reasons.length) return ''
+    const unverified = Array.isArray(report.unverified)
+      ? report.unverified.filter((u): u is string => typeof u === 'string' && u.trim() !== '')
+      : []
+    if (!reasons.length && !unverified.length) return { text: '' }
     const head = reasons.slice(0, 3).join('；')
     const more = reasons.length > 3 ? `（${t('chat.turn_incomplete_more', { n: reasons.length - 3 })}）` : ''
-    return t('chat.turn_incomplete_reasons', { reasons: head + more })
+    const text = reasons.length
+      ? t('chat.turn_incomplete_reasons', { reasons: head + more })
+      : t('chat.turn_unverified_targets', { targets: unverified.slice(0, 3).join('、') })
+    return { text, unverified: unverified.length ? unverified : undefined }
   } catch {
-    /* 不是合法 JSON ⇒ 空串（不插行） */
+    /* 不是合法 JSON ⇒ 空载荷（不插行） */
   }
-  return ''
+  return { text: '' }
 }
 
 /**
@@ -345,18 +355,20 @@ export function mergeHistory(
       continue
     }
     // 完成判定留痕（P1）：网关在 **host 证据判定为"未完成"** 时落一条
-    // `tool_name='goal_incomplete'` 的记录（载荷 `{outcome, reasons[]}`）⇒ 渲染成 **warning 通知行**。
+    // `tool_name='goal_incomplete'` 的记录（载荷 `{outcome, reasons[], unverified[]}`）
+    // ⇒ 渲染成 **warning 通知行**。
     // 与实时 `completion` 事件互补：那边是即时读数，这里是**刷新后仍可追溯**的留痕。
     // 解析不出就不插行（宁可没有，也不给用户看半截信息）。
     if ((tc.tool_name || '') === 'goal_incomplete') {
-      const text = goalIncompleteText(tc.input || '')
-      if (text) {
+      const payload = goalIncompletePayload(tc.input || '')
+      if (payload.text) {
         timeline.push({
           t: new Date(tc.created_at || '').getTime(),
           items: [{
             kind: 'notice',
             tone: 'warning',
-            content: text,
+            content: payload.text,
+            unverified: payload.unverified,
             time: formatClock(tc.created_at),
             id: tc.id,
             turnId,

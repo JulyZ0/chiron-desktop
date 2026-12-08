@@ -290,19 +290,12 @@ func Advance(g Goal, report Report, now int64) (Goal, bool) {
 		//
 		// 一旦本回合无未验证改动（模型补上了验证，或压根没改），计数归零：
 		// 这只惩罚"连续回避"，不惩罚"改得多"。
-		if len(report.Unverified) > 0 {
-			g.VerifyFrozen++
-			g.VerifyFrozenTargets = append([]string(nil), report.Unverified...)
-			if g.VerifyFrozen >= MaxVerifyFreezes {
-				g.Status = GoalBlocked
-				g.LastReason = fmt.Sprintf(
-					"%d change(s) were still unverified after %d consecutive round(s): %s; run a verification before continuing",
-					len(report.Unverified), g.VerifyFrozen, strings.Join(report.Unverified, ", "))
-				return g, false
-			}
-		} else {
-			g.VerifyFrozen = 0
-			g.VerifyFrozenTargets = nil
+		if advanceVerifyFreeze(&g, report) {
+			g.Status = GoalBlocked
+			g.LastReason = fmt.Sprintf(
+				"%d change(s) were still unverified after %d consecutive round(s): %s; run a verification before continuing",
+				len(report.Unverified), g.VerifyFrozen, strings.Join(report.Unverified, ", "))
+			return g, false
 		}
 		// 同轴连续撞墙闸门：段级预算判 Incomplete 是为了"下一段接着跑"，前提是下一段
 		// 真有额度。同一档额度下每轮都立刻撞墙时（例如历史已撑满上下文窗口），续跑
@@ -347,6 +340,36 @@ func Advance(g Goal, report Report, now int64) (Goal, bool) {
 	// 未知 outcome：不猜 —— 保持原状且不续跑（fail-closed）。
 	g.LastReason = "unknown turn outcome: " + string(report.Outcome)
 	return g, false
+}
+
+// advancedVerifyFreeze 的说明见 Advance；这里单独成函数是为了让"冻结计数怎么变"
+// 只有**一处定义** —— `Advance` 用它判 blocked，验收报告也读它算出的计数，
+// 两处各写一遍迟早会漂移成"报告说冻结了 1 轮、闸门按 2 轮算"。
+//
+// 返回 true 表示本次已到上限、调用方应判 blocked。注意它在**到上限时也已经**递增
+// 并把目标记下：报告要如实说"连续 N 轮未验证"，而不是少算一轮。
+func advanceVerifyFreeze(g *Goal, report Report) bool {
+	if len(report.Unverified) == 0 {
+		// 本回合没有未验证改动（补上了验证，或压根没改）⇒ 只惩罚"连续回避"。
+		g.VerifyFrozen = 0
+		g.VerifyFrozenTargets = nil
+		return false
+	}
+	g.VerifyFrozen = FrozenRoundsAfter(*g, report)
+	g.VerifyFrozenTargets = append([]string(nil), report.Unverified...)
+	return g.VerifyFrozen >= MaxVerifyFreezes
+}
+
+// FrozenRoundsAfter 是"这一轮跑完之后，连续未验证轮数会是多少"。
+//
+// 导出的原因：验收报告要在**同一轮**里给出这个数字，而 `Advance` 只在续跑循环里
+// 才跑。两处各算一遍迟早漂移（报告说 1 轮、闸门按 2 轮判），所以计数规则只有这一个
+// 定义，`advanceVerifyFreeze` 也调它。
+func FrozenRoundsAfter(g Goal, r Report) int {
+	if len(r.Unverified) == 0 {
+		return 0
+	}
+	return g.VerifyFrozen + 1
 }
 
 // Terminal 判断目标是否已到终态（不再推进）。

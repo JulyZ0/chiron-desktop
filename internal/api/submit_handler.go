@@ -410,7 +410,7 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 	for {
 		// 把**已有清单**带进这一轮：续跑轮通常不再重写清单（清单已经在往来历史里），
 		// 若每轮只从当轮事件读，判定层从第二轮起就看不见未完成项。
-		res := h.submitOnce(ctx, userID, sessionID, msg, engineMsg, llmConfig, wb, atts, goal.Items)
+		res := h.submitOnce(ctx, userID, sessionID, msg, engineMsg, llmConfig, wb, atts, *goal)
 		atts = nil
 		engineMsg = ""
 		if res == nil || res.Report == nil {
@@ -509,6 +509,17 @@ type turnResult struct {
 	Items []agentgoal.SubGoalItem
 }
 
+// completionPayload 是 `completion` 事件的内容（JSON）。
+//
+// `Report` 必须**内嵌**：前端 `completionNotice` 读顶层 `outcome` / `reasons`，
+// 实时文案与刷新后的留痕共用一套措辞；把报告挪进子对象会让老前端静默不显示。
+// `acceptance` 是新增键，不认识它的消费者忽略即可 —— 这就是不升版本、不新开事件
+// 类型的代价与好处：老客户端行为不变，新客户端多一份证据。
+type completionPayload struct {
+	agentgoal.Report
+	Acceptance agentgoal.AcceptanceReport `json:"acceptance"`
+}
+
 // submitOnce 是**一轮**提交：把请求代理到 Python 引擎并流式转发 SSE，
 // 结束时用 host 证据判定本轮的完成情况，并返回该判定。
 //
@@ -517,7 +528,9 @@ type turnResult struct {
 //
 // priorItems 是**上一轮留下的清单**。本轮引擎没发 `todo_updated` 时（续跑轮通常
 // 不再重写清单），判定仍要按它算未完成项 —— 详见 agentgoal.Goal.Items 的注释。
-func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, content, engineContent string, llmConfig, workbenchCtx map[string]interface{}, attachments []map[string]interface{}, priorItems []agentgoal.SubGoalItem) *turnResult {
+// goalBefore 是**本轮开始前**的目标状态。它有两个用途：带进上一轮留下的清单
+// （见 `priorItems` 的旧说明），以及给验收报告算出"本轮跑完后连续未验证几轮"。
+func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, content, engineContent string, llmConfig, workbenchCtx map[string]interface{}, attachments []map[string]interface{}, goalBefore agentgoal.Goal) *turnResult {
 	// 单轮上限来自 `AGENT_SUBMIT_TIMEOUT`（见 turnTimeout）。这里**不再**写死
 	// `DefaultAgentTimeout`：那个常量只是兜底，写死它会让配置项对外层 ctx 生效、
 	// 对真正的单轮无效，长回合依然在 300s 被销毁现场。
@@ -1219,7 +1232,7 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// 跨轮活下去：判定层靠它确认"还有几件事没做完"，一旦丢了，从第二轮起就又回到
 	// "没有错误 + 有正文 = 完成"。
 	if len(items) == 0 {
-		items = priorItems
+		items = goalBefore.Items
 	}
 	goalReport := agentgoal.Evaluate(ev, agentgoal.Signals{
 		HasError:     streamErr != "",
@@ -1233,7 +1246,14 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		// 只有这一条能让"没有错误 + 有正文"不再等于完成。
 		Pending: agentgoal.PendingOf(items),
 	})
-	if b, err := json.Marshal(goalReport); err == nil {
+	// 验收证据报告：把"凭什么这么判"一并下发。
+	//
+	// 用**嵌入**而不是包一层：`outcome`/`reasons` 必须留在顶层 —— 前端
+	// `completionNotice` 直接读这两个键（实时文案与刷新后的留痕共用一套措辞），
+	// 包一层会让老前端读到 undefined 而静默不显示。`acceptance` 是新增键，
+	// 不认识它的消费者忽略即可。
+	acceptance := agentgoal.Acceptance(goalBefore, goalReport, ev)
+	if b, err := json.Marshal(completionPayload{goalReport, acceptance}); err == nil {
 		h.eventHub.Publish(broadcast.Event{
 			Type:      "completion",
 			SessionID: sessionID,
@@ -1243,10 +1263,15 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	if !goalReport.Complete() && goalReport.Outcome != agentgoal.None {
 		// 未完成留痕：走与 interrupted / compaction 相同的投影通道（前端渲染成 notice 行），
 		// 使"这轮没做完"在刷新后仍可追溯 —— 而不是只活在这一条 SSE 流里。
+		//
+		// `unverified` 必须一起落库：它比 reasons 更能指导用户下一步（"去把这几处验了"）。
+		// 只存实时事件的话，刷新后这条关键信息就没了，而实时那条 notice 也早被虚拟列表回收。
 		reasonsJSON, _ := json.Marshal(goalReport.Reasons)
+		unverifiedJSON, _ := json.Marshal(goalReport.Unverified)
 		h.sessionMgr.SaveToolCall(storeCtx, sessionID,
 			spillRecordID("goal"), "goal_incomplete",
-			fmt.Sprintf(`{"outcome":%q,"reasons":%s}`, goalReport.Outcome, reasonsJSON), turnID)
+			fmt.Sprintf(`{"outcome":%q,"reasons":%s,"unverified":%s}`,
+				goalReport.Outcome, reasonsJSON, unverifiedJSON), turnID)
 		slog.Info("turn judged incomplete by host evidence",
 			"session", sessionID, "outcome", goalReport.Outcome, "reasons", goalReport.Reasons)
 	}

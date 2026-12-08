@@ -73,7 +73,30 @@ export function projectCompletion(
     content: notice,
     time: new Date(now()).toLocaleTimeString(),
     id: `completion:${now()}`,
+    unverified: completionUnverified(raw),
   })
+}
+
+/**
+ * 从 `completion` payload 里取出"改了却没验"的目标，供渲染层逐条列出。
+ *
+ * 与 `completionNotice` 分开而不是让它返回对象：文案要 i18n、要截断，而这份清单
+ * 要**完整**（用户会逐条去补验证）。两者混在一起，截断逻辑迟早会顺手截掉清单。
+ */
+export function completionUnverified(raw: string): string[] | undefined {
+  try {
+    const payload = JSON.parse((raw || '').trim() || '{}') as {
+      acceptance?: { unverified?: unknown }
+    }
+    const list = Array.isArray(payload.acceptance?.unverified)
+      ? payload.acceptance.unverified.filter(
+          (u): u is string => typeof u === 'string' && u.trim() !== '',
+        )
+      : []
+    return list.length ? list : undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -294,25 +317,50 @@ export function projectSteerNotice(
 
 
 /**
- * 完成判定的实时文案：只在**未完成**时返回（completed/none 不插行；解析不出也不插）。
- * 与历史留痕 `goal_incomplete` 同一套措辞，避免"实时看到的"与"刷新后看到的"不一致。
+ * 完成判定的实时文案。与历史留痕 `goal_incomplete` 同一套措辞，避免"实时看到的"与
+ * "刷新后看到的"不一致。
+ *
+ * 两段内容合成**一条** notice（而不是各插一行）：
+ *   1. 未完成的理由（outcome 非 completed/none 时）；
+ *   2. 改了却没验证的目标 —— 这一段即便 outcome 是 completed 也要说，
+ *      因为它是"不能宣称完成"的直接依据，也是用户下次点开这条消息时最想问的东西。
+ * 两段都空才返回空串（不插行）。
  */
 export function completionNotice(
   raw: string,
   t: (key: string, params?: Record<string, unknown>) => string,
 ): string {
   try {
-    const report = JSON.parse((raw || '').trim() || '{}') as { outcome?: unknown; reasons?: unknown }
-    const outcome = typeof report.outcome === 'string' ? report.outcome : ''
-    if (!outcome || outcome === 'completed' || outcome === 'none') return ''
-    const reasons = Array.isArray(report.reasons)
-      ? report.reasons.filter((r): r is string => typeof r === 'string' && r.trim() !== '')
+    const payload = JSON.parse((raw || '').trim() || '{}') as {
+      outcome?: unknown
+      reasons?: unknown
+      acceptance?: { unverified?: unknown }
+    }
+    const outcome = typeof payload.outcome === 'string' ? payload.outcome : ''
+    const reasons = Array.isArray(payload.reasons)
+      ? payload.reasons.filter((r): r is string => typeof r === 'string' && r.trim() !== '')
       : []
-    const head = reasons.slice(0, 3).join('；')
-    const more = reasons.length > 3
-      ? `（${t('chat.turn_incomplete_more', { n: reasons.length - 3 })}）`
-      : ''
-    return t('chat.turn_incomplete_reasons', { reasons: head + more || outcome })
+    const unverified = Array.isArray(payload.acceptance?.unverified)
+      ? payload.acceptance.unverified.filter((u): u is string => typeof u === 'string' && u.trim() !== '')
+      : []
+
+    const parts: string[] = []
+    if (outcome && outcome !== 'completed' && outcome !== 'none') {
+      const head = reasons.slice(0, 3).join('；')
+      const more = reasons.length > 3
+        ? `（${t('chat.turn_incomplete_more', { n: reasons.length - 3 })}）`
+        : ''
+      parts.push(t('chat.turn_incomplete_reasons', { reasons: head + more || outcome }))
+    }
+    if (unverified.length) {
+      // 只列前几条：notice 是提示不是清单，完整列表在验收卡片里。
+      const shown = unverified.slice(0, 3).join('、')
+      const more = unverified.length > 3
+        ? t('chat.turn_unverified_more', { n: unverified.length - 3 })
+        : ''
+      parts.push(t('chat.turn_unverified_targets', { targets: shown + more }))
+    }
+    return parts.join(' ')
   } catch {
     return ''
   }

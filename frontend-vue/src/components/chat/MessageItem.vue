@@ -1213,7 +1213,14 @@ watch(
     role="status"
   >
     <span class="notice-icon" aria-hidden="true">{{ item.tone === 'warning' ? '⚠' : 'ℹ' }}</span>
-    <span class="notice-text">{{ item.noticeKey ? $t(item.noticeKey, item.noticeParams || {}) : item.content }}</span>
+    <div class="notice-body">
+      <span class="notice-text">{{ item.noticeKey ? $t(item.noticeKey, item.noticeParams || {}) : item.content }}</span>
+      <!-- 改了却没验的目标：逐条列出，允许换行。这是"不能宣称完成"的直接依据，
+           压进上面那句话里长路径会被截断，用户还得自己拆顿号。 -->
+      <ul v-if="item.unverified?.length" class="notice-unverified">
+        <li v-for="target in item.unverified" :key="target">{{ target }}</li>
+      </ul>
+    </div>
   </div>
 </template>
 
@@ -1238,6 +1245,16 @@ watch(
   background: var(--primary-bg, var(--bg-secondary));
 }
 .notice-icon { flex: none; }
+.notice-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* 未验证目标逐条列出：等宽字体以免路径里的字符宽度错位，允许在任意字符处折行，
+   否则长 Windows 路径会把卡片撑出容器。 */
+.notice-unverified {
+  margin: 0; padding-left: 16px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}
+.notice-unverified li { margin: 2px 0; }
 /* 知识库检索徽标（P1-6）：贴着消息流的一行小字，不抢正文的注意力，
    但必须在滚动时一眼可辨 —— 所以用胶囊 + 三态配色（正常/零命中/失败）。 */
 .kb-badge-row {
