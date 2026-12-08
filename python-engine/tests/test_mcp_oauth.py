@@ -115,8 +115,20 @@ def test_tokens_are_encrypted_at_rest(tmp_path) -> None:
     assert loaded.refresh_token == "rt-plain-value-5678"
 
 
-def test_sealed_field_decrypts_with_same_app_secret(tmp_path) -> None:
-    """与 Go `internal/settings` 同构：同一 APP_SECRET 能解开。"""
+def test_sealed_field_decrypts_with_same_app_secret(tmp_path, monkeypatch) -> None:
+    """与 Go `internal/settings` 同构：同一 APP_SECRET 能解开。
+
+    这里必须把 `settings.app_secret` 钉成测试自己的 `SECRET`：`save()` 用
+    `settings.app_secret` 加密，而本用例拿硬编码的 `SECRET` 去解。CI 注入的
+    `APP_SECRET`（`ci-python-app-secret-…`）与它不同，于是"加密一把钥匙、解密另一把"，
+    AES-GCM 直接 `InvalidTag` —— 本机没设 APP_SECRET 时反而跑绿，是典型的
+    "本机绿、CI 红"。钉死之后两边必然是同一把钥匙，这条断言才真的在验证
+    "密文由 APP_SECRET 派生的密钥产生"；跨语言同构本身由
+    `test_knowledge_crypto.py` 的固定向量锚定，不靠本用例。
+    """
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "app_secret", SECRET, raising=False)
     store = _store(tmp_path)
     store.save("u1", _token())
     data = json.loads((tmp_path / "u1" / "mcp_oauth.json").read_text(encoding="utf-8"))
