@@ -75,7 +75,19 @@
 
 三种互不相通的清单（部署级 `extensions.json`、内置 `manifest.json`、市场 catalog item），
 部署扩展是进程内 `import`，插件无法贡献 tool/provider/interceptor/theme。
-前置依赖是统一清单契约，否则会设计成又一套私有协议。
+
+**设计已出**：`docs/plan-extensions.md`。要点：
+
+- 三种清单的差异是**结构差异**不是措辞差异：部署级无版本概念、内置用版本化目录 +
+  `sha256`、市场 `Version` 只是展示字段。只有部署级会**执行代码**（`extensions.py:136`）。
+- 「来源不可自报」这条正确范式目前**只存在于市场侧**（`catalog.go:94-96`：`Source`
+  由加载层填写），要推广到全部三种。
+- **统一清单只能统一描述，统一不了能力**：provider 是 `check_tool_policy_parity.py`
+  断言的静态常量、interceptor 在信任边界内、theme 属前端 —— 写进 `provides` 而引擎
+  无登记点时必须启动期报错，不能静默忽略。
+- P2 进程外运行时必须等 #1 的 P1 落地，否则等于给扩展开一条无策略的出口。
+
+前置依赖仍是统一清单契约，否则会设计成又一套私有协议。
 
 ## 三、改动 #5 时必须守住的三条（已实现，别破坏）
 
