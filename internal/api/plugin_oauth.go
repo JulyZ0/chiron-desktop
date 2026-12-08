@@ -133,9 +133,10 @@ func (h *PluginHandler) writeOAuthStates(states map[string]oauthPendingEntry) er
 	return os.Rename(tmp, h.oauthStatePath())
 }
 
-// putOAuthState / takeOAuthState 共用 h.mu（与 plugins.json 的读写同一把锁），
-// 顺带清理过期项：用户点了授权却不回跳是常态，不清会无限增长。
-func (h *PluginHandler) putOAuthState(state string, entry oauthPendingEntry) error {
+// putOAuthStateFile / takeOAuthStateFile 是**文件后端**的实现，共用 h.mu（与
+// plugins.json 的读写同一把锁），顺带清理过期项：用户点了授权却不回跳是常态，
+// 不清会无限增长。多副本部署下由 Redis 后端替代（见 plugin_oauth_state.go）。
+func (h *PluginHandler) putOAuthStateFile(state string, entry oauthPendingEntry) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	states := h.readOAuthStates()
@@ -149,7 +150,7 @@ func (h *PluginHandler) putOAuthState(state string, entry oauthPendingEntry) err
 	return h.writeOAuthStates(states)
 }
 
-func (h *PluginHandler) takeOAuthState(state string) (oauthPendingEntry, bool) {
+func (h *PluginHandler) takeOAuthStateFile(state string) (oauthPendingEntry, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	states := h.readOAuthStates()

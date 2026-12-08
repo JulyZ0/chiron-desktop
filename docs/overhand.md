@@ -27,18 +27,25 @@
 #5（Host 侧判定权 P0→P3 + 前端审批入口 + 未验证目标的实时/历史留痕）已全部落地。
 以下三项彼此独立，按风险与工作量排序。
 
-### #10 打磨：OAuth 的一处已知局限（可选）
+### #10 打磨：OAuth 的两处已知局限（已完成）
 
 链路已通（Python `app/mcp/oauth*.py` + Go `internal/api/plugin_oauth.go` + 前端徽标）。
 
-**已完成**：撤销时按 RFC 7009 调授权服务器的 revocation 端点（access + refresh 都撤），
+**已完成（撤销）**：按 RFC 7009 调授权服务器的 revocation 端点（access + refresh 都撤），
 再删本地；远端失败也删本地，并用 `remote` 三态（`revoked` / `local_only` /
 `remote_failed`）如实告知前端 —— 不再出现「本地说撤销了、第三方还活着」的误导。
 
-剩一点：
+**已完成（state 存储）**：Go 侧 `oauth_state.json` 改为可插拔后端（`internal/api/plugin_oauth_state.go`）：
+`db.Redis` 存在时走 Redis，多副本下回调落在任一副本都能消费 state；Redis 不可用时回退
+文件实现，单机行为与改动前一致。两处语义要点：写入用 `SET NX EX`（同名 state 不静默覆盖，
+否则先到的回调会拿到后写的归属）；消费用 Lua 单命令 `GET`+`DEL` 原子完成（裸 `GET`+`DEL`
+会让并发回调都读到同一 state，等于一次 code 可用两次）。Redis 故障时 fail-closed 并告警，
+不伪装成「state 无效」。回归：`internal/api/plugin_oauth_state_test.go`。
 
-- **`oauth_state.json` 存在本地文件**（0600，10 分钟过期、用后即删）：多副本部署下不共享，
-  需要粘性会话或改 Redis。单机部署无影响。
+**剩余（未做，多副本部署才需要）**：Python 侧 `mcp_oauth_pending.json`
+（`app/mcp/oauth_flow.py` 的 `PendingStore`）仍存本地 —— 它带 `code_verifier` /
+`client_secret`，且是同步接口而 Redis 客户端是 async，改造需异步化或走 Go 内部端点，
+属于独立一项。
 
 ### #1 出网传输层约束（工作量大，高风险，单独立项）
 
