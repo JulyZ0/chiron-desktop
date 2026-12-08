@@ -114,8 +114,15 @@ jobs:
       # 完整依赖含 embedded-postgres / asyncpg / fastapi 等上百 MB，而构建期用不到。
       # 代价是耦合 —— 若 prepare_redis.py 的自检路径新增第三方导入，必须同步这里
       # （desktop-local/tests/test_prepare_redis_deps.py 会钉住这一点）。
+      #
+      # **playwright 也必须在这里**：`prepare_browsers.py` 不是纯标准库脚本 ——
+      # 它 `import playwright` 后跑 `python -m playwright install chromium`，
+      # 把浏览器落到 `assets/playwright-browsers/`。早先 composer 只跑了
+      # uv/python/redis 三个 prepare，浏览器从来没进过包，构建却一路绿。
+      # 版本与 `python-engine/requirements.txt` 钉的一致：两边各跑一份 1.x，
+      # 装出来的 Chromium 修订号会对不上。
       - name: Install build-script dependencies
-        run: python -m pip install --upgrade pip "pydantic>=2.7" "pydantic-settings>=2.3" "redis>=5.0"
+        run: python -m pip install --upgrade pip "pydantic>=2.7" "pydantic-settings>=2.3" "redis>=5.0" "playwright==1.65.3"
 
       # redis 是本地模式的必要组件（KeyRing 仲裁走 Redis 单键 Lua EVAL），
       # prepare_redis.py 只负责「把机器上已有的 redis-server 拷进 resources」，
@@ -246,6 +253,30 @@ jobs:
         working-directory: desktop-local
         run: python scripts/prepare_redis.py
 
+      # Playwright Chromium：安装包内置的浏览器运行时。
+      #
+      # **为什么必须在这里跑**：`electron-builder.yml` 的 `extraResources` 里
+      # `assets/playwright-browsers` 是唯一来源，而该目录不进 git（CI checkout 上
+      # 根本不存在）。electron-builder 对缺失的 from 只 warn 不报错，所以少了这一步
+      # 照样出包 —— 装完浏览器工具回退系统 Chrome/Edge，行为不受控。
+      #
+      # 产物目录由脚本自己按 host 推平台键（`platform.system()/machine()`），
+      # **不接受 `--platform`**（与 uv/python 两个脚本不同）。当前 matrix 只有
+      # windows-latest + win32-x64，host 与 target 一致，无歧义。
+      # **将来加 macOS/Linux 或 arm64 交叉打包时，必须先给这个脚本补 `--platform`**，
+      # 否则会把宿主架构的浏览器打进目标架构的包 —— 出包正常、运行时崩。
+      - name: Prepare bundled Playwright Chromium
+        working-directory: desktop-local
+        run: python scripts/prepare_browsers.py
+
+      # Xerj 只读检索节点：`electron-builder.yml` 里 `assets/xerj` 同样只 warn 不报错。
+      # 默认从 GitHub Releases 下载固定版本并逐文件校验 SHA256（失败即非零退出，
+      # 不会像缺目录那样静默降级）。同样按 host 推平台键，**不接受 `--platform`**，
+      # 交叉打包时需先补参数（理由同上一条）。
+      - name: Prepare bundled Xerj binary
+        working-directory: desktop-local
+        run: python scripts/prepare_xerj.py
+
       # 把证书 secret 落成真实文件，让 electron-builder 与验签脚本拿到同一个路径。
       # 为什么不在 yml 里写 `${env.WIN_CSC_LINK}` 宏：未定义时 macroExpander 抛异常
       # （ERR_ELECTRON_BUILDER_ENV_NOT_DEFINED），「跳过签名」会变成「构建硬失败」。
@@ -370,6 +401,37 @@ jobs:
             fail=1
           else
             echo "ok  未随包旧的 resources/python（符合预期）"
+          fi
+
+          # Xerj 只读检索节点：缺了它只读检索整体不可用，而插件页仍写着"内置"。
+          # 判据与 scripts/verify_after_build_lib.py 的产物项一致：存在、非空、
+          # 体积过小视为下载中断的残留（真实二进制是几十 MB）。
+          xerj_bin="$root/xerj/${{ matrix.runtime_platform }}/xerj.exe"
+          if [[ ! -f "$xerj_bin" ]]; then
+            echo "::error::缺少 $xerj_bin —— 只读检索起不来，插件页却写着内置"
+            ls -la "$root" | head -30 || true
+            fail=1
+          else
+            xerj_size=$(wc -c < "$xerj_bin")
+            if [[ "$xerj_size" -lt 1024 ]]; then
+              echo "::error::$xerj_bin 只有 $xerj_size 字节 —— 疑似下载中断的残留"
+              fail=1
+            else
+              echo "ok  ${xerj_bin#"$root/"}  $xerj_size bytes"
+            fi
+          fi
+
+          # Playwright Chromium：缺了它浏览器工具回退系统 Chrome/Edge，行为不受控。
+          # 平台键下必须有 chromium-*（Playwright 在部分平台放在
+          # chromium_headless_shell-*，所以两种前缀都认，与 prepare_browsers.py 同口径）。
+          browsers_root="$root/playwright-browsers/${{ matrix.runtime_platform }}"
+          chromium=$(ls -d "$browsers_root"/chromium-* "$browsers_root"/chromium_headless_shell-* 2>/dev/null | head -1)
+          if [[ -z "$chromium" ]]; then
+            echo "::error::缺少 $browsers_root/chromium-*（或 chromium_headless_shell-*）"
+            ls -la "$root/playwright-browsers" 2>/dev/null || true
+            fail=1
+          else
+            echo "ok  ${chromium#"$root/"}"
           fi
 
           exit "$fail"
