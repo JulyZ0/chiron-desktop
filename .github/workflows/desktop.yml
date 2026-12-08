@@ -270,8 +270,9 @@ jobs:
         run: python scripts/prepare_browsers.py
 
       # Xerj 只读检索节点：`electron-builder.yml` 里 `assets/xerj` 同样只 warn 不报错。
-      # 默认从 GitHub Releases 下载固定版本并逐文件校验 SHA256（失败即非零退出，
-      # 不会像缺目录那样静默降级）。同样按 host 推平台键，**不接受 `--platform`**，
+      # 默认向上游问 latest release，但只采用 `ALLOWED_VERSIONS` 白名单里的版本
+      # （否则回退 DEFAULT_VERSION 并告警）；下载后逐文件校验 SHA256，失败即非零退出，
+      # 不会像缺目录那样静默降级。同样按 host 推平台键，**不接受 `--platform`**，
       # 交叉打包时需先补参数（理由同上一条）。
       - name: Prepare bundled Xerj binary
         working-directory: desktop-local

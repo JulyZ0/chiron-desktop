@@ -50,6 +50,11 @@ def _forbid_download(monkeypatch) -> None:
     monkeypatch.setattr(prepare_xerj, "download_release", _boom)
 
 
+def _pin_latest(monkeypatch, version: str) -> None:
+    """把 upstream latest 钉成给定版本，避免单测真的访问 GitHub API。"""
+    monkeypatch.setattr(prepare_xerj, "fetch_latest_version", lambda **_kw: version)
+
+
 # ---------------------------------------------------------------- 平台键
 
 
@@ -183,6 +188,7 @@ def test_force_replaces_existing_binary(tmp_path, monkeypatch):
 def test_missing_source_and_download_failure_returns_nonzero(tmp_path, monkeypatch):
     """既没有本地源、下载又失败时必须返回非零，让打包停下来。"""
     _pin_windows(monkeypatch)
+    _pin_latest(monkeypatch, prepare_xerj.DEFAULT_VERSION)
 
     def _fail(*_args, **_kwargs):
         raise SystemExit("xerj checksum mismatch: expected aa, got bb")
@@ -199,6 +205,7 @@ def test_missing_source_and_download_failure_returns_nonzero(tmp_path, monkeypat
 def test_optional_mode_swallows_failure(tmp_path, monkeypatch):
     """``--optional`` 是给"本机不打算用 Xerj"的场景留的，失败不阻断打包。"""
     _pin_windows(monkeypatch)
+    _pin_latest(monkeypatch, prepare_xerj.DEFAULT_VERSION)
 
     def _fail(*_args, **_kwargs):
         raise SystemExit("network down")
@@ -248,3 +255,65 @@ def test_extract_lands_binary_at_flat_platform_path(tmp_path):
 
     assert result == dest_dir / "xerj.exe"
     assert result.read_bytes() == b"MZ nested"
+
+
+# ---------------------------------------------------------------- 版本解析
+
+
+def test_latest_is_used_when_approved(monkeypatch):
+    """latest 在允许清单里时直接用 latest —— 这就是"不用手工改版本号"的路径。"""
+    approved = sorted(prepare_xerj.ALLOWED_VERSIONS)[-1]
+    _pin_latest(monkeypatch, approved)
+    assert prepare_xerj.resolve_version() == approved
+
+
+def test_unapproved_latest_falls_back_to_default(monkeypatch, capsys):
+    """latest 未审批时回退兜底版本并告警，绝不悄悄把新二进制打进包。"""
+    _pin_latest(monkeypatch, "9.9.9-rc.999")
+    assert prepare_xerj.resolve_version() == prepare_xerj.DEFAULT_VERSION
+    assert "not approved" in capsys.readouterr().err
+
+
+def test_latest_lookup_failure_falls_back_to_default(monkeypatch, capsys):
+    """GitHub API 抖动/离线不能弄红打包，回退兜底版本并说明原因。"""
+
+    def _boom(**_kwargs):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(prepare_xerj, "fetch_latest_version", _boom)
+    assert prepare_xerj.resolve_version() == prepare_xerj.DEFAULT_VERSION
+    assert "falling back" in capsys.readouterr().err
+
+
+def test_explicit_version_must_be_approved(monkeypatch):
+    """``--version`` 同样受白名单约束：绕过审批必须显式点名。"""
+    with pytest.raises(SystemExit) as exc:
+        prepare_xerj.resolve_version(explicit="9.9.9-rc.999")
+    assert "not in ALLOWED_VERSIONS" in str(exc.value)
+
+    # 带前导 v 也能认出来，且 allow_unapproved 是唯一放行口子。
+    approved = sorted(prepare_xerj.ALLOWED_VERSIONS)[0]
+    assert prepare_xerj.resolve_version(explicit=f"v{approved}") == approved
+    assert prepare_xerj.resolve_version(explicit="9.9.9-rc.999", allow_unapproved=True) == "9.9.9-rc.999"
+
+
+def test_allowlist_must_contain_default():
+    """白名单漏掉兜底版本时，所有回退路径都会失败得莫名其妙，必须直接查出来。"""
+    assert prepare_xerj.DEFAULT_VERSION in prepare_xerj.ALLOWED_VERSIONS
+
+
+def test_fetch_latest_version_normalizes_tag(monkeypatch):
+    """``fetch_latest_version`` 必须剥掉前导 ``v``，否则拼出的资产名会错。"""
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self):
+            return b'{"tag_name": "v1.2.3-rc.4"}'
+
+    monkeypatch.setattr(prepare_xerj.urllib.request, "urlopen", lambda *_a, **_k: _Resp())
+    assert prepare_xerj.fetch_latest_version() == "1.2.3-rc.4"

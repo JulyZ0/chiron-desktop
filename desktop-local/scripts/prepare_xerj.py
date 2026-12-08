@@ -7,11 +7,14 @@ Xerj 引擎是 **Apache-2.0**，官方每个 release 发布 8 个目标：
 ``apple-darwin`` / ``pc-windows-msvc``，每个资产旁都有 ``.sha256``。
 （来源：https://xerj.org/docs/install 与 https://github.com/xerj-org/xerj）
 
-因此**可以随安装包再分发**；但版本必须钉住、校验必须 fail-closed。
-本脚本默认从 GitHub Releases 下载固定版本并校验 SHA-256；也支持离线：
+因此**可以随安装包再分发**；但版本必须经过审批、校验必须 fail-closed。
+本脚本默认向上游问 latest release，但**只采用出现在 ``ALLOWED_VERSIONS`` 白名单里的
+版本**，否则回退 ``DEFAULT_VERSION`` 并告警；下载后逐个校验 SHA-256。也支持离线：
 
     python desktop-local/scripts/prepare_xerj.py --source D:\\tools\\xerj.exe
     XERJ_BIN=/opt/xerj/bin/xerj python desktop-local/scripts/prepare_xerj.py
+
+升级 xerj 版本 = 把上游 tag 原文加进 ``ALLOWED_VERSIONS``（见该常量上方注释）。
 
 ## 平台键
 
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
 import platform
 import shutil
@@ -41,9 +45,17 @@ REPO = "xerj-org/xerj"
 #: 必须是上游 release tag 的**原文**（去掉前导 ``v``）：GitHub 的 tag 区分大小写，
 #: 上游一直是小写 ``rc``。这里写 ``1.0.0-RC.102`` 时拼出的 ``v1.0.0-RC.102`` 既
 #: 大小写不匹配、该版本也从未发布 —— 打包 job 直接 404。
-#: 升级版本时照抄 release 页的 tag（例：``v1.0.0-rc.105`` → 这里写 ``1.0.0-rc.105``），
-#: 并同步 ``THIRD_PARTY_NOTICES.md`` 的版本列。
+#:
+#: 这是**兜底**版本：解析 latest 失败、或 latest 尚未被审批时用它。
 DEFAULT_VERSION = "1.0.0-rc.105"
+#: 允许打包的版本白名单（fail-closed）。默认会去问上游 latest，但只有**在这个集合里**
+#: 的版本才会被采用 —— 否则回退 ``DEFAULT_VERSION`` 并告警。这样「自动跟随 latest」
+#: 不会把未审批的二进制打进安装包。
+#:
+#: 升级步骤：照抄 release 页的 tag 原文（``v1.0.0-rc.106`` → ``1.0.0-rc.106``），
+#: 加进本集合，并同步 ``THIRD_PARTY_NOTICES.md`` 的版本列。加完当次打包就会自动切到
+#: 该版本（无需再改 ``DEFAULT_VERSION``，除非希望它成为离线兜底）。
+ALLOWED_VERSIONS = frozenset({"1.0.0-rc.105"})
 
 
 def host_cpu() -> str:
@@ -111,6 +123,75 @@ def _download(url: str, dest: Path) -> None:
         shutil.copyfileobj(resp, fh)
 
 
+def fetch_latest_version(*, timeout: float = 10.0) -> str:
+    """问上游 latest release 的 tag 原文（去掉前导 ``v``）。
+
+    走 ``/releases/latest`` 而不是自己排序 tag 列表：上游还发布 ``pack-*`` 这类
+    与二进制无关的 prerelease，只有 GitHub 自己认定的 latest 才可信。
+    """
+    url = f"https://api.github.com/repos/{REPO}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "chiron-xerj-prepare",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    tag = str(payload.get("tag_name") or "").strip()
+    if not tag:
+        raise SystemExit(f"malformed GitHub release payload from {url}: no tag_name")
+    return tag[1:] if tag.startswith("v") else tag
+
+
+def resolve_version(*, explicit: str = "", allow_unapproved: bool = False) -> str:
+    """决定这次实际打包的 xerj 版本。
+
+    优先级：``--version`` / ``XERJ_VERSION``（显式）> 上游 latest > ``DEFAULT_VERSION``。
+
+    **为什么还要白名单**：默认跟随 latest 是为了不再手工改版本号，但「上游发了什么
+    就打进安装包什么」等于把第三方发布节奏变成我们的发布节奏。所以只有出现在
+    ``ALLOWED_VERSIONS`` 里的版本才会被采用；latest 不在白名单时回退 ``DEFAULT_VERSION``
+    并告警 —— 想升级就显式把新版本加进白名单（=一次代码评审）。
+
+    问 latest 失败（离线、GitHub API 限流）同样回退 ``DEFAULT_VERSION``：构建不能因为
+    一个可选 API 抖动而红，但也不能悄悄换版本，所以两种回退都打日志。
+    """
+    if DEFAULT_VERSION not in ALLOWED_VERSIONS:
+        # 白名单与兜底版本自相矛盾时，任何「回退」都会失败得莫名其妙。
+        raise SystemExit(f"DEFAULT_VERSION {DEFAULT_VERSION} is not in ALLOWED_VERSIONS; fix the allowlist")
+
+    if explicit:
+        version = explicit[1:] if explicit.startswith("v") else explicit
+        if version not in ALLOWED_VERSIONS and not allow_unapproved:
+            raise SystemExit(
+                f"xerj {version} is not in ALLOWED_VERSIONS {sorted(ALLOWED_VERSIONS)}; "
+                "add it to the allowlist (and THIRD_PARTY_NOTICES.md) or pass --allow-unapproved"
+            )
+        return version
+
+    try:
+        latest = fetch_latest_version()
+    except (SystemExit, Exception) as exc:  # noqa: BLE001 — 解析失败只降级，不阻断
+        reason = str(exc) if isinstance(exc, SystemExit) else f"{type(exc).__name__}: {exc}"
+        print(
+            f"warning: could not resolve latest xerj release ({reason}); falling back to {DEFAULT_VERSION}",
+            file=sys.stderr,
+        )
+        return DEFAULT_VERSION
+
+    if latest in ALLOWED_VERSIONS:
+        return latest
+    print(
+        f"warning: upstream latest xerj is {latest}, which is not approved "
+        f"(ALLOWED_VERSIONS={sorted(ALLOWED_VERSIONS)}); using {DEFAULT_VERSION}. "
+        "Pin it by adding the version to ALLOWED_VERSIONS.",
+        file=sys.stderr,
+    )
+    return DEFAULT_VERSION
+
+
 def _extract(asset: Path, ext: str, exe_name: str, dest_dir: Path) -> Path:
     """解压并只取出 ``xerj``/``xerj.exe``；拒绝路径穿越。"""
     with tempfile.TemporaryDirectory(prefix="xerj-extract-") as tmp:
@@ -167,10 +248,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", default="", help="离线 xerj 二进制路径（默认 PATH/XERJ_BIN）")
     parser.add_argument("--dest", type=Path, default=XERJ_ASSETS_DIR)
-    parser.add_argument("--version", default=(os.environ.get("XERJ_VERSION") or DEFAULT_VERSION))
+    parser.add_argument(
+        "--version",
+        default=(os.environ.get("XERJ_VERSION") or ""),
+        help=(
+            "显式指定版本（照抄 release tag 原文，可带前导 v）。"
+            f"默认问上游 latest 并按 ALLOWED_VERSIONS 审批，失败回退 {DEFAULT_VERSION}"
+        ),
+    )
     parser.add_argument("--libc", default="musl", choices=("musl", "gnu"), help="Linux C 库（默认 musl）")
     parser.add_argument("--force", action="store_true", help="已有产物也重新就位（默认跳过）")
     parser.add_argument("--optional", action="store_true", help="下载/查找失败时不返回非零")
+    parser.add_argument(
+        "--allow-unapproved",
+        action="store_true",
+        help="允许使用不在 ALLOWED_VERSIONS 里的 --version（临时排查用，勿进 CI）",
+    )
     args = parser.parse_args()
 
     dest_dir = (args.dest / platform_key()).resolve()
@@ -196,8 +289,11 @@ def main() -> int:
             target.chmod(0o755)
             print(f"xerj binary ready (local): {target}")
             return 0
-        download_release(args.version, args.libc, dest_dir)
-        print(f"xerj binary ready (release {args.version}): {target}")
+        # 幂等跳过发生在 resolve 之前：已有产物时不必再问上游 latest（省一次 API 调用，
+        # 也让离线打包不受影响）。要换版本就 `--force`，那时才会解析版本。
+        version = resolve_version(explicit=args.version, allow_unapproved=args.allow_unapproved)
+        download_release(version, args.libc, dest_dir)
+        print(f"xerj binary ready (release {version}): {target}")
         return 0
     # 必须同时接 `SystemExit`：本文件内部的失败一律用 `raise SystemExit("原因")` 报错
     # （与 prepare_uv.py 同惯例），而 SystemExit 继承 BaseException，早先只写
