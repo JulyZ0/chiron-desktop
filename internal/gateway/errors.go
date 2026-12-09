@@ -37,6 +37,15 @@ func (e *Error) Error() string {
 	if e.Status != 0 {
 		parts = append(parts, fmt.Sprintf("status=%d", e.Status))
 	}
+	// 响应体要带上（截断）：上游的真实原因几乎总在 body 里，
+	// 只报状态码的话会看到一堆「500」却不知道为什么。
+	if e.Body != "" {
+		body := e.Body
+		if len(body) > 200 {
+			body = body[:200] + "…"
+		}
+		parts = append(parts, "body="+body)
+	}
 	if e.Cause != nil {
 		parts = append(parts, "cause="+e.Cause.Error())
 	}

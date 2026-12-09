@@ -1,0 +1,326 @@
+package gateway
+
+import (
+	"context"
+	"log/slog"
+	"strconv"
+	"time"
+)
+
+// PreflightTokens 是未指定 max_tokens 时的预扣量。对应 router.py:41 的 _PREFLIGHT_TOKENS。
+//
+// 4096：够覆盖绝大多数单轮对话，又不会把预算锁得太死。估多了会让并发请求
+// 互相挤占，估少了会让预算在结算时集中爆发。
+const PreflightTokens = 4096
+
+// LatencySmoothing 是延迟估计的平滑系数。对应 router.py 的 `0.8*old + 0.2*new`。
+//
+// 指数平滑而不是直接覆盖：单次抖动不该立刻改变选路偏好，
+// 但持续变慢要能渐进反映出来。
+const LatencySmoothing = 0.2
+
+// ChatRequest 是一次对话请求。
+type ChatRequest struct {
+	Messages       []any
+	Model          string
+	TenantID       int64
+	ProviderHint   string
+	MaxTokens      int
+	Temperature    float64
+	Tools          []map[string]any
+	ResponseFormat map[string]any
+	// Private 为 nil 时由 CacheIdentity 决定。
+	Private      *bool
+	PolicyDigest string
+}
+
+// CacheIdentity 解析缓存身份。
+//
+// 对应 _runtime_cache_identity。返回缓存租户、用户、以及私密标志。
+// 源实现从运行时上下文读，Go 用函数注入。
+type CacheIdentity func(tenantID int64, private *bool) (cacheTenant int64, user string, isPrivate bool)
+
+// ModelRateReason 返回模型调用限流的原因，空串表示未限流。
+//
+// 对应 _model_rate_reason。返回 "tenant" / "user" 表示哪一级超限。
+type ModelRateReason func(tenantID int64) string
+
+// Orchestrator 把缓存、预算、选路、熔断、用量统计串成一次完整调用。
+//
+// 对应 router.py 的 GatewayRouter.chat / chat_stream 的编排部分。
+// 决策层在 Selector，这里只负责「按什么顺序做哪些事」。
+type Orchestrator struct {
+	Selector *Selector
+	Cache    *SemanticCache
+	Budget   *TokenBudget
+	Keys     *KeyRing
+
+	// CacheIdentity 解析缓存身份，为 nil 时不做缓存。
+	CacheIdentity CacheIdentity
+	// ModelRateReason 检查限流，为 nil 时不检查。
+	ModelRateReason ModelRateReason
+	// ProviderExtra 返回 provider 特有的额外参数与生效的 response_format。
+	// 对应 _provider_extra_kwargs，为 nil 时直接用请求里的 ResponseFormat。
+	ProviderExtra func(provider LLMProvider, responseFormat map[string]any) (map[string]any, map[string]any)
+	// Refresh 在选路失败时刷新 provider 列表，对应 refresh_providers。
+	Refresh func() bool
+
+	// OnUsage 在成功调用后回报用量（对应 record_model_usage）。
+	OnUsage func(provider, model string, tenantID int64, response ChatResponse, latency time.Duration)
+	// OnError 在失败后回报异常（对应 record_model_error）。
+	OnError func(provider, model string, err error)
+	// OnSpanStart/OnSpanEnd 是追踪钩子。
+	OnSpanStart func(model, provider string, tenantID int64, stream bool) any
+	OnSpanEnd   func(span any)
+}
+
+func (o *Orchestrator) span(models providerSpanInfo) any {
+	if o.OnSpanStart == nil {
+		return nil
+	}
+	return o.OnSpanStart(models.model, models.provider, models.tenantID, models.stream)
+}
+
+type providerSpanInfo struct {
+	model, provider string
+	tenantID        int64
+	stream          bool
+}
+
+// Chat 执行一次非流式对话补全。
+//
+// 对应 router.py:679 的 chat。返回的错误不用 error 承载，而是放在
+// ChatResponse 里（finish_reason="error" + message）——调用方只需检查一个字段。
+// 源实现如此，保留：这样重试、降级、缓存这些路径都统一处理。
+func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
+	messages, err := NormalizeMessages(req.Messages)
+	if err != nil {
+		return errorResponse(req.Model, "none", err.Error())
+	}
+
+	var provider LLMProvider
+	var cacheTenant int64
+	var cacheUser string
+	var cachePrivate bool
+	cacheReady := false
+
+	// 缓存路径：需要先选 provider 拿到 provider 特有的参数，
+	// 因为缓存域要包含那些参数（同一个模型不同 provider 的回答不能混用）。
+	if o.Cache != nil && len(req.Tools) == 0 && o.CacheIdentity != nil {
+		cacheTenant, cacheUser, cachePrivate = o.CacheIdentity(req.TenantID, req.Private)
+		if !cachePrivate && cacheTenant != 0 && cacheUser != "" && req.Model != "" {
+			tenant := req.TenantID
+			if tenant == 0 {
+				tenant = cacheTenant
+			}
+			provider = o.Selector.Select(req.Model, req.ProviderHint, tenant, false, o.Refresh)
+			if provider == nil {
+				return errorResponse(req.Model, "none", o.noProviderMessage(req.Model))
+			}
+			cacheReady = true
+
+			opts := CacheOptions{
+				UserID:         cacheUser,
+				Private:        cachePrivate,
+				PolicyDigest:   req.PolicyDigest,
+				ModelLineage:   provider.Name() + ":" + req.Model,
+				ResponseFormat: req.ResponseFormat,
+			}
+			if cached := o.Cache.Lookup(tenantString(cacheTenant, req.TenantID), req.Model,
+				messages, req.Tools, req.Temperature, opts); cached != nil {
+				cached.Provider = provider.Name()
+				cached.Model = req.Model
+				return *cached
+			}
+		}
+	}
+
+	// 限流
+	if o.ModelRateReason != nil {
+		if scope := o.ModelRateReason(req.TenantID); scope != "" {
+			response := errorResponse(req.Model, "none", "model calls rate limited for this "+scope)
+			response.ErrorCode = "rate_limited"
+			return response
+		}
+	}
+
+	if provider == nil {
+		provider = o.Selector.Select(req.Model, req.ProviderHint, req.TenantID, false, o.Refresh)
+	}
+	if provider == nil {
+		return errorResponse(req.Model, "none", o.noProviderMessage(req.Model))
+	}
+
+	// 预算预扣
+	var reservation *Reservation
+	if o.Budget != nil && req.TenantID != 0 {
+		estimate := req.MaxTokens
+		if estimate <= 0 {
+			estimate = PreflightTokens
+		}
+		reserved, reserveErr := ReserveBudget(ctx, o.Budget, req.TenantID, estimate, 0)
+		if reserveErr != nil {
+			slog.Warn("预算预扣失败，继续执行", "tenant", req.TenantID, "err", reserveErr)
+		} else if reserved == nil {
+			return errorResponse(req.Model, provider.Name(), "tenant budget exhausted")
+		} else {
+			reservation = reserved
+		}
+	}
+
+	start := time.Now()
+	span := o.span(providerSpanInfo{model: req.Model, provider: provider.Name(), tenantID: req.TenantID})
+	finalize := func() {
+		if o.OnSpanEnd != nil {
+			o.OnSpanEnd(span)
+		}
+	}
+
+	opts := ChatOptions{
+		MaxTokens:      req.MaxTokens,
+		Temperature:    req.Temperature,
+		Tools:          req.Tools,
+		ResponseFormat: req.ResponseFormat,
+	}
+
+	response, callErr := provider.Chat(messages, req.Model, opts)
+	latency := time.Since(start)
+
+	// 延迟按指数平滑累积。直接覆盖的话单次抖动会立刻改变选路偏好，
+	// 而持续变慢又反应太慢；0.8*old + 0.2*new 兼顾两者。
+	if o.Selector != nil {
+		name := provider.Name()
+		previous := o.Selector.Latencies[name]
+		if previous == 0 {
+			previous = 500
+		}
+		o.Selector.Latencies[name] = previous*(1-LatencySmoothing) +
+			float64(latency.Milliseconds())*LatencySmoothing
+	}
+
+	if callErr != nil {
+		// 确定性客户端错误不计入熔断：它们说明请求本身有问题，
+		// 记成 provider 故障会让熔断器被无效请求打爆。
+		if !IsDeterministicClientError(callErr) {
+			o.breakerFor(provider.Name()).RecordFailure()
+		}
+		if o.Keys != nil {
+			o.Keys.NoteLastError(provider.Name(), callErr)
+		}
+		if o.OnError != nil {
+			o.OnError(provider.Name(), req.Model, callErr)
+		}
+		finalize()
+
+		// 失败要释放预扣，否则这笔额度要等 24 小时 TTL 才回来。
+		if reservation != nil {
+			if releaseErr := ReleaseBudget(ctx, o.Budget, reservation); releaseErr != nil {
+				slog.Warn("释放预算预扣失败", "tenant", req.TenantID, "err", releaseErr)
+			}
+		}
+		return errorResponse(req.Model, provider.Name(), callErr.Error())
+	}
+
+	response.Provider = provider.Name()
+	response.Model = req.Model
+	response.LatencyMS = float64(latency.Milliseconds())
+
+	if o.OnUsage != nil {
+		o.OnUsage(provider.Name(), req.Model, req.TenantID, response, latency)
+	}
+
+	o.breakerFor(provider.Name()).RecordSuccess()
+
+	// 存缓存（有 cacheReady 说明缓存路径是可用的）
+	if o.Cache != nil && cacheReady && len(req.Tools) == 0 && response.FinishReason != "error" {
+		opts := CacheOptions{
+			UserID:         cacheUser,
+			Private:        cachePrivate,
+			PolicyDigest:   req.PolicyDigest,
+			ModelLineage:   provider.Name() + ":" + req.Model,
+			ResponseFormat: req.ResponseFormat,
+		}
+		o.Cache.Store(tenantString(cacheTenant, req.TenantID), req.Model,
+			messages, req.Tools, req.Temperature, response, opts)
+	}
+
+	// 结算预算
+	if o.Budget != nil && reservation != nil {
+		if commitErr := CommitBudget(ctx, o.Budget, reservation, response.TotalTokens()); commitErr != nil {
+			slog.Warn("结算预算失败", "tenant", req.TenantID, "err", commitErr)
+		}
+	}
+
+	finalize()
+	return response
+}
+
+func (o *Orchestrator) breakerFor(name string) *CircuitBreaker {
+	if o.Selector == nil {
+		return NewCircuitBreaker(name, "chat", nil)
+	}
+	return o.Selector.breakerFor(name, false)
+}
+
+// noProviderMessage 生成「没有 provider 能接这个模型」的说明。
+func (o *Orchestrator) noProviderMessage(model string) string {
+	if o.Selector == nil {
+		return "no provider configured for model " + model
+	}
+	available := []string{}
+	for name := range o.Selector.Providers {
+		available = append(available, name)
+	}
+	family := ModelFamily(model)
+	needed := DirectProviderByFamily[family]
+	message := "no provider accepts model " + model
+	if needed != "" {
+		message += "（该模型需要 provider=" + needed + "）"
+	}
+	message += "；已注册：" + joinOrNone(available)
+	return message
+}
+
+func joinOrNone(items []string) string {
+	if len(items) == 0 {
+		return "无"
+	}
+	out := ""
+	for i, item := range items {
+		if i > 0 {
+			out += ","
+		}
+		out += item
+	}
+	return out
+}
+
+func numOr(value, fallback int64) int64 {
+	if value != 0 {
+		return value
+	}
+	return fallback
+}
+
+// tenantString 把缓存租户转成字符串（SemanticCache 的域字段是字符串）。
+func tenantString(primary, fallback int64) string {
+	return strconv.FormatInt(numOr(primary, fallback), 10)
+}
+
+// errorResponse 构造错误响应。
+//
+// 源实现所有失败都走这条路：调用方只看 finish_reason 与 message，
+// 不需要区分是选路失败、预算不足还是上游报错。
+func errorResponse(model, provider, message string) ChatResponse {
+	return ChatResponse{
+		FinishReason: "error",
+		Message:      message,
+		Provider:     provider,
+		Model:        model,
+	}
+}
+
+// IsErrorResponse 判断响应是否为错误。
+func IsErrorResponse(response ChatResponse) bool {
+	return response.FinishReason == "error"
+}
