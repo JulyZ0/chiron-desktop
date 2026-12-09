@@ -1361,3 +1361,121 @@ CheckMissingTables error: database pool not initialized
 以后核实「Go 侧有没有能力」时，不能只搜关键词，要**读 Python 侧的实现
 看它查什么数据**，再去 Go 侧找那个数据源。
 
+## 十八、剩余工作的规模评估（第 242 轮）
+
+六个切片做完，`pythonClient` 从 227 降到 221。本轮把剩下 21 处的**真实规模**
+量出来了——这是「切换」和「新迁移」的分界线，所以值得单独记一笔。
+
+### knowledge-runtime：从 B 级降回 C 级
+
+上一轮我说它是「B 级，需组装三处」。本轮核实后发现实际是**五处**，而且其中
+一处要新写：
+
+```python
+async def internal_knowledge_runtime(url="", probe=True):
+    state = runtime.state()                  # 1
+    state.update(_builtin_facts())           # 2
+    if not probe: return state
+    target = url or state["service_url"]
+    state["probe"] = await _probe(target)    # 3（HTTP 探测）
+```
+
+拆开看：
+
+| 部分 | Go 侧 | 结论 |
+|---|---|---|
+| `runtime.state()`（4 字段） | `Runtime.State()` 逐字段对应 | ✅ 有 |
+| `builtin_service_url()` | = 应用配置 `knowledge_service_url` | 需接配置 |
+| `default_provider()` | = 有 URL 时 `"selfhosted"` | 需确认常量 |
+| `registry.selfhosted_health()` | `knowledge.HealthCheck(RemoteConfig)` | 需构造 7 字段的 config |
+| `_probe(url)`（GET /healthz，10s，解析 body.ok） | `InterpretProbe` 只接受**已有**探测结果 | **需新写 HTTP 探测** |
+
+最后一项是关键：Go 的 `InterpretProbe(body ProbeResult, mode, endpoint)`
+接受的是**探测结果**，不是 URL。所以要先写一个「GET /healthz 得到
+ProbeResult」的函数——那是新增代码，不是接线。
+
+**所以它是 C 级，不是 B 级。**
+
+### 五项的规模
+
+| 端点 | Python 实现 | 行数 |
+|---|---|---|
+| `/internal/deps/*`（5 处调用） | `api/deps.py` | **1753** |
+| `/v1/system/browser-status` | `tools/browser.py` | **826** |
+| `/v1/internal/knowledge-runtime` | `api/internal_knowledge.py` | 76 + 新增探测 |
+| `/internal/jobs`（2 处） | `api/jobs.py` | 49 + queue 逻辑 |
+| `/info` | 引擎进程信息 | 小 |
+| `/v1/tools`（2 处） | 工具定义由 Python 注入 | — |
+| 通用代理（3 处） | — | — |
+
+**约 2700 行**（不含 queue 的作业列表逻辑）。
+
+### 量出规模后才知道「deps」为什么一直没动
+
+`api/deps.py` 1753 行做的是一整套包管理子系统：
+
+```
+resolve_uv_bin / resolve_package_tool    找 uv 或 pip
+build_uv_command / build_pip_action_command  构造命令
+_run_process / _drain / _run_pip / _run_uv   子进程执行与输出收集
+parse_pip_list                          解析 pip list 输出
+_fetch_pypi / _lookup_pypi              PyPI 查询（带缓存）
+_prune_jobs                             作业生命周期
+```
+
+这 5 处 `GetJSON` 背后是整个子系统。**它不是「接线」，是一个独立项目。**
+
+### browser-status 的名字陷阱
+
+Go 的 `internal/shell/webview` 有 `BrowserViewStatus`——看起来正是它。
+但 Python 那边：
+
+```python
+async def browser_status():
+    from app.tools.browser import browser_runtime_status
+    return browser_runtime_status()
+```
+
+`browser_runtime_status()` 检查的是 **Playwright**：
+
+```python
+try:
+    import playwright
+    playwright_installed = True
+except ImportError:
+    playwright_installed = False
+bundled = os.getenv("PLAYWRIGHT_BROWSERS_PATH", "")
+cdp = os.getenv("CHIRON_BROWSER_CDP_URL", "")
+rejected = os.getenv("CHIRON_BROWSER_EXECUTABLE", "")
+```
+
+而 `BrowserViewStatus` 是 Wails WebView 的视图状态。**两个完全不同的东西，
+只是名字都带 Browser。**
+
+这是本轮第五次遇到「名字相似但对象不同」（前四次：
+`WorkstationType` vs `TargetWorkstation`、`ModeAsk` 是 checkpoint 索引、
+`.skill.json` 两种含义、`EnabledSkillRoots` 需要参数）。
+
+### 结论：切换路线到此为止
+
+| 类别 | 数量 | 性质 |
+|---|---|---|
+| 已切 | 6 个端点 | 227 → 221 |
+| C 级 | 12 处 | **约 2700 行新迁移** |
+| 不可切 | 5 处 | 工具定义注入 / 通用代理 |
+
+**「切换」和「新迁移」的分界在这里**：
+
+- 切换 = 验证 Go 侧实现与 Python 等价，改调用点。六个切片做完了。
+- 新迁移 = Go 侧**还没有**这个实现，要按 Python 的行为写出来。
+
+后者的成本不是「改几行」，而是「1753 行」这个量级。这也是为什么按行数估算
+P6 剩余工作一直不准——**代码行数衡量「写了多少」，剩余缺口衡量「接上了多少」，
+而接不上的那部分其实还需要「再写多少」。**
+
+### 本轮没有代码改动
+
+量规模本身是这轮的产出。强行切 `knowledge-runtime` 会引入未验证的 HTTP 探测
+代码，比不切更糟——第 233 轮定的规矩是「验证通过才改代码」，而探测那条没有
+可对比的基线。
+
