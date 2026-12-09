@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/knowledge"
 )
 
 const (
@@ -197,32 +199,98 @@ func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
 	}
 }
 
-type engineKnowledgeState struct {
-	Mode              string `json:"mode"`
-	ServiceURL        string `json:"service_url"`
-	BootstrapURL      string `json:"bootstrap_url"`
-	UsingBootstrap    bool   `json:"using_bootstrap"`
-	BuiltinServiceURL string `json:"builtin_service_url"`
-	DefaultProvider   string `json:"default_provider"`
-	ServiceReady      bool   `json:"service_ready"`
-	ServiceDetail     string `json:"service_detail"`
-	Probe             *struct {
-		OK         bool   `json:"ok"`
-		StatusCode int    `json:"status_code"`
-		Detail     string `json:"detail"`
-	} `json:"probe"`
+// engineKnowledgeProbe 是一次探测的结果。
+//
+// 单独命名而不用匿名结构：`checkKnowledge` 需要构造它，
+// 匿名结构无法在函数里方便地指向。
+type engineKnowledgeProbe struct {
+	OK         bool   `json:"ok"`
+	StatusCode int    `json:"status_code"`
+	Detail     string `json:"detail"`
 }
 
+type engineKnowledgeState struct {
+	Mode              string                `json:"mode"`
+	ServiceURL        string                `json:"service_url"`
+	BootstrapURL      string                `json:"bootstrap_url"`
+	UsingBootstrap    bool                  `json:"using_bootstrap"`
+	BuiltinServiceURL string                `json:"builtin_service_url"`
+	DefaultProvider   string                `json:"default_provider"`
+	ServiceReady      bool                  `json:"service_ready"`
+	ServiceDetail     string                `json:"service_detail"`
+	Probe             *engineKnowledgeProbe `json:"probe"`
+}
+
+// checkKnowledge 校验知识库服务状态。
+//
+// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/internal/knowledge-runtime?probe=true")`。
+//
+// Python 那个端点做三件事，这里逐一对应：
+//
+//	runtime.state()      → knowledge.NewRuntime + Apply + State()
+//	_builtin_facts()     → knowledge.HealthCheck + DefaultProvider
+//	_probe(url)          → knowledge.ProbeEndpoint
+//
+// **一个设计决定**：`Runtime` 每次都新建。
+//
+// Python 那边它是模块级单例，因为它靠 `hydrate()` 从网关拉配置（拉
+// 一次缓存住）。Go 里网关就是自己，配置就在本地 settings 里，
+// 每次读一遍更简单且不会出现「内存里的值与库里的值不一致」。
+// 代价是每次诊断多一次 DB 查询——诊断接口不频繁，可接受。
+//
+// `service_status` 不填：`knowledgeItem` 消费的是 `ServiceReady` 与
+// `ServiceDetail`，不看状态字符串。
 func (h *AdminHandler) checkKnowledge(ctx context.Context) DiagSummaryCheck {
-	if h.pythonClient == nil {
-		return knowledgeItem(engineKnowledgeState{}, errEngineNotConfigured)
-	}
 	ctx, cancel := context.WithTimeout(ctx, diagKnowledgeTimeout)
 	defer cancel()
-	var out engineKnowledgeState
-	if err := h.pythonClient.GetJSON(ctx, "/v1/internal/knowledge-runtime?probe=true", &out); err != nil {
-		return knowledgeItem(engineKnowledgeState{}, err)
+
+	builtinURL := strings.TrimRight(strings.TrimSpace(os.Getenv("KNOWLEDGE_SERVICE_URL")), "/")
+
+	// **1. 运行时状态**
+	runtime := knowledge.NewRuntime(builtinURL)
+	if h.settingsStore != nil {
+		if stored, loadErr := h.settingsStore.LoadConfig(ctx, knowledge.KnowledgeCategory); loadErr == nil {
+			// **配置不合法时 Apply 返回 false，Runtime 保持初始值**
+			runtime.Apply(stored)
+		}
 	}
+	state := runtime.State()
+
+	// **2. 内置服务事实**
+	internalToken := h.cfg.InternalToken
+	health := knowledge.HealthCheck(knowledge.RemoteConfig{
+		Mode:          knowledge.ProviderSelfhosted,
+		BaseURL:       builtinURL,
+		InternalToken: internalToken,
+	})
+
+	out := engineKnowledgeState{
+		Mode:              state.Mode,
+		ServiceURL:        state.ServiceURL,
+		BootstrapURL:      state.BootstrapURL,
+		UsingBootstrap:    state.UsingBootstrap,
+		BuiltinServiceURL: builtinURL,
+		DefaultProvider:   knowledge.DefaultProvider(builtinURL),
+		ServiceReady:      health.OK,
+		ServiceDetail:     health.Detail,
+	}
+
+	// **3. 探测当前生效地址**
+	//
+	// Python 打的也是 `state["service_url"]`（当前生效），不是
+	// `builtin_service_url`（配置的内置地址）。两者可能不同。
+	target := strings.TrimSpace(state.ServiceURL)
+	if target == "" {
+		out.Probe = &engineKnowledgeProbe{OK: false, Detail: "未配置索引服务地址"}
+	} else {
+		outcome := knowledge.ProbeEndpoint(ctx, target, internalToken, knowledge.ProbeTimeout)
+		out.Probe = &engineKnowledgeProbe{
+			OK:         outcome.OK,
+			StatusCode: outcome.StatusCode,
+			Detail:     outcome.Detail,
+		}
+	}
+
 	return knowledgeItem(out, nil)
 }
 
