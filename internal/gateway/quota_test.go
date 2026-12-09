@@ -49,6 +49,54 @@ func (f *fakeRedis) Eval(ctx context.Context, script string, keys []string, args
 	key := keys[0]
 
 	switch {
+	// budget reserve：预扣
+	// 必须放在最前面：reserveScript 含 PEXPIRE，而 `Contains("EXPIRE")` 也会命中它，
+	// 会被下面的 token quota 分支抢先匹配。
+	case strings.Contains(script, "denied"):
+		hash := f.hashes[key]
+		if hash == nil {
+			hash = map[string]string{}
+			f.hashes[key] = hash
+		}
+		limit := atoiDefault(hash["limit"])
+		if limit <= 0 {
+			cmd.SetVal([]interface{}{"unlimited", int64(0)})
+			break
+		}
+		used := atoiDefault(hash["used"])
+		reserved := atoiDefault(hash["reserved"])
+		est, _ := toInt64(args[1])
+		if int64(used+reserved)+est > int64(limit) {
+			cmd.SetVal([]interface{}{"denied", int64(used + reserved)})
+			break
+		}
+		hash["reserved"] = strconv.Itoa(reserved + int(est))
+		hash["res:"+fmt.Sprint(args[0])] = strconv.Itoa(int(est))
+		cmd.SetVal([]interface{}{"reserved", int64(used + reserved + int(est))})
+
+	// budget settle：结算
+	// 同样要放在前面：settleScript 也含 HINCRBY。
+	case strings.Contains(script, "HDEL"):
+		hash := f.hashes[key]
+		if hash == nil {
+			hash = map[string]string{}
+			f.hashes[key] = hash
+		}
+		token := "res:" + fmt.Sprint(args[0])
+		if est, ok := hash[token]; ok {
+			delete(hash, token)
+			reserved := atoiDefault(hash["reserved"]) - atoiDefault(est)
+			if reserved < 0 {
+				reserved = 0
+			}
+			hash["reserved"] = strconv.Itoa(reserved)
+		}
+		actual, _ := toInt64(args[1])
+		if actual > 0 {
+			hash["used"] = strconv.Itoa(atoiDefault(hash["used"]) + int(actual))
+		}
+		cmd.SetVal(int64(1))
+
 	// token quota 累加
 	case strings.Contains(script, "INCRBY") && strings.Contains(script, "EXPIRE"):
 		current, _ := strconv.Atoi(f.values[key])
