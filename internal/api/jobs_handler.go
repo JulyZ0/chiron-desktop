@@ -3,9 +3,9 @@ package api
 import (
 	"errors"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
@@ -86,11 +86,15 @@ func (h *JobsHandler) List(w http.ResponseWriter, r *http.Request) {
 	OK(w, tools.BuildJobList(entries, sessionID))
 }
 
+// Get 返回一条作业的输出。
+//
+// **Go 原生**——不再走 `pythonClient.GetJSON("/internal/jobs/{id}")`。
+//
+// 两道校验与 Python 的路由层一致：
+//
+//  1. 作业归属不是当前会话 → 404（不暴露存在性）
+//  2. 查不到输出（未知作业）→ 404
 func (h *JobsHandler) Get(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
-		ServiceUnavailable(w, "engine unavailable")
-		return
-	}
 	sessionID, _, ok := h.require(w, r)
 	if !ok {
 		return
@@ -100,21 +104,34 @@ func (h *JobsHandler) Get(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "invalid job id")
 		return
 	}
-	path := "/internal/jobs/" + url.PathEscape(jobID) + "?session_id=" + url.QueryEscape(sessionID)
-	var resp map[string]interface{}
-	ctx := engine.WithSession(r.Context(), sessionID)
-	if err := h.pythonClient.GetJSON(ctx, path, &resp); err != nil {
-		InternalError(w, "job lookup failed")
+
+	ctx := r.Context()
+
+	// **归属校验**：空归属表示不知道，不报 404（与 Python 一致：
+	// 只有归属非空且不匹配才拒）
+	if owner := loadJobSessionID(ctx, h.redis, jobID); owner != "" && owner != sessionID {
+		NotFound(w, "job not found")
 		return
 	}
-	OK(w, resp)
+
+	view := loadJobOutput(ctx, h.redis, jobID)
+	if view.Error != "" {
+		NotFound(w, view.Error)
+		return
+	}
+	OK(w, view.AsDict())
 }
 
+// Kill 请求取消一条作业。
+//
+// **Go 原生**——不再走 `pythonClient.PostJSON("/internal/jobs/{id}/kill")`。
+//
+// 错误到 HTTP 状态码的映射与 Python 的路由层一致：
+//
+//	"unknown job"       → 404
+//	"already finished"  → 409
+//	其他（kill failed）   → 500
 func (h *JobsHandler) Kill(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
-		ServiceUnavailable(w, "engine unavailable")
-		return
-	}
 	sessionID, _, ok := h.require(w, r)
 	if !ok {
 		return
@@ -124,12 +141,26 @@ func (h *JobsHandler) Kill(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "invalid job id")
 		return
 	}
-	path := "/internal/jobs/" + url.PathEscape(jobID) + "/kill?session_id=" + url.QueryEscape(sessionID)
-	var resp map[string]interface{}
-	ctx := engine.WithSession(r.Context(), sessionID)
-	if err := h.pythonClient.PostJSON(ctx, path, map[string]interface{}{}, &resp); err != nil {
-		InternalError(w, "job kill failed")
+
+	ctx := r.Context()
+
+	if owner := loadJobSessionID(ctx, h.redis, jobID); owner != "" && owner != sessionID {
+		NotFound(w, "job not found")
 		return
 	}
-	OK(w, resp)
+
+	outcome := requestJobKill(ctx, h.redis, jobID)
+	if outcome.Error != "" {
+		switch {
+		case strings.Contains(outcome.Error, "unknown job"):
+			NotFound(w, outcome.Error)
+		case strings.Contains(outcome.Error, "already finished"):
+			// **409 没有专用辅助函数**，用 JSONWithCode
+			JSONWithCode(w, http.StatusConflict, CodeInvalidRequest, nil, outcome.Error)
+		default:
+			InternalError(w, outcome.Error)
+		}
+		return
+	}
+	OK(w, map[string]any{"job_id": outcome.JobID, "status": outcome.Status})
 }
