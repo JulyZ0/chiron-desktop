@@ -32,11 +32,11 @@ func TestMakeAttributeListRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("构造属性列表失败：%v", err)
 	}
-	if list.list() == 0 {
-		t.Fatal("属性列表指针不应为 0")
+	if list.list() == nil {
+		t.Fatal("属性列表指针不应为 nil")
 	}
-	if len(list.buffer) == 0 {
-		t.Fatal("缓冲区不应为空")
+	if list.container == nil {
+		t.Fatal("container 不应为 nil")
 	}
 	// 释放两次不该 panic
 	list.close()
@@ -46,8 +46,8 @@ func TestMakeAttributeListRoundTrip(t *testing.T) {
 // nil 接收者必须安全：调用方常在 defer 里关。
 func TestAttributeListNilSafe(t *testing.T) {
 	var list *attributeList
-	if got := list.list(); got != 0 {
-		t.Fatalf("nil 的 list() 应返回 0，实际 %d", got)
+	if got := list.list(); got != nil {
+		t.Fatalf("nil 的 list() 应返回 nil，实际 %v", got)
 	}
 	list.close() // 不该 panic
 }
