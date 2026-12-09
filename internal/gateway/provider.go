@@ -1,5 +1,9 @@
 package gateway
 
+import (
+	"context"
+)
+
 // ToolCall 是模型请求调用一个工具。对应 provider.py:33。
 type ToolCall struct {
 	ID        string `json:"id"`
@@ -169,11 +173,14 @@ type LLMProvider interface {
 	// SupportsResponseFormat 表示是否支持 JSON schema 约束输出。
 	SupportsResponseFormat() bool
 	// Chat 执行一次非流式补全。
-	Chat(messages []ChatMessage, model string, opts ChatOptions) (ChatResponse, error)
+	//
+	// 必须接受 ctx：上游调用可能挂住几十秒，没有 ctx 就无法取消或设超时，
+	// 一次故障会拖垮整个请求队列。
+	Chat(ctx context.Context, messages []ChatMessage, model string, opts ChatOptions) (ChatResponse, error)
 	// ChatStream 执行流式补全，逐个返回增量。
-	ChatStream(messages []ChatMessage, model string, opts ChatOptions) (<-chan ChatResponse, error)
+	ChatStream(ctx context.Context, messages []ChatMessage, model string, opts ChatOptions) (<-chan ChatResponse, error)
 	// Embed 把文本向量化。
-	Embed(text, model string) (EmbeddingResponse, error)
+	Embed(ctx context.Context, text, model string) (EmbeddingResponse, error)
 	// Close 释放连接池等资源。
 	Close() error
 }

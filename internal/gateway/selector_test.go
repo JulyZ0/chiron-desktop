@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"errors"
 	"math/rand"
 	"strings"
@@ -12,13 +13,13 @@ type stubProvider struct{ name string }
 
 func (s stubProvider) Name() string                 { return s.name }
 func (s stubProvider) SupportsResponseFormat() bool { return false }
-func (s stubProvider) Chat([]ChatMessage, string, ChatOptions) (ChatResponse, error) {
+func (s stubProvider) Chat(context.Context, []ChatMessage, string, ChatOptions) (ChatResponse, error) {
 	return ChatResponse{}, errors.New("not implemented")
 }
-func (s stubProvider) ChatStream([]ChatMessage, string, ChatOptions) (<-chan ChatResponse, error) {
+func (s stubProvider) ChatStream(context.Context, []ChatMessage, string, ChatOptions) (<-chan ChatResponse, error) {
 	return nil, errors.New("not implemented")
 }
-func (s stubProvider) Embed(string, string) (EmbeddingResponse, error) {
+func (s stubProvider) Embed(context.Context, string, string) (EmbeddingResponse, error) {
 	return EmbeddingResponse{}, errors.New("not implemented")
 }
 func (s stubProvider) Close() error { return nil }

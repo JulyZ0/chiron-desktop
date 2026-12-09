@@ -20,7 +20,7 @@ type countingProvider struct {
 
 func (p *countingProvider) Name() string                 { return p.name }
 func (p *countingProvider) SupportsResponseFormat() bool { return false }
-func (p *countingProvider) Chat([]ChatMessage, string, ChatOptions) (ChatResponse, error) {
+func (p *countingProvider) Chat(context.Context, []ChatMessage, string, ChatOptions) (ChatResponse, error) {
 	p.calls.Add(1)
 	if p.delay > 0 {
 		time.Sleep(p.delay)
@@ -30,10 +30,10 @@ func (p *countingProvider) Chat([]ChatMessage, string, ChatOptions) (ChatRespons
 	}
 	return p.response, nil
 }
-func (p *countingProvider) ChatStream([]ChatMessage, string, ChatOptions) (<-chan ChatResponse, error) {
+func (p *countingProvider) ChatStream(context.Context, []ChatMessage, string, ChatOptions) (<-chan ChatResponse, error) {
 	return nil, errors.New("not implemented")
 }
-func (p *countingProvider) Embed(string, string) (EmbeddingResponse, error) {
+func (p *countingProvider) Embed(context.Context, string, string) (EmbeddingResponse, error) {
 	return EmbeddingResponse{}, errors.New("not implemented")
 }
 func (p *countingProvider) Close() error { return nil }

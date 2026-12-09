@@ -194,7 +194,7 @@ func (o *Orchestrator) runStream(ctx context.Context, req ChatRequest, out chan<
 		ResponseFormat: req.ResponseFormat,
 	}
 
-	chunks, streamErr := provider.ChatStream(messages, req.Model, opts)
+	chunks, streamErr := provider.ChatStream(ctx, messages, req.Model, opts)
 	if streamErr != nil {
 		failed = true
 		if !IsDeterministicClientError(streamErr) {

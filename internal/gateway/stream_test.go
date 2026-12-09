@@ -24,10 +24,10 @@ type streamingProvider struct {
 
 func (p *streamingProvider) Name() string                 { return p.name }
 func (p *streamingProvider) SupportsResponseFormat() bool { return false }
-func (p *streamingProvider) Chat([]ChatMessage, string, ChatOptions) (ChatResponse, error) {
+func (p *streamingProvider) Chat(context.Context, []ChatMessage, string, ChatOptions) (ChatResponse, error) {
 	return ChatResponse{}, errors.New("not implemented")
 }
-func (p *streamingProvider) ChatStream(_ []ChatMessage, _ string, _ ChatOptions) (<-chan ChatResponse, error) {
+func (p *streamingProvider) ChatStream(_ context.Context, _ []ChatMessage, _ string, _ ChatOptions) (<-chan ChatResponse, error) {
 	p.calls.Add(1)
 	if p.err != nil {
 		return nil, p.err
@@ -47,7 +47,7 @@ func (p *streamingProvider) ChatStream(_ []ChatMessage, _ string, _ ChatOptions)
 	}()
 	return out, nil
 }
-func (p *streamingProvider) Embed(string, string) (EmbeddingResponse, error) {
+func (p *streamingProvider) Embed(context.Context, string, string) (EmbeddingResponse, error) {
 	return EmbeddingResponse{}, errors.New("not implemented")
 }
 func (p *streamingProvider) Close() error { return nil }

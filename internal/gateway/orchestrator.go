@@ -72,6 +72,9 @@ type Orchestrator struct {
 	// OnSpanStart/OnSpanEnd 是追踪钩子。
 	OnSpanStart func(model, provider string, tenantID int64, stream bool) any
 	OnSpanEnd   func(span any)
+
+	// tenantRoutes 是 sync_routes 拉来的租户路由表，按租户分组。
+	tenantRoutes map[int64][]ModelRoute
 }
 
 func (o *Orchestrator) span(models providerSpanInfo) any {
@@ -183,7 +186,7 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 		ResponseFormat: req.ResponseFormat,
 	}
 
-	response, callErr := provider.Chat(messages, req.Model, opts)
+	response, callErr := provider.Chat(ctx, messages, req.Model, opts)
 	latency := time.Since(start)
 
 	// 延迟按指数平滑累积。直接覆盖的话单次抖动会立刻改变选路偏好，
