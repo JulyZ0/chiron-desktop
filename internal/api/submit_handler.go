@@ -889,10 +889,6 @@ func parseTodoItems(raw string) ([]agentgoal.SubGoalItem, bool) {
 	return items, true
 }
 
-func goalEnforcePrompt(prev *agentgoal.Report) string {
-	return goalEnforcePromptFor(agentgoal.Goal{}, prev)
-}
-
 func goalEnforcePromptFor(g agentgoal.Goal, prev *agentgoal.Report) string {
 	var b strings.Builder
 	b.WriteString("继续完成上一轮未满足的义务 —— 这是系统自动续跑，不是用户的新提问。\n")
@@ -956,15 +952,6 @@ func goalEnforcePromptFor(g agentgoal.Goal, prev *agentgoal.Report) string {
 
 	b.WriteString("\n请补上缺失的证据（例如对已改动运行验证命令并让它通过），然后给出简明结论。")
 	return b.String()
-}
-
-func withGoalEnforce(workbenchCtx map[string]interface{}) map[string]interface{} {
-	out := make(map[string]interface{}, len(workbenchCtx)+1)
-	for k, v := range workbenchCtx {
-		out[k] = v
-	}
-	out[GoalEnforceKey] = true
-	return out
 }
 
 func withGoalEnforceContext(workbenchCtx map[string]interface{}, ctx goalEnforceContext) map[string]interface{} {

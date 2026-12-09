@@ -3,7 +3,6 @@ package backends
 import (
 	"fmt"
 	"strings"
-	"sync"
 )
 
 // 远程执行的常量。对应 backends/remote_exec.py:26-29。
@@ -376,24 +375,4 @@ func sortStrings(values []string) {
 			values[j], values[j-1] = values[j-1], values[j]
 		}
 	}
-}
-
-// remoteExecOnce 用于并发测试的计数器。
-type remoteExecOnce struct {
-	mu    sync.Mutex
-	count int
-}
-
-// Inc 递增计数。
-func (r *remoteExecOnce) Inc() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.count++
-}
-
-// Get 读取计数。
-func (r *remoteExecOnce) Get() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.count
 }

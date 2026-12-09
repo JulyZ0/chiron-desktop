@@ -467,14 +467,6 @@ func projectLocatorForSession(ctx context.Context, sessionID string) (projectLoc
 	return loc, loc.ID != ""
 }
 
-func projectIDForSession(ctx context.Context, sessionID string) (string, bool) {
-	loc, ok := projectLocatorForSession(ctx, sessionID)
-	if !ok || loc.ID == "" {
-		return "", false
-	}
-	return loc.ID, true
-}
-
 func projectRootFromLocator(claims *auth.Claims, loc projectLocator, ok bool) (string, bool) {
 	if !ok || claims == nil || strings.TrimSpace(loc.RootPath) == "" {
 		return "", false
@@ -488,15 +480,6 @@ func projectRootFromLocator(claims *auth.Claims, loc projectLocator, ok bool) (s
 		return "", false
 	}
 	return loc.RootPath, true
-}
-
-func projectRootForSession(ctx context.Context, sessionID string) (string, bool) {
-	claims := auth.GetClaims(ctx)
-	if claims == nil {
-		return "", false
-	}
-	loc, ok := projectLocatorForSession(ctx, sessionID)
-	return projectRootFromLocator(claims, loc, ok)
 }
 
 func expandFileRefs(ctx context.Context, sessionID, text string) string {
