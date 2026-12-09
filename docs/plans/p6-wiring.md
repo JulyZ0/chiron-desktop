@@ -988,3 +988,128 @@ copy(skills, c.Skills)
 
 **难度差别不在端点复杂度，在「Go 侧的对应实现迁到了哪一层」。**
 
+## 十四、重新给剩余候选分级（第 239 轮）
+
+### 先修正了一个扫描假阳性
+
+第一遍扫剩余 `GetJSON` 得到 25 处，但其中 3 处（`/v1/skills`、
+`/v1/plugins/zcode`、`/v1/commands`）是**我在注释里写的对比代码**——
+切片时把原实现留在注释里说明改了什么。
+
+排除以 `//` 开头的行后是 **22 处**。
+
+### 按「Go 侧迁到哪一层」分级
+
+| 端点 | Go 侧能力 | 级别 |
+|---|---|---|
+| `/v1/plugins/builtin` | `BuiltinPlugins` / `AvailableBuiltinPlugins` | **A：可切** |
+| `/v1/system/egress-capability` | `isolation.BuildEgressCapability` | **A：可切** |
+| `/v1/internal/knowledge-runtime` | `knowledge.HealthCheck` / `InterpretProbe` | **B：需核实** |
+| `/v1/tools` ×2 | `ToolFetcher` 由 Python 注入 | C：不可切 |
+| `/info` | 引擎进程信息 | C |
+| `/internal/deps/*` ×5 | 依赖管理 | C |
+| `/internal/diagnostics/tables` | 无对应 | C |
+| `/v1/system/browser-status` | 无对应 | C |
+| jobs ×2 | 只有 `IsTerminalJobStatus`（判定函数，非列表） | C |
+| 通用代理 ×3 | 无单点 | 不可切 |
+
+**A 级两个，B 级一个，其余是 C 或不可切。**
+
+## 十五、第四个切片：内置插件列表（第 239 轮）
+
+### 结构对不上，但字段能对上
+
+Python 的输出是手拼的 8 字段，其中 `available` 是算出来的：
+
+```python
+async def builtin_plugin_list(request):
+    available = {p.name for p in available_builtin_plugins()}
+    items = []
+    for plugin in builtin_plugins():
+        items.append({
+            "name": plugin.name, "command": plugin.command,
+            "args": list(plugin.args), "description": plugin.description,
+            "version": plugin.version, "read_only": plugin.read_only,
+            "available": plugin.name in available,
+            "install_hint": plugin.install_hint,
+        })
+    return {"plugins": items}
+```
+
+Go 的 `BuiltinPlugin` 有那些字段（还多了 `Env` / `DenyTools`），但**没有
+`Descriptor()` 方法**。
+
+所以这里不新增 `Descriptor()`——`available` 是上下文相关的（要看 PATH），
+放进 `Descriptor()` 会让它需要参数。改为在 `api` 层手拼，与 Python 的结构
+一致。
+
+### 一个类型不匹配
+
+`plugins.LookPath` 的定义是：
+
+```go
+type LookPath func(command string) (string, bool)
+```
+
+而 `exec.LookPath` 是 `func(string) (string, error)`。**语义相同但签名不同**
+——`plugins` 用 `bool` 表达「找不到」，标准库用 `error`。
+
+所以需要一个适配器：
+
+```go
+lookPath := plugins.LookPath(func(command string) (string, bool) {
+    path, err := exec.LookPath(command)
+    if err != nil {
+        return "", false
+    }
+    return path, true
+})
+```
+
+直接 `plugins.LookPath(exec.LookPath)` 编译失败——Go 不允许在不同签名的
+函数类型之间转换。
+
+### 一个已知差异写进了注释
+
+Python 从应用配置读 XERJ 地址：
+
+```python
+url = (getattr(settings, "xerj_mcp_url", "") or "").strip() or XERJ_DEFAULT_URL
+```
+
+Go 侧我读环境变量 `XERJ_URL`（与 `plugins.XerjURLEv` 常量一致），空则用
+`XerjDefaultURL`。
+
+**两者都空时结果相同**（都用默认 `http://127.0.0.1:9200`）；只有在配置
+文件里设了而环境变量没设时才不同。要完全对齐需要把 `xerj_mcp_url` 那个
+配置项也迁过来——那是独立的一件事，写进注释了。
+
+### 严格字段对比：0 差异
+
+两边各自输出 JSON 后逐字段比对：
+
+```
+Python: 1 个   Go: 1 个
+字段差异：0
+```
+
+内容是 XERJ 插件：`args: ["mcp", "--disable-feedback"]`、
+`read_only: true`、`available: true`、`version: ""`。
+
+### 累计
+
+| 轮次 | 动作 | `pythonClient` |
+|---|---|---|
+| 236 前 | — | 227 |
+| 236 | 技能列表 | 226 |
+| 237 | zcode 插件列表 | 225 |
+| 238 | 插件命令列表 | 224 |
+| 239 | 内置插件列表 | **223** |
+
+### 剩下 1 个 A 级候选
+
+`isolation_settings.go:297` 的 `/v1/system/egress-capability`，对应
+`isolation.BuildEgressCapability`。下一轮核它的字段。
+
+那之后 A 级就空了——剩下的全是 C 级（Go 侧没有对应能力，要先迁移）和
+不可切（通用代理、Python 定义的运行时状态）。

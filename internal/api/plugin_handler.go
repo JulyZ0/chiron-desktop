@@ -18,6 +18,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/plugins"
 )
 
 type PluginHandler struct {
@@ -79,18 +80,52 @@ func (h *PluginHandler) resolveUser(r *http.Request) string {
 }
 
 func (h *PluginHandler) Builtin(w http.ResponseWriter, r *http.Request) {
-	if h.python == nil {
-		JSONWithCode(w, http.StatusServiceUnavailable, CodeServiceUnavailable, nil,
-			"python engine unavailable")
-		return
+	// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/plugins/builtin")`。
+	//
+	// 对应 Python 的 `builtin_plugin_list`：8 个字段，其中 `available`
+	// 是按「命令在 PATH 上」算出来的，不是配置里的值。
+	//
+	// `XERJ_URL` 环境变量优先（与 `plugins.XerjURLEv` 一致），空则
+	// `XerjPlugins` 内部用 `XerjDefaultURL`。
+	//
+	// **一个已知差异**：Python 从 `settings.xerj_mcp_url`（应用配置）读
+	// 地址，这里读环境变量。两者都空时结果相同（都用默认地址）；
+	// 只有在配置文件里设了而环境变量没设时才不同。要完全对齐需要把那个
+	// 配置项也迁过来，那是独立的一件事。
+	all := plugins.BuiltinPlugins(os.Getenv(plugins.XerjURLEv))
+	// **适配器**：`plugins.LookPath` 是 `func(string) (string, bool)`，
+	// 而 `exec.LookPath` 是 `func(string) (string, error)`。两者语义相同，
+	// 但 `plugins` 用 bool 表达「找不到」，所以不能直接转换。
+	lookPath := plugins.LookPath(func(command string) (string, bool) {
+		path, err := exec.LookPath(command)
+		if err != nil {
+			return "", false
+		}
+		return path, true
+	})
+	available, _ := plugins.AvailableBuiltinPlugins(all, lookPath)
+
+	availableNames := make(map[string]struct{}, len(available))
+	for _, plugin := range available {
+		availableNames[plugin.Name] = struct{}{}
 	}
-	var resp map[string]interface{}
-	if err := h.python.GetJSON(r.Context(), "/v1/plugins/builtin", &resp); err != nil {
-		JSONWithCode(w, http.StatusBadGateway, CodeServiceUnavailable, nil,
-			"failed to read builtin plugins: "+err.Error())
-		return
+
+	items := make([]map[string]any, 0, len(all))
+	for _, plugin := range all {
+		_, isAvailable := availableNames[plugin.Name]
+		items = append(items, map[string]any{
+			"name":    plugin.Name,
+			"command": plugin.Command,
+			// **复制一份**：`Args` 是切片，直接放进去会让调用方拿到内部数组
+			"args":         append([]string{}, plugin.Args...),
+			"description":  plugin.Description,
+			"version":      plugin.Version,
+			"read_only":    plugin.ReadOnly,
+			"available":    isAvailable,
+			"install_hint": plugin.InstallHint,
+		})
 	}
-	OK(w, resp)
+	OK(w, map[string]any{"plugins": items})
 }
 
 func (h *PluginHandler) List(w http.ResponseWriter, r *http.Request) {
