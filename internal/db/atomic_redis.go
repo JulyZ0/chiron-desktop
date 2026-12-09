@@ -90,6 +90,14 @@ func (a *AtomicRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd 
 	return a.load().Exists(ctx, keys...)
 }
 
+func (a *AtomicRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
+	return a.load().ZRevRange(ctx, key, start, stop)
+}
+
+func (a *AtomicRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return a.load().HGetAll(ctx, key)
+}
+
 func (a *AtomicRedis) XAdd(ctx context.Context, xArgs *redis.XAddArgs) *redis.StringCmd {
 	return a.load().XAdd(ctx, xArgs)
 }

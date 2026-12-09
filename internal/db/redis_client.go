@@ -34,6 +34,10 @@ type RedisClient interface {
 	XPendingExt(ctx context.Context, a *redis.XPendingExtArgs) *redis.XPendingExtCmd
 	XClaim(ctx context.Context, a *redis.XClaimArgs) *redis.XMessageSliceCmd
 	Exists(ctx context.Context, keys ...string) *redis.IntCmd
+	// ZRevRange 按分数倒序取 sorted set 成员。作业索引用它
+	ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd
+	// HGetAll 取整个 hash。作业元信息用它
+	HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd
 	Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd
 	ScanAll(ctx context.Context, match string, count int64) ([]string, error)
 	ForEachMaster(ctx context.Context, fn func(ctx context.Context, rdb RedisClient) error) error
@@ -204,6 +208,14 @@ func (s *SingleRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd 
 	return s.client.Exists(ctx, keys...)
 }
 
+func (s *SingleRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
+	return s.client.ZRevRange(ctx, key, start, stop)
+}
+
+func (s *SingleRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return s.client.HGetAll(ctx, key)
+}
+
 func (s *SingleRedis) Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd {
 	return s.client.Publish(ctx, channel, message)
 }
@@ -367,6 +379,14 @@ func (c *ClusterRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd
 	return c.client.Exists(ctx, keys...)
 }
 
+func (c *ClusterRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
+	return c.client.ZRevRange(ctx, key, start, stop)
+}
+
+func (c *ClusterRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return c.client.HGetAll(ctx, key)
+}
+
 func (c *ClusterRedis) Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd {
 	return c.client.Publish(ctx, channel, message)
 }
@@ -516,6 +536,14 @@ func (f *FailoverRedis) XClaim(ctx context.Context, a *redis.XClaimArgs) *redis.
 
 func (f *FailoverRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd {
 	return f.client.Exists(ctx, keys...)
+}
+
+func (f *FailoverRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
+	return f.client.ZRevRange(ctx, key, start, stop)
+}
+
+func (f *FailoverRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
+	return f.client.HGetAll(ctx, key)
 }
 
 func (f *FailoverRedis) Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd {
