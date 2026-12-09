@@ -683,3 +683,116 @@ Python 那边 `load_packages(root=None)` 会自己找默认位置（大概在包
 
 这也解释了为什么 P6 的剩余工作量按行数估算一直不准：**代码行数衡量的是
 「写了多少」，而这些缺口衡量的是「接上了多少」**，两者没有换算关系。
+
+## 十一、第一个切片完成（第 236 轮）
+
+### 补上的：第四个缺口
+
+Python 的默认 zcode 根来自：
+
+```python
+root = Path(__file__).resolve().parents[3] / "bundled" / "zcode-plugins"
+```
+
+`parents[3]` 就是仓库根（`__file__` 在 `python-engine/app/plugins/` 下）。
+Go 编译成二进制后没有 `__file__`，所以新增了 `plugins.ResolveZcodeRoot()`，
+三级查找：
+
+1. **环境变量** `CHIRON_ZCODE_PLUGINS_PATH`（覆盖一切）
+2. **可执行文件同级** `bundled/zcode-plugins`（部署后）
+3. **当前工作目录** `bundled/zcode-plugins`（开发时，工作目录是仓库根）
+
+可执行文件优先于工作目录：一个已部署的二进制不该因为恰好在仓库根下跑
+就读到开发版的插件。
+
+6 个用例：环境变量覆盖、环境变量指向不存在目录时返回空（**不回退**，
+显式配错不该被默认值掩盖）、从工作目录找、全都不存在时返回空、
+两个候选的结构、本仓库的 `bundled/zcode-plugins` 与 `manifest.json` 存在。
+
+### 切掉的：`im_profile_bindings.go` 的 skills 部分
+
+```go
+// 改动前
+if h.python == nil {
+    return nil, fmt.Errorf("python engine unavailable, cannot verify skills")
+}
+target := "/v1/skills?user_id=" + url.QueryEscape(claims.UserID) + ...
+if err := h.python.GetJSON(ctx, target, &out); err != nil { ... }
+for _, skill := range out.Skills { catalog.skills[skill.Name] = struct{}{} }
+
+// 改动后
+extraRoots := plugins.EnabledZcodeSkillRoots(plugins.ResolveZcodeRoot())
+roots, err := skill.ResolveSkillRootsWith(
+    "", int64(claims.TenantID), claims.UserID, "", extraRoots)
+for _, entry := range roots.Search {
+    rootDir := entry[0]
+    for _, path := range skill.IterSkillSidecarFiles(rootDir) { ... }
+    for _, skillDir := range skill.IterSkillDirs(rootDir) { ... }
+}
+```
+
+**`net/url` import 一并去掉了**——那个文件里 `url.QueryEscape` 只在这一处用。
+
+### 端到端验证
+
+用真实仓库跑：
+
+```
+zcode 额外根: 5 个
+搜索层: 9 层
+  [user]     data\skills\1\demo-user
+  [tenant]   data\skills\1\_shared
+  [shared]   data\skills\_shared
+  [builtin]  market\skills
+  [builtin]  bundled/zcode-plugins/visualize/0.1.2/skills
+  [builtin]  bundled/zcode-plugins/design/0.8.0/skills
+  [builtin]  bundled/zcode-plugins/skill-creator/0.1.0/skills
+  [builtin]  bundled/zcode-plugins/browser-use/0.5.3/skills
+  [builtin]  bundled/zcode-plugins/computer-use/0.6.6/skills
+
+单文件技能 0 个，目录技能 15 个
+去重后共 15 个技能:
+  browser-use, computer-use, design, ponytail, ponytail-audit,
+  ponytail-debt, ponytail-gain, ponytail-help, ponytail-review,
+  requesting-code-review, skill-creator, systematic-debugging,
+  test-driven-development, visualize, writing-plans
+```
+
+9 层里第 1–3 层在 `data/skills` 下（本仓还没建，所以是空的），第 4 层
+`market/skills` 提供 6 个 `ponytail` 技能，后 5 层由 zcode 插件提供 9 个。
+
+### 这是 P6 的第一个实际切换点
+
+第 224–230 轮清理 unused 时发现「大量实现未接线」，第 231 轮把原因定位为
+「双引擎并存：`api` 里 227 处转发给 Python」，第 232 轮挑出最低风险的候选，
+第 233–235 轮补了三个缺口，本轮补第四个并完成切换。
+
+**七个轮的准备工作换来一个调用点**。这个比例说明切换的成本不在写代码，
+在**搞清楚每一层的行为**。
+
+四个缺口里没有一个是我「想错了」，全部是**原来不知道有这些层**：
+
+| 缺口 | 发现方式 |
+|---|---|
+| 单文件技能 | 读 Python 的 `_iter_search` |
+| 内置基础根 | 逐段对照 `resolve_skill_roots` |
+| 额外根参数 | 追 `builtin_skill_roots()` 的第二个来源 |
+| zcode 默认目录 | 追 `load_packages(None)` → `bundled_plugins_root()` |
+
+一处 `pythonClient` 调用背后有四层配置。这解释了为什么「按行数估算剩余
+工作量」一直不准：**代码行数衡量「写了多少」，缺口衡量「接上了多少」**。
+
+### 剩下 226 处
+
+`internal/api` 里 `pythonClient` 的调用从 227 处降到 226 处（本轮只切了
+`GetJSON` 的那一处）。剩下的 226 处里：
+
+- `GetJSON` 剩 24 处，其中 `deps_admin.go`(5)、`diagnostics_summary.go`(3)、
+  `interactions.go`(2)、`jobs_handler.go`(2) 等都是 Python 侧独有的逻辑，
+  Go 侧没有对应能力
+- `PostJSON`(28) / `ForwardRequest`(11) 是写路径与通用代理，风险更高
+- `ToolDiscovery` 那条（`/v1/tools`）明确不可切（工具定义来自 Python）
+
+**下一个候选**：`im_profile_bindings.go:86` 的 `/v1/tools`——不行，那也一样
+不可切。真正可切的候选需要重新找：找「Go 侧有数据源」的只读端点。
+

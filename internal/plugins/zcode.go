@@ -129,6 +129,59 @@ func nullableString(value string) any {
 //
 // 目录不存在返回空并说明：技能加载会静默跳过，
 // 那种「什么都没有」最难排查，所以要留一条日志。
+// ResolveZcodeRoot 按三级顺序定位 zcode 包目录。
+//
+// 对应 Python `zcode_packages.py` 的 `bundled_plugins_root()`：
+//
+//	def bundled_plugins_root() -> Path | None:
+//	    override = os.getenv(BUNDLED_PLUGINS_ENV, "").strip()
+//	    if override:
+//	        root = Path(override)
+//	    else:
+//	        root = Path(__file__).resolve().parents[3] / "bundled" / "zcode-plugins"
+//	    if not root.is_dir():
+//	        return None
+//	    return root
+//
+// 它的 `parents[3]` 就是**仓库根**（`__file__` 在
+// `python-engine/app/plugins/` 下）。Go 编译成二进制后没有
+// `__file__`，所以用两个候选顶替：
+//
+//  1. **环境变量** `CHIRON_ZCODE_PLUGINS_PATH`（覆盖一切）
+//  2. **可执行文件同级** `bundled/zcode-plugins`（部署后）
+//  3. **当前工作目录** `bundled/zcode-plugins`（开发时，工作目录是仓库根）
+//
+// 第 1 条由 `ZcodeBundledRoot` 内部处理（override 优先），所以三个候选都过它。
+//
+// **全部不存在时返回空串**（Python 返 `None`）——调用方应当作
+// 「没有插件根」而不是错误。
+func ResolveZcodeRoot() string {
+	for _, candidate := range zcodeRootCandidates() {
+		if root := ZcodeBundledRoot(candidate); root != "" {
+			return root
+		}
+	}
+	return ""
+}
+
+// zcodeRootCandidates 返回除环境变量外的候选目录。
+//
+// 顺序是「可执行文件优先」：部署后的目录结构才是真实的，
+// 开发时工作目录才对。两者都存在时取可执行文件那个
+// ——那意味着一个已部署的二进制不会因为恰好在仓库根下跑
+// 而读到开发版的插件。
+func zcodeRootCandidates() []string {
+	out := make([]string, 0, 2)
+	if exe, err := os.Executable(); err == nil {
+		out = append(out, filepath.Join(
+			filepath.Dir(exe), "bundled", "zcode-plugins"))
+	}
+	if wd, err := os.Getwd(); err == nil {
+		out = append(out, filepath.Join(wd, "bundled", "zcode-plugins"))
+	}
+	return out
+}
+
 func ZcodeBundledRoot(defaultRoot string) string {
 	override := strings.TrimSpace(os.Getenv(ZcodeBundledRootEnv))
 	root := override

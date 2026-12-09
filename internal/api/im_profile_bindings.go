@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +13,8 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/im"
+	"github.com/JulyZ0/chiron-desktop/internal/plugins"
+	"github.com/JulyZ0/chiron-desktop/internal/skill"
 )
 
 type imProfileCatalog struct {
@@ -98,21 +99,46 @@ func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claim
 	}
 
 	if len(p.Skills) > 0 {
-		if h.python == nil {
-			return nil, fmt.Errorf("python engine unavailable, cannot verify skills")
+		// **Go 原生枚举**——不再走 `pythonClient.GetJSON("/v1/skills")`。
+		//
+		// 与 Python 的 `SkillStore.list()` 等价：数据源都是文件系统，枚举
+		// 规则也一致（单文件技能 + SKILL.md 目录两种形式），第 233 轮做过
+		// 跨语言逐项对比（4 个技能的名字/形式/所在根/描述/去重优先级全一致）。
+		//
+		// **额外根来自 zcode 插件**，对应 Python `builtin_skill_roots()` 里
+		// 的 `enabled_skill_roots()`。它要求显式传包目录，所以这里先
+		// `ResolveZcodeRoot()` 定位（环境变量 → 可执行文件同级 → 工作目录）。
+		//
+		// **不再要求 Python 可用**：这是相对原实现的可用性提升。Python 挂掉
+		// 时工具校验仍会失败（工具定义来自 Python），但技能校验能过。
+		extraRoots := plugins.EnabledZcodeSkillRoots(plugins.ResolveZcodeRoot())
+		roots, err := skill.ResolveSkillRootsWith(
+			"", int64(claims.TenantID), claims.UserID, "", extraRoots)
+		if err != nil {
+			return nil, fmt.Errorf("resolve skill roots: %w", err)
 		}
-		target := "/v1/skills?user_id=" + url.QueryEscape(claims.UserID) + "&tenant_id=" + url.QueryEscape(tenantStr(claims.TenantID))
-		var out struct {
-			Skills []struct {
-				Name string `json:"name"`
-			} `json:"skills"`
-		}
-		if err := h.python.GetJSON(ctx, target, &out); err != nil {
-			return nil, fmt.Errorf("load skill catalog: %w", err)
-		}
-		for _, skill := range out.Skills {
-			if name := strings.TrimSpace(skill.Name); name != "" {
-				catalog.skills[name] = struct{}{}
+		for _, entry := range roots.Search {
+			rootDir := entry[0]
+			// **形式一：单文件技能 `root/名字.skill.json`**
+			for _, path := range skill.IterSkillSidecarFiles(rootDir) {
+				def, loadErr := skill.LoadSkillSidecarFile(path)
+				if loadErr != nil {
+					// **与 Python 一致：坏文件跳过，不中断整次校验**
+					continue
+				}
+				if name := strings.TrimSpace(def.Name); name != "" {
+					catalog.skills[name] = struct{}{}
+				}
+			}
+			// **形式二：`root/技能目录/SKILL.md`**
+			for _, skillDir := range skill.IterSkillDirs(rootDir) {
+				def, loadErr := skill.LoadSkillDir(skillDir)
+				if loadErr != nil {
+					continue
+				}
+				if name := strings.TrimSpace(def.Name); name != "" {
+					catalog.skills[name] = struct{}{}
+				}
 			}
 		}
 	}
