@@ -27,32 +27,6 @@ const (
 	errorAccessDenied        = 5
 )
 
-// LaunchResult 是一次受限启动的结果。对应 win_launch.py:69 的 LaunchResult。
-type LaunchResult struct {
-	ExitCode      *int   `json:"exit_code"`
-	Stdout        string `json:"stdout"`
-	Stderr        string `json:"stderr"`
-	SpawnError    string `json:"spawn_error"`
-	TokenTarget   string `json:"token_target"`
-	TokenUserSID  string `json:"token_user_sid"`
-	TokenElevated bool   `json:"token_elevated"`
-	DegradeReason string `json:"degrade_reason"`
-}
-
-// Started 表示进程真的起来了（区别于「命令行执行完但进程没起来」）。
-func (r LaunchResult) Started() bool { return r.SpawnError == "" }
-
-// LaunchOptions 是受限启动的参数。
-type LaunchOptions struct {
-	Argv               []string
-	Cwd                string
-	Env                map[string]string
-	TimeoutSeconds     float64
-	MaxOutput          int
-	TargetPID          int
-	ExpectCreationTime uint64
-}
-
 // LaunchRestricted 以受限令牌把进程起在独立桌面上。
 //
 // 对应 win_launch.py:327 的 launch_restricted，但**不含 helper 提权分支**——
