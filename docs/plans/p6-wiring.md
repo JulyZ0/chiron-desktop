@@ -170,3 +170,157 @@ market/external.go   RemoteFetcher.verify
 - **包装/重复/放错地方** → 删
 
 第 224–230 轮删掉的 52 个全是最后一类。剩下 10 个是第一到第三类。
+
+## 七、切片可行性验证（第 232 轮）
+
+上一节说切换的第 3 步是「把 `api` 里对应的 `pythonClient` 调用改成 Go 实现」。
+本轮实际验证了三个候选，结论一正两负。
+
+### 先看调用形态的分布
+
+`internal/api` 里 `pythonClient` 的方法调用共 **82 处**、13 个方法：
+
+```
+28  PostJSON        25  GetJSON        11  ForwardRequest
+ 4  DeleteJSON       3  IsConnected     2  StaticAddresses
+ 2  PutJSON          2  HealthCheck     1  PostResponse
+ 1  PostStreamResponse  1  PatchJSON    1  RunSSE
+ 1  GetText
+```
+
+只读的 `GetJSON` 有 25 处，是最低风险的候选。
+
+### 候选一：`tool_handler.go:43` 的 `/v1/tools` —— **不可切**
+
+`ListTools` 现在这样做：
+
+```go
+if h.python != nil && h.python.IsConnected() {
+    if err := h.python.GetJSON(r.Context(), "/v1/tools", &py); err == nil { ... }
+    else { slog.Warn("tool list: python fallback failed", "error", err) }
+}
+OK(w, map[string]interface{}{"tools": result})
+```
+
+Python 断开时返回**空数组**，没有 Go 原生回退。看起来是个明显的改进点。
+
+但核实 `internal/tools`（14 908 行）后发现：它**没有工具定义表**。
+
+```go
+// internal/tools/discovery.go
+type ToolFetcher func() ([]map[string]any, error)
+
+type ToolDiscovery struct {
+    mu       sync.Mutex
+    cache    map[string]map[string]any
+    fetcher  ToolFetcher          // ← 定义由外部注入
+    ...
+}
+```
+
+`ToolDiscovery` 从**注入的 fetcher** 拉工具定义并缓存——也就是说**工具定义来自 Python**。
+
+`internal/tools` 实现的是**运行时策略框架**：沙箱隔离、SSRF 白名单、输出截断、内联代码检测、结果落盘。这些是「拿到工具之后怎么安全执行」，不是「有哪些工具」。
+
+**结论：工具定义与实现都在 Python 侧，Go 侧无法独立列出工具。**
+
+这是本轮最重要的负面结果：它说明「Go 侧有这个包」≠「能替代这个调用」。
+`tools` 包 14 908 行看起来比 Python 的 14 657 行还多，但它覆盖的是不同的东西。
+
+### 候选二：`skill_handler.go:197` —— **不可切**
+
+看代码是一个 GET/POST/PUT 都转发的**通用代理**：
+
+```go
+switch r.Method {
+case "GET":
+    err = h.python.GetJSON(r.Context(), path, &result)
+case "POST", "PUT":
+    ...
+    err = h.python.PutJSON(...) / PostJSON(...)
+}
+```
+
+路径是 `strings.TrimSuffix(r.URL.Path, "/")` 原样转发。它不区分技能列表、详情、
+安装、注册——所以没有「一个端点」可以单独替换。
+
+### 候选三：`im_profile_bindings.go:110` 的技能目录 —— **可切**
+
+这段只需要技能的 **name 列表**：
+
+```go
+target := "/v1/skills?user_id=" + url.QueryEscape(claims.UserID) + ...
+var out struct{ Skills []struct{ Name string `json:"name"` } `json:"skills"` }
+if err := h.python.GetJSON(ctx, target, &out); err != nil { return nil, ... }
+for _, skill := range out.Skills {
+    if name := strings.TrimSpace(skill.Name); name != "" {
+        catalog.skills[name] = struct{}{}
+    }
+}
+```
+
+Python 侧 `/v1/skills` 的实现是：
+
+```python
+store = _store_for(user_id, tenant_id)
+skills = store.list()
+return {"skills": [_skill_payload(s) for s in skills], "count": len(skills)}
+```
+
+而 `SkillStore.list()`：
+
+```python
+def list(self) -> list[SkillDef]:
+    self._warnings = []
+    seen: dict[str, SkillDef] = {}
+    for skill, scope in self._iter_search():
+        if skill.name not in seen:
+            _apply_scope_origin(skill, scope)
+            seen[skill.name] = skill
+    return [seen[k] for k in sorted(seen)]
+```
+
+**数据源是文件系统，不是数据库。**
+
+Go 侧能力齐备：
+
+```go
+func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (SkillRoots, error)
+
+type SkillRoots struct {
+    Write      string        // 可写目录
+    Search     [][2]string   // (目录, 作用域) 的优先顺序列表
+    WriteScope string
+}
+
+func IterSkillDirs(root string) []string
+func LoadSkillDir(skillDir string) (*SkillDef, error)
+```
+
+`Search` 那个 `[][2]string` 正是 Python `_iter_search()` 的「多根按优先级」，
+`LoadSkillDir` 得到 `SkillDef`（含 `Name`），去重与排序在调用方两行就能补上。
+
+**结论：这是第一个可以安全切换的切片**——同一数据源、同一语义、Go 侧能力完整。
+
+### 但本轮不动代码
+
+切换需要先证明「Go 的结果与 Python 一致」。验证需要：
+
+1. 一个真实的技能目录（含用户层/租户层/共享层/内置层多个根）
+2. 两边的 name 列表逐项对比
+
+没有这个对比就改代码，等于把一个能工作的代理换成一个没验证过的实现。
+
+**所以本轮只记录结论，不改代码。** 下一轮的第一步是搭那个对比：用临时目录造多根技能树，
+让 Python 的 `store.list()` 与 Go 的 `ResolveSkillRoots + IterSkillDirs + LoadSkillDir`
+各自输出 name 列表，逐项比对。
+
+### 从三个候选得到的判断规则
+
+判断一个 `pythonClient` 调用能不能切，看三件事：
+
+1. **数据源在哪** —— 文件系统/Postgres/Redis 的可以直接切；由 Python 进程内状态提供的不能
+2. **是不是专用端点** —— 通用代理（`routes_proxy.go`、`skill_handler.go` 那种）没有单点可换
+3. **Go 侧有对应能力吗** —— 有包不等于有能力，要看它实现的是「数据」还是「策略」
+
+`tools` 那条就是第 3 条的典型：包很大，但实现的是策略不是数据。
