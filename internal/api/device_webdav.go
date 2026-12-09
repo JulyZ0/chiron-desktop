@@ -32,10 +32,6 @@ var (
 
 var deviceWebDAVWriteConflicts atomic.Int64
 
-func deviceWebDAVWriteConflictCount() int64 {
-	return deviceWebDAVWriteConflicts.Load()
-}
-
 type deviceProject struct {
 	ID       string
 	Tenant   string

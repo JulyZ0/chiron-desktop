@@ -422,10 +422,6 @@ func openProjectFile(root, rel string, limit int64, tooLarge error) (*os.File, o
 	return f, info, nil
 }
 
-func readProjectText(root, rel string) (*ProjectFile, error) {
-	return readProjectTextWindow(root, rel, 0, 0)
-}
-
 func readProjectTextWindow(root, rel string, offset, limit int) (*ProjectFile, error) {
 	if offset < 0 {
 		offset = 0

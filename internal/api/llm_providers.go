@@ -264,8 +264,6 @@ var llmProviderCatalog = []llmProviderPreset{
 	},
 }
 
-func llmProviderPresets() []llmProviderPreset { return llmProviderCatalog }
-
 func llmProviderPresetByID(id string) (llmProviderPreset, bool) {
 	id = strings.ToLower(strings.TrimSpace(id))
 	for _, p := range llmProviderCatalog {

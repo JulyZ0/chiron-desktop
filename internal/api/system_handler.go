@@ -568,13 +568,6 @@ func (h *SystemHandler) DBExecute(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func nilIfEmpty(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}
-
 func (h *SystemHandler) DBBatchExecute(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Queries []string `json:"queries"`

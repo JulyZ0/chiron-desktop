@@ -145,14 +145,6 @@ func asAnySlice(value any) []any {
 	}
 }
 
-// sanitizeNilString 把 fmt.Sprint(nil) 的 "<nil>" 换成空串。
-func sanitizeNilString(value string) string {
-	if value == "<nil>" {
-		return ""
-	}
-	return value
-}
-
 // Dict 转回 map 形态。
 func (m MessageDict) Dict() map[string]any {
 	out := map[string]any{

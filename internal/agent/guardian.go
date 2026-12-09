@@ -1,7 +1,6 @@
 package agent
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -421,9 +420,4 @@ func DescribeAssessment(assessment GuardianAssessment) string {
 		parts = append(parts, "reason="+SummarizeReason(assessment.Rationale, 0))
 	}
 	return strings.Join(parts, " ")
-}
-
-// unmarshalJSON 是 json.Unmarshal 的包装（编译期保持导入）。
-func unmarshalJSON(data []byte, target any) error {
-	return json.Unmarshal(data, target)
 }

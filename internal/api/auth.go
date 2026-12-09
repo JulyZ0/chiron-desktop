@@ -12,7 +12,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -637,8 +636,4 @@ func (h *AuthHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 
 	SetTokenCookie(w, newToken, int(h.cfg.JWTExpiration.Seconds()), h.cfg.CookieSecure)
 	OK(w, map[string]string{"message": "token refreshed"})
-}
-
-func generateID() string {
-	return id.NextID()
 }
