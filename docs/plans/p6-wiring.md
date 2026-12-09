@@ -574,3 +574,112 @@ Go 侧有对应能力：`plugins.EnabledZcodeSkillRoots(root string) []string`�
 
 比上一轮更接近了，但还差一个决策。**不因为「差一点」就跳过验证直接改**
 ——那正是第 233 轮学到的教训。
+
+## 十、额外根支持已就位，但切片又遇到第四个缺口（第 235 轮）
+
+### 补上的：额外根参数
+
+上一轮说「倾向方案是 skill 接受一个可选参数 ExtraRoots，由 api 层填好传进来」。
+本轮照做了：
+
+```go
+func ResolveSkillRootsWith(
+    root string, tenantID int64, userID, scope string, extraRoots []string,
+) (SkillRoots, error)
+```
+
+`ResolveSkillRoots` 保持不变（等价于 `extraRoots=nil`）。`withBuiltinSource`
+改成接受 `extraRoots`，内部用一个 `appendUniqueRoot` 处理去重与空串。
+
+三条设计决定：
+
+1. **额外根的作用域一律 `builtin`** —— 它们与内置技能同级，被用户/租户/
+   共享层同名覆盖
+2. **显式 root 时不追加额外根**（与不追加内置根同一道理）
+3. **不做 `CHIRON_BUILTIN_SKILLS_PATH` 那个条件判断** —— Python 只在没有
+   环境变量覆盖时才追加插件根，但「有没有插件根」由调用方决定，本包不该知道
+
+5 个用例：额外根追加在内置之后（5 层顺序 tenant→shared→builtin→plugin1→
+plugin2）、额外根与内置同级被前面覆盖、显式 root 忽略额外根、空列表与
+`ResolveSkillRoots` 等价、重复或空的额外根被跳过。
+
+### 两个测试期望写错了
+
+第一版 `TestResolveSkillRootsWithExtra` 期望 4 层，实际 5 层。
+`TestResolveSkillRootsWithDuplicateExtra` 期望 2 层，实际 3 层。
+
+原因：`tenantID=0` 会经 `fmt.Sprint` 得到 `"0"`（**非空**），所以走的是
+「有身份」分支，包含 tenant 层——`tenantSegment == ""` 那个「全局共享」
+分支其实不可达。
+
+这正是第 206 轮记录过的源实现特征。我写测试时忘了。
+
+### 第四个缺口：zcode 包目录的默认值
+
+`api` 层怎么拿到 zcode 根？查了之后：
+
+```go
+pluginHandler := NewPluginHandler(cfg, authenticator, pythonClient)
+zcodePluginsHandler := NewZcodePluginsHandler(pythonClient)     // ← 只接 pythonClient
+```
+
+**`api` 层没有 zcode 包目录的配置。**
+
+`plugins` 那边有：
+
+```go
+func ZcodeBundledRoot(defaultRoot string) string {
+    override := strings.TrimSpace(os.Getenv(ZcodeBundledRootEnv))
+    root := override
+    if root == "" {
+        root = defaultRoot
+    }
+    if root == "" {
+        return ""        // ← 环境变量没设、默认值也没给，就是空
+    }
+    ...
+}
+```
+
+所以 `ZcodeBundledRoot("")` 在没设 `CHIRON_ZCODE_PLUGINS_PATH` 时返回 `""`，
+而 `EnabledZcodeSkillRoots("")` 的行为未定义（`LoadZcodePackages("", ...)`
+拿空 root 会怎样，没核实过）。
+
+Python 那边 `load_packages(root=None)` 会自己找默认位置（大概在包安装目录
+附近）。Go 侧没有对应的「默认 zcode 包目录」定义。
+
+**这是切片前的第四个缺口**，与前三个不同的是：它需要一个**新的配置项**，
+而不是补一个函数调用。
+
+### 所以本轮也没切片
+
+| 项 | 状态 |
+|---|---|
+| 决策一（root 来源） | ✅ 传空串 |
+| 决策二（降级） | ✅ 去掉 Python 依赖 |
+| 缺口一（内置基础根） | ✅ 第 234 轮 |
+| 缺口二（插件技能根） | ✅ 本轮：`ResolveSkillRootsWith` |
+| 缺口三（`EnabledZcodeSkillRoots` 零调用） | ⏸ 切片时会自动解决 |
+| 缺口四（zcode 默认目录） | ⏸ 需新配置项 |
+| 实际切片 | ⏸ 未做 |
+
+### 这条链说明的事
+
+从第 232 轮决定切片到现在，每解决一个缺口就露出下一个：
+
+```
+「数据源相同」→ 发现枚举规则不同（单文件技能）
+  → 补了 IterSkillSidecarFiles
+「多根按优先级」→ 发现缺内置基础根
+  → 补了 withBuiltinSource
+「还缺插件根」→ 发现缺额外根参数
+  → 补了 ResolveSkillRootsWith
+「api 拿不到 zcode 根」→ 发现缺默认配置
+  → 待做
+```
+
+四个缺口都不是「原来想错了」，而是**原来不知道有这些层**。每一次补完，
+对「切换一个调用点」实际需要什么的理解就更准一层。
+
+这也解释了为什么 P6 的剩余工作量按行数估算一直不准：**代码行数衡量的是
+「写了多少」，而这些缺口衡量的是「接上了多少」**，两者没有换算关系。

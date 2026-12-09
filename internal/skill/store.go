@@ -316,20 +316,41 @@ type SkillRoots struct {
 //
 // 第 3 条对应源实现：Python 的 `if root: return SkillRoots(search=((root, ROOT),))`
 // 直接返回，没调 `_with_builtin_source`。
-func withBuiltinSource(search [][2]string) [][2]string {
+func withBuiltinSource(search [][2]string, extraRoots []string) [][2]string {
 	if len(search) == 0 {
 		return search
 	}
-	builtin, exists, _ := BuiltinSkillsRoot()
-	if !exists || strings.TrimSpace(builtin) == "" {
+
+	// **内置基础根**
+	if builtin, exists, _ := BuiltinSkillsRoot(); exists {
+		search = appendUniqueRoot(search, builtin, SkillStoreScopeBuiltin)
+	}
+
+	// **额外根（插件提供的技能目录）**
+	//
+	// 对应 Python `builtin_skill_roots()` 里的
+	// `roots.extend(enabled_skill_roots())`。那个调用发生在
+	// **没有 `CHIRON_BUILTIN_SKILLS_PATH` 覆盖时**——本函数不复现
+	// 那个条件，因为「有没有插件根」由调用方决定
+	// （它知道 zcode 配置在哪，本包不该知道）。
+	for _, root := range extraRoots {
+		search = appendUniqueRoot(search, root, SkillStoreScopeBuiltin)
+	}
+	return search
+}
+
+// appendUniqueRoot 把一个根追加到列表末尾，已存在或为空时跳过。
+func appendUniqueRoot(search [][2]string, root, scope string) [][2]string {
+	trimmed := strings.TrimSpace(root)
+	if trimmed == "" {
 		return search
 	}
 	for _, entry := range search {
-		if entry[0] == builtin {
+		if entry[0] == trimmed {
 			return search
 		}
 	}
-	return append(search, [2]string{builtin, SkillStoreScopeBuiltin})
+	return append(search, [2]string{trimmed, scope})
 }
 
 func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (SkillRoots, error) {
@@ -364,7 +385,7 @@ func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (Skill
 		return SkillRoots{
 			Write: globalShared,
 			// **内置技能追在共享层之后**
-			Search:     withBuiltinSource([][2]string{{globalShared, SkillStoreScopeShared}}),
+			Search:     withBuiltinSource([][2]string{{globalShared, SkillStoreScopeShared}}, nil),
 			WriteScope: SkillStoreScopeShared,
 		}, nil
 	}
@@ -398,9 +419,39 @@ func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (Skill
 
 	return SkillRoots{
 		Write:      write,
-		Search:     withBuiltinSource(search),
+		Search:     withBuiltinSource(search, nil),
 		WriteScope: writeScope,
 	}, nil
+}
+
+// ResolveSkillRootsWith 与 ResolveSkillRoots 相同，但额外接受一批插件提供的
+// 技能根。
+//
+// **为什么是参数而不是直接调 `plugins`**：本包不应该知道 zcode 包目录
+// 在哪（那是配置项）。调用方取好了传进来，本包只负责排序与去重。
+//
+// 对应 Python：`resolve_skill_roots` 里的 `_with_builtin_source(search)`
+// 会调 `builtin_skill_roots()`，而后者又调 `enabled_skill_roots()`
+// 取插件根。层次相同，只是把「取插件根」提到调用方。
+//
+// 额外根的**作用域一律是 `builtin`**——它们与内置技能同级，
+// 被用户/租户/共享层同名覆盖。
+func ResolveSkillRootsWith(
+	root string, tenantID int64, userID, scope string, extraRoots []string,
+) (SkillRoots, error) {
+	resolved, err := ResolveSkillRoots(root, tenantID, userID, scope)
+	if err != nil {
+		return SkillRoots{}, err
+	}
+	// **显式 root 不追加额外根**（与不追加内置根同一道理）
+	if len(resolved.Search) == 1 && resolved.Search[0][1] == SkillStoreScopeRoot {
+		return resolved, nil
+	}
+	if len(extraRoots) == 0 {
+		return resolved, nil
+	}
+	resolved.Search = withBuiltinSource(resolved.Search, extraRoots)
+	return resolved, nil
 }
 
 // SkillFilePath 计算一个技能元数据文件的路径。
