@@ -36,8 +36,6 @@ import (
 const (
 	// ownerGrant 对应 data-dir-acl.cjs OWNER_GRANT。
 	ownerGrant = "(OI)(CI)F"
-	// dataDirPerm 是非 Windows 上「仅所有者可读写」的等价收口（chmod 0700）。
-	dataDirPerm os.FileMode = 0o700
 )
 
 // builtinAllowedPrincipals 对应 data-dir-acl.cjs BUILTIN_ALLOWED_PRINCIPALS。

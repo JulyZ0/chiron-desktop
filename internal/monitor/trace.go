@@ -68,7 +68,6 @@ type SpanEvent struct {
 }
 
 type Tracer struct {
-	mu       sync.Mutex
 	exportFn func(*Span)
 }
 

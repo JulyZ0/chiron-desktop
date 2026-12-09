@@ -224,8 +224,7 @@ type ExecAuditShipper struct {
 	// shipURL 为空时不发货（只落盘）
 	shipURL string
 	// nowFn 与 sleepFn 可注入，测试用
-	sleepFn  func(time.Duration)
-	hostname string
+	sleepFn func(time.Duration)
 }
 
 // NewExecAuditShipper 返回一个发货器。

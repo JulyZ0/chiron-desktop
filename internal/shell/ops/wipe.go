@@ -43,9 +43,6 @@ const (
 	// wipePendingFileName 是「下次启动再删一轮」的清单。
 	wipePendingFileName = "wipe-pending.json"
 
-	// webviewDataName 是 WebView2 默认目录的后缀（见 shellpath_windows.go）。
-	webviewDataSuffix = ".WebView2"
-
 	// 擦除涉及的固定文件名（与 2c secure/datadir.go 的同名常量保持一致）。
 	tokenFileName     = "token.bin"
 	secretsFileName   = "secrets.bin"

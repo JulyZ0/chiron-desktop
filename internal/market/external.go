@@ -232,6 +232,33 @@ func (f *RemoteFetcher) degrade(src Source, err error) FetchResult {
 	return FetchResult{err: err}
 }
 
+// verify 用 ed25519 校验一个签名。
+//
+// **当前状态：完整实现，但未被调用。**
+//
+// `fetchAndParse` 做的是「签名存在性检查」而不是「签名有效性验证」：
+//
+//	items[i].Signed = items[i].Signature != nil
+//	if !items[i].Signed { unsigned++ }
+//	if unsigned > 0 { warns = append(..., Warning{Reason: "unsigned_items"}) }
+//
+// 也就是说，一个 JSON 里带 `"signature": {"key_id": "x", "value": "y"}`
+// 的条目会被标成 `Signed: true`，**哪怕那个签名是随便编的**——它只是
+// 让 `unsigned_items` 警告消失。
+//
+// `trustedKeys` 字段（`parseTrustedKeys` 解析出的公钥表）同样从未被读取。
+//
+// **没有接上的原因是签名覆盖范围未定义**：`Item.Signature` 是**每个
+// 条目**的签名，而 `fetchAndParse` 手里只有整份目录文档的 `raw`。
+// 要验证单个条目的签名，需要拿到**该条目的原始 JSON 片段**——而
+// `parseRemoteItem(raw json.RawMessage, ...)` 里的那个 `raw` 正好是它，
+// 但它没有向上传递。
+//
+// 所以正确的接线需要先改 `parseRemoteItem` 的返回（多返回原始字节）
+// 或给 `Item` 加一个未导出字段。那是设计决策，不是顺手能改的。
+//
+// **这是 Python 源里没有的功能**（`python-engine` 没有 market 目录），
+// 所以不是迁移遗漏，是 Go 侧新写但未完成的安全能力。
 func (f *RemoteFetcher) verify(sig *Signature, digest [32]byte) error {
 	if f.trustedKeys == nil {
 		return fmt.Errorf("no trusted keys configured")

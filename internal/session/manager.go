@@ -105,10 +105,3 @@ func truncateTitle(s string) string {
 	}
 	return s
 }
-
-func nullableStr(s string) *string {
-	if s == "" {
-		return nil
-	}
-	return &s
-}

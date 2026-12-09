@@ -18,13 +18,12 @@ import (
 var ErrDatabaseNotAvailable = errors.New("database not available")
 
 type DBManager struct {
-	mu                sync.RWMutex
-	lastTuneTime      time.Time
-	tuneInterval      time.Duration
-	minConns          int32
-	maxConns          int32
-	targetUtilization float64
-	autoTunerRunning  bool
+	mu               sync.RWMutex
+	lastTuneTime     time.Time
+	tuneInterval     time.Duration
+	minConns         int32
+	maxConns         int32
+	autoTunerRunning bool
 }
 
 func NewDBManager() *DBManager {

@@ -10,12 +10,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// 对应 win.py 里的 TokenUser / TokenElevation 信息类。
-const (
-	tokenUser      = 1
-	tokenElevation = 20
-)
-
 // 进程查询权限：只要这一位就够读令牌与时间，不需要 PROCESS_ALL_ACCESS。
 const processQueryLimitedInformation = 0x1000
 

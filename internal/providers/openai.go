@@ -160,18 +160,6 @@ func (p *OpenAIProvider) BuildRequest(
 	return body
 }
 
-// openAIAllowedParams 是 chat/completions 认识的参数。
-//
-// 对应 sdk_compat 的 drop_unsupported_params：不同兼容实现支持的参数集不同，
-// 多发的会被拒。这里列的是 OpenAI 官方那套的超集，各 provider 若有缺失
-// 由上层按需裁剪。
-var openAIAllowedParams = []string{
-	"model", "messages", "temperature", "max_tokens", "response_format",
-	"tools", "tool_choice", "reasoning_effort", "reasoning", "thinking",
-	"stream", "stream_options", "extra_headers", "stop", "top_p",
-	"presence_penalty", "frequency_penalty", "seed", "n",
-}
-
 // Chat 执行一次非流式补全。
 //
 // 对应 openai.py:178 的 chat。

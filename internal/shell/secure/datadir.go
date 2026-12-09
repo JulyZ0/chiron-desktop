@@ -20,8 +20,6 @@ import (
 const (
 	// USER_DATA_DIR_NAME 对应 shared.cjs:3。
 	userDataDirName = "gh_JulyZ0_chiron"
-	// LEGACY_USER_DATA_DIR_NAME 对应 shared.cjs:5（只用于首启动迁移判定，2a/2d 负责实际搬迁）。
-	legacyUserDataDirName = "gh_Athenavi_chiron"
 
 	envUserData       = "CHIRON_DESKTOP_USER_DATA"
 	envUserDataDirNam = "CHIRON_DESKTOP_USER_DATA_DIR_NAME"

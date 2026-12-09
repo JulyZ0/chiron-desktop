@@ -23,12 +23,6 @@ const (
 // 排在中等位置——太高会盖掉真正的语义匹配，太低会让它永远出不来。
 const ShortTermRelevance = 0.8
 
-// maxShortTermKeys 是短期记忆扫描的会话数上限。
-//
-// 对应 `keys[:5]`。一个用户可能有很多会话，全扫会很慢；
-// 前 5 个通常已经覆盖最近的上下文。
-const maxShortTermKeys = 5
-
 // MemoryItem 是一条记忆的对外形态。
 type MemoryItem struct {
 	MemoryID   string
