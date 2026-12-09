@@ -1655,3 +1655,98 @@ redis.hgetall(meta_key(job_id))                      # 读元信息
 **这是第 241 轮那条教训的第二次应用**：读 Python 的实现看它查什么数据
 （Redis 的 `job:index:*`），再搜 Go 侧那个键名，才找到 `JobIndexKey`。
 
+## 二十一、jobs 列表切完了（第 249 轮）
+
+上一轮加了 `ZRevRange` / `HGetAll`，这轮把列表端点接上。
+
+### 新增的只有一个函数
+
+`internal/api/job_list_redis.go` 的 `loadJobListFromRedis(ctx, redis, sessionID, limit)`。
+解码与装配全部复用 `internal/tools` 里已有的纯函数：
+
+| 步骤 | 复用 |
+|---|---|
+| 限幅 | `tools.ClampJobListLimit` |
+| 索引键 | `tools.JobIndexKey` |
+| 元信息键 | `tools.JobMetaKey` |
+| 结果键 | `tools.JobResultKey` |
+| 解码元信息 | `tools.DecodeJobMeta` |
+| 解析结果 | `tools.ParseJobResultBlob` |
+| 构造条目 | `tools.BuildJobListEntry`（含四个回退链） |
+| 组装响应 | `tools.BuildJobList` |
+
+**这就是 247 轮说的「能力 80% 齐」的具体含义**：新增代码只有「读 Redis」那
+一段，约 50 行。
+
+### 一处必须做的转换
+
+`HGetAll` 在 go-redis v9 返回 `map[string]string`，而 `DecodeJobMeta` 要
+`map[string]any`。转一层：
+
+```go
+metaInput := make(map[string]any, len(rawMeta))
+for key, value := range rawMeta {
+    metaInput[key] = value
+}
+meta := tools.DecodeJobMeta(metaInput)
+```
+
+Python 那边 `hgetall` 返回 bytes、`_decode` 之后成为 str，所以不存在这一步——
+是 Go 的类型化返回值带来的。
+
+### 没有进程内回退
+
+Python 的 `_list_jobs` 在 Redis 不可用或返回空时会退到 `_jobs` 字典（引擎
+进程内的 asyncio Task 表）。**Go 侧没有那张表**——作业由引擎进程执行，Go
+只读它们的持久记录。
+
+所以 `redis == nil` 返回 `errRedisUnavailable`（503），而不是空列表。这是
+**行为差异**，但方向是对的：宁可报「存储不可用」，也不假装「没有作业」。
+
+写在注释里了。
+
+### 调用链的三处改动
+
+```
+JobsHandler        + redis db.RedisClient
+NewJobsHandler     + redis 参数（1 个调用点）
+registerAgentRoutes + redis 参数（11 → 12 个参数）
+gateway_router.go  传 atomicRedis
+```
+
+`Get` / `Kill` 两个方法**仍然走 Python**——它们是写路径（输出流、发信号），
+不在「列表」这个切片的范围内。
+
+### 一次删 import 前没查全
+
+改 `List` 时我把 `net/url` 从 import 里删了（因为 `url.QueryEscape` 那两处
+没了），编译报 `undefined: url` —— `Get` / `Kill` 里还在用。
+
+**这是同一个错误的第 4 次**（前三次：`processQueryLimitedInformation`、
+`TokenUserSID`、`qqSendURL`）。规则一直没有变成习惯：**删任何符号前先搜全部
+引用**。
+
+### 数字
+
+`GetJSON` 调用点：**18 → 17**。
+
+七次改造后的序列：
+
+```
+231 轮     25
+236-238    22
+239-241    19
+245        18   知识库运行时
+249        17   作业列表
+```
+
+### 8 个用例
+
+`fakeJobRedis` 仿 `code_store_test.go` 的 `fakeRedis`：嵌入 nil 接口，只覆盖
+`ZRevRange` / `HGetAll` / `Get`。覆盖：nil Redis、索引读失败、空索引、正常
+两作业、limit 四种夹法、单条元信息坏掉、空 job_id、空会话走 default。
+
+**「单条坏掉只跳过那一条」** 这条值得说：Python 的 `_list_jobs` 里每条都有
+try/except，外层还有一个大的 catch。Go 侧我把它做成 `continue` 跳过单条
+——**与 Python 的粒度一致**（不是整个列表失败）。
+

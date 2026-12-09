@@ -12,6 +12,7 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
@@ -31,6 +32,7 @@ func registerAgentRoutes(
 	authenticator *auth.Authenticator,
 	submitTimeout time.Duration,
 	pythonClient *engine.PythonClient,
+	redis db.RedisClient,
 ) {
 	mux.Handle("POST /v1/agent/approval", authMW(rlMW(http.HandlerFunc(submitHandler.SubmitApproval))))
 	mux.Handle("POST /v1/agent/answer", authMW(rlMW(http.HandlerFunc(submitHandler.SubmitAnswer))))
@@ -60,7 +62,7 @@ func registerAgentRoutes(
 		mux.Handle("GET /v1/agent/interactions/stream",
 			authMW(rlMW(UserSSEHandler(eventHub))))
 
-		jobsH := NewJobsHandler(pythonClient, sessionMgr)
+		jobsH := NewJobsHandler(pythonClient, sessionMgr, redis)
 		mux.Handle("GET /v1/jobs", authMW(rlMW(http.HandlerFunc(jobsH.List))))
 		mux.Handle("GET /v1/jobs/{job_id}", authMW(rlMW(http.HandlerFunc(jobsH.Get))))
 		mux.Handle("POST /v1/jobs/{job_id}/kill", authMW(rlMW(http.HandlerFunc(jobsH.Kill))))
