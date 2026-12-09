@@ -104,7 +104,7 @@ P6 每块独立提交，tag 形如 `p6-isolation-*`。
 
 | 子系统 | 行数 | 能否单独迁 |
 |---|---|---|
-| `gateway` | ~3 200 | 需先解决 `key_ring` 依赖 `knowledge.crypto` |
+| `gateway` | ~3 200 | **已解锁**：`knowledge.crypto` 是零依赖叶子，已迁完（见 §5.4） |
 | `providers` | 数百 | 与 gateway 必须同一批 |
 | `tools` | 数千 | SCC 成员 + 枢纽 |
 | `agent` | 数千 | SCC 成员，下游 8 个未计划包 |
@@ -113,6 +113,18 @@ P6 每块独立提交，tag 形如 `p6-isolation-*`。
 | `kiri` / `container`（isolation 剩余） | 571 | 非 Windows 路径 |
 
 ## 6. 结论
+
+**§5 的结论已部分过时（2026-12-09 第 29 轮更正）**：`knowledge.crypto` 经核实是
+零 app 内依赖的叶子模块（110 行），Go 标准库可直接替代。迁完之后 `gateway` 里
+最大的三块 —— `key_ring`(383) / `cache`(429) / `router`(1188) —— **都不再被 SCC 卡住**。
+原先「gateway 必须整体重写」的判断作废。
+
+已完成的 gateway 部分（4211 行 / 15 文件 / 101 用例）：
+757  errors、modelcompat、circuitbreaker、modeldegrade、coalescer、auxusage、
+     quota+budget、secretcrypto（含**双向跨语言兼容验证**）、keyring。
+
+`secretcrypto` 的兼容性已用真实数据双向验证：Go 解 Python 密文、Python 解 Go 密文、
+derive_key 逐字节一致、fingerprint 一致。存量加密数据可无缝迁移。
 
 **A 路径（只迁「边界清晰 + Go 收益明确」的子集）已经做完。**
 
