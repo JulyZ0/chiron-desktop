@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 	"log/slog"
 )
 
@@ -117,7 +118,7 @@ func truncateReason(text string, limit int) string {
 	if limit <= 0 || len(text) <= limit {
 		return text
 	}
-	return text[:limit]
+	return textlimit.Bytes(text, limit)
 }
 
 func valueOrDash(value string) string {

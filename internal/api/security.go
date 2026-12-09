@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 	"io"
 	"log/slog"
 	"net/http"
@@ -207,5 +208,5 @@ func truncate(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return textlimit.Bytes(s, maxLen) + "..."
 }

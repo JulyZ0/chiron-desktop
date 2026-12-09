@@ -19,6 +19,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -305,7 +306,7 @@ func truncateRootKey(key string) string {
 	if len(key) <= smMaxRootKeyLen {
 		return key
 	}
-	return key[:smMaxRootKeyLen]
+	return textlimit.Bytes(key, smMaxRootKeyLen)
 }
 
 func rootKeyHash(key string) string {

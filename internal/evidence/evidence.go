@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 	"regexp"
 	"sort"
 	"strings"
@@ -251,7 +252,7 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "…"
+	return textlimit.Bytes(s, n) + "…"
 }
 
 func SortByTool(rs []Record) []Record {

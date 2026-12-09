@@ -15,6 +15,7 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -78,7 +79,7 @@ func truncateInstance(s string) string {
 	if len(s) <= rollupInstanceMaxLen {
 		return s
 	}
-	return s[:rollupInstanceMaxLen]
+	return textlimit.Bytes(s, rollupInstanceMaxLen)
 }
 
 var lastRolledMinute int64

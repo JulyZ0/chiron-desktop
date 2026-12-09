@@ -14,6 +14,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 )
 
 func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
@@ -257,10 +258,7 @@ func detectType(mime string) string {
 }
 
 func truncateMIME(mime string) string {
-	if len(mime) > 64 {
-		return mime[:64]
-	}
-	return mime
+	return textlimit.Bytes(mime, 64)
 }
 
 func isExecutableMIME(mime string, fileName string) bool {

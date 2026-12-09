@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/gateway"
+	"github.com/JulyZ0/chiron-desktop/internal/textlimit"
 )
 
 // OpenAIConfig 是构造 OpenAI 兼容 provider 所需的配置。
@@ -418,5 +419,5 @@ func truncate(text string, limit int) string {
 	if len(text) <= limit {
 		return text
 	}
-	return text[:limit] + "…"
+	return textlimit.Bytes(text, limit) + "…"
 }
