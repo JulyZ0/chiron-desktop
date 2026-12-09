@@ -525,12 +525,46 @@ python-engine          102 469 行
 
 `hooks` 已在第 187–189 轮补齐纯逻辑层（1 270 行）。
 
-`skill/` 的四个文件（`manager.py` 772、`store.py` 483、
-`skillmd.py` 321、`upgrade.py` 240、`generate.py` 201）**全部未迁**。
-Go 侧只有 `api/skilllogic.go`（范围与完整性校验）与
-`tools/skillcatalog.go`（工具目录），不覆盖存储与技能定义解析。
+`skill/` 的五个文件（`manager.py` 772、`store.py` 483、
+`skillmd.py` 321、`upgrade.py` 240、`generate.py` 201）在第 203–207
+轮**全部完成**，`internal/skill` 现 5 767 行 / 11 文件。
 
-这是当前最大的单块缺口。
+### 第 208 轮的更正：“底”没有到
+
+第 207 轮我写了「P6 的纯逻辑迁移到底了」。**第 208 轮的
+自动发现对账证明这谍断过早**。
+
+`python-engine/app/` 下实际有 **30 个目录**，而第 202 轮的清单只
+列了 22 个。漏掉的 8 个目录里有 **2 767 行真缺口**：
+
+| 文件 | 行数 |
+|---|---|
+| `core/task_router.py` | 1 046 |
+| `core/capabilities.py` | 550 |
+| `core/agent_skill_selector.py` | 391 |
+| `shadow/apply.py` | 355 |
+| `context/branch_condense.py` | 159 |
+| `context/claude_md.py` | 154 |
+| `shadow/read_through.py` | 60 |
+| `shadow/lazy.py` | 52 |
+
+另有三类**不计入缺口**的：`middleware/`(389)、`interfaces/`(148)、
+`core/container.py`(63) 按设计不迁；`core/context_bus.py`(392)、
+`context/manager.py`(367)、`chaos/injector.py`(211) 需真实外部系统。
+
+`shadow/` 目录的比值 0.00 是**包布局差异**——`shadow/*` 的主体在
+`internal/isolation`（9 352 行）。但 `apply` / `lazy` / `read_through`
+这三个确实是第 178–182 轮的遗漏。
+
+### 为什么又错了一次
+
+同一个根因第四次出现：**手写清单**。
+
+第 141 轮靠符号名匹配（假阳性）、第 187 轮发现 `hooks` 整包缺失、
+第 202 轮发现 `skill` 整包缺失、本轮发现又漏了 8 个。
+
+规则升级：**对账必须自动发现目录**。写死清单在下一次
+新增目录时必然再漏。已在 `p6-remaining.md` §5 记为第一条硬规则。
 
 ### 10.5 这一段发现并修正的源实现问题
 

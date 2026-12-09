@@ -1,111 +1,136 @@
 # P6 剩余未覆盖清单
 
-> 第 202 轮重新对账。方法：**文件级行数比值**（Python 行数 vs Go 非测试行数），
-> 而不是符号名匹配。
->
-> 第 142 轮那份用符号名匹配，假阳性太多（类名、方法与函数在 Go 里用法不同）；
-> 且漏掉了两个整包（`hooks` / `skill`）——它们不在任何 Python 类的名下。
-> 行数比值能直接暴露「这个包的 Go 侧是不是空的」。
+> 第 208 轮重新对账。方法：**自动发现**全部 Python 目录（不手写清单），
+> 对每个目录算「Go 非测试行数 / Python 行数」，再对 0.00 的目录**逐个核实**。
 
-## 结论
+## 上一轮的结论是错的
 
-**22 个 Python 目录里有 20 个的纯逻辑层已完成**，剩下的是：
+第 202 轮我写了「唯一剩下的整包缺口是 `skill/`，完成之后 P6 的纯逻辑
+迁移就到底了」。
 
-1. `skill/`（2 026 行）—— **整包未迁**，当前最大缺口
-2. 各包的装配/编排层 —— 需要真实 Redis / DB / 子进程才能验证
+第 207 轮完成 `skill/` 之后，本轮做收尾对账，**发现还有 8 个目录的比值
+是 0.00**。
 
-## 一、按目录的实测覆盖（第 202 轮）
+根因还是同一个：**手写清单**。第 202 轮我列了 22 个目录，而
+`python-engine/app/` 下实际有 **30 个**。漏掉的 8 个从未进入视野。
 
-| 包 | Python | Go（非测试） | 比值 | 判断 |
-|---|---|---|---|---|
-| **skill** | **2 026** | **0** | **0.00** | **整包缺失** |
-| queue | 3 629 | 1 705 | 0.47 | 编排层需 Redis |
-| mcp | 2 077 | 1 331 | 0.64 | 传输层需 I/O |
-| memory | 5 831 | 4 218 | 0.72 | 服务层需 DB |
-| agent | 24 017 | 19 627 | 0.82 | 运行时装配需 DB |
-| hooks | 1 531 | 1 270 | 0.83 | 执行器需子进程 |
-| subagent | 5 012 | 5 070 | 1.01 | ✅ |
-| tools | 14 657 | 14 908 | 1.02 | ✅ |
-| observability | 569 | 610 | 1.07 | ✅ |
-| knowledge | 1 982 | 2 881 | 1.45 | ✅ |
-| gateway | 3 703 | 5 694 | 1.54 | ✅ |
-| providers | 2 104 | 3 269 | 1.55 | ✅ |
-| plugins | 2 341 | 3 726 | 1.59 | ✅ |
-| backends | 1 348 | 2 345 | 1.74 | ✅ |
-| isolation | 4 969 | 9 352 | 1.88 | ✅ |
-| api | 9 666 | 56 687 | 5.86 | ✅ Go 网关为原生实现 |
+这条教训现在要升级成规则：**对账必须是自动发现的，不能有手写清单**。
 
-比值 ≥ 1.0 表示 Go 侧代码量不少于 Python（Go 更啰嗦属正常）。
-比值 < 0.8 且差距大的，都是**需要真实外部系统**的部分。
+## 一、8 个 0.00 目录的真实情况
 
-## 二、真正可做的纯逻辑（按价值排序）
+逐个核实的结论——三类，只有第一类是真缺口：
+
+### 1.1 真缺口：纯逻辑未迁（约 2 767 行）
 
 | 文件 | 行数 | 内容 | 依赖 |
 |---|---|---|---|
-| `skill/manager.py` | 772 | 技能定义解析、作用域解析、前后端清单合并 | 零 |
-| `skill/store.py` | 483 | 技能存储：路径安全、原子写、版本目录 | 文件系统（可用 tempdir） |
-| `skill/skillmd.py` | 321 | SKILL.md 的 frontmatter 解析与校验 | 零 |
-| `skill/upgrade.py` | 240 | 版本比较与升级决策 | 零 |
-| `skill/generate.py` | 201 | 技能骨架生成 | 零 |
+| `core/task_router.py` | 1 046 | 任务路由：优先级、子任务拆分、用量累计 | 零（决策层） |
+| `core/capabilities.py` | 550 | 能力注册表：参数校验、结果归一、预载 | 零（定义层） |
+| `core/agent_skill_selector.py` | 391 | 角色画像与技能匹配 | 零 |
+| `shadow/apply.py` | 355 | 影子变更应用：模式判定、原子写、还原 | 零件（tempdir 可测） |
+| `shadow/read_through.py` | 60 | 读穿透：根解析与列表 | 零 |
+| `shadow/lazy.py` | 52 | 惰性影子：回退与拒绝话术 | 零 |
+| `context/branch_condense.py` | 159 | 分支压缩：头尾切分、抽取式摘要 | 零 |
+| `context/claude_md.py` | 154 | 指令链组装与截断 | 零（文件系统） |
+| **合计** | **2 767** | | |
 
-**`skill/` 的全部五个文件都是可测的纯逻辑**（`store.py` 只需 tempdir）。
-合计 2 026 行，是当前单块价值最高的目标。
+`shadow/` 的三个文件是第 178–182 轮迁移 `shadow/*` 时的遗漏——那几轮做了
+`gitguard` / `manifest` / `paths` / `clone` / `worktree` / `manage`，
+但 `apply` / `lazy` / `read_through` 没进队列。
 
-## 三、按设计不迁移（不计入缺口）
+### 1.2 按设计不迁（不计入缺口）
 
-| 类别 | 文件 | 行数 | 理由 |
+| 目录 | 行数 | 理由 |
+|---|---|---|
+| `middleware/` | 389 | FastAPI 中间件。Go 网关用原生 `http.Handler` 链，形状不同 |
+| `interfaces/` | 148 | Python Protocol（`CacheClient` / `LLMProvider` / `VectorStore`）。Go 用 interface 且在**使用处**定义，不需要对应的声明文件 |
+| `core/container.py` | 63 | DI 容器。Go 用构造函数注入 |
+
+`middleware/auth.py` 的 `AuthMiddleware` 在 Go 侧**有同名实现**（4 处命中），
+所以它其实已迁——只是包的位置不是 `internal/middleware`。
+
+### 1.3 需真实外部系统（不计入缺口）
+
+| 文件 | 行数 | 依赖 |
+|---|---|---|
+| `core/context_bus.py` | 392 | Redis pubsub |
+| `context/manager.py` | 367 | 数据库（上下文持久化） |
+| `chaos/injector.py` | 211 | 故障注入的运行时钩子 |
+
+`chaos/` 是混沌工程工具，只在测试环境跑。它的 `unsupported_reason` 在
+Go 侧有同名命中，说明至少一部分已迁。
+
+## 二、已确认完成的目录（比值 ≥ 1.0）
+
+| 包 | Python | Go（非测试） | 比值 |
 |---|---|---|---|
-| HTTP 路由 | `api/*.py` 的 46 个 async 路由 | ~7 000 | Go 网关是原生实现，路由形状本就不同 |
-| 进程装配 | `agent/runtime.py`、`agent/event_sink.py`、`isolation/win_launch.py`、`isolation/win_token.py` | ~9 000 | 需要真实进程/令牌才能验证 |
-| 外部传输 | `mcp/client.py` 传输层、`db_client.py` | ~1 500 | 需要真实 MCP 服务端 / 数据库 |
-| 队列消费 | `queue/worker.py`、`watchdog_job.py` | ~1 400 | 需要真实 Redis Streams |
-| 钩子执行 | `hooks/runner.py` | 456 | 需要真实子进程 / HTTP |
-| Git 编排 | `agent/git_checkpoint.py` 的 snapshot/restore 主体 | ~1 500 | 需要真实 git 仓库 |
+| `api` | 9 666 | 56 687 | 5.86 |
+| `isolation` | 4 969 | 9 352 | 1.88 |
+| `backends` | 1 348 | 2 345 | 1.74 |
+| `plugins` | 2 341 | 3 726 | 1.59 |
+| `providers` | 2 104 | 3 269 | 1.55 |
+| `gateway` | 3 703 | 5 694 | 1.54 |
+| `knowledge` | 1 982 | 2 881 | 1.45 |
+| `skill` | 2 026 | 2 723 | **1.34**（第 207 轮完成） |
+| `observability` | 569 | 610 | 1.07 |
+| `tools` | 14 657 | 14 908 | 1.02 |
+| `subagent` | 5 012 | 5 070 | 1.01 |
 
-## 四、已确认完成但曾被误报为缺口的
+注：`isolation` 的 9 352 行**包含** `shadow/*` 的全部迁移（`gitguard` /
+`manifest` / `paths` / `clone` / `worktree` / `manage` / `quota` /
+`reconcile` / `migrate`）。所以 `shadow/` 目录的 0.00 是**包布局差异**，
+不是缺口——但 §1.1 列的三个文件确实没迁。
 
-第 141 轮与第 187 轮都因**符号名匹配的假阳性**浪费过一次工作量
-（先写了 400 / 700 行才发现重复）。以下均为**已完整迁移**，勿再重做：
+## 三、比值 < 1.0 但差距来自外部依赖
 
-- `subagent/store.py`（SQL 常量 → `Subagent*SQL`）
-- `isolation_policy.py`（常量 → Go 集合变量）
-- `observability/genai.py` / `tool_spans.py` / `trace_context.py` / `tracing.py`
-- `isolation/elevated_protocol.py` → `helper_protocol.go`
-- `tools/tool_outcome.py` / `goal_context.py` / `tool_change_notice.py`
-- `shadow/paths.py` → `shadowpaths.go`
-- `backends/protocol.py` → `internal/backends/protocol.go`
-- `subagent/receipts.py` → `receipts.go`
-- `plugins/extensions.py` → `extensions.go`
-- `subagent/scheduler.py` → `scheduler.go`
-- `observability/metrics.py` → `metrics.go`
-- `agent/prompt_sections.py` → `promptsections.go`
-- `agent/history_writer.py` → `historywriter.go`
-- `crash_forensics.py` → `crashforensics.go`
-- `subagent/suspension.py` → `suspension.go`
-- `queue/heartbeat.py` / `queue/takeover_job.py` / `queue/idempotency.py` → 已迁
-- `hooks/events.py` / `inject.py` / `audit.py` / `config.py` / `manager.py` → 已迁
-- `mcp/client.py` 纯逻辑 / `mcp/oauth.py` / `mcp/credential_projection.py` → 已迁
+| 包 | Python | Go（非测试） | 比值 | 差距来源 |
+|---|---|---|---|---|
+| `media` | 1 086 | 197 | 0.18 | 媒体处理需 ffmpeg 子进程 |
+| `commands` | 318 | 138 | 0.43 | 命令注册表，需插件装载 |
+| `queue` | 3 629 | 1 705 | 0.47 | 消费循环需 Redis Streams |
+| `mcp` | 2 077 | 1 331 | 0.64 | 传输层需子进程 / HTTPS |
+| `memory` | 5 831 | 4 218 | 0.72 | 服务层需 PostgreSQL |
+| `agent` | 24 017 | 19 627 | 0.82 | 运行时装配需 LLM + DB |
+| `hooks` | 1 531 | 1 270 | 0.83 | 执行器需子进程 |
+| `pricing` | 465 | 390 | 0.84 | 价格表需远端更新 |
 
-## 五、后续轮次的路由
+## 四、`core/` 与 `context/` 是下一个主战场
 
-**唯一剩下的整包缺口是 `skill/`。** 建议顺序：
+`core/`（2 834 行）与 `context/`（685 行）合计 3 519 行，其中可做的纯逻辑
+约 2 300 行。这两个目录第 202 轮的清单里**完全没有**。
 
-1. `skill/skillmd.py`(321) — frontmatter 解析，零依赖，先做
-2. `skill/upgrade.py`(240) — 版本比较，零依赖
-3. `skill/manager.py`(772) — 定义解析与清单合并
-4. `skill/store.py`(483) — 路径安全与原子写（tempdir 可测）
-5. `skill/generate.py`(201) — 骨架生成
+建议顺序（纯逻辑优先，行数小的先建立信心）：
 
-完成 `skill/` 之后，**P6 的纯逻辑迁移就到底了**。
+1. `context/claude_md.py`（154）— 指令链组装与 UTF-8 截断
+2. `context/branch_condense.py`（159）— 头尾切分与抽取式摘要
+3. `shadow/lazy.py`（52）+ `shadow/read_through.py`（60）— 小但补齐 `shadow`
+4. `shadow/apply.py`（355）— 原子写与还原（tempdir 可测）
+5. `core/agent_skill_selector.py`（391）— 角色画像与匹配
+6. `core/capabilities.py`（550）— 能力注册表
+7. `core/task_router.py`（1 046）— 最大的一块，最后做
 
-再往下的所有剩余代码都需要真实外部系统（Redis / PostgreSQL / 子进程 /
-git 仓库 / MCP 服务端）才能验证。继续迁移只会增加**不可靠的面积**，
-不会增加可信度。
+## 五、方法上的三条硬规则
 
-## 六、一条方法上的硬规则
+第 141、187、202、208 轮都因对账方法本身出问题而浪费过工作量。规则：
 
-对账必须用**文件级行数比值**，不能只用符号名匹配。
+1. **自动发现目录，不手写清单**。第 202 轮手写 22 个，实际 30 个。
+2. **用文件级行数比值，不用符号名匹配**。整包缺失时符号名扫描查不出
+   任何东西——Python 的函数名在 Go 侧根本不存在，扫描输出与「部分迁移」
+   无法区分。
+3. **比值 0.00 必须逐个核实**。`shadow/` 的 0.00 是包布局差异（逻辑在
+   `internal/isolation`），`interfaces/` 的 0.00 是按设计不迁。直接把它
+   们当成缺口会白做一遍。
 
-理由：整包缺失时（`hooks` / `skill`）符号名扫描查不出任何东西——
-Python 侧的函数名在 Go 侧根本不存在，而扫描输出只报「若干符号未找到」，
-与「部分迁移」无法区分。行数比值 0.00 是一眼可见的。
+## 六、当前总账
+
+```
+Python 总行数              102 469
+Go 生产代码（非测试）      195 000+（skill 包加入后）
+Go 测试代码               ~100 000
+────────────────────────────────────
+57 个包全绿，5 435 个用例，gofmt 0
+
+剩余可真做纯逻辑           2 767 行
+按设计不迁                   600 行
+需真实外部系统             2 500+ 行（含各包装配层）
+```
