@@ -447,3 +447,130 @@ Go 侧（`IterSkillSidecarFiles` + `LoadSkillSidecarFile` + `IterSkillDirs` +
 写成 `filepath.Join("..", "..", "tmp", ...)`，结果 Go 侧返回 0 个技能而
 Python 返回 4 个。差点误判成「实现有 bug」——实际是路径错了。
 
+## 九、切片前的三个障碍（第 234 轮）
+
+上一节说「改成实际调用还差两件决策」。本轮核实后：**决策都不难，但发现了
+三个 Go 侧缺的东西**。
+
+### 决策一：api 层怎么拿 skill root —— 不需要拿
+
+Python 那边：
+
+```python
+def _store_for(user_id="", tenant_id=0, scope=""):
+    return SkillStore(tenant_id=tenant_id, user_id=user_id, scope=scope)
+```
+
+`SkillStore.__init__` 的 `root` 参数默认 `None`，然后
+`resolve_skill_roots(None, ...)` 走默认配置。也就是说**调用方不传 root**。
+
+Go 的 `ResolveSkillRoots(root, tenantID, userID, scope)` 传空串同样走默认
+（`SKILL_STORE_PATH` 环境变量，否则 `./data/skills`）。逐段对照：
+
+| 步骤 | Python | Go |
+|---|---|---|
+| 显式 root | `search=((root, ROOT),)` | 同，`ScopeRoot` |
+| 默认 base | `os.getenv("SKILL_STORE_PATH", DEFAULT_SKILL_ROOT)` | 同 |
+| 身份段校验 | `_safe_segment` | `ValidateSkillIdentitySegment` |
+| 无身份 → 全局共享 | `write=global_shared` | 同 |
+| tenant scope 无 tid | `raise ValueError` | `return error` |
+| search 顺序 | user → tenant → shared | **同** |
+| write_scope 三支 | tenant / user / tenant | **同** |
+
+**结论：`api` 层直接传空串即可，与 Python 行为一致。**
+
+### 决策二：Python 不可用时的降级 —— 反而变好
+
+现在是：
+
+```go
+if h.python == nil {
+    return nil, fmt.Errorf("python engine unavailable, cannot verify skills")
+}
+```
+
+换成 Go 原生后**不需要 Python**，这个分支可以去掉。Python 挂掉时技能校验
+仍能工作——这是**可用性提升**，不是风险。
+
+但 `catalog.tools` 那部分仍需要 Python（工具定义来自 Python，见第七节），
+所以那个分支保留。效果是：Python 挂掉时 tools 校验失败、skills 校验通过。
+
+### 但发现了三个缺口
+
+#### 缺口一：`ResolveSkillRoots` 不追加内置源（本轮已补）
+
+Python 的 `resolve_skill_roots` 每个 return 点都用 `_with_builtin_source(search)`
+包一层：
+
+```python
+def _with_builtin_source(search):
+    for root in builtin_skill_roots():
+        search.append((root, SCOPE_BUILTIN))
+    return search
+```
+
+Go 的 `ResolveSkillRoots` **从未调用** `BuiltinSkillsRoot()`——虽然那个函数
+就在同一个包里。
+
+后果：Go 的 search 只有 user/tenant/shared 三层，**没有内置技能**。原样切换
+会让所有内置技能消失。
+
+本轮补了 `withBuiltinSource(search)`，两个 return 点都套上（显式 root 那个
+不套——源实现如此，`if root: return` 直接返回）。
+
+8 个用例覆盖：内置追加在末尾、有用户身份时顺序是 user→tenant→shared→builtin、
+显式 root 不追加、没有内置目录时不追加、路径重复时不重复追加，以及
+`withBuiltinSource` 自身的三个边界（空列表、追加到末尾、已存在）。
+
+#### 缺口二：`ResolveSkillRoots` 不追加插件技能根（未补）
+
+Python 的 `builtin_skill_roots()` 返回**多个**根：
+
+```python
+def builtin_skill_roots() -> list[Path]:
+    override = os.getenv(BUILTIN_SKILLS_ENV, "").strip()
+    roots = []
+    base = builtin_skills_root()
+    if base is not None:
+        roots.append(base)
+    if not override:
+        from app.plugins.zcode_packages import enabled_skill_roots
+        roots.extend(enabled_skill_roots())    # ← 插件提供的根
+    # 按 resolve 后的路径去重
+```
+
+Go 侧有对应能力：`plugins.EnabledZcodeSkillRoots(root string) []string`。
+
+但两点不同：
+
+1. **它需要一个 `root` 参数**（zcode 包目录），Python 的 `enabled_skill_roots()`
+   不接受参数、自己找位置
+2. **它从未被调用**（只有定义和注释）
+
+而且 `plugins` 与 `skill` **互不依赖**（本轮核实了两个方向的 import 都是零），
+所以 `skill` 引用 `plugins` 不会循环。但需要先想清楚 `root` 从哪来——
+那是配置项，`skill` 包不该知道。
+
+**本轮没补这一块。** 它是切片的第二个前置条件，需要单独一轮做决策
+（`skill` 是否接受一个「额外根提供器」参数，还是由 `api` 层组装）。
+
+#### 缺口三：`EnabledZcodeSkillRoots` 自己也是孤岛
+
+它导出了但零调用——`golangci-lint --enable=unused` 不报导出符号，所以
+第 224–230 轮那轮清理没发现它。
+
+这说明那轮的 unused 清理有个盲区：**只报了未导出的符号**。导出但无调用的
+在库包里不报。缺口二和缺口三其实是同一件事的两面。
+
+### 所以本轮的状态
+
+| 项 | 状态 |
+|---|---|
+| 决策一（root 来源） | 已确定：传空串 |
+| 决策二（降级） | 已确定：去掉 Python 依赖 |
+| 缺口一（内置基础根） | **已补 + 8 用例** |
+| 缺口二（插件技能根） | 未补，需决策 |
+| 实际切片 | **未做** |
+
+比上一轮更接近了，但还差一个决策。**不因为「差一点」就跳过验证直接改**
+——那正是第 233 轮学到的教训。

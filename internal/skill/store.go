@@ -302,6 +302,36 @@ type SkillRoots struct {
 //
 // 第 3 道是硬要求：`scope='tenant'` 没有租户 ID 时无法确定
 // 写哪儿，猜一个等于写进别人的租户。
+// withBuiltinSource 把内置技能目录追加到搜索列表末尾。
+//
+// 对应 Python `store.py` 的 `_with_builtin_source(search)`：内置技能排在
+// **所有用户/租户/共享目录之后**，所以同名时前面的胜出（用户可以覆盖
+// 内置技能）。
+//
+// 三种情形不追加：
+//
+//  1. 没有内置目录（`BuiltinSkillsRoot` 返回 exists=false）
+//  2. 已经在列表里（防止环境变量把它指向已有目录）
+//  3. 列表为空时不追加——那是「显式指定 root」的路径，不应被内置渲染
+//
+// 第 3 条对应源实现：Python 的 `if root: return SkillRoots(search=((root, ROOT),))`
+// 直接返回，没调 `_with_builtin_source`。
+func withBuiltinSource(search [][2]string) [][2]string {
+	if len(search) == 0 {
+		return search
+	}
+	builtin, exists, _ := BuiltinSkillsRoot()
+	if !exists || strings.TrimSpace(builtin) == "" {
+		return search
+	}
+	for _, entry := range search {
+		if entry[0] == builtin {
+			return search
+		}
+	}
+	return append(search, [2]string{builtin, SkillStoreScopeBuiltin})
+}
+
 func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (SkillRoots, error) {
 	// **1. 显式 root**
 	if trimmed := strings.TrimSpace(root); trimmed != "" {
@@ -332,8 +362,9 @@ func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (Skill
 	// **2. 无租户无用户 → 全局共享层**
 	if tenantSegment == "" && userSegment == "" {
 		return SkillRoots{
-			Write:      globalShared,
-			Search:     [][2]string{{globalShared, SkillStoreScopeShared}},
+			Write: globalShared,
+			// **内置技能追在共享层之后**
+			Search:     withBuiltinSource([][2]string{{globalShared, SkillStoreScopeShared}}),
 			WriteScope: SkillStoreScopeShared,
 		}, nil
 	}
@@ -365,7 +396,11 @@ func ResolveSkillRoots(root string, tenantID int64, userID, scope string) (Skill
 		write, writeScope = tenantShared, SkillStoreScopeTenant
 	}
 
-	return SkillRoots{Write: write, Search: search, WriteScope: writeScope}, nil
+	return SkillRoots{
+		Write:      write,
+		Search:     withBuiltinSource(search),
+		WriteScope: writeScope,
+	}, nil
 }
 
 // SkillFilePath 计算一个技能元数据文件的路径。
