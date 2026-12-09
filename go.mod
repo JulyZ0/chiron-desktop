@@ -19,6 +19,7 @@ require (
 	github.com/wailsapp/wails/v3 v3.1.0
 	go.opentelemetry.io/otel v1.47.0
 	golang.org/x/crypto v0.59.0
+	golang.org/x/image v0.48.0
 	golang.org/x/net v0.62.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.50.0
