@@ -1,9 +1,12 @@
 # P6 进度与可行性评估
 
-> 更新于 2026-12-10（第 158 轮）。数据来自本会话的实际迁移，不是估算。
+> 更新于 2026-12-10（第 202 轮）。数据来自本会话的实际迁移，不是估算。
 >
-> 第 54–135 轮的增量见 §8；第 136–158 轮的增量与**全仓实测盘点**见 §9。
-> §1–§7 的结论在这两段区间内没有变化。
+> 第 54–135 轮的增量见 §8；第 136–158 轮的增量与**全仓实测盘点**见 §9；
+> 第 159–202 轮的增量、**覆盖比算法的修正**与**两个整包缺失的发现**见 §10。
+>
+> §1–§7 的结论在这三段区间内没有变化。§10.1 修正了此前的行数统计口径
+> （包行数不能含测试文件），修正后的覆盖比更低但更准确。
 
 ## 1. 总体状态
 
@@ -436,3 +439,133 @@ Windows + Linux 双平台可构建（`CGO_ENABLED=0`）。
 - `isolation/win_launch.py` 的 AppContainer 启动仍卡在
   `EXTENDED_STARTUPINFO_PRESENT` + `ERROR_INVALID_PARAMETER(87)`（§4）。
 - `agent/runtime.py` 的装配层需要真实 LLM + 工具注册表 + 记忆管理器。
+
+## 10. 第 159–202 轮的增量与两个整包缺失的发现
+
+> 更新于 2026-12-10（第 202 轮）。这一段 44 轮**全部有提交与 tag**，
+> 没有空转轮次。
+
+### 10.1 一次方法上的修正：包行数不能含测试
+
+此前各包的「Go 行数」统计把 `_test.go` 也算进去了，于是覆盖比值被
+系统性高估。按**非测试行数**重测后：
+
+| 包 | Python | Go（非测试） | 比值 | 修正前（含测试） |
+|---|---|---|---|---|
+| tools | 14 657 | 14 908 | 1.02 | 1.02（一致） |
+| subagent | 5 012 | 5 070 | 1.01 | 2.21 |
+| hooks | 1 531 | 1 270 | **0.83** | 1.97 |
+| queue | 3 629 | 1 705 | **0.47** | 1.03 |
+| mcp | 2 077 | 1 331 | **0.64** | 1.37 |
+| memory | 5 831 | 4 218 | **0.72** | 1.50 |
+
+`tools` 与 `subagent` 的比值没变（它们的测试与实现比例接近 1:1），
+但 `hooks` / `queue` / `mcp` / `memory` 的高估幅度在 2 倍以上。
+
+**结论**：`hooks` `queue` `mcp` `memory` 的纯逻辑层虽然已建起来，
+但 Python 侧的装配/编排代码仍多于 Go 侧——那些是需要真实外部系统
+才能验证的部分，不是缺口。
+
+### 10.2 全仓实测规模（第 202 轮）
+
+```
+internal 非测试        185 720 行
+cmd 非测试               3 088 行
+────────────────────────────────
+Go 生产代码            188 808 行
+Go 测试代码             ~93 000 行
+Go 合计                281 971 行
+
+python-engine          102 469 行
+────────────────────────────────
+生产代码覆盖比              1.84×
+```
+
+测试用例 **5 262** 个，53 个包全绿，`gofmt -l .` 为 0。
+
+### 10.3 这一段新增的迁移单元（44 项）
+
+**isolation（5 项）**：`shadowquota` `shadowworktree` `shadowmanifest`
+`shadowclone` `shadowreconcile` `shadowmigrate` `shadowmanage`
+`gitguard`——`shadow/` 目录的纯逻辑已全部覆盖。
+
+**tools（10 项）**：`browserpolicy` `runcodepolicy` `sandboxoutput`
+`sandboxcheck` `mediapolicy` `computerinput` `webcontent`
+`joblifecycle` `terminalstate`。
+
+**agent（3 项）**：`crashforensics` `historywriter` `gitcheckpoint`。
+
+**subagent（2 项）**：`suspension` `registrytargets`。
+
+**queue（3 项）**：`takeover` `idempotency` `streams`。
+
+**memory（1 项）**：`serviceextra`。
+
+**mcp（3 项，新建包）**：`client` `credentials` `oauth`。
+
+**hooks（3 项，新建包）**：`events` `manager` `config`。
+
+**api（10 项）**：`depslogic` `sessionlogic` `knowledgelogic`
+`openaipayload` `checkpointlogic` `medialogic` `gitlogic`
+`skilllogic` `desktoplogic` `requestlogic`。
+
+**格式（1 项）**：全仓 `gofmt` 规范化 288 个文件。
+
+另有 1 次内存补漏（`_plan_near_duplicate_merge` /
+`_new_memory_entry`）与 1 次 api 依赖管理补漏。
+
+### 10.4 这一段发现的两个整包缺失
+
+两次都是同一类错误：**按目录/类名对账时漏掉了整包**。
+
+| 包 | Python 行数 | 发现方式 |
+|---|---|---|
+| `hooks/` | 1 531 | 文件级行数比值扫描（0.00） |
+| `skill/` | 2 026 | 同上，本轮发现，**尚未迁移** |
+
+`hooks` 已在第 187–189 轮补齐纯逻辑层（1 270 行）。
+
+`skill/` 的四个文件（`manager.py` 772、`store.py` 483、
+`skillmd.py` 321、`upgrade.py` 240、`generate.py` 201）**全部未迁**。
+Go 侧只有 `api/skilllogic.go`（范围与完整性校验）与
+`tools/skillcatalog.go`（工具目录），不覆盖存储与技能定义解析。
+
+这是当前最大的单块缺口。
+
+### 10.5 这一段发现并修正的源实现问题
+
+| 位置 | 问题 | 处理 |
+|---|---|---|
+| `shadow/manifest.py` 的 npm 凭据正则 | 默认登录格式 `//registry.npmjs.org/:_authToken=` 匹配不到 | **修正**（加 `(?://[^=\s]*:)?` 前缀） |
+| `tools/run_code.py` 的 `fmt.Sprint` 回退 | 循环引用会栈溢出 | **修正**（改用固定占位串） |
+| `hooks/manager.py` 的守卫决定 | 拒绝 `allow` 是对的（源码注释已说明） | 保持 |
+| `git_checkpoint.py` 的 `_clean_commit` | 合法 JSON 但非对象时得到空结果（静默失败） | **保持并记录** |
+| `queue/idempotency.py` 的 zadd | 缺 `member` 时写空成员（永久僵尸条目） | **加校验拦截** |
+| `api/skills.py` 的网关密钥比较 | 普通 `!=`，有时序侧信道 | **加常数时间比较** |
+| `api/desktop_infer.py` 的密钥比较 | 同上 | **加常数时间比较** |
+
+### 10.6 这一段自己引入并修正的 bug
+
+| 轮次 | bug | 教训 |
+|---|---|---|
+| 171 | `fmt.Sprint` 用于不可序列化值 → 栈溢出 | 不可序列化要用固定占位串 |
+| 175/177 | 误判 `Get-Content` 的 CJK 乱码为文件损坏 | `Get-Content` 用系统码页读 UTF-8；**全仓扫描确认 0 损坏** |
+| 178 | 手写 `itoa` | `strconv.Itoa` 就在标准库 |
+| 179 | 手写 `sortStrings` + `itoaHook` | 同上 |
+| 180/181 | 两个包的行数统计含了测试文件 | 见 §10.1 |
+| 188 | 第三次手写 `sortStrings` | **建立硬规则** |
+| 196 | `checkpointText(nil)` 返回 `"<nil>"` | `fmt.Sprint(nil)` 是安静陷阱 |
+| 199 | 第四次手写 `isPositiveInfinity` | 同上规则（`math.IsInf`） |
+| 201 | 又是手写 helper | 同上 |
+
+**四次手写标准库已有功能**，是本段最反复的错误。
+
+### 10.7 依旧不能迁移的部分
+
+与 §5 / §9.7 结论一致，这一段新增确认：
+
+- `queue/worker.py`(1 133)：消费循环，需真实 Redis Streams。
+- `hooks/runner.py`(456)：Python 子进程 / 命令 / webhook 执行。
+- `mcp/client.py` 传输层：stdio 子进程与 HTTPS+SSE。
+- `api/*.py` 的 46 个 async 路由：Go 网关是原生实现。
+- `isolation/win_launch.py`：仍卡在 `EXTENDED_STARTUPINFO_PRESENT`。

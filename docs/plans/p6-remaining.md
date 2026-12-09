@@ -1,67 +1,111 @@
 # P6 剩余未覆盖清单
 
-> 第 142 轮对账结果。方法是：抽取 `python-engine/app/**/*.py` 的公开
-> 函数与类名，在 `internal/**/*.go` 里按驼峰变形匹配。只比对**行为符号**
-> （`def` / `class`），不比对常量——Go 侧常量命名习惯不同，按名匹配会
-> 大量误报。
+> 第 202 轮重新对账。方法：**文件级行数比值**（Python 行数 vs Go 非测试行数），
+> 而不是符号名匹配。
+>
+> 第 142 轮那份用符号名匹配，假阳性太多（类名、方法与函数在 Go 里用法不同）；
+> 且漏掉了两个整包（`hooks` / `skill`）——它们不在任何 Python 类的名下。
+> 行数比值能直接暴露「这个包的 Go 侧是不是空的」。
 
 ## 结论
 
-228 个文件仍有未覆盖的行为符号。但**真正值得做的只有约 15 个**，
-其余属于「按设计不迁移」或「需要真实进程/网络/DB 才能验证」。
+**22 个 Python 目录里有 20 个的纯逻辑层已完成**，剩下的是：
 
-## 一、按设计不迁移（不计入缺口）
+1. `skill/`（2 026 行）—— **整包未迁**，当前最大缺口
+2. 各包的装配/编排层 —— 需要真实 Redis / DB / 子进程才能验证
 
-| 类别 | 文件 | 行数 | 理由 |
-|---|---|---|---|
-| HTTP 路由 | `api/deps.py`、`api/knowledge.py`、`api/skills.py`、`api/memory.py`、`api/internal_subagent.py` | ~4 800 | Go 网关是原生实现，路由形状本来就与 FastAPI 不同 |
-| 进程装配 | `agent/runtime.py`、`agent/event_sink.py`、`isolation/win_launch.py`、`isolation/win_token.py` | ~3 000 | 需要真实进程/令牌令牌才能验证 |
-| 外部传输 | `mcp/client.py`、`mcp/oauth.py`、`db_client.py` | ~2 300 | 需要真实 MCP 服务端 / OAuth 提供方 / 数据库 |
-| Git 操作 | `agent/git_checkpoint.py`、`shadow/worktree.py`、`shadow/manager.py` | ~5 300 | 需要真实 git 仓库与并发场景 |
-| 队列/Redis | `queue/worker.py`、`queue/takeover_job.py`、`queue/heartbeat.py`、`run_registry.py` | ~1 900 | 需要真实 Redis |
-| 技能存储 | `skill/store.py` | 483 | 需要真实文件系统与市场远端 |
+## 一、按目录的实测覆盖（第 202 轮）
+
+| 包 | Python | Go（非测试） | 比值 | 判断 |
+|---|---|---|---|---|
+| **skill** | **2 026** | **0** | **0.00** | **整包缺失** |
+| queue | 3 629 | 1 705 | 0.47 | 编排层需 Redis |
+| mcp | 2 077 | 1 331 | 0.64 | 传输层需 I/O |
+| memory | 5 831 | 4 218 | 0.72 | 服务层需 DB |
+| agent | 24 017 | 19 627 | 0.82 | 运行时装配需 DB |
+| hooks | 1 531 | 1 270 | 0.83 | 执行器需子进程 |
+| subagent | 5 012 | 5 070 | 1.01 | ✅ |
+| tools | 14 657 | 14 908 | 1.02 | ✅ |
+| observability | 569 | 610 | 1.07 | ✅ |
+| knowledge | 1 982 | 2 881 | 1.45 | ✅ |
+| gateway | 3 703 | 5 694 | 1.54 | ✅ |
+| providers | 2 104 | 3 269 | 1.55 | ✅ |
+| plugins | 2 341 | 3 726 | 1.59 | ✅ |
+| backends | 1 348 | 2 345 | 1.74 | ✅ |
+| isolation | 4 969 | 9 352 | 1.88 | ✅ |
+| api | 9 666 | 56 687 | 5.86 | ✅ Go 网关为原生实现 |
+
+比值 ≥ 1.0 表示 Go 侧代码量不少于 Python（Go 更啰嗦属正常）。
+比值 < 0.8 且差距大的，都是**需要真实外部系统**的部分。
 
 ## 二、真正可做的纯逻辑（按价值排序）
 
 | 文件 | 行数 | 内容 | 依赖 |
 |---|---|---|---|
-| `subagent/scheduler.py` | 478 | 写调度器：写路径集合归一、**区间重叠检测**、并发上限 | 零 |
-| `observability/metrics.py` | 1 250 | 指标定义：名称、类型、标签、分位数 | 零（定义层） |
-| `plugins/extensions.py` | 375 | 租户能力解析、扩展装载报告 | 零 |
-| `subagent/receipts.py` | 216 | 宿主回执：工作区快照与差异 | 零 |
-| `backends/protocol.py` | 141 | 后端协议类型定义 | 零 |
-| `shadow/paths.py` | 130 | 影子路径：安全段清洗、根校验 | 零 ✅ **已迁移** |
-| `agent/prompt_sections.py` | 425 | 提示分段顺序与差异 | 部分已有 |
-| `subagent/child_context.py` | 320 | 子代理上下文渲染 | 零 |
-| `agent/history_writer.py` | 776 | 消息持久化与折叠投影 | 需 DB |
-| `crash_forensics.py` | 489 | 崩溃取证报告 | 需文件系统 |
-| `subagent/suspension.py` | 230 | 挂起与等待 | 需 DB |
-| `agent/interactions.py` | 24 存量 | 交互状态机 | 需 Redis |
-| `agent/checkpoint_maintenance.py` | 675 | 检查点 GC | 需 git |
+| `skill/manager.py` | 772 | 技能定义解析、作用域解析、前后端清单合并 | 零 |
+| `skill/store.py` | 483 | 技能存储：路径安全、原子写、版本目录 | 文件系统（可用 tempdir） |
+| `skill/skillmd.py` | 321 | SKILL.md 的 frontmatter 解析与校验 | 零 |
+| `skill/upgrade.py` | 240 | 版本比较与升级决策 | 零 |
+| `skill/generate.py` | 201 | 技能骨架生成 | 零 |
 
-## 三、已确认完成但按名匹配误报的
+**`skill/` 的全部五个文件都是可测的纯逻辑**（`store.py` 只需 tempdir）。
+合计 2 026 行，是当前单块价值最高的目标。
 
-这些文件曾被认为有缺口，实际已完整迁移，只是 Go 侧命名不同：
+## 三、按设计不迁移（不计入缺口）
+
+| 类别 | 文件 | 行数 | 理由 |
+|---|---|---|---|
+| HTTP 路由 | `api/*.py` 的 46 个 async 路由 | ~7 000 | Go 网关是原生实现，路由形状本就不同 |
+| 进程装配 | `agent/runtime.py`、`agent/event_sink.py`、`isolation/win_launch.py`、`isolation/win_token.py` | ~9 000 | 需要真实进程/令牌才能验证 |
+| 外部传输 | `mcp/client.py` 传输层、`db_client.py` | ~1 500 | 需要真实 MCP 服务端 / 数据库 |
+| 队列消费 | `queue/worker.py`、`watchdog_job.py` | ~1 400 | 需要真实 Redis Streams |
+| 钩子执行 | `hooks/runner.py` | 456 | 需要真实子进程 / HTTP |
+| Git 编排 | `agent/git_checkpoint.py` 的 snapshot/restore 主体 | ~1 500 | 需要真实 git 仓库 |
+
+## 四、已确认完成但曾被误报为缺口的
+
+第 141 轮与第 187 轮都因**符号名匹配的假阳性**浪费过一次工作量
+（先写了 400 / 700 行才发现重复）。以下均为**已完整迁移**，勿再重做：
 
 - `subagent/store.py`（SQL 常量 → `Subagent*SQL`）
 - `isolation_policy.py`（常量 → Go 集合变量）
 - `observability/genai.py` / `tool_spans.py` / `trace_context.py` / `tracing.py`
-- `isolation/elevated_protocol.py` → `helper_protocol.go` 早已完整覆盖
+- `isolation/elevated_protocol.py` → `helper_protocol.go`
 - `tools/tool_outcome.py` / `goal_context.py` / `tool_change_notice.py`
+- `shadow/paths.py` → `shadowpaths.go`
+- `backends/protocol.py` → `internal/backends/protocol.go`
+- `subagent/receipts.py` → `receipts.go`
+- `plugins/extensions.py` → `extensions.go`
+- `subagent/scheduler.py` → `scheduler.go`
+- `observability/metrics.py` → `metrics.go`
+- `agent/prompt_sections.py` → `promptsections.go`
+- `agent/history_writer.py` → `historywriter.go`
+- `crash_forensics.py` → `crashforensics.go`
+- `subagent/suspension.py` → `suspension.go`
+- `queue/heartbeat.py` / `queue/takeover_job.py` / `queue/idempotency.py` → 已迁
+- `hooks/events.py` / `inject.py` / `audit.py` / `config.py` / `manager.py` → 已迁
+- `mcp/client.py` 纯逻辑 / `mcp/oauth.py` / `mcp/credential_projection.py` → 已迁
 
-第 141 轮就因这一点白跑了一次（先写了 400 行才发现重复）。
+## 五、后续轮次的路由
 
-## 四、后续轮次的路由
+**唯一剩下的整包缺口是 `skill/`。** 建议顺序：
 
-优先顺序（纯逻辑优先，行数小的先做）：
+1. `skill/skillmd.py`(321) — frontmatter 解析，零依赖，先做
+2. `skill/upgrade.py`(240) — 版本比较，零依赖
+3. `skill/manager.py`(772) — 定义解析与清单合并
+4. `skill/store.py`(483) — 路径安全与原子写（tempdir 可测）
+5. `skill/generate.py`(201) — 骨架生成
 
-1. `shadow/paths.py` — ✅ 已完成（第 142 轮）
-2. `backends/protocol.py` — 协议类型，141 行
-3. `subagent/receipts.py` — 工作区快照，216 行
-4. `plugins/extensions.py` — 租户能力，375 行
-5. `subagent/scheduler.py` — 重叠检测，478 行
-6. `observability/metrics.py` — 指标定义，1250 行
-7. `agent/prompt_sections.py` — 提示分段（补余量）
+完成 `skill/` 之后，**P6 的纯逻辑迁移就到底了**。
 
-超过上面这些之后，剩下的都需要真实外部系统才能验证。
-继续迁移只会增加不可靠的面积，不会增加可信度。
+再往下的所有剩余代码都需要真实外部系统（Redis / PostgreSQL / 子进程 /
+git 仓库 / MCP 服务端）才能验证。继续迁移只会增加**不可靠的面积**，
+不会增加可信度。
+
+## 六、一条方法上的硬规则
+
+对账必须用**文件级行数比值**，不能只用符号名匹配。
+
+理由：整包缺失时（`hooks` / `skill`）符号名扫描查不出任何东西——
+Python 侧的函数名在 Go 侧根本不存在，而扫描输出只报「若干符号未找到」，
+与「部分迁移」无法区分。行数比值 0.00 是一眼可见的。
