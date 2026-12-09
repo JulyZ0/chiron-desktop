@@ -1,6 +1,7 @@
 package isolation
 
 import (
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"os"
 	"path/filepath"
 	"strings"
@@ -294,11 +295,11 @@ func ResolveShadowRead(path, worktreeRoot, fallback string, hasFallback bool) st
 // 返回 `("", false)` 表示 path 不在 root 之下（对应 Python 的
 // `ValueError`）。
 func shadowRelativeTo(path, root string) (string, bool) {
-	resolvedPath, err := shadowResolve(path)
+	resolvedPath, err := pathresolve.Resolve(path)
 	if err != nil {
 		return "", false
 	}
-	resolvedRoot, err := shadowResolve(root)
+	resolvedRoot, err := pathresolve.Resolve(root)
 	if err != nil {
 		return "", false
 	}
@@ -314,53 +315,6 @@ func shadowRelativeTo(path, root string) (string, bool) {
 		return "", false
 	}
 	return relative, true
-}
-
-// shadowResolve 解析一个路径到绝对的真实路径。
-//
-// **必须处理「路径不存在」**——而那正是需要穿透的情形。
-//
-// `filepath.EvalSymlinks` 是全有或全无的：路径最末一段
-// 不存在就整个失败。而 `Path.resolve()` 会解析已存在的部分。
-//
-// 我第一版直接返回错误，于是 `ResolveShadowRead` 在「文件尚未
-// 物化」时走不到穿透分支——**而未物化正是穿透存在的唯一理由**。
-//
-// 修法是逐级向上找第一个存在的祖先，解析它，再把剩余部分
-// 拼回去。这与 `internal/skill/store.go` 的 `resolveForContainment`
-// 是**同一个修法的第二份实现**——如果出现第三份，该提取成
-// 共享函数。
-func shadowResolve(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-		return resolved, nil
-	}
-
-	// **逐级向上**
-	remainder := make([]string, 0, 8)
-	current := absolute
-	for {
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		remainder = append([]string{filepath.Base(current)}, remainder...)
-		current = parent
-
-		resolved, err := filepath.EvalSymlinks(current)
-		if err != nil {
-			continue
-		}
-		parts := make([]string, 0, len(remainder)+1)
-		parts = append(parts, resolved)
-		parts = append(parts, remainder...)
-		return filepath.Join(parts...), nil
-	}
-
-	return filepath.Clean(absolute), nil
 }
 
 // ResolveShadowListRoots 返回列目录时该看哪些根。

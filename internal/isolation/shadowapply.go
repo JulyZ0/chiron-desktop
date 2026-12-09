@@ -2,6 +2,7 @@ package isolation
 
 import (
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"path/filepath"
 	"strings"
 )
@@ -113,13 +114,13 @@ func ShadowApplyTarget(root, relative string) (string, error) {
 		return "", fmt.Errorf("unsafe relative path: %q", relative)
 	}
 
-	resolvedRoot, err := shadowResolve(root)
+	resolvedRoot, err := pathresolve.Resolve(root)
 	if err != nil {
 		return "", fmt.Errorf("project root unresolvable: %v", err)
 	}
 
 	candidate := filepath.Join(resolvedRoot, filepath.FromSlash(normalized))
-	resolvedCandidate, err := shadowResolve(candidate)
+	resolvedCandidate, err := pathresolve.Resolve(candidate)
 	if err != nil {
 		return "", fmt.Errorf("path unresolvable: %v", err)
 	}

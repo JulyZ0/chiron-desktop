@@ -3,6 +3,7 @@ package skill
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"os"
 	"path/filepath"
 	"sort"
@@ -424,7 +425,7 @@ func DedupeSkillRoots(roots []string) []string {
 
 	for _, root := range roots {
 		key := root
-		if resolved, err := resolveForContainment(root); err == nil {
+		if resolved, err := pathresolve.Resolve(root); err == nil {
 			key = resolved
 		}
 		if _, exists := seen[key]; exists {

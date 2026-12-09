@@ -2,6 +2,7 @@ package subagent
 
 import (
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,27 +158,7 @@ func resolveForClaim(target string) string {
 		return resolved
 	}
 	// **尽量解析已存在的前缀**
-	return resolveExistingPrefix(absolute)
-}
-
-// resolveExistingPrefix 解析路径里已存在的部分。
-func resolveExistingPrefix(absolute string) string {
-	remaining := make([]string, 0, 8)
-	current := absolute
-	for {
-		if resolved, err := filepath.EvalSymlinks(current); err == nil {
-			for i := len(remaining) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, remaining[i])
-			}
-			return resolved
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			return absolute
-		}
-		remaining = append(remaining, filepath.Base(current))
-		current = parent
-	}
+	return pathresolve.ResolveAbsolute(absolute)
 }
 
 // NormalizeWritePaths 归一写路径声明。

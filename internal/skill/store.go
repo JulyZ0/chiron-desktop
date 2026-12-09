@@ -2,6 +2,7 @@ package skill
 
 import (
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -180,7 +181,7 @@ func (e SkillPathError) Error() string { return e.Message }
 // `EvalSymlinks` 会失败——那就退回用清理后的绝对路径。没有
 // 符号链接可跟随，路径本身是安全的。
 func ContainedPath(root, relative string) (string, error) {
-	resolvedRoot, err := resolveForContainment(root)
+	resolvedRoot, err := pathresolve.Resolve(root)
 	if err != nil {
 		return "", SkillPathError{
 			Relative: relative,
@@ -189,7 +190,7 @@ func ContainedPath(root, relative string) (string, error) {
 	}
 
 	candidate := filepath.Join(resolvedRoot, relative)
-	resolvedCandidate, err := resolveForContainment(candidate)
+	resolvedCandidate, err := pathresolve.Resolve(candidate)
 	if err != nil {
 		return "", SkillPathError{
 			Relative: relative,
@@ -212,7 +213,7 @@ func ContainedPath(root, relative string) (string, error) {
 // 搜索层里（用户 / 租户 / 共享 / 内置），只要落在其中一层内
 // 就是合法的。
 func ContainedInAny(path string, roots []string) (string, error) {
-	resolved, err := resolveForContainment(path)
+	resolved, err := pathresolve.Resolve(path)
 	if err != nil {
 		return "", SkillPathError{
 			Relative: path,
@@ -220,7 +221,7 @@ func ContainedInAny(path string, roots []string) (string, error) {
 		}
 	}
 	for _, root := range roots {
-		resolvedRoot, err := resolveForContainment(root)
+		resolvedRoot, err := pathresolve.Resolve(root)
 		if err != nil {
 			continue
 		}
@@ -232,52 +233,6 @@ func ContainedInAny(path string, roots []string) (string, error) {
 		Relative: path,
 		Message:  fmt.Sprintf("skill path escapes store: %q", path),
 	}
-}
-
-// resolveForContainment 解析一个路径用于包含检查。
-//
-// **这里有一个必须处理的细节**：`filepath.EvalSymlinks` 是
-// 全有或全无的——路径最末一段不存在就整个失败。
-//
-// 直接退回清理后的绝对路径是**错的**：
-// `root/escape/file.txt` 里 `file.txt` 不存在，但 `escape` 是一个
-// 指向根外的符号链接。字符串上它在根内，**实际上它在根外**。
-//
-// 所以逐级向上找**第一个存在的祖先**，解析它，再把
-// 剩余部分拼回去。
-func resolveForContainment(path string) (string, error) {
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := filepath.EvalSymlinks(absolute); err == nil {
-		return resolved, nil
-	}
-
-	// **逐级向上**
-	remainder := make([]string, 0, 8)
-	current := absolute
-	for {
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		remainder = append([]string{filepath.Base(current)}, remainder...)
-		current = parent
-
-		resolved, err := filepath.EvalSymlinks(current)
-		if err != nil {
-			continue
-		}
-		// **拼回剩余部分**
-		parts := make([]string, 0, len(remainder)+1)
-		parts = append(parts, resolved)
-		parts = append(parts, remainder...)
-		return filepath.Join(parts...), nil
-	}
-
-	// **一直到根都不存在**：用清理后的绝对路径
-	return filepath.Clean(absolute), nil
 }
 
 // isWithin 判断 candidate 是否在 root 之内（含等于）。

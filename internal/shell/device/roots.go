@@ -12,6 +12,7 @@ package device
 
 import (
 	"encoding/json"
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -87,32 +88,7 @@ func canonicalizeDir(input string) string {
 	if err != nil {
 		return ""
 	}
-	return stripWindowsVerbatim(resolveExistingDirPrefix(abs))
-}
-
-// resolveExistingDirPrefix 解析路径里已存在的部分。
-//
-// **从最深一级向上找第一个能解析的祖先**，解析它，再把剩余部分拼回。
-// 一条路径的末几段不存在时，它的符号链接风险全部集中在**已存在的那段**
-// ——那正是要解析的地方。
-func resolveExistingDirPrefix(absolute string) string {
-	remaining := make([]string, 0, 8)
-	current := absolute
-	for {
-		if resolved, err := filepath.EvalSymlinks(current); err == nil {
-			for i := len(remaining) - 1; i >= 0; i-- {
-				resolved = filepath.Join(resolved, remaining[i])
-			}
-			return resolved
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			// **一路到根都解析不了**：退回原值
-			return absolute
-		}
-		remaining = append(remaining, filepath.Base(current))
-		current = parent
-	}
+	return stripWindowsVerbatim(pathresolve.ResolveAbsolute(abs))
 }
 
 // compareKey 对应 approved-roots.cjs compareKey：分隔符统一成 /、去尾斜杠、按平台折叠大小写。
