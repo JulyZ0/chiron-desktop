@@ -117,7 +117,7 @@ func BuildEgressCapability(decision ...IsolationDecision) EgressCapability {
 		}
 	}
 
-	reason := fmt.Sprintf("生效档位是 %s，它不置管网络", d.Effective)
+	reason := fmt.Sprintf("生效档位是 %s，它不管网络", d.Effective)
 	if containerAvailable {
 		reason += "；本机可用 container 档（切过去才有内核层边界）"
 	} else {

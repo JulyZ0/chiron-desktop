@@ -15,6 +15,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
@@ -276,14 +277,28 @@ func egressPolicyActive(networkPolicy string) bool {
 	return networkPolicy == NetworkPolicyOffline
 }
 
+// egressState 返回当前的出站能力判定。
+//
+// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/system/egress-capability")`。
+//
+// 判定本身由 `isolation.BuildEgressCapability()` 算，它与 Python 的
+// `egress_capability()` 逐行对应：
+//
+//	enforced 分支    4 字段（level / effective_isolation /
+//	                     container_available / reason）—— 没有 limitation
+//	cooperative 分支 5 字段（+ limitation）
+//
+// Go 侧的 `Limitation` 在 enforced 分支里是零值，而 `omitempty`
+// 让它不输出——所以两边 JSON 字段集合相同。
+//
+// **行为变化**：
+//
+//	Source 从 "engine" / "no-engine" / "unreachable" 改成 "local"
+//	不再需要引擎，所以没有 "unreachable" 这个分支
+//
+// `ctx` 保留在签名里以免改所有调用方，但本函数不再用它
+// ——本地计算不会阻塞。
 func (h *IsolationHandler) egressState(ctx context.Context) egressCapability {
-	if h == nil || h.python == nil {
-		return egressCapability{
-			Level:  "unknown",
-			Reason: "网关未配置引擎客户端，无法读取生效隔离档位",
-			Source: "no-engine",
-		}
-	}
 	h.egressMu.Lock()
 	cached := h.egressCache
 	fresh := cached.Level != "" && time.Since(h.egressAt) < egressCapabilityTTL
@@ -293,20 +308,19 @@ func (h *IsolationHandler) egressState(ctx context.Context) egressCapability {
 		return cached
 	}
 
-	var out egressCapability
-	err := h.python.GetJSON(ctx, "/v1/system/egress-capability", &out,
-		engine.WithRequestTimeout(egressCapabilityTimeout), engine.WithoutRetry())
-	if err != nil {
-		return egressCapability{
-			Level:  "unknown",
-			Reason: "读不到引擎的隔离能力判定：" + err.Error(),
-			Source: "unreachable",
-		}
+	built := isolation.BuildEgressCapability()
+	out := egressCapability{
+		Level:              built.Level,
+		EffectiveIsolation: built.EffectiveIsolation,
+		ContainerAvailable: built.ContainerAvailable,
+		Reason:             built.Reason,
+		Limitation:         built.Limitation,
+		Source:             "local",
 	}
 	if out.Level == "" {
 		out.Level = "unknown"
 	}
-	out.Source = "engine"
+
 	h.egressMu.Lock()
 	h.egressCache = out
 	h.egressAt = time.Now()

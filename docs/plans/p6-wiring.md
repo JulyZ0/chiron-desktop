@@ -1113,3 +1113,111 @@ Python: 1 个   Go: 1 个
 
 那之后 A 级就空了——剩下的全是 C 级（Go 侧没有对应能力，要先迁移）和
 不可切（通用代理、Python 定义的运行时状态）。
+
+## 十六、第五个切片：出站能力判定（第 240 轮）
+
+### 结构逐行对应，但差一个字
+
+Python 的 `egress_capability()` 与 Go 的 `BuildEgressCapability()` 是同一
+套逻辑两个写法：`enforced` 分支 4 字段（无 `limitation`）、`cooperative`
+分支 5 字段。Go 侧靠 `Limitation` 的零值 + `omitempty` 达到同样的 JSON。
+
+切换后 api 层变成：
+
+```go
+built := isolation.BuildEgressCapability()
+out := egressCapability{
+    Level:              built.Level,
+    EffectiveIsolation: built.EffectiveIsolation,
+    ContainerAvailable: built.ContainerAvailable,
+    Reason:             built.Reason,
+    Limitation:         built.Limitation,
+    Source:             "local",
+}
+```
+
+**行为变化写进注释了**：`Source` 从 `"engine"` / `"no-engine"` /
+`"unreachable"` 三类变成单一的 `"local"` —— 本地计算不会失败，所以没有
+「读不到」这个分支。缓存逻辑保留（`egressCapabilityTTL`）。
+
+### 跨语言对比抓到一个错字
+
+两边各自输出 JSON 后逐字段比对：
+
+```
+Python 字段: 5   Go 字段: 5
+字段集合相同: True
+差异:
+  reason: py='生效档位是 low_il，它不管网络；本机也没有可用的 container 档'
+          go='生效档位是 low_il，它不置管网络；本机也没有可用的 container 档'
+```
+
+**Go 多了一个「置」字**，而且是语序不同（「不管」vs「不置管」）。这是用户
+可见文案，不影响功能，但两个实现应该看起来一致。
+
+修正后重新对比：**差异数 0**。
+
+### 三次定位才找到那一个字
+
+第一次按整行 `fmt.Sprintf("生效档位是 %s，它不置管网络；", d.Effective)`
+替换 → MISS。原因是我猜的文案与实际不完全一致。
+
+第二次读 `repr` 仍是乱码（PowerShell 控制台对 UTF-8 中文的显示问题）。
+
+第三次导出**每个字符的码点**才看清：
+
+```
+U+5B83 它
+U+4E0D 不
+U+7F6E 置     ← Python 没有这个
+U+7BA1 管
+U+7F51 网
+U+7EDC 络
+```
+
+然后做**字符级替换**（`它不置管网络` → `它不管网络`）成功。
+
+**教训**：中文文案的差异定位不能依赖控制台显示，要导码点或写文件再用
+`read` 工具看。
+
+### 一次重复造测试
+
+写测试时用了 `TestBuildEgressCapabilityCooperative` 与
+`TestBuildEgressCapabilityEnforced` 两个名字，编译报错——`status_test.go`
+里**已有同名测试**且已覆盖 level / limitation / effective_isolation / socket。
+
+这是第 212 轮「先对账再动手」那条规则又犯了一次。删掉重复部分，只保留
+三条新增价值的断言：
+
+1. `TestEgressCapabilityReasonMatchesPython` —— 前缀与 Python 一致，且不含
+   已修正的错字「不置管」
+2. `TestEgressCapabilityOtherLevels` —— `none` / `job` 档也是 cooperative
+   （`status_test.go` 只测了 low_il 与 container）
+3. `TestEgressCapabilityEnforcedReason` —— enforced 的 reason 提到
+   `container` 与 `--network none`
+
+### 累计
+
+| 轮次 | 动作 | `pythonClient` |
+|---|---|---|
+| 236 前 | — | 227 |
+| 236 | 技能列表 | 226 |
+| 237 | zcode 插件列表 | 225 |
+| 238 | 插件命令列表 | 224 |
+| 239 | 内置插件列表 | 223 |
+| 240 | 出站能力判定 | **222** |
+
+**五个切片，222 / 227。A 级候选清零。**
+
+### A 级清零意味着什么
+
+剩下 21 处 `GetJSON` 全是 C 级或不可切：
+
+- **C 级**：`/internal/deps/*`(5)、`/info`、`/internal/diagnostics/tables`、
+  `/v1/system/browser-status`、jobs(2)、`knowledge-runtime` —— Go 侧**没有**
+  对应能力，要先迁移代码，不是重新接线
+- **不可切**：`/v1/tools`(2)（工具定义由 Python 注入）、通用代理(3)
+
+**「切换」这条路到这里走完了。** 再往前是「迁移新代码」，那是另一种工作
+性质：不是验证两个实现等价，而是**实现一个还不存在的实现**。
+
