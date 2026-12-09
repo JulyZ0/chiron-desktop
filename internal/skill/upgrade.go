@@ -204,8 +204,14 @@ type SkillDef struct {
 	Compatibility string
 	AllowedTools  []string
 	Metadata      map[string]any
-	AutoInject    bool
-	Origin        string
+	// Attachments 是附件的相对路径列表。
+	Attachments []string
+	// SourceDir 是技能目录的绝对路径（仅内部使用，不入序列化）。
+	SourceDir  string
+	AutoInject bool
+	Origin     string
+	// Scope 是技能所在的层。
+	Scope string
 }
 
 // UpgradeOutcome 是一次升级的结果。
@@ -247,14 +253,25 @@ func SkillDict(skill SkillDef) map[string]any {
 	for _, tool := range skill.AllowedTools {
 		tools = append(tools, tool)
 	}
+	attachments := make([]any, 0, len(skill.Attachments))
+	for _, item := range skill.Attachments {
+		attachments = append(attachments, item)
+	}
+	// **`exec` 是嵌套对象，不是两个平铺键**
+	//
+	// 源实现的 `to_dict()` 返回 `{"exec": {"type":..., "source":...}}`。
+	// 平铺成 `exec_type` + `source` 会让读 `payload["exec"]["type"]`
+	// 的下游拿到 undefined。
 	return map[string]any{
-		"name":          skill.Name,
-		"description":   skill.Description,
-		"version":       skill.Version,
-		"author":        skill.Author,
-		"tags":          tags,
-		"exec_type":     skill.ExecType,
-		"source":        skill.Source,
+		"name":        skill.Name,
+		"description": skill.Description,
+		"version":     skill.Version,
+		"author":      skill.Author,
+		"tags":        tags,
+		"exec": map[string]any{
+			"type":   skill.ExecType,
+			"source": skill.Source,
+		},
 		"parameters":    skill.Parameters,
 		"installed_at":  skill.InstalledAt,
 		"enabled":       skill.Enabled,
@@ -262,6 +279,7 @@ func SkillDict(skill SkillDef) map[string]any {
 		"compatibility": skill.Compatibility,
 		"allowed_tools": tools,
 		"metadata":      skill.Metadata,
+		"attachments":   attachments,
 		"auto_inject":   skill.AutoInject,
 		"origin":        skill.Origin,
 	}
