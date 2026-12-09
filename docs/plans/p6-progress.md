@@ -1,8 +1,9 @@
 # P6 进度与可行性评估
 
-> 更新于 2026-12-09（第 136 轮）。数据来自本会话的实际迁移，不是估算。
+> 更新于 2026-12-10（第 158 轮）。数据来自本会话的实际迁移，不是估算。
 >
-> 第 54–135 轮的增量见 §8；§1–§7 的结论在此区间内没有变化。
+> 第 54–135 轮的增量见 §8；第 136–158 轮的增量与**全仓实测盘点**见 §9。
+> §1–§7 的结论在这两段区间内没有变化。
 
 ## 1. 总体状态
 
@@ -14,7 +15,7 @@
 | **P3** | 桥接层（69 通道 → Go 方法面） | ✅ 完成 |
 | **P4** | 网关进程内化（桥 + gatewayboot + 前端 adapter） | ✅ 完成 |
 | **P5** | 删除 Electron（58 文件 12 358 行） | ✅ 完成 |
-| **P6** | Python 引擎 → Go | ⏳ **约 50 400 / 88 747 行（约 57%）** |
+| **P6** | Python 引擎 → Go | ⏳ **约 56 600 / 88 747 行（约 64%）**（算法见 §9.2） |
 
 P0–P5 已提交并打 tag（`p3-bridge-complete` / `p4-complete` / `p5-complete`）。
 P6 每块独立提交，tag 形如 `p6-isolation-*`。
@@ -269,3 +270,169 @@ Windows + Linux 双平台可构建（`CGO_ENABLED=0`）。
 
 **这些不是「还没做」，是「做了也无法验证」。** 需要真实环境才能
 证明行为一致的代码，迁移过去只增加不可靠的面积。
+
+## 9. 第 136–158 轮的增量与全仓实测盘点
+
+这一段做了 23 轮。开工前先做了一次**系统对账**（§9.1），
+因为第 141 轮曾因没对账而白写了 400 行重复代码。
+
+### 9.1 一次方法上的修正：先对账再动手
+
+第 141 轮原计划迁 `isolation/elevated_protocol.py`（156 行），
+开工后发现 `helper_protocol.go` **早已完整实现它**——九个常量、
+状态目录三级回退、HMAC 签名、`hmac.Equal` 常数时间比较、
+版本兼容判定、`read_key`/`write_key` 全在。白跑了 400 行。
+
+第 142 轮起改成先对账：抽取 Python 的**行为符号**（`def`/`class`）
+在 Go 侧按驼峰变形匹配，结果落盘 `docs/plans/p6-remaining.md`。
+
+**关键方法细节：不比对常量**。Go 侧常量的命名习惯与 Python 不同
+（`BACKFILL_LOST_USAGE_SQL` → `SubagentBackfillLostUsageSQL`），
+按名匹配会大量误报——`subagent/store.py` 与 `isolation_policy.py`
+都曾被误报成「未覆盖」，实际早已迁完。
+
+对账结论：228 个文件仍有未覆盖符号，但**真正值得做的只有约 15 个**，
+其余按设计不迁移或需真实外部系统。
+
+### 9.2 覆盖率算法与结果
+
+之前的百分比是逐包估算的。这次按包重算，公式：
+
+```
+覆盖率 = Σ(各包 Python 行数 × 该包估计覆盖比例) / Python 基线总行数
+       = 56 580 / 88 747 ≈ 64%
+```
+
+（基线 88 747 是 §1 的口径。当前 `python-engine/app` 实测
+**102 085 行 / 384 文件**——它在迁移期间还在增长，所以按当前
+行数算只有约 55%。两个数字都对，取决于分母取哪个时点。）
+
+分母的选择不影响结论方向：**还有三分之一以上的 Python 没迁**。
+
+### 9.3 全仓实测规模（第 158 轮）
+
+**这轮盘点最重要的发现：`internal/api` 有 52 626 行、
+`internal/shell` 有 39 310 行**——这两个包是 P1–P5 阶段建的，
+我逐轮汇报时只统计了 P6 正在迁的包，把它们漏掉了。
+
+真实的 Go 规模是 **240 254 行**（不是此前报的约 99 000 行）。
+
+| 包 | 行数 | 文件 | 非测试行 |
+|---|---|---|---|
+| `api` | 52 626 | 206 | 52 626 |
+| `shell` | 39 310 | 138 | 26 163 |
+| `agent` | 35 653 | 81 | 14 364 |
+| `tools` | 23 750 | 61 | 9 456 |
+| `gateway` | 10 020 | 32 | 4 963 |
+| `isolation` | 9 630 | 55 | 5 048 |
+| `subagent` | 9 034 | 21 | 3 508 |
+| `memory` | 8 213 | 28 | 3 410 |
+| `plugins` | 8 040 | 12 | 3 166 |
+| `im` | 7 435 | 29 | 7 435 |
+| `providers` | 6 023 | 21 | 2 926 |
+| `knowledge` | 5 835 | 23 | 2 384 |
+| `backends` | 4 995 | 10 | 1 954 |
+| `auth` | 3 040 | 14 | 3 040 |
+| `db` | 2 658 | 14 | 2 658 |
+| `market` | 2 081 | 7 | 2 081 |
+| `session` | 1 788 | 8 | 1 788 |
+| `engine` | 1 505 | 6 | 1 505 |
+| `monitor` | 1 281 | 6 | 1 075 |
+| `queue` | 1 161 | 2 | 423 |
+| `observability` | 1 122 | 2 | 532 |
+| `agentgoal` | 593 | 3 | 593 |
+| `pricing` | 587 | 3 | 342 |
+| `storage` | 541 | 3 | 541 |
+| `broadcast` | 482 | 2 | 482 |
+| `media` | 413 | 2 | 168 |
+| `cli` | 407 | 1 | 407 |
+| `kms` | 349 | 1 | 349 |
+| `settings` | 335 | 1 | 335 |
+| `commands` | 278 | 2 | 112 |
+| `evidence` | 262 | 1 | 262 |
+| `diagnostics` | 253 | 1 | 253 |
+| `model` | 206 | 2 | 206 |
+| `bloom` | 190 | 1 | 190 |
+| `id` | 158 | 2 | 158 |
+
+加上 `cmd/` 的 19 个文件约 3 253 行，工程 Go 代码合计 **约 243 500 行**。
+
+`go test ./internal/...` 全绿，**4 148 个用例**，52 个包，
+Windows + Linux 双平台可构建（`CGO_ENABLED=0`）。
+
+### 9.4 这一段新增的迁移单元
+
+按依赖顺序，每个都是独立提交 + tag：
+
+- **backends**（新包）：`protocol` / `composite` / `local` /
+  `filestore` / `skill` / `remote_exec`
+- **plugins**（新包）：`extensions` / `owner_lease` / `pool` /
+  `store` + `audit` / `zcode_packages` + `zcode_commands` /
+  `builtin` + `extension_registry` + `broker_proxy`
+- **queue**（新包）：`heartbeat`
+- **observability**：`metrics`（47 条指标目录）
+- **isolation**：`policy` / `shadow_paths`
+- **subagent**：`store` / `budgetquota` / `runregistry` /
+  `receipts` / `scheduler`
+- **tools**：`skillrun` / `gitguard` / `joblisting` / `inlinecode` /
+  `corepaths` / `computerelements` / `capability` / `editfile`
+- **agent**：`writeclaim` / `recovery` / `hookevents` / `hookrunner` /
+  `hookmanager` / `hookconfig` / `subagentdelegate` / `toolexecution` /
+  `checkpointreport` / `notices` / `contextrender` / `guidance` /
+  `prompt_sections`
+- **gateway**：`observability`
+
+### 9.5 这一段发现并修正的源实现不一致
+
+按「保留不修」与「修正」分开记：
+
+**保留源行为（改了会改变可观测语义）**
+
+1. `subagent/receipts.py` 的 `truncated` 与 `local.py` 形式不同但
+   **结果等价**。我第一版断言「前者会误报」，测试证明是错的——
+   `min(offset+limit, len) < len` 与 `offset+limit < len` 恒等。
+2. `plugins/store.py` 的窗口边界三方法不一致：`is_active` 用
+   `<=`（含边界），`active_users` 用 `<`，`prune` 用 `>=`。
+   后两者互补无缝隙，前者多含一个点。
+3. `backends/filestore.py` 的 `truncated` 用 `offset+len(page)`，
+   与 `local.py` 的 `offset+limit` 形式不同但等价。
+4. `prompt_sections.py` 的 `stable_prefix` 必须在内联顺序首位——
+   那是缓存锚点，不是排版偏好。
+
+**修正为更严格的行为**
+
+1. `store.go` 的布尔字段：Python 的 `bool("false")` 是 `True`，
+   Go 侧只接受真正的 `bool`。字符串 `"true"` 与数字 `1` 都不算真。
+2. `plugins/pool.go` 的 `TryAcquire` 冲突时**不登记排队者**。
+   源实现会登记，但 Go 侧没有等待机制，那个后来被授予的槽位
+   没有任何调用方持有释放函数——**槽位会永久泄漏**。
+
+### 9.6 这一段自己引入并修正的 bug
+
+按发现方式分类，每条都留下了回归测试：
+
+| # | bug | 怎么发现的 |
+|---|---|---|
+| 1 | `protocol.go` 重复声明 `helper_protocol.go` 的九个常量 | 编译 |
+| 2 | `NormalizeReadBounds` 把 `limit=0` 归一成 200，破坏「读全部」 | 交叉核对 `edit_file`/`append` 的调用 |
+| 3 | `resolveLoosePath` 缺失，`filepath.EvalSymlinks` 在路径不存在时报错 | 三个测试同时失败 |
+| 4 | `skillRootJoin` 手写 `/`，Windows 上 `filepath.Join` 是 `\`，导致 skill 能力永不声明 | 端到端测试（只提供 command） |
+| 5 | 指标数量手算成 30/12，实际 29/13 | 测试失败后逐条重数 |
+| 6 | `SplitModuleReference` 测试里 `if` 内 `:=` 遮蔽外层 `err`，nil 解引用 panic | 测试崩溃 |
+| 7 | `Dropped` 把「从未拥有」也算成「失去」 | 测试失败后确认语义 |
+| 8 | 桩件缺 `SupportsExecution`/`Execute`，接口不满足 | 编译 |
+
+第 2 条最值得记：`limit=0` 在后端约定里是「读全部」，
+归一成默认值会让 `edit` 与 `append` 都把文件截断在 200 行。
+
+### 9.7 依旧不能迁移的部分
+
+与 §5 结论一致，不重复列举。这一段新增的确认：
+
+- `plugins/pool.py` 的 `MCPClientPool` 本体需要真实 MCP 服务端；
+  决策层（指纹、预算、归属巡检、引用计数）已完整迁移并有测试。
+- `plugins/owner_lease.py` 的 `MCPBridge` 需要真实 Redis pubsub；
+  载荷构造与解析、三态 `renew`、Lua 脚本契约已迁移。
+- `isolation/win_launch.py` 的 AppContainer 启动仍卡在
+  `EXTENDED_STARTUPINFO_PRESENT` + `ERROR_INVALID_PARAMETER(87)`（§4）。
+- `agent/runtime.py` 的装配层需要真实 LLM + 工具注册表 + 记忆管理器。
