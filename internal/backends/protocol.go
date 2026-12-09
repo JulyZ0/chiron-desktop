@@ -223,16 +223,29 @@ func SupportsAppend(backend any) bool {
 	return ok
 }
 
+// ReadAllLimit 表示「读取全部内容」。
+//
+// **0 在后端约定里是「不限」而不是「用默认值」**。
+// 这一点很容易写错：`edit_file` 要读整个文件才能做精确替换，
+// `composite.Append` 要读整个文件才能拼接后写回。
+// 若把 0 归一成 200，两者都会把文件截断。
+const ReadAllLimit = 0
+
 // NormalizeReadBounds 归一读取偏移与行数。
 //
-// **负数偏移夹到 0，负数行数用默认值**。源实现把边界处理
-// 留给后端实现，这里提供统一入口让各后端行为一致。
+// **两个值都不做「默认化」**：
+//
+//	偏移负数 → 0（负偏移没有意义）
+//	行数 <= 0 → **保留原值**（0 表示全部）
+//
+// 第二条是对上一轮实现的修正：当时把 0 归一成默认 200，
+// 会让「读全部」的调用只拿到前 200 行。
 func NormalizeReadBounds(offset, limit int) (int, int) {
 	if offset < 0 {
 		offset = 0
 	}
-	if limit <= 0 {
-		limit = DefaultReadLimit
+	if limit < 0 {
+		limit = ReadAllLimit
 	}
 	return offset, limit
 }

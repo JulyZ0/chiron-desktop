@@ -88,14 +88,20 @@ func TestNormalizeReadBounds(t *testing.T) {
 		t.Fatalf("负偏移应夹到 0：%d", offset)
 	}
 
-	// **非正行数用默认**
+	// **0 表示读全部，不归一成默认 200**
 	_, limit = NormalizeReadBounds(0, 0)
-	if limit != DefaultReadLimit {
-		t.Fatalf("0 应用默认：%d", limit)
+	if limit != ReadAllLimit {
+		t.Fatalf("0 应保留为 ReadAllLimit：%d", limit)
 	}
+	// 负数也归一成「读全部」
 	_, limit = NormalizeReadBounds(0, -10)
-	if limit != DefaultReadLimit {
-		t.Fatalf("负数应用默认：%d", limit)
+	if limit != ReadAllLimit {
+		t.Fatalf("负数应归一成 ReadAllLimit：%d", limit)
+	}
+	// **正值保留**
+	_, limit = NormalizeReadBounds(0, 50)
+	if limit != 50 {
+		t.Fatalf("正值应保留：%d", limit)
 	}
 }
 
@@ -167,6 +173,12 @@ type executableBackend struct {
 func (e *executableBackend) Execute(string, float64) ExecuteResult {
 	return ExecuteResult{HasExitCode: true, ExitCode: 1}
 }
+
+// **可执行后端必须自己报告支持执行**。
+//
+// 嵌入的 fakeBackend 默认返回 false；不覆盖的话
+// CompositeBackend 会认为它不支持执行。
+func (e *executableBackend) SupportsExecution() bool { return true }
 
 // appendingBackend 只额外实现 Append。
 type appendingBackend struct {
@@ -350,8 +362,8 @@ func TestReadFlowEndToEnd(t *testing.T) {
 	if offset != 0 {
 		t.Fatalf("偏移应夹到 0：%d", offset)
 	}
-	if limit != DefaultReadLimit {
-		t.Fatalf("行数应用默认：%d", limit)
+	if limit != ReadAllLimit {
+		t.Fatalf("行数应保留为读全部：%d", limit)
 	}
 
 	result := backend.Read("a.txt", offset, limit)
