@@ -10,29 +10,29 @@ import (
 type GoalStatus string
 
 const (
-	GoalActive GoalStatus = "active"
+	GoalActive    GoalStatus = "active"
 	GoalCompleted GoalStatus = "completed"
-	GoalBlocked GoalStatus = "blocked"
+	GoalBlocked   GoalStatus = "blocked"
 	GoalAbandoned GoalStatus = "abandoned"
 )
 
 type Goal struct {
-	ID          string     `json:"id"`
-	SessionID   string     `json:"session_id"`
-	Description string     `json:"description"`
-	Status      GoalStatus `json:"status"`
-	RoundsUsed int `json:"rounds_used"`
-	MaxRounds int `json:"max_rounds"`
-	TotalRounds int `json:"total_rounds"`
-	MaxTotalRounds int `json:"max_total_rounds"`
-	SubGoal   string `json:"sub_goal,omitempty"`
-	UpdatedAt int64  `json:"updated_at"`
-	Items []SubGoalItem `json:"items,omitempty"`
-	LastReason string `json:"last_reason,omitempty"`
-	BudgetAxis string `json:"budget_axis,omitempty"`
-	BudgetWalls int `json:"budget_walls,omitempty"`
-	VerifyFrozen int `json:"verify_frozen,omitempty"`
-	VerifyFrozenTargets []string `json:"verify_frozen_targets,omitempty"`
+	ID                  string        `json:"id"`
+	SessionID           string        `json:"session_id"`
+	Description         string        `json:"description"`
+	Status              GoalStatus    `json:"status"`
+	RoundsUsed          int           `json:"rounds_used"`
+	MaxRounds           int           `json:"max_rounds"`
+	TotalRounds         int           `json:"total_rounds"`
+	MaxTotalRounds      int           `json:"max_total_rounds"`
+	SubGoal             string        `json:"sub_goal,omitempty"`
+	UpdatedAt           int64         `json:"updated_at"`
+	Items               []SubGoalItem `json:"items,omitempty"`
+	LastReason          string        `json:"last_reason,omitempty"`
+	BudgetAxis          string        `json:"budget_axis,omitempty"`
+	BudgetWalls         int           `json:"budget_walls,omitempty"`
+	VerifyFrozen        int           `json:"verify_frozen,omitempty"`
+	VerifyFrozenTargets []string      `json:"verify_frozen_targets,omitempty"`
 }
 
 const MaxVerifyFreezes = 2

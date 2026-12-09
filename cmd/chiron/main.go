@@ -100,7 +100,6 @@ func main() {
 		os.Exit(1)
 	}
 
-
 	applyDBSettingsAfterConnect(ctx, cfg)
 
 	var atomicRedis *db.AtomicRedis
@@ -256,9 +255,9 @@ func main() {
 	slog.Info("shutting down...")
 
 	const (
-		shutdownHTTPGrace  = 10 * time.Second
-		shutdownRunsGrace  = 10 * time.Second
-		shutdownFlushGrace = 5 * time.Second
+		shutdownHTTPGrace   = 10 * time.Second
+		shutdownRunsGrace   = 10 * time.Second
+		shutdownFlushGrace  = 5 * time.Second
 		shutdownAuditGrace  = 2 * time.Second
 		shutdownCanvasGrace = shutdownFlushGrace - shutdownAuditGrace
 	)

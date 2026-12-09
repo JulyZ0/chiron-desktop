@@ -7,17 +7,16 @@ import (
 	"strings"
 )
 
-
 const (
 	defaultBranchKeepTail = 4
-	minCondenseMessages = 3
+	minCondenseMessages   = 3
 )
 
 type BranchPlan struct {
-	Mode string
-	Offset int
-	Limit  int
-	State string
+	Mode      string
+	Offset    int
+	Limit     int
+	State     string
 	Condensed bool
 }
 
@@ -58,8 +57,8 @@ func planBranch(mode string, fromIndex int, keepTail *int) (BranchPlan, error) {
 type BranchOptions struct {
 	Title     string
 	FromIndex int
-	KeepTail *int
-	Mode string
+	KeepTail  *int
+	Mode      string
 }
 
 type BranchResult struct {
@@ -70,7 +69,7 @@ type BranchResult struct {
 	BranchState     string
 	Copied          int
 	Condensed       bool
-	KeepTail int
+	KeepTail        int
 }
 
 func (m *Manager) BranchSession(ctx context.Context, srcSessionID, userID string, opts BranchOptions) (BranchResult, error) {

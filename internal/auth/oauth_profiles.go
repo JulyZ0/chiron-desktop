@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-
 type ProviderProfile struct {
 	Type        string
 	Protocol    string

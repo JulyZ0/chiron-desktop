@@ -1,6 +1,5 @@
 package market
 
-
 import (
 	"context"
 	"crypto/ed25519"
@@ -16,26 +15,26 @@ import (
 var (
 	ErrExternalSourceDisabled = errors.New(
 		"external market sources are disabled: set MARKET_REMOTE_ENABLED=true to allow them")
-	ErrManifestUnavailable = errors.New("market item has no manifest_url")
-	ErrManifestDigestMissing = errors.New("manifest sha256 is required")
-	ErrManifestDigestMismatch = errors.New("manifest sha256 mismatch")
-	ErrManifestUnsigned = errors.New("manifest signature is required")
-	ErrTrustRootMissing = errors.New("no trusted signing keys configured (MARKET_TRUSTED_KEYS)")
+	ErrManifestUnavailable      = errors.New("market item has no manifest_url")
+	ErrManifestDigestMissing    = errors.New("manifest sha256 is required")
+	ErrManifestDigestMismatch   = errors.New("manifest sha256 mismatch")
+	ErrManifestUnsigned         = errors.New("manifest signature is required")
+	ErrTrustRootMissing         = errors.New("no trusted signing keys configured (MARKET_TRUSTED_KEYS)")
 	ErrManifestSignatureInvalid = errors.New("manifest signature is invalid")
-	ErrManifestFetchFailed = errors.New("manifest fetch failed")
+	ErrManifestFetchFailed      = errors.New("manifest fetch failed")
 )
 
 type Verification struct {
-	Verified bool `json:"verified"`
+	Verified       bool   `json:"verified"`
 	ManifestSHA256 string `json:"manifest_sha256,omitempty"`
-	KeyID string `json:"signature_key_id,omitempty"`
-	Signed bool `json:"signed,omitempty"`
+	KeyID          string `json:"signature_key_id,omitempty"`
+	Signed         bool   `json:"signed,omitempty"`
 }
 
 type TrustPolicy struct {
-	ExternalEnabled bool
+	ExternalEnabled  bool
 	RequireSignature bool
-	TrustedKeys map[string]ed25519.PublicKey
+	TrustedKeys      map[string]ed25519.PublicKey
 }
 
 type Verifier interface {

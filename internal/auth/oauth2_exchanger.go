@@ -13,7 +13,6 @@ import (
 	"time"
 )
 
-
 const qqOpenIDURL = "https://graph.qq.com/oauth2.0/me"
 
 type OAuth2Exchanger struct {
@@ -464,7 +463,6 @@ func (e *OAuth2Exchanger) identityQQ(ctx context.Context, p *OIDCProviderConfig,
 		AvatarURL: user.FigureQQ,
 	}, nil
 }
-
 
 func (e *OAuth2Exchanger) do(ctx context.Context, method, rawURL, contentType string, body io.Reader, headers map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)

@@ -5,18 +5,18 @@ import "sort"
 type Status string
 
 const (
-	StatusOK Status = "ok"
-	StatusWarn Status = "warn"
-	StatusFail Status = "fail"
+	StatusOK      Status = "ok"
+	StatusWarn    Status = "warn"
+	StatusFail    Status = "fail"
 	StatusSkipped Status = "skipped"
 )
 
 type Check struct {
-	ID string `json:"id"`
-	Title string `json:"title"`
-	Category string `json:"category"`
-	Status   Status `json:"status"`
-	Detail string `json:"detail"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Category    string `json:"category"`
+	Status      Status `json:"status"`
+	Detail      string `json:"detail"`
 	Remediation string `json:"remediation,omitempty"`
 }
 
@@ -96,21 +96,20 @@ func categoryRank(c string) int {
 	}
 }
 
-
 type ConfigFacts struct {
-	AppSecretSet  bool
-	AppSecretLen  int
-	JWTSecretSet  bool
-	InternalSet   bool
-	DegradedMode  bool
+	AppSecretSet   bool
+	AppSecretLen   int
+	JWTSecretSet   bool
+	InternalSet    bool
+	DegradedMode   bool
 	StorageBackend string
-	S3Endpoint    string
-	S3Bucket      string
-	S3AccessKey   bool
-	S3SecretKey   bool
-	MetricsToken  bool
-	PublicBaseURL string
-	CookieSecure  bool
+	S3Endpoint     string
+	S3Bucket       string
+	S3AccessKey    bool
+	S3SecretKey    bool
+	MetricsToken   bool
+	PublicBaseURL  string
+	CookieSecure   bool
 }
 
 func CheckConfig(f ConfigFacts) []Check {
@@ -189,13 +188,12 @@ func CheckConfig(f ConfigFacts) []Check {
 	return out
 }
 
-
 type Dep struct {
 	ID      string
 	Title   string
 	Reached bool
 	Detail  string
-	Fix string
+	Fix     string
 }
 
 func CheckDependencies(deps []Dep) []Check {
@@ -216,11 +214,11 @@ func CheckDependencies(deps []Dep) []Check {
 }
 
 type Capability struct {
-	ID      string
-	Title   string
-	Status  Status
-	Detail  string
-	Fix     string
+	ID     string
+	Title  string
+	Status Status
+	Detail string
+	Fix    string
 }
 
 func CheckCapabilities(caps []Capability) []Check {

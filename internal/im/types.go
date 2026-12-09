@@ -44,20 +44,20 @@ type InboundMedia struct {
 }
 
 type InboundMessage struct {
-	Platform     Platform `json:"platform"`
-	ConnectionID string   `json:"connection_id,omitempty"`
-	Domain       string   `json:"domain,omitempty"`
-	ChatType     ChatType `json:"chat_type"`
-	ChatID       string   `json:"chat_id"`
-	UserID       string   `json:"user_id"`
-	UserName     string   `json:"user_name"`
-	OperatorID string `json:"operator_id,omitempty"`
-	Text       string `json:"text"`
-	MessageID  string `json:"message_id"`
-	ThreadID   string `json:"thread_id,omitempty"`
-	SessionWebhook string         `json:"session_webhook,omitempty"`
-	MediaURLs      []string       `json:"media_urls,omitempty"`
-	Media          []InboundMedia `json:"-"`
+	Platform        Platform                     `json:"platform"`
+	ConnectionID    string                       `json:"connection_id,omitempty"`
+	Domain          string                       `json:"domain,omitempty"`
+	ChatType        ChatType                     `json:"chat_type"`
+	ChatID          string                       `json:"chat_id"`
+	UserID          string                       `json:"user_id"`
+	UserName        string                       `json:"user_name"`
+	OperatorID      string                       `json:"operator_id,omitempty"`
+	Text            string                       `json:"text"`
+	MessageID       string                       `json:"message_id"`
+	ThreadID        string                       `json:"thread_id,omitempty"`
+	SessionWebhook  string                       `json:"session_webhook,omitempty"`
+	MediaURLs       []string                     `json:"media_urls,omitempty"`
+	Media           []InboundMedia               `json:"-"`
 	ResolveUserName func(context.Context) string `json:"-"`
 	Raw             any                          `json:"-"`
 }
@@ -75,13 +75,13 @@ func (m InboundMessage) Session() SessionSource {
 }
 
 type OutboundMessage struct {
-	ConnectionID string   `json:"connection_id,omitempty"`
-	Domain       string   `json:"domain,omitempty"`
-	ChatID       string   `json:"chat_id"`
-	ChatType     ChatType `json:"chat_type,omitempty"`
-	Text         string   `json:"text,omitempty"`
-	MediaURLs    []string `json:"media_urls,omitempty"`
-	ReplyToMsgID string   `json:"reply_to_msg_id,omitempty"`
+	ConnectionID   string           `json:"connection_id,omitempty"`
+	Domain         string           `json:"domain,omitempty"`
+	ChatID         string           `json:"chat_id"`
+	ChatType       ChatType         `json:"chat_type,omitempty"`
+	Text           string           `json:"text,omitempty"`
+	MediaURLs      []string         `json:"media_urls,omitempty"`
+	ReplyToMsgID   string           `json:"reply_to_msg_id,omitempty"`
 	SessionWebhook string           `json:"session_webhook,omitempty"`
 	Keyboard       *InlineKeyboard  `json:"keyboard,omitempty"`
 	Card           *InteractiveCard `json:"card,omitempty"`

@@ -13,21 +13,21 @@ import (
 type SourceType string
 
 const (
-	SourceTypeBuiltin SourceType = "builtin"
+	SourceTypeBuiltin  SourceType = "builtin"
 	SourceTypeOperator SourceType = "operator"
-	SourceTypeUser SourceType = "user"
+	SourceTypeUser     SourceType = "user"
 )
 
 type Source struct {
-	ID   string     `json:"id"`
-	Name string     `json:"name"`
-	URL  string     `json:"url,omitempty"`
-	Type SourceType `json:"type"`
-	Enabled bool `json:"enabled"`
-	LastOKAt  string `json:"last_ok_at,omitempty"`
-	LastError string `json:"last_error,omitempty"`
-	Stale bool `json:"stale,omitempty"`
-	Count int `json:"count"`
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	URL       string     `json:"url,omitempty"`
+	Type      SourceType `json:"type"`
+	Enabled   bool       `json:"enabled"`
+	LastOKAt  string     `json:"last_ok_at,omitempty"`
+	LastError string     `json:"last_error,omitempty"`
+	Stale     bool       `json:"stale,omitempty"`
+	Count     int        `json:"count"`
 }
 
 type Warning struct {
@@ -37,10 +37,10 @@ type Warning struct {
 }
 
 type FetchResult struct {
-	Items []Item
-	Stale bool
+	Items       []Item
+	Stale       bool
 	StaleReason string
-	Warnings []Warning
+	Warnings    []Warning
 
 	err error
 }
@@ -52,11 +52,11 @@ type Fetcher interface {
 type Service struct {
 	fetcher Fetcher
 
-	mu sync.RWMutex
+	mu        sync.RWMutex
 	externals []Source
 
-	cfgMu sync.RWMutex
-	config Config
+	cfgMu      sync.RWMutex
+	config     Config
 	configured bool
 
 	userStore SourceStore
@@ -216,10 +216,10 @@ func (s *Service) AddUserSource(ctx context.Context, userID, rawURL, name string
 		display = SourceNameFromURL(norm)
 	}
 	src := Source{
-		ID:   id,
-		Name: display,
-		URL:  norm,
-		Type: SourceTypeUser,
+		ID:      id,
+		Name:    display,
+		URL:     norm,
+		Type:    SourceTypeUser,
 		Enabled: cfg.RemoteEnabled,
 	}
 	if err := store.Put(ctx, userID, src); err != nil {
@@ -289,10 +289,10 @@ func (s *Service) LoadFor(ctx context.Context, userID string) Snapshot {
 	}
 
 	type result struct {
-		idx  int
-		src  Source
-		res  FetchResult
-		err  error
+		idx int
+		src Source
+		res FetchResult
+		err error
 	}
 	results := make([]result, len(externals))
 	var wg sync.WaitGroup

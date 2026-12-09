@@ -26,20 +26,20 @@ type DingtalkBotConfig struct {
 }
 
 type WeixinBotConfig struct {
-	Enabled   bool
-	AccountID string
-	Token     string
-	TokenEnv  string
-	APIBase   string
-	DataDir   string
+	Enabled        bool
+	AccountID      string
+	Token          string
+	TokenEnv       string
+	APIBase        string
+	DataDir        string
 	RequireMention bool
 }
 
 type QQBotConfig struct {
-	Enabled      bool
-	AppID        string
-	AppSecret    string
-	AppSecretEnv string
-	Sandbox      bool
+	Enabled        bool
+	AppID          string
+	AppSecret      string
+	AppSecretEnv   string
+	Sandbox        bool
 	RequireMention bool
 }

@@ -19,7 +19,6 @@ import (
 	"time"
 )
 
-
 const (
 	SmsAliyun  = "aliyun"
 	SmsTencent = "tencent"
@@ -87,7 +86,6 @@ func (s *HTTPSmsSender) Send(ctx context.Context, cfg *SmsConfig, phone, code st
 		return s.sendCustom(ctx, cfg, phone, code)
 	}
 }
-
 
 func aliyunPercentEncode(s string) string {
 	encoded := url.QueryEscape(s)
@@ -167,7 +165,6 @@ func (s *HTTPSmsSender) sendAliyun(ctx context.Context, cfg *SmsConfig, phone, c
 	}
 	return nil
 }
-
 
 func hmacSHA256(key, data []byte) []byte {
 	mac := hmac.New(sha256.New, key)
@@ -335,7 +332,6 @@ func (s *HTTPSmsSender) postStatus(ctx context.Context, endpoint, contentType st
 	}
 	return data, resp.StatusCode, nil
 }
-
 
 func ValidateSmsPhone(phone string) bool {
 	p := strings.TrimSpace(phone)

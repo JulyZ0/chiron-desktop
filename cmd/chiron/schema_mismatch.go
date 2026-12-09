@@ -16,11 +16,11 @@ import (
 const schemaMismatchFix = "run alembic upgrade head"
 
 type schemaMismatch struct {
-	Expected string `json:"expected"`
-	Actual string `json:"actual"`
-	Reason string `json:"reason,omitempty"`
-	Missing []string `json:"missing_tables,omitempty"`
-	Error string `json:"error,omitempty"`
+	Expected string   `json:"expected"`
+	Actual   string   `json:"actual"`
+	Reason   string   `json:"reason,omitempty"`
+	Missing  []string `json:"missing_tables,omitempty"`
+	Error    string   `json:"error,omitempty"`
 }
 
 const (

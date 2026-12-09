@@ -8,7 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-
 type RewindPlan struct {
 	Keep int
 	Noop bool
@@ -72,22 +71,22 @@ func planRewind(keep, total int) (RewindPlan, error) {
 }
 
 type RewindResult struct {
-	SessionID string
-	Kept int
-	Deleted int
-	RemovedTurns int
+	SessionID        string
+	Kept             int
+	Deleted          int
+	RemovedTurns     int
 	RemovedToolCalls int
-	RemovedFolds int
+	RemovedFolds     int
 }
 
 type RewindPreview struct {
-	SessionID string
-	Total     int
-	Kept      int
-	Noop bool
-	Boundary int64
+	SessionID   string
+	Total       int
+	Kept        int
+	Noop        bool
+	Boundary    int64
 	DoomedTurns []string
-	TailTurn string
+	TailTurn    string
 }
 
 type rewindQuerier interface {

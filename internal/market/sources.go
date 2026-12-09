@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 )
 
-
 const (
 	DefaultMaxSources = 20
 
@@ -27,12 +26,12 @@ const (
 )
 
 type Config struct {
-	RemoteEnabled bool
-	OperatorSources []string
+	RemoteEnabled    bool
+	OperatorSources  []string
 	AllowUserSources bool
-	AllowRemoteMCP bool
-	MaxSources int
-	TrustedKeys map[string]string
+	AllowRemoteMCP   bool
+	MaxSources       int
+	TrustedKeys      map[string]string
 }
 
 func (c Config) MaxSourcesNormalized() int {
@@ -78,10 +77,10 @@ func (c Config) OperatorSourceList() []Source {
 		}
 		seen[norm] = true
 		out = append(out, Source{
-			ID:   SourceIDFromURL(norm),
-			Name: SourceNameFromURL(norm),
-			URL:  norm,
-			Type: SourceTypeOperator,
+			ID:      SourceIDFromURL(norm),
+			Name:    SourceNameFromURL(norm),
+			URL:     norm,
+			Type:    SourceTypeOperator,
 			Enabled: true,
 		})
 	}
@@ -131,7 +130,7 @@ var ErrSourceNotRemovable = errors.New("only user sources can be removed")
 
 type FileSourceStore struct {
 	dir string
-	mu sync.Mutex
+	mu  sync.Mutex
 }
 
 func NewFileSourceStore(dir string) *FileSourceStore {

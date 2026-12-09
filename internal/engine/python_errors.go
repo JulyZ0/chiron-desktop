@@ -1,6 +1,5 @@
 package engine
 
-
 import (
 	"context"
 	"errors"
@@ -13,7 +12,7 @@ type UpstreamError struct {
 	Method string
 	Path   string
 	Status int
-	Body string
+	Body   string
 }
 
 func (e *UpstreamError) Error() string {

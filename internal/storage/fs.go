@@ -150,7 +150,6 @@ func (s *LocalStore) safePath(path string) (string, error) {
 	return cleaned, nil
 }
 
-
 func NewStore(backend, root, endpoint, bucket, accessKey, secretKey string, useSSL bool) (FileStore, error) {
 	switch backend {
 	case "local", "":

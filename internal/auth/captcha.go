@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-
 const (
 	CaptchaTurnstile = "turnstile"
 	CaptchaRecaptcha = "recaptcha"

@@ -9,12 +9,11 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const (
 	runRecordPrefix   = "engine:run:"
 	instanceKeyPrefix = "engine:instance:"
 	subagentRunPrefix = "subagent:run:"
-	runLookupTimeout = 250 * time.Millisecond
+	runLookupTimeout  = 250 * time.Millisecond
 )
 
 var (

@@ -17,7 +17,7 @@ import (
 type Config struct {
 	AppSecret string
 
-	Port string
+	Port         string
 	BindHost     string
 	ReadTimeout  time.Duration
 	WriteTimeout time.Duration
@@ -47,7 +47,7 @@ type Config struct {
 	JWTExpiration time.Duration
 	InternalToken string
 
-	DisableRegistration bool
+	DisableRegistration    bool
 	DisableRegistrationEnv bool
 
 	DeployMode string
@@ -84,8 +84,8 @@ type Config struct {
 
 	LogLevel string
 
-	PublicBaseURL string
-	FrontendURL   string
+	PublicBaseURL         string
+	FrontendURL           string
 	WebRoot               string
 	AlipayAppID           string
 	AlipayPrivateKey      string
@@ -97,16 +97,15 @@ type Config struct {
 	WechatMchCertSerialNo string
 	WechatMchPrivateKey   string
 
-	AgentDefaultMaxTurns int
-	AgentMaxOutputTokens int
-	AgentMaxConcurrency  int
+	AgentDefaultMaxTurns       int
+	AgentMaxOutputTokens       int
+	AgentMaxConcurrency        int
 	AgentMaxConcurrencyPerUser int
-	AgentSubmitTimeout time.Duration
-	AgentGoalTimeout time.Duration
+	AgentSubmitTimeout         time.Duration
+	AgentGoalTimeout           time.Duration
 
 	PythonEngineAddress string
 	PythonEngineTimeout time.Duration
-
 
 	PayPalClientID string
 	PayPalSecret   string
@@ -119,10 +118,10 @@ type Config struct {
 	MarketCatalogSources   []string
 	MarketAllowUserSources bool
 	MarketAllowRemoteMCP   bool
-	MarketMaxSources   int
-	MarketCatalogTTL   time.Duration
-	MarketFetchTimeout time.Duration
-	MarketTrustedKeys map[string]string
+	MarketMaxSources       int
+	MarketCatalogTTL       time.Duration
+	MarketFetchTimeout     time.Duration
+	MarketTrustedKeys      map[string]string
 
 	DataDir string
 }
@@ -198,44 +197,44 @@ func loadConfig() *Config {
 		EmailBloomCapacity:        uint64(getInt("EMAIL_BLOOM_CAPACITY", 100000)),
 		NotificationRetentionDays: getInt("NOTIFICATION_RETENTION_DAYS", 90),
 		EmailBloomFPRate:          getFloat("EMAIL_BLOOM_FP_RATE", 0.001),
-		CookieSecure:       cookieSecure(),
-		CORSOrigins:        getEnv("CORS_ORIGINS", ""),
-		ProjectsRoot:       getEnv("PROJECTS_ROOT", ""),
-		StorageBackend:     getEnv("STORAGE_BACKEND", "local"),
-		StorageRoot:        getEnv("STORAGE_ROOT", filepath.Join(GetDefaultDataDir(), "workspace")),
-		S3Endpoint:         getEnv("S3_ENDPOINT", ""),
-		S3Bucket:           getEnv("S3_BUCKET", "chiron"),
-		S3AccessKey:        getSecret("S3_ACCESS_KEY", ""),
-		S3SecretKey:        getSecret("S3_SECRET_KEY", ""),
-		S3UseSSL:           isTruthy(getEnv("S3_USE_SSL", "")),
-		RateLimitRPM:       getInt("RATE_LIMIT_RPM", 100),
-		RateLimitFailClose: isTruthy(getEnv("RATE_LIMIT_FAIL_CLOSE", "")),
-		RateLimitGlobal:    getInt("RATE_LIMIT_GLOBAL", 10000),
-		TrustedProxyCIDRs:  getStringSlice("TRUSTED_PROXY_CIDRS", []string{}),
-		MetricsToken:       getSecret("METRICS_TOKEN", ""),
-		DegradedMode:       isTruthy(getEnv("DEGRADED_MODE", "")),
-		AllowSchemaDrift:   isTruthy(getEnv("ALLOW_SCHEMA_DRIFT", "")),
-		LocalBootstrap:     isTruthy(getEnv("LOCAL_BOOTSTRAP", "")),
-		LogLevel:           getEnv("LOG_LEVEL", "info"),
+		CookieSecure:              cookieSecure(),
+		CORSOrigins:               getEnv("CORS_ORIGINS", ""),
+		ProjectsRoot:              getEnv("PROJECTS_ROOT", ""),
+		StorageBackend:            getEnv("STORAGE_BACKEND", "local"),
+		StorageRoot:               getEnv("STORAGE_ROOT", filepath.Join(GetDefaultDataDir(), "workspace")),
+		S3Endpoint:                getEnv("S3_ENDPOINT", ""),
+		S3Bucket:                  getEnv("S3_BUCKET", "chiron"),
+		S3AccessKey:               getSecret("S3_ACCESS_KEY", ""),
+		S3SecretKey:               getSecret("S3_SECRET_KEY", ""),
+		S3UseSSL:                  isTruthy(getEnv("S3_USE_SSL", "")),
+		RateLimitRPM:              getInt("RATE_LIMIT_RPM", 100),
+		RateLimitFailClose:        isTruthy(getEnv("RATE_LIMIT_FAIL_CLOSE", "")),
+		RateLimitGlobal:           getInt("RATE_LIMIT_GLOBAL", 10000),
+		TrustedProxyCIDRs:         getStringSlice("TRUSTED_PROXY_CIDRS", []string{}),
+		MetricsToken:              getSecret("METRICS_TOKEN", ""),
+		DegradedMode:              isTruthy(getEnv("DEGRADED_MODE", "")),
+		AllowSchemaDrift:          isTruthy(getEnv("ALLOW_SCHEMA_DRIFT", "")),
+		LocalBootstrap:            isTruthy(getEnv("LOCAL_BOOTSTRAP", "")),
+		LogLevel:                  getEnv("LOG_LEVEL", "info"),
 
-		PublicBaseURL:         getEnv("PUBLIC_BASE_URL", ""),
-		FrontendURL:           getEnv("FRONTEND_URL", ""),
-		WebRoot:               getEnv("CHIRON_WEB_ROOT", ""),
-		AlipayAppID:           getEnv("ALIPAY_APP_ID", ""),
-		AlipayPrivateKey:      getEnv("ALIPAY_PRIVATE_KEY", ""),
-		AlipayPublicKey:       getEnv("ALIPAY_PUBLIC_KEY", ""),
-		AlipayGateway:         getEnv("ALIPAY_GATEWAY", ""),
-		WechatMchID:           getEnv("WXPAY_MCH_ID", ""),
-		WechatAppID:           getEnv("WXPAY_APP_ID", ""),
-		WechatAPIv3Key:        getEnv("WXPAY_API_V3_KEY", ""),
-		WechatMchCertSerialNo: getEnv("WXPAY_MCH_CERT_SERIAL_NO", ""),
-		WechatMchPrivateKey:   getEnv("WXPAY_MCH_PRIVATE_KEY", ""),
+		PublicBaseURL:              getEnv("PUBLIC_BASE_URL", ""),
+		FrontendURL:                getEnv("FRONTEND_URL", ""),
+		WebRoot:                    getEnv("CHIRON_WEB_ROOT", ""),
+		AlipayAppID:                getEnv("ALIPAY_APP_ID", ""),
+		AlipayPrivateKey:           getEnv("ALIPAY_PRIVATE_KEY", ""),
+		AlipayPublicKey:            getEnv("ALIPAY_PUBLIC_KEY", ""),
+		AlipayGateway:              getEnv("ALIPAY_GATEWAY", ""),
+		WechatMchID:                getEnv("WXPAY_MCH_ID", ""),
+		WechatAppID:                getEnv("WXPAY_APP_ID", ""),
+		WechatAPIv3Key:             getEnv("WXPAY_API_V3_KEY", ""),
+		WechatMchCertSerialNo:      getEnv("WXPAY_MCH_CERT_SERIAL_NO", ""),
+		WechatMchPrivateKey:        getEnv("WXPAY_MCH_PRIVATE_KEY", ""),
 		AgentDefaultMaxTurns:       getInt("AGENT_DEFAULT_MAX_TURNS", 40),
 		AgentMaxOutputTokens:       getInt("AGENT_MAX_OUTPUT_TOKENS", 8192),
 		AgentMaxConcurrency:        getInt("AGENT_MAX_CONCURRENCY", 20),
 		AgentMaxConcurrencyPerUser: getInt("AGENT_MAX_CONCURRENCY_PER_USER", 2),
-		AgentSubmitTimeout: getDuration("AGENT_SUBMIT_TIMEOUT", 5*time.Minute),
-		AgentGoalTimeout: getDuration("AGENT_GOAL_TIMEOUT", 24*time.Hour),
+		AgentSubmitTimeout:         getDuration("AGENT_SUBMIT_TIMEOUT", 5*time.Minute),
+		AgentGoalTimeout:           getDuration("AGENT_GOAL_TIMEOUT", 24*time.Hour),
 
 		PythonEngineAddress: getEnv("PYTHON_ENGINE_ADDRESS", "localhost:8000"),
 		PythonEngineTimeout: getDuration("PYTHON_ENGINE_TIMEOUT", 5*time.Minute),
@@ -244,17 +243,17 @@ func loadConfig() *Config {
 		PayPalSecret:   getEnv("PAYPAL_SECRET", ""),
 		PayPalSandbox:  isTruthy(getEnv("PAYPAL_SANDBOX", "")),
 
-		PluginsConfigPath: getEnv("PLUGINS_CONFIG_PATH", filepath.Join(GetDefaultDataDir(), "config", "plugins.json")),
-		PluginDataDir:     getEnv("PLUGIN_DATA_DIR", filepath.Join(GetDefaultDataDir(), "plugins")),
+		PluginsConfigPath:      getEnv("PLUGINS_CONFIG_PATH", filepath.Join(GetDefaultDataDir(), "config", "plugins.json")),
+		PluginDataDir:          getEnv("PLUGIN_DATA_DIR", filepath.Join(GetDefaultDataDir(), "plugins")),
 		MarketRemoteEnabled:    isTruthy(getEnv("MARKET_REMOTE_ENABLED", "")),
 		MarketCatalogSources:   getStringSlice("MARKET_CATALOG_SOURCES", []string{}),
 		MarketAllowUserSources: isTruthy(getEnv("MARKET_ALLOW_USER_SOURCES", "")),
 		MarketAllowRemoteMCP:   isTruthy(getEnv("MARKET_ALLOW_REMOTE_MCP", "")),
-		MarketMaxSources:   getInt("MARKET_MAX_SOURCES", 20),
-		MarketCatalogTTL:   getDuration("MARKET_CATALOG_TTL", 5*time.Minute),
-		MarketFetchTimeout: getDuration("MARKET_FETCH_TIMEOUT", 8*time.Second),
-		MarketTrustedKeys:  getStringMap("MARKET_TRUSTED_KEYS"),
-		DataDir:            getEnv("CHIRON_DATA_DIR", GetDefaultDataDir()),
+		MarketMaxSources:       getInt("MARKET_MAX_SOURCES", 20),
+		MarketCatalogTTL:       getDuration("MARKET_CATALOG_TTL", 5*time.Minute),
+		MarketFetchTimeout:     getDuration("MARKET_FETCH_TIMEOUT", 8*time.Second),
+		MarketTrustedKeys:      getStringMap("MARKET_TRUSTED_KEYS"),
+		DataDir:                getEnv("CHIRON_DATA_DIR", GetDefaultDataDir()),
 	}
 
 	if cfg.DeployMode == DeployModeTeam {

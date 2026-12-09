@@ -17,11 +17,11 @@ import (
 )
 
 const (
-	sseEventsMaxLen = 200
-	sseEventsTTL    = time.Hour
+	sseEventsMaxLen   = 200
+	sseEventsTTL      = time.Hour
 	sseRedisOpTimeout = 200 * time.Millisecond
 
-	ssePublishShards = 4
+	ssePublishShards    = 4
 	ssePublishQueueSize = 1024
 )
 
@@ -32,7 +32,7 @@ type Event struct {
 	Type      string      `json:"type"`
 	Data      interface{} `json:"data"`
 	SessionID string      `json:"session_id,omitempty"`
-	UserID string `json:"user_id,omitempty"`
+	UserID    string      `json:"user_id,omitempty"`
 }
 
 type Hub struct {

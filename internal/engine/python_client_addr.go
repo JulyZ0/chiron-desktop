@@ -1,6 +1,5 @@
 package engine
 
-
 import (
 	"context"
 	"hash/fnv"
@@ -15,6 +14,7 @@ type pyAddrEntry struct {
 	url           string
 	cooldownUntil int64
 }
+
 func normalizeURLs(in []string) []string {
 	seen := make(map[string]struct{}, len(in))
 	out := make([]string, 0, len(in))

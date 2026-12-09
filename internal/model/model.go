@@ -18,16 +18,16 @@ type User struct {
 }
 
 type Session struct {
-	ID     string `json:"id"`
-	UserID string `json:"user_id"`
-	Title  string `json:"title"`
-	Pinned bool   `json:"pinned"`
-	Tag    string `json:"tag,omitempty"`
-	Alias     string    `json:"alias,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	BranchFromSeq   int    `json:"branch_from_seq,omitempty"`
+	ID              string    `json:"id"`
+	UserID          string    `json:"user_id"`
+	Title           string    `json:"title"`
+	Pinned          bool      `json:"pinned"`
+	Tag             string    `json:"tag,omitempty"`
+	Alias           string    `json:"alias,omitempty"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+	ParentSessionID string    `json:"parent_session_id,omitempty"`
+	BranchFromSeq   int       `json:"branch_from_seq,omitempty"`
 }
 
 type ConversationShare struct {
@@ -41,13 +41,13 @@ type ConversationShare struct {
 }
 
 type Message struct {
-	ID        string `json:"id"`
-	SessionID string `json:"session_id"`
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	ToolCalls string `json:"tool_calls,omitempty"`
-	TurnID string `json:"turn_id,omitempty"`
-	Source string `json:"source,omitempty"`
+	ID        string    `json:"id"`
+	SessionID string    `json:"session_id"`
+	Role      string    `json:"role"`
+	Content   string    `json:"content"`
+	ToolCalls string    `json:"tool_calls,omitempty"`
+	TurnID    string    `json:"turn_id,omitempty"`
+	Source    string    `json:"source,omitempty"`
 	Origin    string    `json:"origin,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -63,7 +63,7 @@ type ToolCall struct {
 	Duration  int64     `json:"duration_ms"`
 	CreatedAt time.Time `json:"created_at"`
 
-	OutputBytes int `json:"output_bytes,omitempty"`
+	OutputBytes     int  `json:"output_bytes,omitempty"`
 	OutputTruncated bool `json:"output_truncated,omitempty"`
 }
 
@@ -79,7 +79,6 @@ type Task struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
-
 
 type MemoryItem struct {
 	ID        string                 `json:"id"`

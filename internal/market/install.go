@@ -9,14 +9,13 @@ import (
 	"time"
 )
 
-
 type InstalledRecord struct {
-	Source   string         `json:"source"`
-	Kind     Kind           `json:"kind"`
-	MarketID string         `json:"id"`
-	Ref      map[string]any `json:"ref"`
-	Enabled   bool      `json:"enabled"`
-	CreatedAt time.Time `json:"installed_at"`
+	Source    string         `json:"source"`
+	Kind      Kind           `json:"kind"`
+	MarketID  string         `json:"id"`
+	Ref       map[string]any `json:"ref"`
+	Enabled   bool           `json:"enabled"`
+	CreatedAt time.Time      `json:"installed_at"`
 }
 
 type InstallStore interface {
@@ -41,8 +40,8 @@ type Enabler interface {
 
 type InstallOptions struct {
 	AllowRemoteMCP bool
-	Verifier Verifier
-	EnableCheck EnableCheck
+	Verifier       Verifier
+	EnableCheck    EnableCheck
 }
 
 type EnableCheck func(ctx context.Context, item Item, ref map[string]any) error
@@ -51,10 +50,10 @@ var (
 	ErrRemoteMCPForbidden = errors.New(
 		"external mcp install is disabled: set MARKET_ALLOW_REMOTE_MCP=true to allow it")
 	ErrInstallerUnavailable = errors.New("no installer registered for kind")
-	ErrBadRequest = errors.New("invalid install request")
-	ErrUpdateUnavailable = errors.New("installer does not support in-place update")
-	ErrNotInstalled = errors.New("market item is not installed")
-	ErrEnableDenied = errors.New("market content is not authorized to run yet")
+	ErrBadRequest           = errors.New("invalid install request")
+	ErrUpdateUnavailable    = errors.New("installer does not support in-place update")
+	ErrNotInstalled         = errors.New("market item is not installed")
+	ErrEnableDenied         = errors.New("market content is not authorized to run yet")
 )
 
 type Result struct {
@@ -64,8 +63,8 @@ type Result struct {
 	Ref              map[string]any `json:"ref"`
 	Enabled          bool           `json:"enabled"`
 	RequiresApproval bool           `json:"requires_approval"`
-	AlreadyInstalled bool `json:"already_installed,omitempty"`
-	Updated bool `json:"updated,omitempty"`
+	AlreadyInstalled bool           `json:"already_installed,omitempty"`
+	Updated          bool           `json:"updated,omitempty"`
 }
 
 type InstallService struct {
@@ -140,10 +139,10 @@ func (s *InstallService) Install(ctx context.Context, tenantID, userID string, i
 				return Result{}, uerr
 			}
 			updated := InstalledRecord{
-				Source:   existing.Source,
-				Kind:     existing.Kind,
-				MarketID: existing.MarketID,
-				Ref:      mergeVerification(newRef, verification),
+				Source:    existing.Source,
+				Kind:      existing.Kind,
+				MarketID:  existing.MarketID,
+				Ref:       mergeVerification(newRef, verification),
 				Enabled:   false,
 				CreatedAt: existing.CreatedAt,
 			}
@@ -178,10 +177,10 @@ func (s *InstallService) Install(ctx context.Context, tenantID, userID string, i
 	ref = mergeVerification(ref, verification)
 
 	rec := InstalledRecord{
-		Source:   item.Source,
-		Kind:     kind,
-		MarketID: item.ID,
-		Ref:      nonNilRef(ref),
+		Source:    item.Source,
+		Kind:      kind,
+		MarketID:  item.ID,
+		Ref:       nonNilRef(ref),
 		Enabled:   !external,
 		CreatedAt: time.Now().UTC(),
 	}

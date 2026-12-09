@@ -21,12 +21,12 @@ type DocumentFetcher interface {
 }
 
 const (
-	MaxDocumentBytes = 1 << 20
-	MaxItemsPerSource = 200
+	MaxDocumentBytes     = 1 << 20
+	MaxItemsPerSource    = 200
 	maxConcurrentFetches = 4
-	sourceRateWindow = time.Minute
-	sourceRateLimit  = 30
-	maxCacheBytes = 8 << 20
+	sourceRateWindow     = time.Minute
+	sourceRateLimit      = 30
+	maxCacheBytes        = 8 << 20
 )
 
 type Signature struct {
@@ -41,9 +41,9 @@ type cacheEntry struct {
 }
 
 type RemoteFetcher struct {
-	docs    DocumentFetcher
-	ttl     time.Duration
-	timeout time.Duration
+	docs        DocumentFetcher
+	ttl         time.Duration
+	timeout     time.Duration
 	trustedKeys map[string]ed25519.PublicKey
 
 	sem chan struct{}
@@ -65,16 +65,16 @@ type flightCall struct {
 }
 
 type RemoteOptions struct {
-	TTL     time.Duration
-	Timeout time.Duration
+	TTL         time.Duration
+	Timeout     time.Duration
 	TrustedKeys map[string]string
 }
 
 const (
-	defaultCatalogTTL     = 5 * time.Minute
-	defaultFetchTimeout   = 8 * time.Second
-	maxCatalogTTL         = time.Hour
-	maxFetchTimeout       = time.Minute
+	defaultCatalogTTL   = 5 * time.Minute
+	defaultFetchTimeout = 8 * time.Second
+	maxCatalogTTL       = time.Hour
+	maxFetchTimeout     = time.Minute
 )
 
 func NewRemoteFetcher(docs DocumentFetcher, opts RemoteOptions) *RemoteFetcher {
@@ -218,8 +218,8 @@ func (f *RemoteFetcher) degrade(src Source, err error) FetchResult {
 			stale[i].Stale = true
 		}
 		return FetchResult{
-			Items: stale,
-			Stale: true,
+			Items:       stale,
+			Stale:       true,
 			StaleReason: errReason(err),
 			err:         nil,
 			Warnings: []Warning{{

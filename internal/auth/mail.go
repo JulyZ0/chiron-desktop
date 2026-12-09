@@ -1,6 +1,5 @@
 package auth
 
-
 import (
 	"bytes"
 	"context"
@@ -155,7 +154,6 @@ func (s *HTTPMailSender) Send(ctx context.Context, cfg *MailConfig, msg *MailMes
 	}
 }
 
-
 func (s *HTTPMailSender) smtpTimeout(cfg *MailConfig) time.Duration {
 	if cfg.TimeoutSeconds > 0 {
 		return time.Duration(cfg.TimeoutSeconds) * time.Second
@@ -305,7 +303,6 @@ func (a *loginAuth) Next(fromServer []byte, more bool) ([]byte, error) {
 	}
 	return []byte(a.password), nil
 }
-
 
 type qingchenSendRequest struct {
 	To          string               `json:"to"`
@@ -483,7 +480,6 @@ func buildQingchenAttachments(atts []MailAttachment) ([]qingchenAttachment, erro
 	}
 	return out, nil
 }
-
 
 func ValidateMailAddress(addr string) bool {
 	addr = strings.TrimSpace(addr)

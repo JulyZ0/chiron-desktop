@@ -2,7 +2,6 @@ package agentgoal
 
 import "github.com/JulyZ0/chiron-desktop/internal/evidence"
 
-
 type AcceptanceObligation struct {
 	ID      string `json:"id"`
 	Verdict string `json:"verdict"`
@@ -10,23 +9,23 @@ type AcceptanceObligation struct {
 }
 
 type AcceptanceChange struct {
-	Target string `json:"target"`
-	Tool string `json:"tool,omitempty"`
-	Verified bool `json:"verified"`
-	By string `json:"by,omitempty"`
+	Target   string `json:"target"`
+	Tool     string `json:"tool,omitempty"`
+	Verified bool   `json:"verified"`
+	By       string `json:"by,omitempty"`
 }
 
 type AcceptanceReport struct {
-	Outcome     Outcome                `json:"outcome"`
-	Obligations []AcceptanceObligation `json:"obligations,omitempty"`
-	Changes     []AcceptanceChange     `json:"changes,omitempty"`
-	Unverified []string `json:"unverified,omitempty"`
-	FrozenRounds int `json:"frozen_rounds,omitempty"`
+	Outcome      Outcome                `json:"outcome"`
+	Obligations  []AcceptanceObligation `json:"obligations,omitempty"`
+	Changes      []AcceptanceChange     `json:"changes,omitempty"`
+	Unverified   []string               `json:"unverified,omitempty"`
+	FrozenRounds int                    `json:"frozen_rounds,omitempty"`
 }
 
 func Acceptance(g Goal, r Report, e *evidence.Collector) AcceptanceReport {
 	out := AcceptanceReport{
-		Outcome: r.Outcome,
+		Outcome:      r.Outcome,
 		Unverified:   append([]string(nil), r.Unverified...),
 		FrozenRounds: FrozenRoundsAfter(g, r),
 	}

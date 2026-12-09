@@ -11,21 +11,21 @@ import (
 type Verdict string
 
 const (
-	Satisfied Verdict = "satisfied"
-	Unsatisfied Verdict = "unsatisfied"
-	Owed Verdict = "owed"
+	Satisfied    Verdict = "satisfied"
+	Unsatisfied  Verdict = "unsatisfied"
+	Owed         Verdict = "owed"
 	Unverifiable Verdict = "unverifiable"
-	Stale Verdict = "stale"
+	Stale        Verdict = "stale"
 )
 
 type Outcome string
 
 const (
-	Completed Outcome = "completed"
+	Completed  Outcome = "completed"
 	Incomplete Outcome = "incomplete"
-	Failed Outcome = "failed"
-	Blocked Outcome = "blocked"
-	None Outcome = "none"
+	Failed     Outcome = "failed"
+	Blocked    Outcome = "blocked"
+	None       Outcome = "none"
 )
 
 type class string
@@ -42,15 +42,15 @@ const (
 type Obligation struct {
 	ID          string `json:"id"`
 	Description string `json:"description"`
-	Required bool  `json:"required"`
-	Class    class `json:"-"`
+	Required    bool   `json:"required"`
+	Class       class  `json:"-"`
 }
 
 type Finding struct {
 	Obligation Obligation `json:"obligation"`
 	Verdict    Verdict    `json:"verdict"`
 	Reason     string     `json:"reason"`
-	Evidence []string `json:"evidence,omitempty"`
+	Evidence   []string   `json:"evidence,omitempty"`
 }
 
 type Signals struct {
@@ -59,17 +59,17 @@ type Signals struct {
 	HasAnswer    bool
 	Cancelled    bool
 	Truncated    bool
-	BudgetAxis string
-	Pending []string
+	BudgetAxis   string
+	Pending      []string
 }
 
 type Report struct {
-	Outcome  Outcome   `json:"outcome"`
-	Findings []Finding `json:"findings"`
-	Reasons []string `json:"reasons,omitempty"`
-	BudgetAxis string `json:"budget_axis,omitempty"`
-	Pending []string `json:"pending,omitempty"`
-	Unverified []string `json:"unverified,omitempty"`
+	Outcome    Outcome   `json:"outcome"`
+	Findings   []Finding `json:"findings"`
+	Reasons    []string  `json:"reasons,omitempty"`
+	BudgetAxis string    `json:"budget_axis,omitempty"`
+	Pending    []string  `json:"pending,omitempty"`
+	Unverified []string  `json:"unverified,omitempty"`
 }
 
 func (r Report) Complete() bool {
@@ -86,7 +86,7 @@ func Evaluate(e *evidence.Collector, sig Signals) Report {
 			Reasons: []string{
 				"truncated: the turn hit the per-turn deadline; the workspace may hold unverified changes",
 			},
-			Pending: append([]string(nil), sig.Pending...),
+			Pending:    append([]string(nil), sig.Pending...),
 			Unverified: unverifiedTargets(e),
 		}
 	}
@@ -116,9 +116,9 @@ func Evaluate(e *evidence.Collector, sig Signals) Report {
 		}
 	}
 	return Report{
-		Outcome:  outcome,
-		Findings: findings,
-		Reasons:  reasons,
+		Outcome:    outcome,
+		Findings:   findings,
+		Reasons:    reasons,
 		BudgetAxis: sig.BudgetAxis,
 		Pending:    append([]string(nil), sig.Pending...),
 		Unverified: unverifiedTargets(e),

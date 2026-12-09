@@ -10,19 +10,19 @@ import (
 type Kind string
 
 const (
-	KindRead Kind = "read"
-	KindMutation Kind = "mutation"
+	KindRead         Kind = "read"
+	KindMutation     Kind = "mutation"
 	KindVerification Kind = "verification"
-	KindUnknown Kind = "unknown"
+	KindUnknown      Kind = "unknown"
 )
 
 type Record struct {
 	ToolCallID string `json:"tool_call_id"`
 	ToolName   string `json:"tool_name"`
 	Kind       Kind   `json:"kind"`
-	OK bool `json:"ok"`
-	Target string `json:"target,omitempty"`
-	Detail string `json:"detail,omitempty"`
+	OK         bool   `json:"ok"`
+	Target     string `json:"target,omitempty"`
+	Detail     string `json:"detail,omitempty"`
 }
 
 var (
@@ -37,22 +37,22 @@ var (
 		"run_code":       {},
 	}
 	readTools = map[string]struct{}{
-		"read_file":         {},
-		"ls":                {},
-		"grep_files":        {},
-		"search_files":      {},
-		"git_status":        {},
-		"skill_list":        {},
-		"recall":            {},
-		"read_tool_result":  {},
-		"subagent_list":     {},
-		"subagent_result":   {},
-		"subagent_rerun":    {},
-		"subagent_resume":   {},
-		"media_create":      {},
-		"remember":          {},
-		"skill_run":         {},
-		"use_capability":    {},
+		"read_file":            {},
+		"ls":                   {},
+		"grep_files":           {},
+		"search_files":         {},
+		"git_status":           {},
+		"skill_list":           {},
+		"recall":               {},
+		"read_tool_result":     {},
+		"subagent_list":        {},
+		"subagent_result":      {},
+		"subagent_rerun":       {},
+		"subagent_resume":      {},
+		"media_create":         {},
+		"remember":             {},
+		"skill_run":            {},
+		"use_capability":       {},
 		"read_subagent_result": {},
 	}
 )

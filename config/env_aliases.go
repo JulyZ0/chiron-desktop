@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-
 func getIntAliases(def int, names ...string) int {
 	for i, name := range names {
 		raw := strings.TrimSpace(getEnv(name, ""))

@@ -16,7 +16,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-
 func (m *Manager) GetSession(ctx context.Context, id string) (*model.Session, error) {
 	if id == "" {
 		return nil, fmt.Errorf("session id is required")
@@ -106,7 +105,7 @@ func (m *Manager) CreateSession(ctx context.Context, id, userID, title string, t
 const (
 	sessionListDefaultPerPage = 100
 	sessionListMaxPerPage     = 200
-	sessionListMaxPage = 1000
+	sessionListMaxPage        = 1000
 )
 
 func (m *Manager) ListSessions(ctx context.Context, userID string, page, perPage int) ([]model.Session, error) {

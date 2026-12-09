@@ -49,13 +49,13 @@ func ValidateAPIKeyFormat(key string) error {
 }
 
 var apiKeyDeniedPerms = map[string]bool{
-	PermAdminRead:   true,
-	PermAdminWrite:  true,
-	PermUsersManage: true,
-	PermPolicyManage: true,
-	PermEntManage:   true,
-	PermMarketManage: true,
-	PermAuditRead:   true,
+	PermAdminRead:     true,
+	PermAdminWrite:    true,
+	PermUsersManage:   true,
+	PermPolicyManage:  true,
+	PermEntManage:     true,
+	PermMarketManage:  true,
+	PermAuditRead:     true,
 	PermBillingManage: true,
 }
 

@@ -16,9 +16,9 @@ import (
 )
 
 const (
-	VersionV2 = "v2:"
-	DataKeySize = 32
-	nonceSize   = 12
+	VersionV2      = "v2:"
+	DataKeySize    = 32
+	nonceSize      = 12
 	AppSecretKeyID = "app-secret-v1"
 )
 
@@ -164,7 +164,7 @@ func ParseKEKs(raw string) (map[string][]byte, error) {
 	return out, nil
 }
 
-func (p *localProvider) Name() string       { return "local" }
+func (p *localProvider) Name() string        { return "local" }
 func (p *localProvider) ActiveKeyID() string { return p.active }
 
 func (p *localProvider) WrapKey(dek []byte) (string, []byte, error) {

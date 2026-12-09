@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-
 func HostTimezoneOffsetSec(at time.Time) int {
 	_, offset := at.Zone()
 	return offset

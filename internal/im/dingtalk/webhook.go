@@ -22,8 +22,8 @@ import (
 )
 
 const (
-	webhookSendPath = "/robot/send"
-	webhookSendTimeout = 15 * time.Second
+	webhookSendPath         = "/robot/send"
+	webhookSendTimeout      = 15 * time.Second
 	webhookMaxResponseBytes = 64 << 10
 )
 
@@ -32,7 +32,7 @@ type webhookAdapter struct {
 	logger *slog.Logger
 	msgCh  chan bot.InboundMessage
 
-	httpClient *http.Client
+	httpClient   *http.Client
 	allowedHosts []string
 	allowHTTP    bool
 

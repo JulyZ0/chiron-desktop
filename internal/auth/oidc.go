@@ -18,7 +18,6 @@ import (
 	"golang.org/x/oauth2"
 )
 
-
 var (
 	ErrStateInvalid = errors.New("invalid sso state")
 	ErrStateExpired = errors.New("sso state expired")
@@ -28,8 +27,8 @@ type StatePayload struct {
 	ProviderID string `json:"p"`
 	Nonce      string `json:"n"`
 	ExpiresAt  int64  `json:"e"`
-	Mode string `json:"m,omitempty"`
-	UID string `json:"u,omitempty"`
+	Mode       string `json:"m,omitempty"`
+	UID        string `json:"u,omitempty"`
 }
 
 const (
@@ -132,7 +131,6 @@ func RandomNonce() (string, error) {
 	return hex.EncodeToString(buf), nil
 }
 
-
 type OIDCProviderConfig struct {
 	Issuer       string
 	ClientID     string
@@ -149,9 +147,9 @@ type OIDCProviderConfig struct {
 }
 
 type IDTokenResult struct {
-	Subject string
-	Email   string
-	Roles []string
+	Subject   string
+	Email     string
+	Roles     []string
 	Name      string
 	AvatarURL string
 	Phone     string

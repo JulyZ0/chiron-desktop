@@ -35,7 +35,6 @@ func NewManager(pool *pgxpool.Pool, rdb db.RedisClient) *Manager {
 	return &Manager{pool: pool, rdb: rdb}
 }
 
-
 type sessionCacheEntry struct {
 	V int64          `json:"v"`
 	D *model.Session `json:"d"`
@@ -86,7 +85,6 @@ func (m *Manager) evictCache(ctx context.Context, id string) {
 	}
 	m.rdb.Del(ctx, redisKeyPrefix+id)
 }
-
 
 func genID() (string, error) {
 	return id.UUID()

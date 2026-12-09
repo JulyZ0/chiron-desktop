@@ -9,7 +9,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-
 func (m *Manager) AppendBranchSummary(ctx context.Context, sessionID, summary string) (bool, error) {
 	if m.pool == nil {
 		return false, errors.New("database unavailable")
@@ -87,8 +86,8 @@ type BranchInfo struct {
 	BranchFromSeq   int
 	BranchMode      string
 	BranchState     string
-	KeepTail int
-	UserID   string
+	KeepTail        int
+	UserID          string
 }
 
 func (m *Manager) GetBranchInfo(ctx context.Context, sessionID string) (BranchInfo, error) {

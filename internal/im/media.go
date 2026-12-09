@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	maxForwardedMediaBytes = 600 * 1024
+	maxForwardedMediaBytes   = 600 * 1024
 	maxForwardedEncodedBytes = 850 * 1024
-	inboundMediaLoadTimeout = 30 * time.Second
+	inboundMediaLoadTimeout  = 30 * time.Second
 )
 
 func (r *Runtime) loadInboundMedia(ctx context.Context, media []InboundMedia) ([]map[string]any, []string) {

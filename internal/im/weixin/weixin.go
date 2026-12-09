@@ -59,8 +59,8 @@ type ilinkUpdate struct {
 			UserID   string `json:"user_id"`
 			UserName string `json:"user_name"`
 		} `json:"from"`
-		Text      string `json:"text"`
-		Timestamp int64  `json:"timestamp"`
+		Text      string   `json:"text"`
+		Timestamp int64    `json:"timestamp"`
 		Mentioned bool     `json:"mentioned"`
 		AtUsers   []string `json:"at_users"`
 	} `json:"message"`
@@ -94,9 +94,9 @@ type ilinkMessage struct {
 	ChatRoomID   string      `json:"chat_room_id"`
 	ContextToken string      `json:"context_token"`
 	MsgType      int         `json:"msg_type"`
-	Mentioned bool        `json:"mentioned"`
-	AtUsers   []string    `json:"at_users"`
-	ItemList  []ilinkItem `json:"item_list"`
+	Mentioned    bool        `json:"mentioned"`
+	AtUsers      []string    `json:"at_users"`
+	ItemList     []ilinkItem `json:"item_list"`
 }
 
 type ilinkResponse struct {

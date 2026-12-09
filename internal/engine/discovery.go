@@ -20,7 +20,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const (
 	engineDiscoveryInterval = 15 * time.Second
 	engineDiscoveryTimeout  = 3 * time.Second
@@ -35,9 +34,8 @@ type engineInstanceRecord struct {
 	ActiveTasks int     `json:"active_tasks,omitempty"`
 	CPUPercent  float64 `json:"cpu_percent,omitempty"`
 	MemoryMB    float64 `json:"memory_mb,omitempty"`
-	Sig string `json:"sig,omitempty"`
+	Sig         string  `json:"sig,omitempty"`
 }
-
 
 var (
 	errEngineURLInvalid    = errors.New("engine registration url invalid")
@@ -133,7 +131,6 @@ func verifyRegistrationSignature(instanceID string, rec engineInstanceRecord) bo
 	want := hex.EncodeToString(mac.Sum(nil))
 	return hmac.Equal([]byte(strings.ToLower(rec.Sig)), []byte(want))
 }
-
 
 var engineAddressState struct {
 	mu   sync.Mutex

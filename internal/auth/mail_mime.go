@@ -19,8 +19,6 @@ import (
 	"time"
 )
 
-
-
 func buildMIMEMessage(cfg *MailConfig, msg *MailMessage, from string) ([]byte, error) {
 	var buf bytes.Buffer
 	name, addr := parseMailbox(from)

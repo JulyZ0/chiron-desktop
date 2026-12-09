@@ -122,9 +122,9 @@ func (s *Store) DecryptString(enc string) (string, error) {
 }
 
 type RotateReport struct {
-	Scanned int `json:"scanned"`
+	Scanned   int `json:"scanned"`
 	Rewrapped int `json:"rewrapped"`
-	Migrated int `json:"migrated"`
+	Migrated  int `json:"migrated"`
 	Unchanged int `json:"unchanged"`
 	Failed    int `json:"failed"`
 }

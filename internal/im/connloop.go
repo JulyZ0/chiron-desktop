@@ -6,7 +6,6 @@ import (
 	"time"
 )
 
-
 const (
 	defaultInitialDelay = 1 * time.Second
 	defaultMaxDelay     = 30 * time.Second
@@ -15,8 +14,8 @@ const (
 
 type RetryConfig struct {
 	InitialDelay time.Duration
-	MaxDelay time.Duration
-	ResetAfter time.Duration
+	MaxDelay     time.Duration
+	ResetAfter   time.Duration
 }
 
 func (c RetryConfig) withDefaults() RetryConfig {

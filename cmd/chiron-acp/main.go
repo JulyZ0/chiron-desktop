@@ -32,7 +32,6 @@ const (
 	gatewayTimeout = 300 * time.Second
 )
 
-
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -66,7 +65,6 @@ const (
 	codeInvalidParams  = -32602
 	codeInternalError  = -32603
 )
-
 
 type conn struct {
 	gateway string
@@ -144,7 +142,6 @@ func (c *conn) callClient(ctx context.Context, method string, params any) (json.
 	}
 }
 
-
 func (c *conn) doJSON(ctx context.Context, method, path string, body any, out any) error {
 	var buf bytes.Buffer
 	if body != nil {
@@ -176,7 +173,6 @@ func (c *conn) doJSON(ctx context.Context, method, path string, body any, out an
 	}
 	return nil
 }
-
 
 func (c *conn) handleInitialize(id json.RawMessage, _ json.RawMessage) {
 	authMethods := []map[string]any{}
@@ -322,7 +318,6 @@ func (c *conn) handleSessionCancel(params json.RawMessage) {
 	_ = c.doJSON(ctx, http.MethodPost, "/v1/agent/interrupt",
 		map[string]any{"session_id": p.SessionID}, nil)
 }
-
 
 func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (string, error) {
 	payload := map[string]any{
@@ -539,7 +534,6 @@ func terminalStopFromJSON(body string) (string, bool) {
 	}
 	return "", false
 }
-
 
 func (c *conn) dispatch(ctx context.Context, raw []byte) {
 	var req rpcRequest

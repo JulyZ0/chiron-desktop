@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-
 var renamedAgentEnv = map[string]string{
 	"AGENT_MAX_TOKENS": "AGENT_MAX_OUTPUT_TOKENS（网关：**单次调用**的 max output tokens）" +
 		" 或 AGENT_RUN_MAX_TOKENS（引擎：一个 run **全程**的 token 预算）",

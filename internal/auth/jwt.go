@@ -11,13 +11,13 @@ import (
 )
 
 type Claims struct {
-	UserID   string   `json:"uid"`
-	Email    string   `json:"email"`
-	Role     string   `json:"role"`
-	TenantID int16    `json:"tenant_id,omitempty"`
-	Perms    []string `json:"perms,omitempty"`
-	APIKey bool `json:"ak,omitempty"`
-	MustChangePassword bool `json:"mcp,omitempty"`
+	UserID             string   `json:"uid"`
+	Email              string   `json:"email"`
+	Role               string   `json:"role"`
+	TenantID           int16    `json:"tenant_id,omitempty"`
+	Perms              []string `json:"perms,omitempty"`
+	APIKey             bool     `json:"ak,omitempty"`
+	MustChangePassword bool     `json:"mcp,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -25,7 +25,6 @@ type Authenticator struct {
 	secret     []byte
 	expiration time.Duration
 }
-
 
 func NewAuthenticator(secret string, expiration time.Duration) *Authenticator {
 	return &Authenticator{
@@ -81,7 +80,6 @@ func (a *Authenticator) ValidateToken(tokenStr string) (*Claims, error) {
 	return claims, nil
 }
 
-
 type contextKey string
 
 const ClaimsKey contextKey = "claims"
@@ -130,17 +128,17 @@ func ParseJWT(token string) (*Claims, error) {
 }
 
 var (
-	PermChatWrite   = "chat:write"
-	PermChatRead    = "chat:read"
-	PermAdminRead   = "admin:read"
-	PermAdminWrite  = "admin:write"
-	PermToolsExec   = "tools:execute"
-	PermUsersManage = "users:manage"
-	PermAuditRead    = "audit:read"
-	PermEntManage    = "ent:manage"
-	PermPolicyManage = "policy:manage"
-	PermMarketManage = "market:manage"
-	PermSSOManage    = "sso:manage"
+	PermChatWrite     = "chat:write"
+	PermChatRead      = "chat:read"
+	PermAdminRead     = "admin:read"
+	PermAdminWrite    = "admin:write"
+	PermToolsExec     = "tools:execute"
+	PermUsersManage   = "users:manage"
+	PermAuditRead     = "audit:read"
+	PermEntManage     = "ent:manage"
+	PermPolicyManage  = "policy:manage"
+	PermMarketManage  = "market:manage"
+	PermSSOManage     = "sso:manage"
 	PermBillingManage = "billing:manage"
 )
 

@@ -90,11 +90,11 @@ type dispatchEvent struct {
 		UnionOpenID  string `json:"union_openid"`
 		Username     string `json:"username"`
 	} `json:"author"`
-	ChannelID   string `json:"channel_id"`
-	GuildID     string `json:"guild_id"`
-	GroupOpenID string `json:"group_openid"`
+	ChannelID   string         `json:"channel_id"`
+	GuildID     string         `json:"guild_id"`
+	GroupOpenID string         `json:"group_openid"`
 	Attachments []qqAttachment `json:"attachments"`
-	Mentions []qqMention `json:"mentions"`
+	Mentions    []qqMention    `json:"mentions"`
 }
 
 type qqAttachment struct {

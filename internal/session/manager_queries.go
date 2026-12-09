@@ -12,11 +12,10 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/model"
 )
 
-
 type MessagePage struct {
 	Messages []model.Message
 	HasMore  bool
-	Cursor string
+	Cursor   string
 }
 
 func (m *Manager) GetMessagesPage(ctx context.Context, sessionID string, limit int, before string) (MessagePage, error) {

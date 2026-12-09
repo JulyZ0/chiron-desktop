@@ -15,7 +15,6 @@ import (
 	"github.com/google/uuid"
 )
 
-
 var auditSinkUUIDRe = regexp.MustCompile(
 	`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
@@ -31,7 +30,7 @@ type AuditSink struct {
 	written  int64
 	dropped  int64
 	failures int64
-	retries int
+	retries  int
 }
 
 type AuditSinkStats struct {
@@ -163,7 +162,6 @@ func (s *AuditSink) Close() {
 	close(s.stopCh)
 	<-s.doneCh
 }
-
 
 func WriteAuditLogs(ctx context.Context, entries []AuditEntry) error {
 	pool := Pool

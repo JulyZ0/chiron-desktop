@@ -1,9 +1,8 @@
 package market
 
-
 const (
 	SourceDeployment = "deployment"
-SourceCatalog = "catalog"
+	SourceCatalog    = "catalog"
 )
 
 const (
@@ -28,12 +27,10 @@ var ExecutableProvides = []string{ProvideTool, ProvideRoute}
 
 var Sources = []string{SourceDeployment, SourceBuiltin, SourceCatalog}
 
-
-
 type ExtensionIntegrity struct {
-	SHA256 string `json:"sha256,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
 	Signature string `json:"signature,omitempty"`
-	KeyID string `json:"key_id,omitempty"`
+	KeyID     string `json:"key_id,omitempty"`
 }
 
 type ExtensionRequires struct {
@@ -46,14 +43,14 @@ type ExtensionRequires struct {
 }
 
 type ExtensionDescriptor struct {
-	ID string `json:"id"`
-	Version string `json:"version"`
-	Source string `json:"source"`
-	Provides []string `json:"provides"`
-	Entry     string             `json:"entry"`
-	Integrity ExtensionIntegrity `json:"integrity"`
-	Requires  ExtensionRequires  `json:"requires"`
-	Executable bool `json:"executable"`
+	ID         string             `json:"id"`
+	Version    string             `json:"version"`
+	Source     string             `json:"source"`
+	Provides   []string           `json:"provides"`
+	Entry      string             `json:"entry"`
+	Integrity  ExtensionIntegrity `json:"integrity"`
+	Requires   ExtensionRequires  `json:"requires"`
+	Executable bool               `json:"executable"`
 }
 
 func DescriptorsFromItems(items []Item) []ExtensionDescriptor {

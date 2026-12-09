@@ -110,7 +110,7 @@ type runState struct {
 	text        strings.Builder
 	blocked     bool
 	blockReason string
-	sawDone bool
+	sawDone     bool
 }
 
 func (r *Runner) Run(ctx context.Context, opts RunOptions) int {

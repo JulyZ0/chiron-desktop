@@ -1,6 +1,5 @@
 package config
 
-
 import (
 	"os"
 	"path/filepath"
@@ -9,7 +8,7 @@ import (
 )
 
 const (
-	ResourcesDirEnv = "CHIRON_RESOURCES_DIR"
+	ResourcesDirEnv  = "CHIRON_RESOURCES_DIR"
 	MigrationsDirEnv = "MIGRATIONS_DIR"
 
 	migrationsRelPath = "migrations/versions"
@@ -97,7 +96,6 @@ func uvBinIn(roots []string) string {
 	}
 	return ""
 }
-
 
 func resourceRootsFor(exe, wd string) []string {
 	var roots []string

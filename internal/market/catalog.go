@@ -40,12 +40,12 @@ func kindStrings() []string {
 }
 
 type Requires struct {
-	Env []string `json:"env,omitempty"`
-	Model bool `json:"model,omitempty"`
-	Approval bool `json:"approval,omitempty"`
-	FS []string `json:"fs,omitempty"`
-	Net []string `json:"net,omitempty"`
-	Shell bool `json:"shell,omitempty"`
+	Env      []string `json:"env,omitempty"`
+	Model    bool     `json:"model,omitempty"`
+	Approval bool     `json:"approval,omitempty"`
+	FS       []string `json:"fs,omitempty"`
+	Net      []string `json:"net,omitempty"`
+	Shell    bool     `json:"shell,omitempty"`
 }
 
 type Item struct {
@@ -61,13 +61,13 @@ type Item struct {
 	Requires    Requires        `json:"requires,omitempty"`
 
 	Source string `json:"source"`
-	Signed bool `json:"signed"`
-	Stale bool `json:"stale,omitempty"`
+	Signed bool   `json:"signed"`
+	Stale  bool   `json:"stale,omitempty"`
 
-	ManifestURL string `json:"manifest_url,omitempty"`
-	SHA256 string `json:"sha256,omitempty"`
-	Signature *Signature `json:"signature,omitempty"`
-	MinEngine string `json:"min_engine,omitempty"`
+	ManifestURL string     `json:"manifest_url,omitempty"`
+	SHA256      string     `json:"sha256,omitempty"`
+	Signature   *Signature `json:"signature,omitempty"`
+	MinEngine   string     `json:"min_engine,omitempty"`
 }
 
 type itemDef struct {
@@ -185,9 +185,9 @@ func BuiltinItems() []Item {
 }
 
 type Query struct {
-	Kind Kind
-	Q string
-	Tag string
+	Kind   Kind
+	Q      string
+	Tag    string
 	Source string
 }
 

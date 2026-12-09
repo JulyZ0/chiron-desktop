@@ -196,8 +196,8 @@ const pythonDialTimeout = 3 * time.Second
 const pythonResponseHeaderTimeout = 10 * time.Second
 
 type requestOptions struct {
-	timeout time.Duration
-	retry bool
+	timeout  time.Duration
+	retry    bool
 	cooldown bool
 }
 
@@ -366,13 +366,13 @@ type PythonEvent struct {
 
 	Revision int `json:"revision,omitempty"`
 
-	RunID       string `json:"run_id,omitempty"`
-	ParentRunID string `json:"parent_run_id,omitempty"`
-	Depth       int    `json:"depth,omitempty"`
-	Profile     string `json:"profile,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Truncated   bool   `json:"truncated,omitempty"`
-	Usage map[string]any `json:"usage,omitempty"`
+	RunID       string         `json:"run_id,omitempty"`
+	ParentRunID string         `json:"parent_run_id,omitempty"`
+	Depth       int            `json:"depth,omitempty"`
+	Profile     string         `json:"profile,omitempty"`
+	Status      string         `json:"status,omitempty"`
+	Truncated   bool           `json:"truncated,omitempty"`
+	Usage       map[string]any `json:"usage,omitempty"`
 
 	PromptTokens     int `json:"prompt_tokens,omitempty"`
 	CompletionTokens int `json:"completion_tokens,omitempty"`

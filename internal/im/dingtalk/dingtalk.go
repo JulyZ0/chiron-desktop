@@ -24,17 +24,17 @@ import (
 )
 
 const (
-	getTokenURL = "https://oapi.dingtalk.com/gettoken"
-	gatewayURL = "https://api.dingtalk.com/v1.0/gateway/connections/open"
+	getTokenURL        = "https://oapi.dingtalk.com/gettoken"
+	gatewayURL         = "https://api.dingtalk.com/v1.0/gateway/connections/open"
 	robotMessagesTopic = "/v1.0/im/bot/messages/get"
 
-	tokenTTL = 7200 * time.Second
-	connTimeout = 15 * time.Second
-	sendTimeout = 15 * time.Second
-	maxMessageBytes = 1 << 20
-	thinkingEmotion = "🤔思考中"
+	tokenTTL              = 7200 * time.Second
+	connTimeout           = 15 * time.Second
+	sendTimeout           = 15 * time.Second
+	maxMessageBytes       = 1 << 20
+	thinkingEmotion       = "🤔思考中"
 	maxDingtalkMediaBytes = 20 * 1024 * 1024
-	mediaDownloadTimeout = 30 * time.Second
+	mediaDownloadTimeout  = 30 * time.Second
 )
 
 var emotionURL = "https://api.dingtalk.com/v1.0/robot/emotion"
@@ -47,12 +47,12 @@ type adapter struct {
 	msgCh  chan bot.InboundMessage
 	cancel context.CancelFunc
 
-	httpClient *http.Client
+	httpClient       *http.Client
 	webhookHosts     []string
 	allowHTTPWebhook bool
-	tokenMu sync.Mutex
-	token   string
-	tokenAt time.Time
+	tokenMu          sync.Mutex
+	token            string
+	tokenAt          time.Time
 
 	seenMu sync.Mutex
 	seen   map[string]bool
@@ -60,8 +60,8 @@ type adapter struct {
 	connMu sync.Mutex
 	conn   *websocket.Conn
 
-	webhookMu sync.Mutex
-	webhooks  map[string]string
+	webhookMu  sync.Mutex
+	webhooks   map[string]string
 	lastChatID string
 
 	msgChatsMu sync.Mutex
@@ -78,9 +78,9 @@ type robotMessage struct {
 	MsgID            string            `json:"msgId"`
 	MsgType          string            `json:"msgtype"`
 	Text             *robotTextContent `json:"text"`
-	Content        json.RawMessage `json:"content"`
-	SessionWebhook string          `json:"sessionWebhook"`
-	IsInAtList bool `json:"isInAtList"`
+	Content          json.RawMessage   `json:"content"`
+	SessionWebhook   string            `json:"sessionWebhook"`
+	IsInAtList       bool              `json:"isInAtList"`
 }
 
 type robotMediaContent struct {

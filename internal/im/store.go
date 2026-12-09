@@ -25,8 +25,8 @@ type Secret struct {
 	Token             string `json:"token,omitempty"`
 	BaseURL           string `json:"base_url,omitempty"`
 	AccountID         string `json:"account_id,omitempty"`
-	WebhookURL string `json:"webhook_url,omitempty"`
-	SignSecret string `json:"sign_secret,omitempty"`
+	WebhookURL        string `json:"webhook_url,omitempty"`
+	SignSecret        string `json:"sign_secret,omitempty"`
 }
 
 type ConnectionConfig struct {

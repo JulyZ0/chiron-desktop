@@ -15,7 +15,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-
 func (m *Manager) SaveMessage(ctx context.Context, sessionID, role, content string) error {
 	if m.pool == nil {
 		return nil
@@ -274,7 +273,7 @@ const outputPreviewBytes = 4096
 type ToolCallPage struct {
 	ToolCalls []model.ToolCall
 	HasMore   bool
-	Cursor string
+	Cursor    string
 }
 
 func (m *Manager) GetToolCallsPage(ctx context.Context, sessionID string, limit int, before string) (ToolCallPage, error) {
@@ -383,7 +382,7 @@ func ClampToolOutputLimit(limit int) int {
 }
 
 type ToolOutputSlice struct {
-	Content string
+	Content    string
 	TotalBytes int
 	TotalChars int
 	NextOffset int
