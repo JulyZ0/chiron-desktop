@@ -139,3 +139,140 @@ Wails Service 方法，前端 device-fs 客户端直接调 Service。
 ## 回滚
 
 `--mode=remote` 即回到旧拓扑。桥代码保留但不启用。
+
+---
+
+# P4-2：进程内化的真实工作量
+
+读 `cmd/chiron/main.go` 的实现后确认：把网关搬进 Wails 进程不是「new 一个 router」，
+而是复现约 200 行进程级初始化。P4 因此分两段，**P4-1（桥）先落地，P4-2（切换）后做**。
+
+## 依赖链（必须按序复现）
+
+```
+config.Load()                          ← 从环境变量读，见下方「cfg 来源」
+config.ValidateRenamedAgentEnv()
+db.NewDatabaseRouter(ctx, DSNs, pool)  ← 或 db.ConnectPostgres 兜底
+  db.Pool = router.Write()
+  verifySchemaVersion(ctx, cfg)        ← 见下方「schema 漂移」
+db.EnsureDefaultTenant(ctx, db.Pool)
+applyDBSettingsAfterConnect(ctx, cfg)
+db.NewRedisClient(cfg) → db.NewAtomicRedis() → db.Redis
+api.HydrateProviderKeysets(ctx, cfg)
+db.NewAuditConsumer(...).Start(ctx) ; api.StartAuditLogWorker(ctx)
+monitor.Init()
+auth.InitJWTAuth()
+engine.New(...) → pythonClient
+broadcast.NewHub()
+storage.* → atomicStore
+session.NewManager(db.Pool, db.Redis)
+9 个 api.Start*（blacklist / retention / rollup / pubsub / 三类 relay / sessionMap 两个 / gc）
+db.GlobalDBManager.StartAutoTuner(ctx)
+api.NewGatewayRouter(ctx, cfg, pythonClient, eventHub, sessionMgr, atomicStore, atomicRedis)
+```
+
+## 三处必须在 Wails 下重新设计的点
+
+### 1. `fatalExit` 不能杀进程
+
+原网关里 PG 不可用、Redis 不可用（非降级模式）都是 `fatalExit` 直接退。在桌面壳里这
+意味着用户点开图标、窗口闪一下就没了，什么信息都看不到。
+
+**改法**：`gatewayboot.Build()` 返回 `(handler, error)`。失败时壳照常开窗，前端展示一个
+「后端不可用 + 具体原因」的状态页，并允许重试。这与现有 `stack` 组「拉起失败只记日志、
+窗口仍可用」的行为一致。
+
+### 2. `serveSchemaMismatchAndWait` 会阻塞
+
+schema 版本漂移时，原网关会**阻塞**并 serve 一个错误页，等人处理。放到 Wails 的启动路径里
+会把整个 `ServiceStartup` 卡死（和之前 icacls 那个坑同一类）。
+
+**改法**：内嵌时把漂移降级成 error 返回，走 1 的错误页路径；不阻塞、不 await。
+
+### 3. `cfg` 来源要从环境变量改成显式传入
+
+`config.Load()` 只读进程环境变量。而这些变量在 P4-2 之后不再由「拉起网关子进程」注入，
+而是由 `stack` 在拉起 embedded PG / Redis 后拿到（`runtime-state.json` 里的 DSN / 端口）。
+
+**改法**：`stack.StartLocalBackend` 跳过拉起网关这一步，把准备好的连接信息交给
+`gatewayboot.Build(opts)`；`opts` 显式携带 DSN / Redis 地址 / APP_SECRET / JWT_SECRET 等，
+`config.Load()` 只在缺少显式值时兜底。
+
+## `stack` 组要改的部分（P4-2 的范围）
+
+| 现状 | P4-2 之后 |
+|---|---|
+| 拉起 launcher → PG + Redis → 迁移 | 不变 |
+| 拉起 `chiron.exe` 网关子进程 | **删除**（网关在进程内） |
+| 拉起 python-engine | 不变（P6 才收缩） |
+| 停止顺序 网关 → 引擎 → 知识库 → launcher | 改为 引擎 → 知识库 → launcher，网关由进程退出自然结束 |
+
+`cmd/chiron` 本身**保留**：远程模式与 CLI 仍要用它。P5 只删 Electron，不删它。
+
+## P4-2 的验收（比 P4-1 严格）
+
+1. 本地启动后 `netstat` 无 8080/8000 监听
+2. 498 条路由在进程内全部可达（按 inventory 表逐条冒烟，不抽样）
+3. 未鉴权请求仍被拒（拿掉 token 后 392 条鉴权路由必须 401）
+4. PG 不可用时：窗口能开，前端显示原因，不是进程闪退
+5. schema 漂移时：同上，不阻塞启动
+6. 远程模式（`cmd/chiron` 独立进程）行为一行不变
+
+---
+
+## 4f 接线的 9 个坑（写桥时实测出来的）
+
+`internal/shell/gatewaybridge/` 落地后暴露的问题。按「会真出事故」到「只是噪声」排序。
+
+### 会出事故的三条
+
+**1. `/ws/device-fs` 走桥不会报错，只会静默变 500。**
+
+gorilla v1.5.4 的 `Upgrade` 用 `http.NewResponseController(w).Hijack()`，桥没有 `Hijacker` →
+它 `returnError(…, 500, "websocket: hijack: …")` 直接写一个普通 500。**`ErrUpgrade` 根本不会
+触发**（没有任何 handler 走到 101）。
+
+所以 4d 的结论必须真的执行：这条路由要在**桥外**，不能指望「桥会拒绝」。2d 已把 device-fs
+能力改成绑定方法，P4-2 还要在 handler 树里把这条路由摘掉，否则前端一旦调它就是 500。
+
+**2. `POST /v1/chat/completions` 的流式要按请求体判，不是按路径。**
+
+`stream=true` 时才走 SSE。桥在写头那一刻才知道要拒绝，而此时上游 LLM 请求已经发出去了。
+
+4f 必须在**进桥前**解析 body 的 `stream` 字段，直接改走 Events，不要依赖事后报错。
+
+**3. `RemoteAddr` 所有桥内请求都是同一个值**（`192.0.2.1:1234`，且不在 `TrustedProxyCIDRs`
+里，`X-Forwarded-For` 不被采信）。
+
+后果：本地限流按同一个「IP」累计，批量 RPC 容易撞 429；日志里的客户端 IP 也是假的。
+要保「本机」语义，要么给桥加 `RemoteAddr` 选项，要么在路由前套一层还原真实来源。
+
+### 设计约束的两条
+
+**4. handler 树只能构建一次。** local 分支重跑 `NewGatewayRouter` 会 panic（重复 pattern），
+并且 8 处副作用会叠出双份 goroutine/订阅。`Bridge.Handler()` 就是给这条做启动断言用的。
+
+**5. `(ANY) /` 的 SPA 兜底会把「接口不存在」伪装成 200 + `index.html`。** 连 `GET /v1/models`
+上发 POST 也是这样。桥无法区分——4f 要么按前缀白名单在桥外判 404，要么接受前端永远进不了
+404 分支。
+
+### 契约与观感的三条
+
+**6. 流式响应头比 body 晚到**：`StreamResult.Header` 是流结束才有的，下载类端点前端此时已收到
+数据。文件名/类型要么按端点表静态给定，要么给 `emit` 加 meta 首帧（动 4b 契约，和 4c 一起定）。
+
+**7. 请求体长度是 -1**（传未知 `io.Reader` 时）。`/v1/media/upload`、`/v1/uploads` 靠
+`MaxBytesReader` 兜住，但读 `r.ContentLength` 做进度/上限的 handler 会拿到 -1。
+
+**8. `Do` 没有 ctx。** 用户切页要中断的下载必须走 `DoStreamContext`；`Do` 里的 ctx 只为
+「发现 SSE 时终止 handler」而存在。
+
+**9. 双重缓冲。** `SanitizeResponseMiddleware` 已对 `/v1/admin/*`、`/v1/auth/login|register`
+整包缓冲打码，`Do` 再缓冲一次——内存 2×，语义不变，不要误判成漏打码。
+
+### 桥本身的两个契约增量（比原约定多出来的）
+
+- `Resp.Values map[string][]string`：`Headers` 是单值 map，`Set-Cookie` 会被 `", "` 合并坏，
+  所以另给逐条原值。
+- `DoStreamContext` + `StreamResult{Status, Header}`：`DoStream` 只有 `(status, err)`，
+  放不下响应头和 ctx；`DoStream` 是它的 `context.Background()` 简写。
