@@ -64,9 +64,17 @@ func stripWindowsVerbatim(p string) string {
 // realpath 那一半用 filepath.EvalSymlinks：实测在 Windows 上它同时解决
 // 8.3 短名（C:\PROGRA~1 → C:\Program Files）、大小写与符号链接，
 // 与 fs.realpathSync.native 的语义对齐。
-// 失败时退回 path.resolve 的等价物（filepath.Abs，纯文本、不要求存在），
-// 与源实现的 catch 分支一致 —— 但调用方拿到的是「未解析的绝对路径」，
-// 后续 isWithin 仍会按规范化后的字符串比较，不会因此放行越界。
+//
+// 失败时（路径不存在）**逐级解析已存在的前缀**，而不是直接退回 Abs。
+//
+// 这个区别是安全关键：一个不存在的 `base/link/newdir` 里 `link` 是
+// 指向根外的符号链接时，纯字符串的 Abs 会让 isWithin 判为「在根内」，
+// 而后续按这个路径**创建目录**会落到根外。
+//
+// 本修法在本仓已是第四份独立实现（skill/store.go 的
+// resolveForContainment、isolation/shadowlazy.go 的 shadowResolve、
+// subagent/scheduler.go 的 resolveExistingPrefix）——第五份出现时
+// 该提取成共享函数。
 func canonicalizeDir(input string) string {
 	raw := stripWindowsVerbatim(strings.TrimSpace(input))
 	if raw == "" {
@@ -79,7 +87,32 @@ func canonicalizeDir(input string) string {
 	if err != nil {
 		return ""
 	}
-	return stripWindowsVerbatim(abs)
+	return stripWindowsVerbatim(resolveExistingDirPrefix(abs))
+}
+
+// resolveExistingDirPrefix 解析路径里已存在的部分。
+//
+// **从最深一级向上找第一个能解析的祖先**，解析它，再把剩余部分拼回。
+// 一条路径的末几段不存在时，它的符号链接风险全部集中在**已存在的那段**
+// ——那正是要解析的地方。
+func resolveExistingDirPrefix(absolute string) string {
+	remaining := make([]string, 0, 8)
+	current := absolute
+	for {
+		if resolved, err := filepath.EvalSymlinks(current); err == nil {
+			for i := len(remaining) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, remaining[i])
+			}
+			return resolved
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			// **一路到根都解析不了**：退回原值
+			return absolute
+		}
+		remaining = append(remaining, filepath.Base(current))
+		current = parent
+	}
 }
 
 // compareKey 对应 approved-roots.cjs compareKey：分隔符统一成 /、去尾斜杠、按平台折叠大小写。

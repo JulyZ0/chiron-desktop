@@ -300,3 +300,43 @@ func TestRootStoreLimitsAndPersistFailure(t *testing.T) {
 		t.Fatal("落盘失败必须回滚内存，不能留下假授权")
 	}
 }
+
+// **不存在的路径也要解析已存在的前缀**。
+//
+// 一个不存在的 `base/link/newdir` 里 `link` 是指向根外的
+// 符号链接时，纯字符串的 Abs 会让 isWithin 判为「在根内」，
+// 而后续按这个路径创建目录会落到根外。
+func TestCanonicalizeDirResolvesExistingPrefix(t *testing.T) {
+	parent := t.TempDir()
+	inside := filepath.Join(parent, "inside")
+	outside := filepath.Join(parent, "outside")
+	for _, dir := range []string{inside, outside} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	link := filepath.Join(inside, "escape")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("此平台不支持符号链接")
+	}
+
+	// **终点不存在**，但它的祖先 `escape` 是符号链接
+	target := filepath.Join(link, "newdir")
+	if _, err := os.Stat(target); err == nil {
+		t.Fatal("应是不存在的路径")
+	}
+
+	got := canonicalizeDir(target)
+
+	// **应解析成根外的路径**
+	want := filepath.Join(outside, "newdir")
+	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(want)) {
+		t.Fatalf("应解析到根外：%q，期望 %q", got, want)
+	}
+
+	// **对照：它不在 inside 内**
+	if isWithin(canonicalizeDir(inside), got) {
+		t.Fatal("不应判为在 inside 内")
+	}
+}
