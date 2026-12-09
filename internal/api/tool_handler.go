@@ -58,6 +58,18 @@ func (h *ToolHandler) ListTools(w http.ResponseWriter, r *http.Request) {
 
 const toolOutputMaxBytes = 256 * 1024
 
+// truncateToolOutput 按字节截断工具输出，但不切断多字节字符。
+//
+// **当前状态：本函数只被 `recordToolCall` 调用，而 `recordToolCall` 自身
+// 未被任何代码调用**——所以整条链是「已迁移、未接线」。`golangci-lint
+// --enable=unused` 会同时报出这三个符号（`toolOutputMaxBytes`、
+// 本函数、`recordToolCall`），因为它的 unused 检查是**传递性**的。
+//
+// 真正的使用方是工具执行路径（Python 的 `api/tools.py` 里每次工具调用后
+// 写 `tool_calls` 表），那一层属于组装层，尚未迁移。
+//
+// 保留的理由：`recordToolCall` 做的是「把一次工具调用写进数据库」，那是
+// 必需功能不是可选装饰。删掉它等于把这条链整个丢掉。
 func truncateToolOutput(s string, limit int) (string, int) {
 	original := len(s)
 	if limit <= 0 || original <= limit {

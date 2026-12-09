@@ -7,7 +7,6 @@ import (
 	"math"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
@@ -43,17 +42,18 @@ redis.call("EXPIRE", key, 300)
 return tostring(allowed)
 `
 
+// TenantRateLimiter 是按租户 + 资源维度的令牌桶限流器。
+//
+// **限流状态全部在 Redis 里**（见文件顶部的 Lua 脚本），进程内不保留任何
+// 桶。所以这个结构体只是一个「配置 + Redis 句柄」的载体，本身无状态。
+//
+// 早先的实现有 `mu` / `tokens` / `tokenBucketLocal` 三个字段做进程内
+// 令牌桶，改成 Redis Lua 后它们就成了残留——第 225 轮由
+// `golangci-lint --enable=unused` 发现并删除。
 type TenantRateLimiter struct {
 	rdb          db.RedisClient
 	maxBurst     int
 	refillPerSec float64
-	mu           sync.Mutex
-	tokens       map[string]*tokenBucketLocal
-}
-
-type tokenBucketLocal struct {
-	tokens     float64
-	lastRefill time.Time
 }
 
 func NewTenantRateLimiter(rdb db.RedisClient, maxQPS, burst int) *TenantRateLimiter {
@@ -61,7 +61,6 @@ func NewTenantRateLimiter(rdb db.RedisClient, maxQPS, burst int) *TenantRateLimi
 		rdb:          rdb,
 		maxBurst:     burst,
 		refillPerSec: float64(maxQPS),
-		tokens:       make(map[string]*tokenBucketLocal),
 	}
 }
 
