@@ -238,6 +238,165 @@ func skillTruthy(value any) bool {
 // 「不合规」——两者都拒，但消息不同。
 //
 // sidecar 覆盖三处：`auto_inject`、`origin`、`version`。
+// SkillSidecarSuffix 是单文件技能的后缀。
+//
+// **与 SkillMetaFileName 不是同一个东西**：
+//
+//	SkillSidecarSuffix = ".skill.json"   → `root/名字.skill.json` 是一个完整技能
+//	SkillMetaFileName  = ".skill.json"   → `root/技能目录/.skill.json` 是元数据覆盖
+//
+// 名字差一个前导点，语义完全不同。对应 Python
+// `skill/store.py` 里 `_iter_search` 的 `d.glob("*.skill.json")`
+// 那一个来源。
+const SkillSidecarSuffix = ".skill.json"
+
+// IterSkillSidecarFiles 枚举一个根目录下的单文件技能。
+//
+// 对应 Python 的 `sorted(d.glob("*.skill.json"))`。**只看直接子文件**，
+// 不递归；返回按文件名排序的完整路径。
+//
+// 根目录不存在或不是目录时返回空切片（不报错）——与
+// `IterSkillDirs` 一致：一个还没建的技能根不是错误。
+func IterSkillSidecarFiles(root string) []string {
+	info, err := os.Stat(root)
+	if err != nil || !info.IsDir() {
+		return []string{}
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return []string{}
+	}
+
+	out := make([]string, 0, len(entries))
+	for _, item := range entries {
+		if item.IsDir() {
+			continue
+		}
+		name := item.Name()
+		if !strings.HasSuffix(name, SkillSidecarSuffix) {
+			continue
+		}
+		// **名字就是 `.skill.json` 本身时跳过**：那是目录级侧车的
+		// 标志文件名，不是一个技能（它没有前缀）。
+		if name == SkillSidecarSuffix {
+			continue
+		}
+		out = append(out, filepath.Join(root, name))
+	}
+	sort.Strings(out)
+	return out
+}
+
+// LoadSkillSidecarFile 解析一个单文件技能。
+//
+// 对应 Python `SkillStore._load(p)`。**16 个字段**：
+//
+//	name（必需）/ description / version / author / tags
+//	exec.type → ExecType / exec.source → Source
+//	parameters / installed_at / enabled / license / compatibility
+//	allowed_tools / metadata / attachments / source_dir / auto_inject / origin
+//
+// 三个细节：
+//
+//  1. `exec` 是**嵌套对象**，`ExecType` 与 `Source` 从它里取；
+//     缺省 `exec_type` 是 `"prompt"`
+//  2. `enabled` 缺省 **true**，`auto_inject` 缺省 **true**
+//  3. `ScopedDir`——不是，`SourceDir` 取 JSON 里的 `source_dir`，
+//     **不从文件路径推断**（源实现如此）
+//
+// `Scope` 不在这里设：它由调用方按「这个文件来自哪个根」
+// 赋值，与 Python 的 `_iter_search` 在 yield 时带出 scope 一致。
+func LoadSkillSidecarFile(path string) (*SkillDef, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, SkillMdError{
+			Message: fmt.Sprintf("skill json unreadable: %v", err),
+		}
+	}
+
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, SkillMdError{
+			Message: fmt.Sprintf("skill json is not valid JSON: %v", err),
+		}
+	}
+
+	nameValue, isString := data["name"].(string)
+	if !isString || strings.TrimSpace(nameValue) == "" {
+		return nil, SkillMdError{
+			Message: "skill json 'name' is required and must be a non-empty string",
+		}
+	}
+
+	// **exec 是嵌套对象**
+	execType := "prompt"
+	source := ""
+	if execRaw, exists := data["exec"]; exists {
+		if execCfg, isDict := execRaw.(map[string]any); isDict {
+			if text, isString := execCfg["type"].(string); isString && text != "" {
+				execType = text
+			}
+			source = skillText(execCfg["source"])
+		}
+	}
+
+	def := &SkillDef{
+		Name:          nameValue,
+		Description:   skillText(data["description"]),
+		Version:       skillText(data["version"]),
+		Author:        skillText(data["author"]),
+		Tags:          skillStringList(data["tags"]),
+		ExecType:      execType,
+		Source:        source,
+		License:       skillText(data["license"]),
+		Compatibility: skillText(data["compatibility"]),
+		AllowedTools:  skillStringList(data["allowed_tools"]),
+		Metadata:      map[string]any{},
+		Attachments:   skillStringList(data["attachments"]),
+		SourceDir:     skillText(data["source_dir"]),
+		Origin:        skillText(data["origin"]),
+	}
+
+	if def.Version == "" {
+		def.Version = SkillDefaultVersion
+	}
+
+	if params, exists := data["parameters"]; exists {
+		if list, isList := params.([]any); isList {
+			def.Parameters = list
+		}
+	}
+	if meta, exists := data["metadata"]; exists {
+		if dict, isDict := meta.(map[string]any); isDict {
+			def.Metadata = dict
+		}
+	}
+
+	// **两个默认 true 的布尔**
+	if enabled, exists := data["enabled"]; exists {
+		def.Enabled = skillTruthy(enabled)
+	} else {
+		def.Enabled = true
+	}
+	if autoInject, exists := data["auto_inject"]; exists {
+		def.AutoInject = skillTruthy(autoInject)
+	} else {
+		def.AutoInject = true
+	}
+
+	// **installed_at 是浮点时间戳**。JSON 解码后数字一律是
+	// float64，所以只需要这一个分支；传字符串时保持 0（宁可丢失也
+	// 不猜）。
+	if installed, exists := data["installed_at"]; exists {
+		if value, isNumber := installed.(float64); isNumber {
+			def.InstalledAt = value
+		}
+	}
+
+	return def, nil
+}
+
 func LoadSkillDir(skillDir string) (*SkillDef, error) {
 	mdPath := filepath.Join(skillDir, SkillMdFileName)
 

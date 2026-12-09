@@ -324,3 +324,126 @@ func LoadSkillDir(skillDir string) (*SkillDef, error)
 3. **Go 侧有对应能力吗** —— 有包不等于有能力，要看它实现的是「数据」还是「策略」
 
 `tools` 那条就是第 3 条的典型：包很大，但实现的是策略不是数据。
+
+## 八、切片验证通过（第 233 轮）
+
+上一节找到的技能目录切片，本轮补齐 Go 侧能力并做了跨语言对比。
+
+### 补上的能力：单文件技能
+
+核实 Python 的 `_iter_search` 时发现它**有两个来源**：
+
+```python
+for d, scope in self._roots.search:
+    if not d.is_dir():
+        continue
+    for p in sorted(d.glob("*.skill.json")):        # ← 来源一
+        try:
+            yield self._load(p), scope
+        except Exception as e:
+            self._warnings.append(...)
+    for skill_dir in iter_skill_dirs(d):            # ← 来源二
+        try:
+            yield load_skill_dir(skill_dir), scope
+        except Exception as e:
+            self._warnings.append(...)
+```
+
+**Go 侧只有来源二**（`IterSkillDirs` 只找 `SKILL.md` 目录）。
+
+而且这两个 `.skill.json` 完全不是一回事：
+
+    SkillSidecarSuffix = ".skill.json"   → `root/名字.skill.json`      一个完整技能
+    SkillMetaFileName  = ".skill.json"   → `root/技能目录/.skill.json`  元数据覆盖
+
+名字差一个前导点，语义完全不同。所以原样切换会**漏掉所有单文件技能**。
+
+本轮补了两个函数（`internal/skill/loaddir.go`）：
+
+```go
+func IterSkillSidecarFiles(root string) []string
+func LoadSkillSidecarFile(path string) (*SkillDef, error)
+```
+
+`LoadSkillSidecarFile` 对应 Python 的 `_load(p)`，16 个字段，三处细节：
+
+1. `exec` 是**嵌套对象**，`ExecType` 与 `Source` 从它里面取；缺省 `exec_type` 是 `"prompt"`
+2. `enabled` 与 `auto_inject` 缺省都是 **true**
+3. `SourceDir` 取自 JSON 里的 `source_dir`，**不从文件路径推断**（源实现如此）
+
+`Scope` 不在这里设——它由调用方按「这个文件来自哪个根」赋值，与 Python 的
+`_iter_search` 在 yield 时带出 scope 一致。
+
+12 个用例覆盖：只匹配直系子文件、裸名 `.skill.json` 跳过、不递归、根不存在、
+16 字段全量解析、缺省值、name 缺失四种情形、非法 JSON、文件不存在、
+`exec` 不是对象时退回缺省、`SourceDir` 不从路径推断、两种形式共存、
+去重先出现者赢。
+
+### 跨语言对比：逐项一致
+
+造了一棵四根技能树：
+
+    root-user:    alpha.skill.json（单文件） + beta/SKILL.md
+    root-tenant:  alpha.skill.json（同名，应被忽略）
+    root-shared:  gamma/SKILL.md
+    root-builtin: delta/SKILL.md + broken/SKILL.md（name 与目录名不符）
+
+Python 侧（`app.skill.skillmd` 的 `iter_skill_dirs` + `load_skill_dir` +
+`Path.glob`，复现 `SkillStore.list()` 的逻辑）：
+
+    count: 4
+      alpha  [json] root-user     来自用户层的单文件
+      beta   [md  ] root-user     来自用户层的目录
+      delta  [md  ] root-builtin  来自内置层
+      gamma  [md  ] root-shared   来自共享层
+    warnings: 1
+      broken/SKILL.md: frontmatter name 'wrong-name' must equal directory name 'broken'
+
+Go 侧（`IterSkillSidecarFiles` + `LoadSkillSidecarFile` + `IterSkillDirs` +
+`LoadSkillDir`，同样的遍历顺序）：
+
+    count: 4
+      alpha  [json] root-user      来自用户层的单文件
+      beta   [md  ] root-user      来自用户层的目录
+      delta  [md  ] root-builtin   来自内置层
+      gamma  [md  ] root-shared    来自共享层
+    warnings: 1
+      broken/SKILL.md: frontmatter name "wrong-name" must equal directory name "broken"
+
+**五项全部一致**：
+
+| 项 | 结果 |
+|---|---|
+| 数量 | 4 = 4 |
+| 名字 | alpha/beta/delta/gamma 同级同序 |
+| 来源形式 | json / md 标记一致 |
+| 所在根 | 四项各自一致 |
+| 描述 | 中文描述逐字一致 |
+| 去重优先级 | alpha 都取 user 层，tenant 层被忽略 |
+| warning | 都是 1 条，同一技能同一原因 |
+
+**唯一差异**是 warning 消息里的引号样式——Python 的 `%q`（其实是 f-string
+里的 `{name!r}`）给单引号，Go 的 `%q` 给双引号。这是消息格式的细节，
+不影响任何判定。
+
+### 但本轮仍然没改 api 层
+
+验证通过只说明「同样的树 → 同样的结果」。改成实际调用还差两件事：
+
+1. **`api` 层怎么拿到 skill root** —— Python 的 `_store_for(user_id, tenant_id)`
+   读配置，Go 侧要先确认 `cfg` 里有对应字段
+2. **Python 不可用时的降级** —— 现在是「Python 断线就报错」，换成 Go 原生后
+   这个分支要重新定义
+
+这两件是切换本身的决策，不是实现。下一轮做。
+
+### 从这次验证得到的经验
+
+**先跑一遍对比，再决定改不改。** 如果按上一节的判断直接切换，会漏掉所有
+单文件技能——而那正是「数据源相同」这个判断不够精确的地方：**都读同样的
+目录，但枚举规则可以不同**。
+
+对比脚本本身也踩了一个坑：`go run ./tmp/xxx` 的工作目录是仓库根，我一开始
+写成 `filepath.Join("..", "..", "tmp", ...)`，结果 Go 侧返回 0 个技能而
+Python 返回 4 个。差点误判成「实现有 bug」——实际是路径错了。
+
