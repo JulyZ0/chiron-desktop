@@ -796,3 +796,92 @@ zcode 额外根: 5 个
 **下一个候选**：`im_profile_bindings.go:86` 的 `/v1/tools`——不行，那也一样
 不可切。真正可切的候选需要重新找：找「Go 侧有数据源」的只读端点。
 
+## 十二、第二个切片：zcode 插件列表（第 237 轮）
+
+### 为什么这个比第一个简单
+
+第一个切片（技能列表）要补四个缺口才敢动。这个不用——因为 Python 侧的实现
+就是一行：
+
+```python
+@router.get("/v1/plugins/zcode")
+async def zcode_plugin_packages(request: Request) -> dict[str, Any]:
+    verify_gateway_key(request)
+    from app.plugins.zcode_packages import package_descriptors
+    return {"packages": package_descriptors()}
+
+def package_descriptors(root: Path | None = None) -> list[dict[str, Any]]:
+    return [pkg.descriptor() for pkg in load_packages(root)]
+```
+
+而 Go 侧 `plugins.ZcodePackage.Descriptor()` 已经存在，字段一一对应：
+
+| Python `descriptor()` | Go `Descriptor()` |
+|---|---|
+| `name` / `version` / `license` | 完全相同 |
+| `license_status` / `tier` | 完全相同 |
+| `skills` / `commands` / `sha256` | `nullableString(...)`（空 → null） |
+| `mcp` / `ui` | `!= nil`（**bool**） |
+| `ui_meta` | `p.UI`（**内容**） |
+| `loadable` / `blocked_reason` / `load_error` | 完全相同 |
+
+`load_packages(None)` → `bundled_plugins_root()`，正是第 236 轮做的
+`ResolveZcodeRoot()`。
+
+所以切换是：
+
+```go
+root := plugins.ResolveZcodeRoot()
+packages := plugins.LoadZcodePackages(root, plugins.ZcodeVerifyOptions{Verify: true})
+items := make([]map[string]any, 0, len(packages))
+for _, pkg := range packages {
+    items = append(items, pkg.Descriptor())
+}
+OK(w, map[string]any{"packages": items})
+```
+
+`h.python == nil` 的检查去掉了——这个端点的数据源是 `bundled/zcode-plugins`
+下的文件，不是引擎进程状态。
+
+### 端到端验证
+
+```
+packages: 9
+  visualize      v0.1.2    tier=skill           loadable=true   skills=skills
+  design         v0.8.0    tier=skill           loadable=true   skills=skills
+  skill-creator  v0.1.0    tier=skill           loadable=true   skills=skills
+  pdf            v0.2.11   tier=skill+mcp+ui    loadable=false  skills=<nil>
+  documents      v0.2.10   tier=skill+mcp+ui    loadable=false  skills=<nil>
+  presentations  v0.2.10   tier=skill+mcp+ui    loadable=false  skills=<nil>
+  spreadsheets   v0.2.10   tier=skill+mcp+ui    loadable=false  skills=<nil>
+  browser-use    v0.5.3    tier=skill+native    loadable=true   skills=skills
+  computer-use   v0.6.6    tier=skill+native    loadable=true   skills=skills
+```
+
+**这组数字交叉验证了第 236 轮的技能枚举**：上一轮得到 5 个 zcode 技能根
+（visualize / design / skill-creator / browser-use / computer-use），
+正是本轮 9 个包里 `loadable=true` 且 `skills` 非空的那 5 个。4 个
+`loadable=false` 的包（pdf / documents / presentations / spreadsheets）
+没有 skills 字段，所以不在技能枚举里。
+
+两条独立路径得到互相印证的结果——这是切片正确性的最强证据。
+
+### 累计
+
+| 轮次 | 动作 | `pythonClient` 调用数 |
+|---|---|---|
+| 236 前 | — | 227 |
+| 236 | 技能列表改 Go 原生 | 226 |
+| 237 | zcode 插件列表改 Go 原生 | **225** |
+
+### 下一个候选
+
+三个 `GetJSON` 已切两个，还差 `zcode_plugins_handler.go:44` 的
+`/v1/commands`——它走 Python 的 `command_descriptors()`。
+
+需要核实 Go 侧有没有对应能力。`internal/plugins` 里有 `zcode.go`，
+`command_descriptors()` 对应的是 `zcode_commands.py`。如果 Go 侧没迁过
+那个模块，就不是「切片」而是「要先迁移」。
+
+**这就是判断规则第 3 条的用法：有包不等于有能力，要看它实现的是哪部分。**
+
