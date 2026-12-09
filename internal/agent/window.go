@@ -21,6 +21,14 @@ const (
 	// DefaultMaxOutputTokens 是查不到时的输出上限。
 	//
 	// 0 表示"不限制"，由 provider 自己决定。
+	//
+	// **与 `api` 包的同名常量值不同，且这是对的**：
+	//
+	//	api:DefaultMaxOutputTokens   = 8192  ← 创建时写入的默认值
+	//	agent:DefaultMaxOutputTokens = 0     ← 本常量，窗口元数据查不到时的哨兵
+	//
+	// 两个值在数据流上是有序的：api 先用 8192 建配置，本包只有在
+	// 配置缺失时才用 0。把任一处改成另一处的值都会破坏这个语义。
 	DefaultMaxOutputTokens = 0
 	// MinMaxOutputTokens 是可接受的最小输出上限。
 	//
