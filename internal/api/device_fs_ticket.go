@@ -113,12 +113,6 @@ func (s *deviceTicketStore) consume(value string) (deviceTicket, bool) {
 	return ticket, true
 }
 
-func (s *deviceTicketStore) boundKeyID(tenant, user, device string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.bindings[deviceTicketKey(tenant, user, device)]
-}
-
 func verifyDeviceProof(req deviceTicketRequest, now time.Time) (string, error) {
 	if req.Version != deviceProofVersion {
 		return "", fmt.Errorf("unsupported device proof version %d", req.Version)

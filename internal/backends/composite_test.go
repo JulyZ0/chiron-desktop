@@ -7,12 +7,6 @@ import (
 
 // ---------- 后端上下文 ----------
 
-// countingBackend 记录被构造的次数。
-type countingBackend struct {
-	fakeBackend
-	built *int
-}
-
 // **惰性构造只在需要时发生**。
 func TestBackendContextLazyFactory(t *testing.T) {
 	built := 0

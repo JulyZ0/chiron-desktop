@@ -138,6 +138,13 @@ func wechatEffectiveAuthURL(authURL string, extra map[string]string) string {
 	return authURL
 }
 
+// buildAuthURL 拼一个 OAuth 授权地址。
+//
+// 固定四个参数（`client_id` / `redirect_uri` / `response_type=code` /
+// `scope`）加上一个 `state`，再合并 `extraParams`。
+//
+// **当前状态：实现完整、未接线。** 整个 OAuth 授权码流程
+// （发起授权 → 回调→ 换 token）尚未迁移，而这个函数是第一步。
 func buildAuthURL(base, clientID, redirectURL string, scopes []string, state string, extraParams url.Values) string {
 	q := url.Values{}
 	q.Set("client_id", clientID)

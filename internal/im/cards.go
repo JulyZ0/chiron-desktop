@@ -4,6 +4,13 @@ import (
 	"context"
 )
 
+// sendApproval 发送一条审批消息（带「批准 / 拒绝」内联按钮）。
+//
+// QQ 走内联键盘（`InlineKeyboard` + `approve` / `deny` 的 CallbackID）；
+// 其他平台走纯文本。
+//
+// **当前状态：实现完整、未接线。** 调用方是工具执行前的审批流程（等待
+// 用户点击后才继续），属于组装层。
 func (r *Runtime) sendApproval(ctx context.Context, st *connState, msg InboundMessage, text, short string) error {
 	if st.adapter.Platform() == PlatformQQ {
 		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)

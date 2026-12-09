@@ -760,19 +760,3 @@ func ed25519Sign(t *testing.T, privateKey ed25519.PrivateKey, payload []byte) st
 	t.Helper()
 	return base64.StdEncoding.EncodeToString(ed25519.Sign(privateKey, payload))
 }
-
-// assertJobJSON 校验作业快照的字段名（前端按这些名字读）。
-func assertJobJSON(t *testing.T, status UpdateJobStatus) {
-	t.Helper()
-	encoded, err := json.Marshal(status)
-	if err != nil {
-		t.Fatalf("序列化失败：%v", err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(encoded, &decoded); err != nil {
-		t.Fatalf("反序列化失败：%v", err)
-	}
-	if _, ok := decoded["state"]; !ok {
-		t.Fatalf("作业快照缺 state：%s", encoded)
-	}
-}

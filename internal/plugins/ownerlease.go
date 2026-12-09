@@ -3,7 +3,6 @@ package plugins
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/JulyZ0/chiron-desktop/internal/queue"
 )
@@ -454,6 +453,3 @@ func DescribeBridge(instanceID string, timeoutSeconds float64) string {
 	return fmt.Sprintf("mcp bridge: instance=%s, timeout=%gs",
 		instanceID, BridgeTimeout(timeoutSeconds))
 }
-
-// trimLeaseID 去掉空白（供调用方归一 id）。
-func trimLeaseID(value string) string { return strings.TrimSpace(value) }

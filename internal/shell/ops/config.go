@@ -580,12 +580,6 @@ func (s *settingsStore) readFile() (map[string]any, bool) {
 	return object, true
 }
 
-// read 对应 readConfig。
-func (s *settingsStore) read() map[string]any {
-	data, _ := s.readFile()
-	return data
-}
-
 // write 对应 writeConfig，但落盘改成原子写（见文件头）。
 func (s *settingsStore) write(data map[string]any) error {
 	file, err := s.path()

@@ -164,12 +164,6 @@ func (b *jsBridge) Close() {
 	_ = b.ln.Close()
 }
 
-func (b *jsBridge) closedState() bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.closed
-}
-
 // SentinelHTML 生成哨兵页：它做两件事——
 //
 //  1. 回发 wails:runtime:ready，把 Wails 的 runtimeLoaded 置位（否则 ExecJS 会静默排队）；

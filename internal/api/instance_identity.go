@@ -41,6 +41,12 @@ func instanceProtocolFromEnv() int {
 	return n
 }
 
+// localDataDirKey 把本地数据目录路径映射成一个稳定的 16 位十六进制键。
+//
+// 三步：去空格 → 反斜杠统一成正斜杠并小写 → 取 sha256 前 8 字节。
+//
+// **当前状态：实现完整、未接线。** 用途是让同一个数据目录在
+// 不同情景下得到同一个短键（避免把完整路径写进对外响应）。
 func localDataDirKey(dataDir string) string {
 	cleaned := strings.TrimSpace(dataDir)
 	if cleaned == "" {

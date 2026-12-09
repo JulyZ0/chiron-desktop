@@ -132,12 +132,6 @@ func (c *deviceConn) close() {
 	})
 }
 
-func (c *deviceConn) pendingCount() int {
-	c.pendMu.Lock()
-	defer c.pendMu.Unlock()
-	return len(c.pending)
-}
-
 type deviceHub struct {
 	mu      sync.Mutex
 	conns   map[string]*deviceConn

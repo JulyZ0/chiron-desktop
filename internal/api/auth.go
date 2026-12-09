@@ -34,6 +34,13 @@ func maskEmail(email string) string {
 	return local[:3] + "***@" + domain[:1] + "***" + domain[dot:]
 }
 
+// maskPhone 把手机号脱敏成 `138****78`（保留前 3 位与后 2 位）。
+//
+// **当前状态：实现完整、未接线。** 调用方（登录/注册响应、
+// 审计日志脱敏）属于组装层，尚未迁移。
+//
+// 保留而不删除：脱敏是必需功能（手机号落到日志里是数据泄露），
+// 丢掉这个实现只会让将来重写时忘了「保留前 3 后 2」这个约定。
 func maskPhone(phone string) string {
 	if len(phone) < 7 {
 		return "***"

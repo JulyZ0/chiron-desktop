@@ -66,14 +66,6 @@ func chunkObjectKey(uploadID string, idx int) (string, error) {
 	return fmt.Sprintf("uploads/%s/chunk_%d", uploadID, idx), nil
 }
 
-func (h *UploadHandler) userID(r *http.Request) (string, bool) {
-	claims := auth.GetClaims(r.Context())
-	if claims == nil {
-		return "", false
-	}
-	return claims.UserID, true
-}
-
 func (h *UploadHandler) claimsOf(r *http.Request) (*auth.Claims, bool) {
 	c := auth.GetClaims(r.Context())
 	if c == nil || c.TenantID == 0 {

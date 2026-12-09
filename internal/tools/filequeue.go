@@ -155,8 +155,3 @@ func (s *Serializer) Size() int {
 func NormalizeCaseKey(path string) string {
 	return strings.ToLower(filepath.Clean(path))
 }
-
-// isWindowsPath 判断是否 Windows 风格路径。
-func isWindowsPath(path string) bool {
-	return strings.Contains(path, `\`) || (len(path) > 1 && path[1] == ':')
-}

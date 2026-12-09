@@ -436,6 +436,13 @@ func (h *MediaHandler) Update(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"id": id, "name": newName, "parent_id": newParent})
 }
 
+// assetObjectKey 计算一个媒体资产的存储对象键。
+//
+// 先查 `media_assets` 表拿 `file_path`，有就直接用；没有就按
+// `用户目录/文件名` 拼。
+//
+// **当前状态：实现完整、未接线。** 调用方是媒体下载/删除
+// 处理器，属于组装层。
 func (h *MediaHandler) assetObjectKey(r *http.Request, id string) (string, error) {
 	var fileName, filePath, userID string
 	err := db.GlobalDBManager.QueryRow(r.Context(),

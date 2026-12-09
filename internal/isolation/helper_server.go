@@ -183,13 +183,6 @@ func NewHelperServer(key []byte) *HelperServer {
 	return &HelperServer{Key: key, stopping: make(chan struct{})}
 }
 
-func (s *HelperServer) now() time.Time {
-	if s.Now != nil {
-		return s.Now()
-	}
-	return time.Now()
-}
-
 // authorized 校验签名。
 func (s *HelperServer) authorized(header http.Header, body []byte) bool {
 	provided := header.Get(SignatureHeader)

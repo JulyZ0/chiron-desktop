@@ -85,9 +85,3 @@ func lookupProviderForModel(ctx context.Context, model string) (string, bool) {
 	}
 	return "", false
 }
-
-func clearProviderCache() {
-	providerCacheMu.Lock()
-	providerCache = map[string]providerCacheEntry{}
-	providerCacheMu.Unlock()
-}
