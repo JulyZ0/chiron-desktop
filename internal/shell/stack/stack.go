@@ -234,6 +234,11 @@ type Options struct {
 	// NoReuseExisting 对应 options.reuseExisting === false。
 	NoReuseExisting bool
 
+	// SkipGateway 为 true 时不拉起网关子进程：P4-2 之后网关 handler 树跑在 Wails
+	// 进程内（gatewayboot 构建，前端走绑定、引擎走回环 HTTP）。端口仍然分配，
+	// 因为引擎要用 GATEWAY_INTERNAL_URL 回调。见 docs/plans/04-gateway.md「双通道」。
+	SkipGateway bool
+
 	OnEngineExit       func(EngineExitInfo)
 	OnSupervisorGiveUp func(role string, info GiveUpInfo)
 	OnRuntimeStage     func(StageInfo)
@@ -333,6 +338,10 @@ type Stack struct {
 	stopping      bool
 	engineFailure *EngineResult
 	ownedDataDir  string
+	// gatewayEnv 是 SkipGateway 模式下构建好的网关环境变量（含 POSTGRES_DSN /
+	// APP_SECRET / JWT_SECRET 等），交给进程内的 gatewayboot 使用。
+	// 只在内存里，不落盘——DSN 里带口令。
+	gatewayEnv map[string]string
 
 	trace []string
 
@@ -2548,19 +2557,50 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 	supervisor.MarkAlive("engine")
 	s.watchEngineRestart(engineResult.Record, supervisor)
 
-	gatewayResult, err := s.startGateway(ctx, info, GatewayStartOptions{
-		Port:                gatewayPort,
-		PythonEngineAddress: engineResult.Address,
-		InstanceID:          instanceID,
-		InstanceProtocol:    InstanceProtocol,
-		DataDirKey:          dataDirKey,
-		RetryPortConflict:   true,
-	})
-	if err != nil {
-		return nil, err
+	var gatewayResult *GatewayResult
+	if s.opt.SkipGateway {
+		// P4-2：网关 handler 树跑在本进程内，不再 spawn 子进程。
+		// 端口照旧占用：引擎通过 GATEWAY_INTERNAL_URL 回调它（见 04-gateway.md「双通道」）。
+		// 环境变量照旧构造——原本是塞给子进程的，现在交给 gatewayboot 走 config.Load()。
+		env, envErr := BuildGatewayEnv(info, GatewayEnvOptions{
+			Env:                 s.opt.Env,
+			Port:                gatewayPort,
+			AppSecret:           s.opt.AppSecret,
+			DataDir:             s.opt.DataDir,
+			InstanceID:          instanceID,
+			InstanceProtocol:    InstanceProtocol,
+			DataDirKey:          dataDirKey,
+			PythonEngineAddress: engineResult.Address,
+			ResourcesDir:        s.opt.ResourcesDir,
+			WebRoot:             s.opt.WebRoot,
+		})
+		if envErr != nil {
+			return nil, fmt.Errorf("gateway env: %w", envErr)
+		}
+		s.mu.Lock()
+		s.gatewayEnv = env
+		s.mu.Unlock()
+		gatewayResult = &GatewayResult{
+			Port:    gatewayPort,
+			BaseURL: fmt.Sprintf("http://127.0.0.1:%d", gatewayPort),
+		}
+		s.logf("[local-stack] 网关跳过 spawn（进程内模式），端口 %d 留给引擎回调", gatewayPort)
+	} else {
+		var err error
+		gatewayResult, err = s.startGateway(ctx, info, GatewayStartOptions{
+			Port:                gatewayPort,
+			PythonEngineAddress: engineResult.Address,
+			InstanceID:          instanceID,
+			InstanceProtocol:    InstanceProtocol,
+			DataDirKey:          dataDirKey,
+			RetryPortConflict:   true,
+		})
+		if err != nil {
+			return nil, err
+		}
+		s.watchGatewayExit(gatewayResult.Record, supervisor)
+		supervisor.MarkAlive("gateway")
 	}
-	s.watchGatewayExit(gatewayResult.Record, supervisor)
-	supervisor.MarkAlive("gateway")
 
 	if gatewayResult.Port != gatewayPort {
 		return nil, fmt.Errorf("网关没能落在预定端口 %d（实际 %d）：引擎已按前者配置 GATEWAY_INTERNAL_URL，换号会让它回调到不存在的地址",
@@ -2610,6 +2650,20 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 }
 
 // Stop 对应 stopLocalStack：顺序与启动严格相反。
+// GatewayEnv 返回 SkipGateway 模式下构造好的网关环境变量（含 DSN / 密钥）。
+// 只在内存里、不落盘；供进程内的 gatewayboot 走 config.Load() 使用。
+func (s *Stack) GatewayEnv() map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gatewayEnv == nil {
+		return nil
+	}
+	out := make(map[string]string, len(s.gatewayEnv))
+	for k, v := range s.gatewayEnv {
+		out[k] = v
+	}
+	return out
+}
 func (s *Stack) Stop(ctx context.Context) StopResult {
 	ctx = orBackground(ctx)
 	s.mu.Lock()

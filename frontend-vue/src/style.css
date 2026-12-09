@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap');
 :root {
     --space-0: 0;
     --space-1: 4px;
@@ -1695,7 +1696,6 @@ html[data-theme="paper-dark"] .topbar {
   contain: strict;
 }
 
-@import url('https://fonts.googleapis.com/css2?family=Geist:wght@100..900&display=swap');
 
 body {
   font-family: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont,

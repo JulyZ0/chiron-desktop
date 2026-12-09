@@ -1,4 +1,7 @@
 import axios from 'axios'
+import type { AxiosAdapter } from 'axios'
+import { gatewayAdapter, shouldBridge } from './gatewayAdapter'
+import { openEventStreamViaBridge } from './sseBridge'
 import { describeApiError, serverErrorDetail } from '../utils/apiError'
 import { toToolList, type ToolInfo } from '../utils/toolList'
 import {
@@ -147,10 +150,23 @@ export async function loadDesktopToken(): Promise<string> {
   }
 }
 
+// 桌面模式优先走进程内桥（Wails 绑定 → 网关 handler 树，不经 TCP）。
+//
+// 可用性必须在**每次请求时**判定：Wails 运行时是懒加载的（`/wails/runtime.js`
+// 异步 import），建实例时 `window.wails` 还不存在。带 onUploadProgress 的请求
+// 退回默认 adapter——进程内没有网络层可观测进度。
+const desktopBridgeAdapter: AxiosAdapter = (config) => {
+  if (shouldBridge() && !config.onUploadProgress) {
+    return gatewayAdapter(config)
+  }
+  return axios.getAdapter(axios.defaults.adapter)(config)
+}
+
 export const api = axios.create({
   baseURL: API_URL,
   timeout: 30000,
   withCredentials: !isDesktop,
+  adapter: desktopBridgeAdapter,
 })
 
 function assertTransportSafe(url: string): { sendCredentials: boolean } {
@@ -741,6 +757,12 @@ export function openEventStream(
   onError?: () => void,
   opts: SSEConnectionOptions = {},
 ): SSEHandle {
+  // 桌面模式优先走 Wails Events：SSE 的 Go 侧 handler 用 http.Flusher + 常驻循环，
+  // 进程内桥的 ResponseRecorder 吃不下（会死循环撑爆 body）。桥不支持这个端点时
+  // （bridged 返回 null）回退到下面的 fetch 实现——浏览器调试与远程模式都靠它。
+  const bridged = openEventStreamViaBridge(url, onMessage, onError, opts)
+  if (bridged) return bridged
+
   const {
     initialLastEventId = '', autoReconnect = false, maxAutoReconnects = 8,
     heartbeatTimeoutMs = 0, reconnectOnResume = true,

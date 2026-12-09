@@ -124,9 +124,10 @@ export async function executeQuickCommand(
   await router.push({ path: '/chat', query: { task: sessionId } })
   return { sessionId, title }
 }
-</script>
 
-<script setup lang="ts">
+// 这个组件只有模板锚点 + 命名导出（executeQuickCommand 供 AppLayout 复用），
+// 原本靠一个只含注释的 <script setup> 产生 default export。注释被清理后那个块变成空的，
+// rolldown 要求组件必须有 default export，这里显式给一个。
+export default { name: 'WorkstationNav' }
 </script>
-
 

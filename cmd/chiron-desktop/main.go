@@ -6,15 +6,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/JulyZ0/chiron-desktop/internal/shell/api"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/device"
+	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewayboot"
+	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewaybridge"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/ops"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/secure"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/stack"
@@ -40,6 +46,8 @@ func run() error {
 	slog.Info("starting", "version", cfg.Version, "mode", cfg.Mode, "apiUrl", cfg.APIURL)
 
 	stackSvc := &stack.Service{}
+	gwSvc := gatewaybridge.NewService()
+	streamSvc := gatewaybridge.NewStreamService()
 
 	// 必须在 ops.Services() 之前注入：擦除本地数据前要先把 PG/Redis/网关/引擎停住，
 	// 否则文件被占用删不掉。StopBackend 走 stack 的 ServiceShutdown 同一条路径。
@@ -56,7 +64,9 @@ func run() error {
 	services = append(services, ops.Services()...)
 	services = append(services, webview.Services()...)
 	services = append(services, application.NewService(stackSvc))
-	services = append(services, application.NewService(&backendBootstrap{stack: stackSvc}))
+	services = append(services, application.NewService(gwSvc))
+	services = append(services, application.NewService(streamSvc))
+	services = append(services, application.NewService(&backendBootstrap{stack: stackSvc, gateway: gwSvc, stream: streamSvc}))
 
 	app := application.New(desktopOptions(services, assets))
 
@@ -99,26 +109,144 @@ func desktopOptions(services []application.Service, assets http.Handler) applica
 	return opts
 }
 
-// backendBootstrap 在 Wails 装配完成后拉起本地栈。
+// backendBootstrap 在 Wails 装配完成后拉起本地栈与进程内网关。
 //
 // Wails v3 没有公开的 OnStartup 回调，ServiceStartup 是唯一「应用就绪、事件出口
-// 可用」的时机。启动放到 goroutine：整条栈要等 PostgreSQL / Redis / 网关 / 引擎
-// 逐个 ready，不能占住首帧。
+// 可用」的时机。启动放到 goroutine：整条栈要等 PostgreSQL / Redis / 引擎逐个 ready，
+// 不能占住首帧。
 //
 // 失败只记日志、不退出：后端不可用时窗口仍然可用（前端显示连接失败），
 // 与重构前 Electron 的表现一致。结构体无导出方法，因此不会进绑定表。
 type backendBootstrap struct {
-	stack *stack.Service
+	stack   *stack.Service
+	gateway *gatewaybridge.Service
+	stream  *gatewaybridge.StreamService
 }
 
-func (b *backendBootstrap) ServiceStartup(context.Context, application.ServiceOptions) error {
+func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
 	go func() {
-		result := b.stack.StartLocalBackend(stack.StartOptions{})
+		// 先占住网关端口再拉栈：引擎与知识库在启动期就会连 GATEWAY_INTERNAL_URL，
+		// 端口上没人监听时它们拿到的是「连接被拒」并直接退出（实测 code=1）。
+		// 占位 handler 返回 503，让它们看到「还没就绪」而不是「没人」。
+		//
+		// 这是个环：网关 handler 树需要引擎地址才能构建，而引擎启动需要网关端口可达。
+		// 用占位监听器把环拆开。
+		port, err := stack.PickFreePort()
+		if err != nil {
+			slog.Error("gateway port unavailable", "err", err)
+			return
+		}
+		placeholder := startPlaceholder(port)
+		defer placeholder.Shutdown()
+
+		// SkipGateway：网关不再 spawn 子进程，handler 树在本进程内构建。
+		result := b.stack.StartLocalBackend(stack.StartOptions{SkipGateway: true, Port: port})
 		if ok, _ := result["ok"].(bool); !ok {
 			slog.Warn("local backend unavailable", "result", result)
+			return
 		}
+
+		// 网关环境变量原本塞给被 spawn 的子进程；现在塞回本进程，让 gatewayboot
+		// 走 config.Load()。MIGRATIONS_DIR / CHIRON_WEB_ROOT / STORAGE_ROOT 都在里面——
+		// 漏了 MIGRATIONS_DIR 会伪装成「数据库 schema 校验失败」，一行 SQL 都没执行到。
+		if env, ok := result["gatewayEnv"].(map[string]string); ok {
+			for k, v := range env {
+				if setErr := os.Setenv(k, v); setErr != nil {
+					slog.Warn("gateway env not applied", "key", k, "err", setErr)
+				}
+			}
+		} else {
+			slog.Warn("stack 未返回 gatewayEnv，网关可能按缺失的配置启动")
+		}
+
+		gw, err := gatewayboot.Build(gatewayboot.Options{LifecycleCtx: ctx})
+		if err != nil {
+			// 带上步骤名：前端要能说清是 postgres / redis / schema / config 哪一步挂的。
+			slog.Error("gateway boot failed", "step", gatewayboot.Step(err), "err", err)
+			return
+		}
+
+		// /ws/device-fs 是全网关唯一一条 WebSocket。桥没有 Hijacker，gorilla 的 Upgrade
+		// 会直接写一个普通 500（ErrUpgrade 根本不触发，因为没有任何 handler 走到 101）。
+		// 2d 组已把 device-fs 改成绑定方法，这里让残留调用看到明确的 410，
+		// 而不是伪装成服务端内部错误。
+		gatewayHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/ws/") {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusGone)
+				_, _ = w.Write([]byte(
+					`{"error":"websocket endpoints are unavailable in-process; device-fs is exposed as a binding"}`))
+				return
+			}
+			gw.Handler().ServeHTTP(w, r)
+		})
+
+		b.gateway.SetBridge(gatewaybridge.New(gatewayHandler))
+		b.stream.SetHub(gw.Hub())
+		placeholder.SetHandler(gatewayHandler)
+		slog.Info("gateway ready (in-process)", "port", port)
 	}()
 	return nil
+}
+
+// placeholderServer 在网关 handler 树构建完成前占住端口。
+//
+// 监听一旦建立就不会断开：handler 从「总是 503」原子切换到真实网关。引擎与知识库
+// 因此在启动期看到的是可重试的 503，而不是 connection refused。
+type placeholderServer struct {
+	srv  *http.Server
+	mu   sync.RWMutex
+	next http.Handler
+}
+
+func startPlaceholder(port int) *placeholderServer {
+	p := &placeholderServer{}
+	p.srv = &http.Server{
+		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
+		ReadHeaderTimeout: 10 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			p.mu.RLock()
+			h := p.next
+			p.mu.RUnlock()
+			if h != nil {
+				h.ServeHTTP(w, r)
+				return
+			}
+			// 健康探针在启动期也回 200：引擎与知识库会拿它决定要不要继续启动，
+			// 回 503 会让它们认为「网关不健康」并退出（实测 engine code=1）。
+			switch r.URL.Path {
+			case "/health", "/healthz", "/ready", "/ping", "/v1/system/health":
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"status":"starting","degraded":true}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":"gateway starting"}`))
+		}),
+	}
+	go func() {
+		if err := p.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Error("placeholder gateway server failed", "port", port, "err", err)
+		}
+	}()
+	return p
+}
+
+// SetHandler 把占位替换成真实网关 handler（同一棵 handler 树，引擎回调也走它）。
+func (p *placeholderServer) SetHandler(h http.Handler) {
+	p.mu.Lock()
+	p.next = h
+	p.mu.Unlock()
+}
+
+// Shutdown 停掉监听。
+func (p *placeholderServer) Shutdown() {
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = p.srv.Shutdown(shutdownCtx)
 }
 
 func (b *backendBootstrap) ServiceShutdown() error { return nil }

@@ -55,6 +55,10 @@ type StartOptions struct {
 	Env              map[string]string
 	DisableXerj      bool
 
+	// SkipGateway 为 true 时不拉起网关子进程（网关跑在 Wails 进程内）。
+	// 端口仍会被分配并回传，供引擎回调使用。见 docs/plans/04-gateway.md「双通道」。
+	SkipGateway bool
+
 	// EnsureRuntimes 额外要求先跑 ensureRuntime 的目标（core / engine / pageindex）。
 	// 默认按 Electron 的路径自动做：core 缺就装，engine / knowledge 缺失就装。
 	EnsureRuntimes []string
@@ -225,9 +229,22 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 	effective.GatewayExe = gatewayExe
 	effective.Engine = engine
 	effective.Knowledge = knowledge
+	// APP_SECRET 是引擎的启动前置条件（< 32 字符直接拒绝启动），stack 自己不生成，
+	// 对应 main.cjs:807 的 ensureAppSecret。调用方没给就现读/现生成一个。
+	if strings.TrimSpace(effective.AppSecret) == "" {
+		secret, secretErr := EnsureAppSecret(dataDir)
+		if secretErr != nil {
+			s.logf(fmt.Sprintf("[local-stack] APP_SECRET 落盘失败（本次启动仍可用）：%v", secretErr))
+		}
+		effective.AppSecret = secret
+	}
 
 	instance := s.newStack(effective, dataDir)
-	started, err := instance.Start(ctx)
+	// 子进程不能绑在安装控制的 ctx 上：上面那个 defer cancel() 会在本函数返回时执行，
+	// 而 spawnProcess 用 exec.CommandContext 管生命周期——一 cancel 就把引擎、知识库、
+	// 引导器一起杀掉（实测：engine.ready 之后 1 秒 code=1，stderr 只剩最后一条 warning）。
+	// 进程的停止由 instance.Stop() 显式负责，不靠 ctx 取消。
+	started, err := instance.Start(context.WithoutCancel(ctx))
 	if err != nil {
 		return map[string]any{
 			"ok":      false,
@@ -245,6 +262,9 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 		"reason":         "",
 		"message":        "",
 		"schemaMismatch": started.SchemaMismatch,
+		// SkipGateway 模式下网关不 spawn，环境变量（含 DSN/密钥）交出去给
+		// 进程内的 gatewayboot 用。非 SkipGateway 时为 nil。
+		"gatewayEnv": instance.GatewayEnv(),
 	}
 }
 
@@ -269,8 +289,12 @@ func (s *Service) newStack(opts StartOptions, dataDir string) *Stack {
 		KnowledgeSecrets: opts.KnowledgeSecrets,
 		Env:              opts.Env,
 		DisableXerj:      opts.DisableXerj,
+		SkipGateway:      opts.SkipGateway,
 		OnEngineExit: func(info EngineExitInfo) {
-			s.logf(fmt.Sprintf("[local-stack] python-engine 运行中退出（code=%s）", describeCode(info.Code)))
+			// 带上 stderr 尾巴：引擎退出 code 非 0 时，原因基本只在它的 stderr 里。
+			// 不打印的话现场只剩「退出 code=1」，无法判断是端口、配置还是门禁。
+			s.logf(fmt.Sprintf("[local-stack] python-engine 运行中退出（code=%s）：%s",
+				describeCode(info.Code), tailOf(strings.TrimSpace(info.StderrTail), 6000)))
 		},
 		OnSupervisorGiveUp: func(role string, info GiveUpInfo) {
 			s.logf(fmt.Sprintf("[local-stack] %s 连续崩溃已达上限，停止自愈（reason=%s）", role, info.Reason))

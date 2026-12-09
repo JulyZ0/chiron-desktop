@@ -49,6 +49,10 @@ var (
 
 // Bridge 是进程内 HTTP 桥。h 必须是一棵已经构建好的 handler 树（含 9 层全局中间件），
 // 桥只调用它，不包中间件、不重建树。
+// bridgeRemoteAddr 是桥内请求的远程地址（见 newRequest 的说明）。
+// 端口给 0：进程内没有真实连接，任何具体端口都是编的。
+const bridgeRemoteAddr = "127.0.0.1:0"
+
 type Bridge struct {
 	h http.Handler
 }
@@ -212,6 +216,11 @@ func newRequest(ctx context.Context, method, path string, body io.Reader, header
 	// httptest 把 RequestURI 设成了完整的绝对 URL，真实服务端是 "/path?query"。
 	// 有些 handler（新的与旧的都有）会读 RequestURI 做日志/转发，这里改回原形。
 	req.RequestURI = path
+	// httptest 默认给 RemoteAddr = "192.0.2.1:1234"（TEST-NET-1）。那既不是回环、
+	// 也不在 TrustedProxyCIDRs 里，后果是：本地限流把所有桥内请求按同一个「外网 IP」
+	// 累计（批量 RPC 容易撞 429），审计日志里的客户端 IP 也是假的。
+	// 进程内没有真实客户端地址，用回环表示「本地用户」与真实来源语义一致。
+	req.RemoteAddr = bridgeRemoteAddr
 	for key, value := range headers {
 		if strings.EqualFold(key, "Host") {
 			// Header 里的 Host 不会被 handler 读到（r.Host 才是），这里补上，

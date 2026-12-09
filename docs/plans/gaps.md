@@ -222,6 +222,20 @@ D1+D2 叠加的后果：**原实现的自动更新 100% 不可用**，用户只�
 
 ## F. 未实测项
 
+### P4-2 的 SSE 桥：代码完成，端到端未验证
+
+`src/api/sseBridge.ts` 已把会话事件流（`?session_id=`）与用户交互流
+（`/v1/agent/interactions/stream`）改成 Wails Events，`openEventStream` 在
+`bridgeableStream()` 命中时优先走它、否则回退 fetch。
+
+**未验证的部分**：端到端没有跑起来。原因不是代码问题——未登录状态下前端根本不建立
+事件流（实测：整轮启动里 Go 侧一次 `sse subscribed` 都没有，8080 上 Established 连接数也是 0）。
+
+要验证需要：登录后打开一个会话，确认 Go 侧出现 `sse subscribed`、前端能收到流式消息、
+断线重连后 `Replay` 补上缺口。
+
+已验证的相关事实：`StreamService.Subscribe('')` 经 CDP 调用返回 `{"ok":true,"subId":"wails-1"}`。
+
 ### 测试稳定性：`internal/shell/stack` 是 flaky 的
 
 该包用真实子进程 + 真实端口验证启动/停止顺序，机器负载高时会超时失败：

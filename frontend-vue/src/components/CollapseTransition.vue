@@ -5,9 +5,6 @@
   </transition>
 </template>
 
-<script setup lang="ts">
-</script>
-
 <style>
 .collapse-enter-active,
 .collapse-leave-active {
