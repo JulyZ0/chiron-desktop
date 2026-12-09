@@ -1830,3 +1830,119 @@ func \(\w+ \*Type\)[^{]*\{
 **这些数字来自那个不可靠的正则**，只能当「去哪里找」的线索，不能当
 「还剩多少」的结论。
 
+## 二十三、剩余规模的复核：2700 行应修正为约 1500 行（第 253 轮）
+
+第 251 轮证明我的统计脚本不可靠，所以「约 2700 行」这个数字也该人工复核。
+逐行看了 `deps.py` 与 `browser.py`。
+
+### deps：1463 行代码、9 个端点，全部被使用
+
+`python-engine/app/api/deps.py`：
+
+```
+1753 行总数
+  290 行空白
+    0 行注释（项目要求 strip 注释）
+ 1463 行代码
+    9 个端点
+```
+
+9 个端点与 `internal/api/deps_admin.go` 的 9 个路由一一对应：
+
+| Python | Go 路由 | api 侧调用 |
+|---|---|---|
+| `GET /list` | `GET /v1/admin/deps/list` | `GetJSON` |
+| `GET /search` | `GET /v1/admin/deps/search` | `GetJSON` |
+| `GET /jobs` | `GET /v1/admin/deps/jobs` | `GetJSON` |
+| `GET /jobs/{id}` | `GET /v1/admin/deps/jobs/{id}` | `GetJSON` |
+| `GET /snapshots` | `GET /v1/admin/deps/snapshots` | `GetJSON` |
+| `POST /install` | `POST /v1/admin/deps/install` | `PostJSON` |
+| `POST /uninstall` | `POST /v1/admin/deps/uninstall` | `PostJSON` |
+| `POST /snapshots` | `POST /v1/admin/deps/snapshots` | `PostJSON` |
+| `POST /snapshots/{id}/restore` | （路由在 :498 处） | `PostJSON` |
+
+**内容是可移植的**，不是「Python 特有」：
+
+| 部分 | 做什么 | Go 怎么做 |
+|---|---|---|
+| `resolve_uv_bin` / `resolve_package_tool` | 找 uv 或 pip 可执行文件 | `exec.LookPath` |
+| `build_uv_command` / `build_pip_action_command` | 拼命令行 | `exec.Command` |
+| `_run_process` / `_drain` / `_run_pip` / `_run_uv` | 子进程 + 输出收集 | `os/exec` + goroutine |
+| `parse_pip_list` | 解析 `pip list` 输出 | 纯字符串处理 |
+| `_fetch_pypi` / `_lookup_pypi` | 查 PyPI（带缓存） | `net/http` + 缓存 |
+| `validate_pip_spec` / `validate_package_name` | 输入校验 | 纯逻辑 |
+| `_prune_jobs` / `_cache_get` / `_cache_put` | 内存表与缓存 | `sync.Map` 或 Redis |
+
+**所以 deps 是「1463 行可移植逻辑」，不是「2700 行不可移植」。**
+
+### browser-status：45 行里 1 个字段卡住整个端点
+
+`tools/browser.py` 826 行（702 行代码），但 `/v1/system/browser-status`
+只调 `browser_runtime_status()` —— **45 行**：
+
+```python
+def browser_runtime_status():
+    try:
+        import playwright          # ← 唯一 Python 特有的判断
+        playwright_installed = True
+    except ImportError:
+        playwright_installed = False
+    bundled = os.getenv("PLAYWRIGHT_BROWSERS_PATH")
+    bundled_ok = bundled目录存在且含 chromium-*
+    cdp = os.getenv("CHIRON_BROWSER_CDP_URL")
+    rejected = os.getenv("CHIRON_BROWSER_EXECUTABLE")
+    source = "cdp" if cdp else ("bundled" if bundled_ok else "unavailable")
+    available = playwright_installed and source != "unavailable"
+    ...
+    return {playwright_installed, source, bundled_path, bundled_available,
+            system_browser: "", explicit_executable, cdp_url, available, hint}
+```
+
+9 个字段里 **8 个能从环境变量算出**，只有 `playwright_installed` 是
+「Python 的包是否装了」。
+
+**这一项 Go 侧无法自己判断**（它不知道 Python 环境里装了什么），除非：
+
+1. 从文件系统推断（找 `site-packages/playwright`）—— 依赖部署结构，脆
+2. 从 `PLAYWRIGHT_BROWSERS_PATH` 推断 —— 不精确（包和浏览器是两件事）
+3. 问引擎 —— 那就还是 `GetJSON`，白切
+
+**所以这个端点不值得切**：8/9 个字段本地算得出来，剩 1 个仍要调引擎，
+「切」只是把一次 RPC 换成一次更小的 RPC。
+
+这与 `deps` 的情况不同：
+
+| 项 | 卡点 |
+|---|---|
+| `deps` | 无卡点，1463 行都可移植，只是量大 |
+| `browser-status` | **1 个字段卡住整个端点** |
+
+### 修正后的规模
+
+```
+deps        1463 行   必须新迁移（9 个端点全用）
+browser       45 行   不值得（1 个字段要问引擎）
+其余（jobs）  已切完
+```
+
+**所以「约 2700 行」应该修正为「约 1460 行」。**
+
+第 242 轮我把 `browser.py` 的 826 行算进了剩余规模，但那个端点的实际依赖
+只有 45 行，而且那 45 行里有 1 行拿不到。**按文件行数估算是错的，按「端点
+实际调用的那部分」才是对的。**
+
+这是同一个错误的第 3 次变体：
+
+| 轮次 | 错法 |
+|---|---|
+| 246 | 「引用」当「调用」（227 vs 75） |
+| 251 | 「按文件」当「按类型」（15 vs 2） |
+| 253 | 「按文件行数」当「按端点依赖」（2700 vs 1460） |
+
+**共同点：用一个容易数但对不上口径的量去估算。**
+
+### 但 deps 仍然做不完
+
+1463 行、9 个端点、子进程 + PyPI + 快照，即使方向清楚，也不是剩下几轮能
+完成的。**结论没变：P6-B 未完成，只是剩余量的估计从 2700 修正到 1460。**
+
