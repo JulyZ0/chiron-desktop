@@ -305,38 +305,6 @@ func TestIsValidEntryID(t *testing.T) {
 
 // ---------- 向量计算 ----------
 
-func TestCosineSimilarity(t *testing.T) {
-	// 相同向量
-	if got := CosineSimilarity([]float64{1, 0, 0}, []float64{1, 0, 0}); math.Abs(got-1) > 1e-9 {
-		t.Fatalf("相同向量应为 1，实际 %v", got)
-	}
-
-	// 正交向量
-	if got := CosineSimilarity([]float64{1, 0}, []float64{0, 1}); math.Abs(got) > 1e-9 {
-		t.Fatalf("正交向量应为 0，实际 %v", got)
-	}
-
-	// 相反向量
-	if got := CosineSimilarity([]float64{1, 0}, []float64{-1, 0}); math.Abs(got+1) > 1e-9 {
-		t.Fatalf("相反向量应为 -1，实际 %v", got)
-	}
-}
-
-// 长度不一致时返回 0：不同模型产生的向量混在一起，
-// 返回 0 让这条自然排最后，比让整个查询失败好。
-func TestCosineSimilarityMismatch(t *testing.T) {
-	if got := CosineSimilarity([]float64{1, 2}, []float64{1, 2, 3}); got != 0 {
-		t.Fatalf("长度不一致应返回 0，实际 %v", got)
-	}
-	if got := CosineSimilarity(nil, []float64{1}); got != 0 {
-		t.Fatalf("空向量应返回 0，实际 %v", got)
-	}
-	// 零向量
-	if got := CosineSimilarity([]float64{0, 0}, []float64{1, 1}); got != 0 {
-		t.Fatalf("零向量应返回 0，实际 %v", got)
-	}
-}
-
 func TestNormalizeEmbedding(t *testing.T) {
 	normalized := NormalizeEmbedding([]float64{3, 4})
 	// 3-4-5 直角三角形：归一化后是 0.6, 0.8

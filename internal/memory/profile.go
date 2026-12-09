@@ -272,28 +272,7 @@ func toString(value any) string {
 	}
 }
 
-// CosineSimilarity 计算两个向量的余弦相似度。
-//
-// 放在这里是因为它是记忆检索的核心计算，且与存储无关。
-// 长度不一致时返回 0 而不是报错：不同模型产生的向量混在一起时，
-// 返回 0 让这条记录自然排在最后，比让整个查询失败好。
-func CosineSimilarity(a, b []float64) float64 {
-	if len(a) == 0 || len(a) != len(b) {
-		return 0
-	}
-
-	var dot, normA, normB float64
-	for i := range a {
-		dot += a[i] * b[i]
-		normA += a[i] * a[i]
-		normB += b[i] * b[i]
-	}
-
-	if normA == 0 || normB == 0 {
-		return 0
-	}
-	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
-}
+// CosineSimilarity 在 layers.go 里——那是记忆的基础层，向量计算属于那里。
 
 // NormalizeEmbedding 把向量归一化到单位长度。
 //
