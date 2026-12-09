@@ -452,12 +452,6 @@ func checkHardeningScope(dir, base string, resolve bool) string {
 	return ""
 }
 
-// auditOptions 是审计阶段的参数集合。
-type auditOptions struct {
-	account      string
-	allowedExtra []string
-}
-
 // summarizeDacl 对应 data-dir-acl.cjs summarizeDacl。
 func summarizeDacl(result HardeningResult) string {
 	summary := result.DACL

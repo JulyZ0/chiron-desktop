@@ -7,10 +7,9 @@ import (
 )
 
 type InFlightRuns struct {
-	mu      sync.Mutex
-	runs    int
-	idle    chan struct{}
-	waiting bool
+	mu   sync.Mutex
+	runs int
+	idle chan struct{}
 }
 
 var (

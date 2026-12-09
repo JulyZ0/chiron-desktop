@@ -70,7 +70,6 @@ func registerProxyRoutes(
 	userSem *UserSemaphorePool,
 ) {
 	type proxyOpt struct {
-		methods       []string
 		logTag        string
 		mutateBody    func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool
 		guardBody     func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool

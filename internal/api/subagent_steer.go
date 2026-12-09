@@ -12,8 +12,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-const subagentSteerPath = "/v1/internal/subagent/runs/%s/steer"
-
 func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {

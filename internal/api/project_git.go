@@ -21,7 +21,6 @@ const (
 )
 
 var (
-	errNotGitRepo = errors.New("not a git work tree")
 	errGitMissing = errors.New("git is not installed")
 	errGitFailed  = errors.New("git command failed")
 )

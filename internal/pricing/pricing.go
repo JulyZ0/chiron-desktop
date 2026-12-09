@@ -189,8 +189,3 @@ func asSlice(raw any) []any {
 	}
 	return nil
 }
-
-// sourceStatus 是一次抓取的统计。
-type sourceStatus struct {
-	SkippedCurrency int
-}

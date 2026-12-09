@@ -337,15 +337,6 @@ func ensureCheckpointLane(ctx context.Context, tenantID int, userID, workspaceID
 	return laneID, nil
 }
 
-type checkpointNode struct {
-	ID         string
-	LaneID     string
-	SegmentID  int
-	BranchName string
-	HeadSHA    string
-	TurnID     string
-}
-
 func checkpointTransitionID(fromNodeID, toNodeID string) string {
 	sum := sha256.Sum256([]byte(fromNodeID + "|" + toNodeID))
 	return hex.EncodeToString(sum[:])[:32]

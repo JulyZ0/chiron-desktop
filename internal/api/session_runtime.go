@@ -25,8 +25,6 @@ const (
 	fallbackModel     = "deepseek-chat"
 )
 
-var validAgentModes = map[string]bool{"normal": true, "code": true}
-
 type SessionRuntimeHandler struct {
 	rdb        db.RedisClient
 	sessionMgr *session.Manager

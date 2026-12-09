@@ -19,11 +19,6 @@ const (
 	NotifShareRevoked   = "share_revoked"
 )
 
-var notificationKinds = map[string]bool{
-	NotifSubagentFailed: true,
-	NotifShareRevoked:   true,
-}
-
 type NotificationItem struct {
 	ID        string                 `json:"id"`
 	Kind      string                 `json:"kind"`
