@@ -1221,3 +1221,143 @@ U+7EDC 络
 **「切换」这条路到这里走完了。** 再往前是「迁移新代码」，那是另一种工作
 性质：不是验证两个实现等价，而是**实现一个还不存在的实现**。
 
+## 十七、第六个切片：必需表诊断（第 241 轮）
+
+### 上一轮的「A 级清零」要打个补丁
+
+第 240 轮我说「A 级候选清零」，但把 `knowledge-runtime` 标成「B 级需核实」
+就跳过去了。本轮补核实，并顺带把 C 级清单逐项验了一遍——**结果发现一个
+被我误判为 C 级的项其实是 B 级**。
+
+### knowledge-runtime：确实是 B 级（需组装三处）
+
+Python 的端点做三件事：
+
+```python
+state = runtime.state()              # 1. 运行时状态（service_url / mode）
+state.update(_builtin_facts())       # 2. 设置存储里的 builtin_service_url / default_provider
+state["probe"] = await _probe(target)  # 3. **HTTP 探测**
+```
+
+Go 侧 `knowledge.Runtime` 有 `State()` / `CurrentMode()` / `CurrentURL()` /
+`BootstrapURLOf()`，但**没有** `BuiltinServiceURL` / `DefaultProvider`
+（那是设置存储里的项）。
+
+所以是可切的，但要组装三处：运行时状态 + 两个设置项 + 探测。**不是零成本。**
+
+### 一个被我误判的项
+
+`/internal/diagnostics/tables` 我原本归为 C 级（「无对应」）。本轮核实发现
+`db.CheckMissingTables` 已经存在：
+
+```go
+func CheckMissingTables(ctx context.Context) ([]string, error) {
+    rows, err := Pool.Query(ctx, `
+        SELECT t.name
+          FROM unnest($1::text[]) AS t(name)
+         WHERE to_regclass('public.' || t.name) IS NULL`, RequiredTables)
+    ...
+}
+```
+
+Python 那边是「列出 `information_schema.tables` 全部 public 表，再与
+`REQUIRED_TABLES` 对比」——**两种查法，同一个结果**。
+
+`present_count = len(required) - len(missing)` 也能算出来。
+
+所以这是 B 级，可以直接切。
+
+### 切换
+
+```go
+requiredCount := len(db.RequiredTables)
+missing, err := db.CheckMissingTables(ctx)
+if err != nil {
+    return tablesItem(engineTablesResult{
+        Checked:       false,
+        RequiredCount: requiredCount,
+        Detail:        "无法读取 information_schema: " + err.Error(),
+    }, nil)
+}
+```
+
+`h.pythonClient == nil` 的检查去掉——诊断表不需要引擎，只需要数据库连接。
+
+### 一个细节：nil 切片会序列化成 null
+
+`Missing` 是 `[]string`，`CheckMissingTables` 在没缺失时返回 `nil`。Go 的
+`encoding/json` 把 nil 切片写成 `null`，而 Python 输出 `[]`。
+
+诊断页面可能直接展示这个数组，所以强制成空切片：
+
+```go
+if missing == nil {
+    missing = []string{}
+}
+```
+
+### 一个源实现的笔误，写进注释了
+
+Python 的失败分支返回的字段名与成功分支**不一致**：
+
+```python
+# 成功
+{"checked": True, "required_count": N, "present_count": M, "missing": [...], ...}
+# 失败
+{"checked": False, "required_count": N, "present": [], "missing": [], ...}
+                      ^^^^^^^^^                          ^^^^^^^^
+                      字段名不同！                        不是 present_count
+```
+
+看上去是笔误。本端只被 `tablesItem` 消费，它读的是 `Checked` 与 `Detail`，
+所以这个差异不影响诊断结果。写在注释里了。
+
+### 验证的限制
+
+`db.Pool` 在本机是 nil（没起 Postgres），所以只验证到**失败分支**：
+
+```
+db.Pool == nil: true
+len(db.RequiredTables) = 9
+CheckMissingTables error: database pool not initialized
+→ {"checked": false, "required_count": 9, "detail": "无法读取 information_schema: ..."}
+```
+
+成功分支（有 9 张表、missing 为空、`present_count: 9`）**没有端到端验证**，
+因为需要真实数据库。这是本轮切片的已知局限。
+
+### 本轮核实结果：C 级清单
+
+| 项 | Go 侧 | 判定 |
+|---|---|---|
+| `deps/*` ×5 | `DeploymentDescriptors`（部署描述符，不是依赖管理） | **C** |
+| `/info` | 无 | **C** |
+| `browser-status` | 无 | **C** |
+| jobs ×2 | 只有 `IsTerminalJobStatus`（判定，非列表） | **C** |
+| `knowledge-runtime` | 有 `State()` / `HealthCheck()`，缺 2 个设置项 | **B（需组装）** |
+| `diagnostics/tables` | ✅ 本轮切了 | — |
+
+### 累计
+
+| 轮次 | 动作 | `pythonClient` |
+|---|---|---|
+| 236 前 | — | 227 |
+| 236 | 技能列表 | 226 |
+| 237 | zcode 插件列表 | 225 |
+| 238 | 插件命令列表 | 224 |
+| 239 | 内置插件列表 | 223 |
+| 240 | 出站能力判定 | 222 |
+| 241 | 必需表诊断 | **221** |
+
+### 一条至今重复了四次的教训
+
+第 212、233、240 轮都因为「没先核对现有代码/测试」而出过问题，本轮是第四次
+（把 `diagnostics/tables` 误判为 C 级）。
+
+**每次都是同一个原因：凭「包名里没有关键词」就断定没有能力。**
+`db.CheckMissingTables` 的名字里既没有 `diagnostics` 也没有 `tables` 的关键词，
+但它是那个端点真正的实现。
+
+以后核实「Go 侧有没有能力」时，不能只搜关键词，要**读 Python 侧的实现
+看它查什么数据**，再去 Go 侧找那个数据源。
+

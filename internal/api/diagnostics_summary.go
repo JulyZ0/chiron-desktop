@@ -117,17 +117,56 @@ type engineTablesResult struct {
 	Detail        string   `json:"detail"`
 }
 
+// checkTables 校验必需数据表是否齐全。
+//
+// **Go 原生**——不再走 `pythonClient.GetJSON("/internal/diagnostics/tables")`。
+//
+// 判定逻辑与 Python 的 `diagnostics_tables` 等价，只是查法不同：
+//
+//	Python：列出 `information_schema.tables` 里所有 public 表，
+//	        再与 `REQUIRED_TABLES` 对比得到 missing
+//	Go：    `db.CheckMissingTables` 用 `to_regclass` 逐个查，直接得到 missing
+//
+// 两者得到的 `missing` 集合相同，而 `present_count` 用
+// `len(required) - len(missing)` 算，与 Python 一致。
+//
+// **一个已知差异**：Python 的失败分支返回的是 `"present": []`
+// 而不是 `"present_count": 0`（看上去是源实现的笔误）。本端只被
+// `tablesItem` 消费，它读的是 `Checked` 与 `Detail`，所以这个差异不影响
+// 诊断结果。
 func (h *AdminHandler) checkTables(ctx context.Context) DiagSummaryCheck {
-	if h.pythonClient == nil {
-		return tablesItem(engineTablesResult{}, errEngineNotConfigured)
-	}
 	ctx, cancel := context.WithTimeout(ctx, diagTablesTimeout)
 	defer cancel()
-	var out engineTablesResult
-	if err := h.pythonClient.GetJSON(ctx, "/internal/diagnostics/tables", &out); err != nil {
-		return tablesItem(engineTablesResult{}, err)
+
+	requiredCount := len(db.RequiredTables)
+	missing, err := db.CheckMissingTables(ctx)
+	if err != nil {
+		// **读不到就是 checked=false**，与 Python 的 catch 分支一致
+		return tablesItem(engineTablesResult{
+			Checked:       false,
+			RequiredCount: requiredCount,
+			Detail:        "无法读取 information_schema: " + err.Error(),
+		}, nil)
 	}
-	return tablesItem(out, nil)
+
+	// **nil 切片会序列化成 `null`，而 Python 输出 `[]`**。这里强制
+	// 空切片，让两边的 JSON 形状一致（诊断页面可能直接展示这个数组）。
+	if missing == nil {
+		missing = []string{}
+	}
+
+	detail := ""
+	if len(missing) > 0 {
+		detail = "缺少表，请先执行 alembic upgrade head"
+	}
+	return tablesItem(engineTablesResult{
+		Checked:       true,
+		RequiredCount: requiredCount,
+		PresentCount:  requiredCount - len(missing),
+		Missing:       missing,
+		MissingCount:  len(missing),
+		Detail:        detail,
+	}, nil)
 }
 
 func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
