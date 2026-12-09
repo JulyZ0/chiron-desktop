@@ -264,3 +264,53 @@
 3. **前置条件**：增加「平台层 + `main.py` 装配层解耦」为 P6 的 P0，否则 8 个步骤里有 7 步不满足自己的验收（E8）。
 
 复核方式：`python-engine/app` 全量 AST 解析（386 文件），对每个 `Import`/`ImportFrom` 记录是否位于函数体内（惰性）与是否位于 `if TYPE_CHECKING:` 块，按 `app.<包>` 前缀归并；表内所有数字均可由 `grep -rn 'from app\.<包>' python-engine/app/<源包>` 复现。
+
+---
+
+## 起点修正（P6 实操后的结论，2026-12-09）
+
+按 `§2.3` 走了几步后发现两处判断需要改：
+
+### A2「平台层 22 个根模块 → Go」作为独立步骤不成立
+
+`redis_keys`(4 行)、`envmode`(14 行)、`audit_log`(4 行) 这类根模块是**Python 进程内的
+工具函数**，Go 侧没有也不需要对应物——Go 有自己的 key 前缀、环境判断、时间格式。
+单独"迁移"它们只是把 30 行代码复制到 Go，没有任何调用方。
+
+它们只有在**业务代码迁走之后**才自然消失。所以平台层不做独立步骤，随各子系统一起走。
+
+### B1 `observability` 在 Go 侧已经存在
+
+`internal/monitor/metrics.go`（Prometheus）、`trace.go`、`internal/api/admin.go:46` 的
+`GET /metrics`、`middleware.go` 的 `trace_id` 注入，全部就位。Python 的 `observability`
+是引擎进程自己的，随引擎代码迁移自动被替代，同样不需要独立步骤。
+
+### 真正的第一块：`isolation`（B9 提前）
+
+理由三条，都可复核：
+
+1. **闭包 0**：`isolation/*.py` 只 `from app.isolation import ...`，不引用任何兄弟包
+2. **对外接口窄**：外部只有 4 个点，用到 `configured_level` / `downgrade_allowed` /
+   `resolve_level` / `attach_job` / `egress_capability` 五个名字
+3. **Go 收益最大**：4958 行里 258 处 `ctypes`，全是 Job Object / 令牌 / ACL 的 Win32 封装
+
+相比之下 `gateway` 的 `key_ring.py` 虽然只有 343 行、看起来很像起点，但它
+`from app.knowledge.crypto import decrypt_secret` —— 依赖 SCC-5 成员，切不开。
+
+### 已完成：`internal/isolation` 的 Job Object 层
+
+对应 `win.py` 的 `ResourceLimits` + `JobObject`（约 70 行 Python → 230 行 Go）：
+
+```go
+limits := isolation.DefaultLimits()      // 512MiB / 60s / 16 进程，与源实现逐字一致
+job, err := isolation.OpenJob(limits)
+job.Assign(pid)                          // PROCESS_SET_QUOTA | PROCESS_TERMINATE
+job.Close()                              // KILL_ON_JOB_CLOSE：作业内的进程全部被杀
+```
+
+验证方式是真起子进程：`ping -n 30` 收进作业 → `Close` → `Wait` 必须返回
+（不返回就说明 KILL_ON_JOB_CLOSE 没生效）。实测 0.02s 通过。
+
+**下一步**（按依赖顺序）：`win.py` 剩余部分（完整性级别、AppContainer、ACL）→
+`win_token.py`（621 行令牌操作）→ `win_launch.py`（1130 行进程创建）→ 最后才是
+`__init__.py` 的决策层。
