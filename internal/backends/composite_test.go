@@ -350,6 +350,14 @@ func (r *recordingBackend) Grep(pattern, searchPath string, maxResults int) Grep
 	return GrepResult{}
 }
 
+// Execute 让 recordingBackend 也满足 ExecutingBackend
+// （remote_exec 的委托测试要用它当内层）。
+func (r *recordingBackend) Execute(string, float64) ExecuteResult {
+	return ExecuteResult{}
+}
+
+func (r *recordingBackend) SupportsExecution() bool { return true }
+
 // ---------- 追加的两级策略 ----------
 
 // 支持追加的后端直接调用。
