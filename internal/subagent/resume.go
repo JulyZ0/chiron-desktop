@@ -14,13 +14,13 @@ const (
 	ResumeStepMaxChars = 2000
 	// ResumeDefaultMaxMessages 是默认保留步数。
 	//
-	// 对应 inherit.DEFAULT_MAX_MESSAGES。
-	ResumeDefaultMaxMessages = 20
+	// 对应 inherit.DEFAULT_MAX_MESSAGES。**已修正**：
+	// 第 113 轮我按 20 猜的，实际源值是 50。
+	ResumeDefaultMaxMessages = InheritDefaultMaxMessages
 	// ResumeDefaultMaxChars 是默认总字符预算。
 	//
-	// 对应 inherit.DEFAULT_MAX_CHARS。整体预算与单步上限
-	// 一起构成两层约束。
-	ResumeDefaultMaxChars = 8000
+	// 对应 inherit.DEFAULT_MAX_CHARS。**已修正**：源值是 32000 而非 8000。
+	ResumeDefaultMaxChars = InheritDefaultMaxChars
 	// ResumeTag 是包裹标签名。
 	ResumeTag = "resumed-from"
 )
