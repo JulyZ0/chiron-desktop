@@ -78,7 +78,7 @@ Go 里 interface 本身就是结构化类型，不需要「为 interface 定义�
 
 | 文件 | 行数 | 为什么不需要 |
 |---|---|---|
-| `redis_keys.py` | 4 | 一个 key 前缀函数。Go 侧用 `KeyPrefixer` 函数类型，在 `gateway` 包内 |
+| ~~`redis_keys.py`~~ | 4 | **已迁**（第 53 轮）：`line_ledger` 会调用它，所以它有真实调用方。详见下方修正 |
 | `envmode.py` | 14 | 判断是否生产环境。Go 侧由 `cmd/chiron-desktop` 的启动参数决定 |
 | `audit_log.py` | 4 | 一个时间戳函数。Go 用 `time.Now().UTC().Format(...)` |
 | `paths.py` | 83 | 各种路径解析。Go 侧已有 `internal/shell/secure/datadir` |
@@ -89,6 +89,16 @@ Go 里 interface 本身就是结构化类型，不需要「为 interface 定义�
 迁它们等于给没人调用的函数写 Go 版本，然后放置到有人需要的那天。
 
 ---
+
+### 修正：`redis_keys.py` 从本清单移除
+
+原先记的是「一个 key 前缀函数，Go 侧用函数类型在包内」。第 53 轮做
+`subagent/line_ledger.py` 时发现它会调用 `rkey`——那个函数**有真实调用方**，
+不满足本清单的标准 3（没有调用方）。
+
+已迁为 `subagent.RKey(prefix, name)`。
+
+这条修正说明清单需要随迁移进度复核：今天没有调用方的代码，明天可能就有了。
 
 ## 4. `elevated_helper.py` 的 CLI 入口与 `_low_il_launcher.py` 的进程包装
 
