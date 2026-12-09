@@ -5,7 +5,8 @@
 ## 1. 一句话
 
 Go 侧有 195 699 行生产代码、129 936 行测试、59 个包、5 786 个用例，全部
-通过；但 `internal/api` 里仍有 **18 处 `GetJSON` 调用点**转发给 Python 引擎。P6 的目标不是
+通过；但 `internal/api` 里仍有 **16 处 `GetJSON` + 27 处 `PostJSON`
+调用点**转发给 Python 引擎。P6 的目标不是
 「把 Python 删掉」，而是**逐点验证 Go 侧实现与 Python 等价，然后切换**。
 
 ## 2. 六个阶段的完成状态
@@ -22,10 +23,11 @@ Go 侧有 195 699 行生产代码、129 936 行测试、59 个包、5 786 个用
 
 P6 的两个子阶段：
 
-- **P6-A 切换**：Go 侧已有等价实现，改调用点。**完成 6 个端点，`GetJSON` 调用点 25 → 18。**
+- **P6-A 切换**：Go 侧已有等价实现，改调用点。**完成 9 个端点，`GetJSON` 调用点 25 → 16、
+  `PostJSON` 28 → 27。**
 - **P6-B 新迁移**：Go 侧没有实现，要按 Python 行为写。**未开始，约 2 700 行。**
 
-## 3. 六个切片
+## 3. 九个端点
 
 | 轮次 | 端点 | 难度 | 原因 |
 |---|---|---|---|
@@ -35,8 +37,15 @@ P6 的两个子阶段：
 | 239 | 内置插件列表 | 零缺口（但结构不同） | 字段能对上，`AvailableBuiltinPlugin` 是算出来的 |
 | 240 | 出站能力判定 | 零缺口 | 逐行对应，还抓到一个文案错字 |
 | 241 | 必需表诊断 | 修正一个误判 | 原以为 C 级，实际 `db.CheckMissingTables` 已存在 |
+| 245 | 知识库运行时 | 需新写 HTTP 探测 | `InterpretProbe` 只接受已有探测结果 |
+| 249 | 作业列表 | 接口没开 | `db.RedisClient` 缺 `ZRevRange` / `HGetAll` |
+| 250 | 作业详情 / 取消 | 零缺口 | `joblifecycle.go` 三个判定函数已存在 |
 
 **难度差别不在端点复杂度，在「Go 侧的对应实现迁到了哪一层」。**
+
+前六个是「切换」（验证两个实现等价后改调用点），后三个是「新迁移」
+（补上 Go 侧不存在的那一层）：245 写了 HTTP 探测、248 扩展了 Redis 接口、
+249 写了读取函数。250 发现判定函数已存在。
 
 ## 4. 验证方式
 
@@ -75,7 +84,7 @@ golangci-lint --enable=unused                     10 处（全部有注释说明
 | `/internal/deps/*`（5 处调用） | `api/deps.py` | **1 753** |
 | `/v1/system/browser-status` | `tools/browser.py` | **826** |
 | `/v1/internal/knowledge-runtime` | `api/internal_knowledge.py` | 76 + 新增探测 |
-| `/internal/jobs`（2 处） | `api/jobs.py` | 49 + queue 逻辑 |
+| ~~`/internal/jobs`~~ | ~~`api/jobs.py`~~ | **已切完**（249/250 轮） |
 | `/info` | 引擎进程信息 | 小 |
 
 **这就是为什么按行数估算 P6 剩余工作量一直不准**：代码行数衡量「写了多少」，
@@ -191,6 +200,13 @@ tenant 层；`tenantSegment == ""` 那个「全局共享」分支**其实不可�
 - `gateway.Orchestrator` 零构造点，`OnUsage` / `OnError` / `OnSpanStart` /
   `OnSpanEnd` 从未设置
 - `-race` 不可用（`CGO_ENABLED=0`）
+- **`pythonClient` 字段的清理 backlog 没有可靠的数字**。
+  第 251 轮两次统计都错（按文件计数漏掉跨文件方法；按
+  类型聚合时正则被签名里的 `interface{}` 干扰）。只能人工
+  逐文件核实。
+- **作业列表的进程内回退行为不等价**。Python 在 Redis 不可用时
+  退到它自己的 `_jobs` 字典，Go 侧没有那张表，所以报 503 而不是
+  返回空列表。**方向是对的，但它确实是行为差异。**
 
 ## 8. 数字
 
@@ -202,6 +218,7 @@ Python       102 469
 internal 包       59
 测试用例       5 786
 未用符号          10
-GetJSON 调用点      18
+GetJSON 调用点      16
+PostJSON 调用点     27
 ```
 

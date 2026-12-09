@@ -1750,3 +1750,83 @@ gateway_router.go  传 atomicRedis
 try/except，外层还有一个大的 catch。Go 侧我把它做成 `continue` 跳过单条
 ——**与 Python 的粒度一致**（不是整个列表失败）。
 
+## 二十二、清理 backlog 的两次统计错误（第 251 轮）
+
+`jobs` 全套切完后想顺手做「清理已切 handler 的 pythonClient 字段」。两次统计
+都错了，记下来。
+
+### 第一次：按文件计数
+
+扫 `internal/api` 得到「**15 个文件**零 pythonClient 调用但仍有字段」，准备
+批量清理。第一个动手的 `plugin_handler.go` 编译失败：
+
+```
+plugin_oauth.go:199: h.python undefined (type *PluginHandler has no field or method python)
+```
+
+`PluginHandler` 的方法分散在两个文件里——`plugin_handler.go` 与
+`plugin_oauth.go`。按文件统计看不到另一半。
+
+**同一个类型的代码可以在多个文件里**，这不是 Go 的特殊之处，只是统计时容易
+忘记。
+
+### 第二次：按类型聚合，但正则被签名干扰
+
+改成「按接收者类型聚合所有方法体里的调用」，得到「只有 1 个零调用：
+`IsolationHandler`」。核实后又错：
+
+```go
+// isolation_settings.go:745
+func (h *IsolationHandler) shadowCall(w http.ResponseWriter, r *http.Request,
+    path string, body map[string]interface{}, out *map[string]interface{}) bool {
+    if h.python == nil {            // :746
+    if err := h.python.PostJSON(    // :750
+```
+
+根因在找方法体的方式：
+
+```
+func \(\w+ \*Type\)[^{]*\{
+```
+
+`[^{]*` 假设「签名里没有花括号」，但 `shadowCall` 的签名里有
+`map[string]interface{}` —— **签名自带一对花括号**。于是 `[^{]*` 在那里断掉，
+方法体扫描从错误位置开始，那几行 `h.python.*` 落在扫描范围之外。
+
+### 结论
+
+| 方式 | 错法 |
+|---|---|
+| 按文件数 | 漏掉跨文件的同类方法 |
+| 按类型聚合 + 花括号配对 | 正则被签名里的 `interface{}` 干扰 |
+
+**Go 的方法体边界不能靠正则找。** 三个选择：
+
+1. `go/ast` —— 正确，但要写几十行
+2. `gopls` 的 reference 查询
+3. **人工看** —— 对「这个字段还有没有用」这种判断，人工看 761 行的文件也就
+   几分钟
+
+本会话里我对这类判断已经犯过两次同源错误（第 246 轮「引用 vs 调用」、本轮
+「按文件 vs 按类型」）。**共同点是：用一个自己写的、没验证过的统计脚本去
+支撑一个「看起来整洁」的结论。**
+
+### 本轮实际清理了 1 个
+
+| handler | 结果 |
+|---|---|
+| `ZcodePluginsHandler` | ✅ 字段与构造参数都删了 |
+| `PluginHandler` | ❌ 还有 4 处（`plugin_oauth.go`） |
+| `IsolationHandler` | ❌ 还有 1 处（`shadowCall`） |
+
+### 剩下的清理 backlog（数字只当线索）
+
+`AdminHandler` 10 处、`DepsHandler` 9 处、`SkillHandler` 5 处、
+`SubmitHandler` 5 处、`PluginHandler` 4 处、`SystemHandler` 4 处、
+`InteractionHandler` 3 处、`ProjectGitDeliveryHandler` 2 处、
+`ToolHandler` 2 处，以及 `AgentHandler` / `ConversationHandler` / `IMHandler` /
+`SuperagentHandler` / `SessionMapHandler` 各 1 处、`IsolationHandler` 1 处。
+
+**这些数字来自那个不可靠的正则**，只能当「去哪里找」的线索，不能当
+「还剩多少」的结论。
+
