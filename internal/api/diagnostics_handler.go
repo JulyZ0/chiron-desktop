@@ -11,7 +11,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/diagnostics"
 )
 
-
 func (h *AdminHandler) GetDiagnostics(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()

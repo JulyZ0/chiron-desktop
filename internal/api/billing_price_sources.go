@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	priceSourceStaleAfter = 2 * time.Hour
+	priceSourceStaleAfter    = 2 * time.Hour
 	priceSourceErrorMaxChars = 200
 )
 

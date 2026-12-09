@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"strings"
@@ -78,7 +77,7 @@ func buildZeroTokenBreakdown(rows []zeroTokenStatusRow) map[string]any {
 		"aborted":           counts[zeroTokenAborted],
 		"upstream_no_usage": counts[zeroTokenUpstreamNoUsage],
 		"unknown":           counts[zeroTokenUnknown],
-		"basis": "zero_token_rows_by_turn_or_run_terminal_status",
+		"basis":             "zero_token_rows_by_turn_or_run_terminal_status",
 	}
 }
 

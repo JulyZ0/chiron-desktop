@@ -14,7 +14,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const tenantBucketLua = `
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])

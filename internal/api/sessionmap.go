@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -45,16 +44,16 @@ type SessionMapNode struct {
 }
 
 type SessionMapWorkspace struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	RootPath string `json:"root_path"`
+	ID        string                 `json:"id"`
+	Name      string                 `json:"name"`
+	RootPath  string                 `json:"root_path"`
 	SortIndex int                    `json:"sort_index"`
 	Viewport  map[string]interface{} `json:"viewport"`
 	Nodes     []SessionMapNode       `json:"nodes"`
 	CreatedAt string                 `json:"created_at,omitempty"`
 	UpdatedAt string                 `json:"updated_at,omitempty"`
-	TenantID string `json:"tenant_id,omitempty"`
-	UserID   string `json:"user_id,omitempty"`
+	TenantID  string                 `json:"tenant_id,omitempty"`
+	UserID    string                 `json:"user_id,omitempty"`
 }
 
 type SessionMapHandler struct {
@@ -68,7 +67,6 @@ func NewSessionMapHandler(python ...*engine.PythonClient) *SessionMapHandler {
 	}
 	return h
 }
-
 
 func smCacheKey(workspaceID string) string { return db.RedisKey("sessionmap:ws:" + workspaceID) }
 func smDirtyKey() string                   { return db.RedisKey("sessionmap:dirty") }
@@ -140,7 +138,6 @@ func smTenantID(claims *auth.Claims) int16 {
 	}
 	return claims.TenantID
 }
-
 
 func smCacheGet(ctx context.Context, workspaceID string) (*SessionMapWorkspace, bool) {
 	ws, ok, _ := smCacheGetChecked(ctx, workspaceID)
@@ -315,7 +312,6 @@ func smInvalidateAllWorkspaceCaches(ctx context.Context) {
 	}
 	invalidateSessionMapWorkspaces(ctx, ids)
 }
-
 
 func smPersist(ctx context.Context, ws *SessionMapWorkspace) error {
 	if db.GlobalDBManager == nil {
@@ -517,7 +513,6 @@ func smPruneMissingSessions(ctx context.Context, ws *SessionMapWorkspace) *Sessi
 	}
 	return ws
 }
-
 
 func (h *SessionMapHandler) ListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -742,4 +737,3 @@ func (h *SessionMapHandler) ForkNode(w http.ResponseWriter, r *http.Request) {
 		"hint":           "调用 fork 端点后，用 PUT 工作区把新节点接到 parent_node_id 上",
 	})
 }
-

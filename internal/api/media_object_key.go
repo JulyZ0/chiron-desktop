@@ -15,11 +15,10 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
 var (
-	errMediaKeyMalformed = errors.New("media object key malformed")
+	errMediaKeyMalformed  = errors.New("media object key malformed")
 	errMediaKeyNotSession = errors.New("media object key does not match upload session")
-	errMediaKeyNotTenant = errors.New("media object key outside tenant scope")
+	errMediaKeyNotTenant  = errors.New("media object key outside tenant scope")
 )
 
 func mediaObjectKeyPrefix(tenantID int16) string {
@@ -157,7 +156,6 @@ func sniffStoredObject(ctx context.Context, store storage.FileStore, objectKey s
 	}
 	return truncateMIME(http.DetectContentType(head[:n])), nil
 }
-
 
 const mediaPrivateCacheControl = "private, no-store"
 

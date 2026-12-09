@@ -56,13 +56,12 @@ func (h *ProjectGitDeliveryHandler) RegisterRoutes(mux *http.ServeMux, authMW, r
 	h.RegisterPRRoutes(mux, authMW, rlMW)
 }
 
-
 type gitRemoteInfo struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
-	Host string `json:"host"`
-	Scheme string `json:"scheme"`
-	EmbeddedCredentials bool `json:"embedded_credentials"`
+	Name                string `json:"name"`
+	URL                 string `json:"url"`
+	Host                string `json:"host"`
+	Scheme              string `json:"scheme"`
+	EmbeddedCredentials bool   `json:"embedded_credentials"`
 }
 
 func (h *ProjectGitDeliveryHandler) ListRemotes(w http.ResponseWriter, r *http.Request) {
@@ -102,7 +101,6 @@ func listGitRemotes(ctx context.Context, root string) ([]gitRemoteInfo, error) {
 	}
 	return remotes, nil
 }
-
 
 type projectGitPushRequest struct {
 	Remote       string `json:"remote"`
@@ -272,7 +270,6 @@ func (h *ProjectGitDeliveryHandler) touchCredential(ctx context.Context, credID 
 		credID, smTenantID(claims), claims.UserID)
 }
 
-
 type gitPushPlan struct {
 	args    []string
 	env     map[string]string
@@ -299,8 +296,8 @@ func buildPushPlan(
 
 	env := map[string]string{
 		"GIT_TERMINAL_PROMPT": "0",
-		"GIT_CONFIG_GLOBAL": os.DevNull,
-		"GIT_CONFIG_SYSTEM": os.DevNull,
+		"GIT_CONFIG_GLOBAL":   os.DevNull,
+		"GIT_CONFIG_SYSTEM":   os.DevNull,
 	}
 	cleanup := func() {}
 	if target.Scheme == "https" {
@@ -405,7 +402,6 @@ var gitAskpassCommand = func() (string, error) {
 	}
 	return exe, nil
 }
-
 
 type gitRemoteTarget struct {
 	Scheme              string
@@ -575,7 +571,6 @@ func containsString(list []string, value string) bool {
 	}
 	return false
 }
-
 
 func pemEncode(block *pem.Block) []byte {
 	return pem.EncodeToMemory(block)

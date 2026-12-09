@@ -19,7 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-
 const (
 	apiKeyPrefix = "sk-"
 
@@ -29,7 +28,6 @@ const (
 
 	apiKeyMaxActivePerUser = 50
 )
-
 
 const apiKeysListQuery = `SELECT id, name, created_at, last_used_at, expires_at, COALESCE(revoked, false)
 		   FROM api_keys
@@ -64,9 +62,9 @@ type apiKeyStore interface {
 }
 
 type APIKeyRow struct {
-	ID        string     `json:"id"`
-	Name      string     `json:"name"`
-	CreatedAt *time.Time `json:"created_at,omitempty"`
+	ID         string     `json:"id"`
+	Name       string     `json:"name"`
+	CreatedAt  *time.Time `json:"created_at,omitempty"`
 	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
 	ExpiresAt  *time.Time `json:"expires_at,omitempty"`
 	Revoked    bool       `json:"revoked"`
@@ -99,7 +97,6 @@ func rejectAPIKeyManagement(w http.ResponseWriter, claims *auth.Claims) bool {
 	return false
 }
 
-
 func generateAPIKey() (plain, hash string, err error) {
 	var b [apiKeyEntropyBytes]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -120,7 +117,6 @@ func normalizeAPIKeyName(raw string) (string, error) {
 	}
 	return name, nil
 }
-
 
 func (h *APIKeyHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())

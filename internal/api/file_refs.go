@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"bytes"
 	"context"
@@ -23,8 +22,8 @@ import (
 )
 
 const (
-	maxFileRefBytes = 64 * 1024
-	maxRefDirEntries = 100
+	maxFileRefBytes   = 64 * 1024
+	maxRefDirEntries  = 100
 	maxRefsPerMessage = 8
 	maxRefsTotalBytes = 192 * 1024
 )
@@ -151,8 +150,8 @@ func openRefFile(root, rel string) (*os.File, error) {
 }
 
 type refContent struct {
-	text  string
-	isDir bool
+	text     string
+	isDir    bool
 	withheld string
 }
 

@@ -11,9 +11,9 @@ import (
 )
 
 const (
-	routingDefaultDays = 30
-	routingMaxDays     = 90
-	routingMaxItems    = 5
+	routingDefaultDays    = 30
+	routingMaxDays        = 90
+	routingMaxItems       = 5
 	routingMinSavingRatio = 0.95
 )
 

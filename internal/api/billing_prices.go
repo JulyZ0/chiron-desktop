@@ -63,7 +63,7 @@ func ListModelPrices(w http.ResponseWriter, r *http.Request) {
 		"total":  total,
 		"limit":  limit,
 		"query":  query,
-		"unit": "USD/1k tokens",
+		"unit":   "USD/1k tokens",
 	})
 }
 

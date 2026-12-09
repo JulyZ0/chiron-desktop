@@ -11,8 +11,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
-
 func (h *AdminHandler) redisDo(ctx context.Context, args ...interface{}) (interface{}, error) {
 	if db.Redis == nil {
 		return nil, fmt.Errorf("redis unavailable")

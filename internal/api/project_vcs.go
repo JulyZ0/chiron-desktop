@@ -8,10 +8,10 @@ import (
 )
 
 type ProjectVCS struct {
-	Repo bool `json:"repo"`
-	RepoRoot string `json:"repo_root,omitempty"`
-	OwnRoot bool `json:"own_root"`
-	GitMissing bool `json:"git_missing,omitempty"`
+	Repo       bool   `json:"repo"`
+	RepoRoot   string `json:"repo_root,omitempty"`
+	OwnRoot    bool   `json:"own_root"`
+	GitMissing bool   `json:"git_missing,omitempty"`
 }
 
 func projectVCS(ctx context.Context, root string) ProjectVCS {

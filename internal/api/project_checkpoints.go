@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"crypto/md5"
@@ -19,16 +18,16 @@ import (
 )
 
 type ProjectCheckpoint struct {
-	ID        string `json:"id"`
-	Seq       int64  `json:"seq"`
-	Kind      string `json:"kind"`
-	State     string `json:"state"`
-	Label     string `json:"label"`
-	CommitSHA string `json:"commit_sha"`
-	RefName   string `json:"ref_name"`
-	BranchName string `json:"branch_name"`
-	Backend string `json:"backend,omitempty"`
-	HeadSHA string `json:"head_sha,omitempty"`
+	ID            string `json:"id"`
+	Seq           int64  `json:"seq"`
+	Kind          string `json:"kind"`
+	State         string `json:"state"`
+	Label         string `json:"label"`
+	CommitSHA     string `json:"commit_sha"`
+	RefName       string `json:"ref_name"`
+	BranchName    string `json:"branch_name"`
+	Backend       string `json:"backend,omitempty"`
+	HeadSHA       string `json:"head_sha,omitempty"`
 	LaneID        string `json:"lane_id,omitempty"`
 	SegmentID     int    `json:"segment_id"`
 	Trigger       string `json:"trigger,omitempty"`
@@ -43,9 +42,9 @@ type ProjectCheckpoint struct {
 	SkippedCount  int    `json:"skipped_count"`
 	ByteSize      int64  `json:"byte_size"`
 	ErrorCode     string `json:"error_code,omitempty"`
-	ErrorMsg string `json:"error_msg,omitempty"`
-	AppliedAt string `json:"applied_at,omitempty"`
-	CreatedAt string `json:"created_at"`
+	ErrorMsg      string `json:"error_msg,omitempty"`
+	AppliedAt     string `json:"applied_at,omitempty"`
+	CreatedAt     string `json:"created_at"`
 }
 
 func (h *SessionMapHandler) ListProjectCheckpoints(w http.ResponseWriter, r *http.Request) {
@@ -225,10 +224,9 @@ func (h *SessionMapHandler) ListProjectCheckpoints(w http.ResponseWriter, r *htt
 		"transitions": transitions,
 		"has_more":    hasMore,
 		"next_cursor": nextCursor,
-		"stats": checkpointAverages(r.Context(), wsID),
+		"stats":       checkpointAverages(r.Context(), wsID),
 	})
 }
-
 
 const ingestUntrackedMax = 5000
 
@@ -263,35 +261,35 @@ type ingestFsMeta struct {
 }
 
 type ingestCheckpointBody struct {
-	SessionID     string `json:"session_id"`
-	TurnID        string `json:"turn_id"`
-	Seq           int64  `json:"seq"`
-	Kind          string `json:"kind"`
-	CommitSHA     string `json:"commit_sha"`
-	TreeSHA       string `json:"tree_sha"`
-	ParentSHA     string `json:"parent_sha"`
-	HeadSHA       string `json:"head_sha"`
-	RefName       string `json:"ref_name"`
-	BranchName    string `json:"branch_name"`
-	Backend       string `json:"backend"`
-	RepoKey       string `json:"repo_key"`
-	Trigger       string `json:"trigger"`
-	HeadBefore    string `json:"head_before"`
-	HeadAfter     string `json:"head_after"`
-	BranchBefore  string `json:"branch_before"`
-	BranchAfter   string `json:"branch_after"`
-	BranchChanged bool   `json:"branch_changed"`
-	Exactness     string `json:"exactness"`
-	GitConfig    map[string]string `json:"git_config"`
-	FileCount    int               `json:"file_count"`
-	SkippedCount int               `json:"skipped_count"`
-	ByteSize     int64             `json:"byte_size"`
-	State string `json:"state"`
-	Error      string                 `json:"error"`
-	ErrorCode  string                 `json:"error_code"`
-	Untracked  []ingestUntrackedEntry `json:"untracked"`
-	RawFiles   []ingestRawFile        `json:"raw_files"`
-	FsMetadata []ingestFsMeta         `json:"fs_metadata"`
+	SessionID     string                 `json:"session_id"`
+	TurnID        string                 `json:"turn_id"`
+	Seq           int64                  `json:"seq"`
+	Kind          string                 `json:"kind"`
+	CommitSHA     string                 `json:"commit_sha"`
+	TreeSHA       string                 `json:"tree_sha"`
+	ParentSHA     string                 `json:"parent_sha"`
+	HeadSHA       string                 `json:"head_sha"`
+	RefName       string                 `json:"ref_name"`
+	BranchName    string                 `json:"branch_name"`
+	Backend       string                 `json:"backend"`
+	RepoKey       string                 `json:"repo_key"`
+	Trigger       string                 `json:"trigger"`
+	HeadBefore    string                 `json:"head_before"`
+	HeadAfter     string                 `json:"head_after"`
+	BranchBefore  string                 `json:"branch_before"`
+	BranchAfter   string                 `json:"branch_after"`
+	BranchChanged bool                   `json:"branch_changed"`
+	Exactness     string                 `json:"exactness"`
+	GitConfig     map[string]string      `json:"git_config"`
+	FileCount     int                    `json:"file_count"`
+	SkippedCount  int                    `json:"skipped_count"`
+	ByteSize      int64                  `json:"byte_size"`
+	State         string                 `json:"state"`
+	Error         string                 `json:"error"`
+	ErrorCode     string                 `json:"error_code"`
+	Untracked     []ingestUntrackedEntry `json:"untracked"`
+	RawFiles      []ingestRawFile        `json:"raw_files"`
+	FsMetadata    []ingestFsMeta         `json:"fs_metadata"`
 }
 
 func checkpointCursorOf(row map[string]interface{}) string {

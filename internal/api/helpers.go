@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	DefaultAgentTimeout = 300 * time.Second
-	DefaultMaxTurns = 40
+	DefaultAgentTimeout    = 300 * time.Second
+	DefaultMaxTurns        = 40
 	DefaultMaxOutputTokens = 8192
 )
 

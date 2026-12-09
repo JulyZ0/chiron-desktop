@@ -45,8 +45,8 @@ func maskPhone(phone string) string {
 const DefaultTenantID = db.DefaultTenantID
 
 type AuthHandler struct {
-	auth *auth.Authenticator
-	cfg  *config.Config
+	auth       *auth.Authenticator
+	cfg        *config.Config
 	emailBloom *userEmailBloom
 }
 
@@ -78,14 +78,14 @@ func (r LoginRequest) loginIdentifier() string {
 }
 
 type UserResponse struct {
-	ID       string `json:"id"`
-	Email    string `json:"email"`
-	Username string `json:"username,omitempty"`
-	Name     string `json:"name"`
-	Nickname string `json:"nickname,omitempty"`
-	Role     string `json:"role"`
-	PasswordSet bool `json:"password_set"`
-	MustChangePassword bool `json:"must_change_password"`
+	ID                 string `json:"id"`
+	Email              string `json:"email"`
+	Username           string `json:"username,omitempty"`
+	Name               string `json:"name"`
+	Nickname           string `json:"nickname,omitempty"`
+	Role               string `json:"role"`
+	PasswordSet        bool   `json:"password_set"`
+	MustChangePassword bool   `json:"must_change_password"`
 }
 
 func SetTokenCookie(w http.ResponseWriter, token string, maxAge int, secure bool) {

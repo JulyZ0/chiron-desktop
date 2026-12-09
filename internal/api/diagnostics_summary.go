@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -25,8 +24,8 @@ const (
 	diagSchemaTimeout     = 3 * time.Second
 	diagCheckpointTimeout = 5 * time.Second
 	diagTablesTimeout     = 4 * time.Second
-	diagKnowledgeTimeout = 12 * time.Second
-	diagDepsTimeout = 10 * time.Second
+	diagKnowledgeTimeout  = 12 * time.Second
+	diagDepsTimeout       = 10 * time.Second
 )
 
 type DiagSummaryCheck struct {
@@ -54,7 +53,6 @@ func (h *AdminHandler) GetDiagnosticsSummary(w http.ResponseWriter, r *http.Requ
 	}
 	OK(w, buildDiagSummary(checks, time.Now().Unix()))
 }
-
 
 func (h *AdminHandler) checkSchema(ctx context.Context) DiagSummaryCheck {
 	if db.Pool == nil {
@@ -238,8 +236,8 @@ func knowledgeItem(st engineKnowledgeState, err error) DiagSummaryCheck {
 }
 
 type checkpointStats struct {
-	Failed24h int64
-	LastOKText string
+	Failed24h                    int64
+	LastOKText                   string
 	SessionsWithoutCheckpoints7d int64
 	Tenant                       string
 }
@@ -382,7 +380,6 @@ func depsItem(err error) DiagSummaryCheck {
 	}
 }
 
-
 func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse {
 	counts := map[string]int{
 		diagStateOK: 0, diagStateWarn: 0, diagStateError: 0, diagStateUnknown: 0,
@@ -409,7 +406,6 @@ func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse 
 		Checks:      checks,
 	}
 }
-
 
 var errDiagnosticsNoDB = errors.New("database pool not initialized")
 

@@ -14,21 +14,20 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
-
 type internalMediaCreateRequest struct {
-	TenantID string   `json:"tenant_id"`
-	UserID   string   `json:"user_id"`
-	Name     string   `json:"name"`
-	Type     string   `json:"type"`
-	Category string   `json:"category"`
-	MimeType string   `json:"mime_type"`
-	Tags     []string `json:"tags"`
-	Content       string `json:"content"`
-	ContentBase64 string `json:"content_base64"`
+	TenantID      string   `json:"tenant_id"`
+	UserID        string   `json:"user_id"`
+	Name          string   `json:"name"`
+	Type          string   `json:"type"`
+	Category      string   `json:"category"`
+	MimeType      string   `json:"mime_type"`
+	Tags          []string `json:"tags"`
+	Content       string   `json:"content"`
+	ContentBase64 string   `json:"content_base64"`
 }
 
 const (
-	maxInternalAssetBody = 50 << 20
+	maxInternalAssetBody  = 50 << 20
 	maxInternalAssetBytes = 32 << 20
 )
 
@@ -164,6 +163,6 @@ func (h *MediaHandler) InternalCreateAsset(w http.ResponseWriter, r *http.Reques
 		"file_url":  fileURL,
 		"size":      len(data),
 		"parent_id": parentID,
-		"path": strings.Join(append(append([]string{}, folders...), body.Name), "/"),
+		"path":      strings.Join(append(append([]string{}, folders...), body.Name), "/"),
 	})
 }

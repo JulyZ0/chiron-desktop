@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -168,7 +167,6 @@ func sendInviteEmail(ctx context.Context, sender auth.MailSender, cfg mailRuntim
 		HTML:    body,
 	})
 }
-
 
 type AdminMailConfig struct {
 	Provider       string `json:"provider"`

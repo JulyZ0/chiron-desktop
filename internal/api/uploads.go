@@ -25,8 +25,8 @@ import (
 
 type UploadHandler struct {
 	authenticator *auth.Authenticator
-	storageRoot string
-	store *storage.AtomicStore
+	storageRoot   string
+	store         *storage.AtomicStore
 }
 
 func NewUploadHandler(a *auth.Authenticator, storageRoot string, store *storage.AtomicStore) *UploadHandler {
@@ -81,7 +81,6 @@ func (h *UploadHandler) claimsOf(r *http.Request) (*auth.Claims, bool) {
 	}
 	return c, true
 }
-
 
 func (h *UploadHandler) Init(w http.ResponseWriter, r *http.Request) {
 	claims, ok := h.claimsOf(r)
@@ -187,7 +186,6 @@ func (h *UploadHandler) Init(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (h *UploadHandler) PutChunk(w http.ResponseWriter, r *http.Request) {
 	claims, ok := h.claimsOf(r)
 	if !ok {
@@ -238,7 +236,6 @@ func (h *UploadHandler) PutChunk(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]interface{}{"upload_id": uploadID, "index": idx, "received": true})
 }
 
-
 func (h *UploadHandler) GetProgress(w http.ResponseWriter, r *http.Request) {
 	claims, ok := h.claimsOf(r)
 	if !ok {
@@ -268,7 +265,6 @@ func (h *UploadHandler) GetProgress(w http.ResponseWriter, r *http.Request) {
 		"status":          status,
 	})
 }
-
 
 func (h *UploadHandler) Complete(w http.ResponseWriter, r *http.Request) {
 	claims, ok := h.claimsOf(r)
@@ -571,7 +567,6 @@ func (h *UploadHandler) finalizeGeneric(up struct {
 	}
 	return "/" + objectKey, nil
 }
-
 
 func (h *UploadHandler) RegisterRoutes(mux *http.ServeMux, authMW func(http.Handler) http.Handler, rlMW func(http.Handler) http.Handler) {
 	mux.Handle("POST /v1/uploads", authMW(rlMW(http.HandlerFunc(h.Init))))

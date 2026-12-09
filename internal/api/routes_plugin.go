@@ -4,8 +4,6 @@ import (
 	"net/http"
 )
 
-
-
 func registerPluginRoutes(mux *http.ServeMux, pluginHandler *PluginHandler, authMW, rlMW routeMiddleware) {
 	mux.Handle("GET /v1/plugins", authMW(rlMW(http.HandlerFunc(pluginHandler.List))))
 	mux.Handle("GET /v1/plugins/builtin", authMW(rlMW(http.HandlerFunc(pluginHandler.Builtin))))

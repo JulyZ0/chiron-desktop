@@ -12,7 +12,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const priceCacheTTL = 5 * time.Minute
 
 type priceEntry struct {

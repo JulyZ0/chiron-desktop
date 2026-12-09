@@ -10,7 +10,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
 func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -52,7 +51,6 @@ func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 	}
 	h.serveMediaFile(w, r, relKey, policy)
 }
-
 
 func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())

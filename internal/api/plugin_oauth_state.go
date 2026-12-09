@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -27,7 +26,6 @@ type oauthStateRedis interface {
 	Do(ctx context.Context, args ...interface{}) *redis.Cmd
 	Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd
 }
-
 
 type redisOAuthStateStore struct {
 	client oauthStateRedis
@@ -75,7 +73,6 @@ return v
 	}
 	return entry, true
 }
-
 
 type fileOAuthStateStore struct {
 	h *PluginHandler

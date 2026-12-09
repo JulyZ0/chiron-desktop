@@ -34,7 +34,7 @@ type auditLogTask struct {
 var (
 	auditLogCh   = make(chan auditLogTask, 4096)
 	auditLogOnce sync.Once
-	auditLogWG sync.WaitGroup
+	auditLogWG   sync.WaitGroup
 )
 
 func StartAuditLogWorker(ctx context.Context) {

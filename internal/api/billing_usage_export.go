@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"encoding/csv"
 	"io"

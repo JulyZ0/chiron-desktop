@@ -16,7 +16,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
 func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -111,7 +110,6 @@ func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (h *MediaHandler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name     string `json:"name"`
@@ -177,7 +175,6 @@ func (h *MediaHandler) PresignUpload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-
 func (h *MediaHandler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -242,7 +239,6 @@ func (h *MediaHandler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 
 	OK(w, map[string]string{"id": assetID, "name": body.Name, "file_url": fileURL})
 }
-
 
 func detectType(mime string) string {
 	if strings.HasPrefix(mime, "image/") {

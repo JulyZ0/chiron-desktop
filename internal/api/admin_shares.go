@@ -14,21 +14,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-
 type AdminShareItem struct {
-	ShareID      string    `json:"share_id"`
-	SessionID    string    `json:"session_id"`
-	UserID       string    `json:"user_id"`
-	UserEmail    string    `json:"user_email"`
-	Title        string    `json:"title"`
-	MessageCount int       `json:"message_count"`
-	CreatedAt    time.Time `json:"created_at"`
-	ExpiresAt    time.Time `json:"expires_at"`
-	URL string `json:"url"`
-	Views24h     int64      `json:"views_24h"`
-	ViewsTotal   int64      `json:"views_total"`
-	LastViewedAt *time.Time `json:"last_viewed_at"`
-	Daily []AdminShareDay `json:"daily"`
+	ShareID      string          `json:"share_id"`
+	SessionID    string          `json:"session_id"`
+	UserID       string          `json:"user_id"`
+	UserEmail    string          `json:"user_email"`
+	Title        string          `json:"title"`
+	MessageCount int             `json:"message_count"`
+	CreatedAt    time.Time       `json:"created_at"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+	URL          string          `json:"url"`
+	Views24h     int64           `json:"views_24h"`
+	ViewsTotal   int64           `json:"views_total"`
+	LastViewedAt *time.Time      `json:"last_viewed_at"`
+	Daily        []AdminShareDay `json:"daily"`
 }
 
 type AdminShareDay struct {
@@ -213,8 +212,8 @@ func (h *AdminHandler) RevokeShare(w http.ResponseWriter, r *http.Request) {
 const adminShareBulkMax = 200
 
 type AdminShareBulkResult struct {
-	Requested int `json:"requested"`
-	Revoked   int `json:"revoked"`
+	Requested  int      `json:"requested"`
+	Revoked    int      `json:"revoked"`
 	RevokedIDs []string `json:"revoked_ids"`
 	Failed     []struct {
 		ID     string `json:"id"`

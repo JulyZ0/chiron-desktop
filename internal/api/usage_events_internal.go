@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"log/slog"
@@ -113,7 +112,7 @@ func IngestUsageEvents(w http.ResponseWriter, r *http.Request) {
 			InputTokens:  entry.InputTokens,
 			OutputTokens: entry.OutputTokens,
 			CachedTokens: entry.CachedTokens,
-			CostCents: usageCostCents(storeCtx, model, entry.InputTokens, entry.OutputTokens, entry.CachedTokens),
+			CostCents:    usageCostCents(storeCtx, model, entry.InputTokens, entry.OutputTokens, entry.CachedTokens),
 		})
 		stored++
 	}

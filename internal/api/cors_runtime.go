@@ -5,7 +5,6 @@ import (
 	"sync/atomic"
 )
 
-
 var corsAllowOrigin atomic.Value
 
 func SetCORSAllowOrigin(origins string) {

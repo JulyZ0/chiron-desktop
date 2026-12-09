@@ -12,7 +12,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
-
 type kmsStatusResponse struct {
 	Provider          string `json:"provider"`
 	ActiveKeyID       string `json:"active_key_id"`

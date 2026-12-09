@@ -110,7 +110,7 @@ func projectHasActiveRuns(ctx context.Context, projectID string) (bool, error) {
 
 type gitPathsRequest struct {
 	Paths []string `json:"paths"`
-	All bool `json:"all"`
+	All   bool     `json:"all"`
 }
 
 func (h *SessionMapHandler) StageProjectGit(w http.ResponseWriter, r *http.Request) {
@@ -271,7 +271,6 @@ func unstageGitPaths(ctx context.Context, root string, paths []string) error {
 	return err
 }
 
-
 type gitCommitRequest struct {
 	Message string `json:"message"`
 }
@@ -362,7 +361,6 @@ func commitStagedPaths(ctx context.Context, root, message string) (string, error
 	}
 	return strings.TrimSpace(sha), nil
 }
-
 
 type gitDiscardRequest struct {
 	Paths []string `json:"paths"`

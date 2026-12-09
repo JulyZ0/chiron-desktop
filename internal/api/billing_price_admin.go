@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"log/slog"
 	"math"
@@ -13,7 +12,7 @@ import (
 )
 
 const (
-	modelPriceNameMax = 128
+	modelPriceNameMax     = 128
 	modelPriceProviderMax = 50
 )
 
@@ -113,7 +112,7 @@ func UpsertModelPrice(w http.ResponseWriter, r *http.Request) {
 		"input_per_1k":  input,
 		"output_per_1k": output,
 		"currency":      currency,
-		"effective": "next_call",
+		"effective":     "next_call",
 		"note": "新调用的成本立即按此单价折算；历史行 cost_cents 不回填，" +
 			"价格覆盖率立即生效。",
 	})

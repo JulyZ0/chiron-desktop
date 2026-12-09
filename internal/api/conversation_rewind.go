@@ -17,23 +17,22 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
-
 type rewindRequest struct {
-	UpToMessageID string `json:"up_to_message_id"`
-	Keep int `json:"keep"`
-	RollbackCheckpoint bool `json:"rollback_checkpoint"`
-	CheckpointID string `json:"checkpoint_id"`
-	Force      bool   `json:"force"`
-	Mode       string `json:"mode"`
-	StashDirty bool   `json:"stash_dirty"`
+	UpToMessageID      string `json:"up_to_message_id"`
+	Keep               int    `json:"keep"`
+	RollbackCheckpoint bool   `json:"rollback_checkpoint"`
+	CheckpointID       string `json:"checkpoint_id"`
+	Force              bool   `json:"force"`
+	Mode               string `json:"mode"`
+	StashDirty         bool   `json:"stash_dirty"`
 }
 
 type rewindWorkspace struct {
 	Requested    bool   `json:"requested"`
 	CheckpointID string `json:"checkpoint_id,omitempty"`
 	Applied      bool   `json:"applied"`
-	Degraded bool   `json:"degraded"`
-	Reason   string `json:"reason,omitempty"`
+	Degraded     bool   `json:"degraded"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 func (h *ConversationHandler) Rewind(w http.ResponseWriter, r *http.Request) {

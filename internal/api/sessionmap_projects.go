@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"crypto/sha256"
@@ -25,10 +24,10 @@ import (
 
 const (
 	smProjectEdgeKind = "project"
-	smMaxRootPathLen = 1024
-	smMaxRootKeyLen = 2048
-	smProviderServer = "server"
-	smProviderClient = "client"
+	smMaxRootPathLen  = 1024
+	smMaxRootKeyLen   = 2048
+	smProviderServer  = "server"
+	smProviderClient  = "client"
 )
 
 var smForbiddenRoots = []string{

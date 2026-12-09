@@ -14,13 +14,12 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
 type settingsChangedEvent struct {
-	Category string `json:"category"`
-	Action string `json:"action"`
-	Version string `json:"version,omitempty"`
-	Config map[string]interface{} `json:"config,omitempty"`
-	Ts     int64                  `json:"ts"`
+	Category string                 `json:"category"`
+	Action   string                 `json:"action"`
+	Version  string                 `json:"version,omitempty"`
+	Config   map[string]interface{} `json:"config,omitempty"`
+	Ts       int64                  `json:"ts"`
 }
 
 const settingsStaleWindow = 10 * time.Second

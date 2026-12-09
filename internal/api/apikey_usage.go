@@ -16,8 +16,8 @@ const apiKeyUsageTrackerMaxEntries = 4096
 type apiKeyUsageTracker struct {
 	mu     sync.Mutex
 	minGap time.Duration
-	now  func() time.Time
-	last map[string]time.Time
+	now    func() time.Time
+	last   map[string]time.Time
 }
 
 func newAPIKeyUsageTracker(minGap time.Duration) *apiKeyUsageTracker {

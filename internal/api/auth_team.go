@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -131,7 +130,6 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		},
 	})
 }
-
 
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,64}$`)
 

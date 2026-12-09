@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/base64"
@@ -15,18 +14,18 @@ import (
 const deviceBrowserTimeout = 45 * time.Second
 
 type browserOpRequest struct {
-	Op string `json:"op"`
-	Params map[string]any `json:"params,omitempty"`
-	SessionID string `json:"session_id,omitempty"`
+	Op        string         `json:"op"`
+	Params    map[string]any `json:"params,omitempty"`
+	SessionID string         `json:"session_id,omitempty"`
 }
 
 type browserTraceEvent struct {
-	Phase string `json:"phase"`
-	Action string `json:"action"`
-	Target string `json:"target,omitempty"`
-	Detail string `json:"detail,omitempty"`
-	ElapsedMS int64 `json:"elapsed_ms,omitempty"`
-	At int64 `json:"at,omitempty"`
+	Phase     string `json:"phase"`
+	Action    string `json:"action"`
+	Target    string `json:"target,omitempty"`
+	Detail    string `json:"detail,omitempty"`
+	ElapsedMS int64  `json:"elapsed_ms,omitempty"`
+	At        int64  `json:"at,omitempty"`
 }
 
 type deviceBrowserResult struct {

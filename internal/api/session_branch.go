@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"log/slog"
@@ -29,11 +28,11 @@ func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine
 		}
 
 		var body struct {
-			FromIndex int `json:"from_index"`
-			KeepTail *int `json:"keep_tail"`
-			Mode  string `json:"mode"`
-			Title string `json:"title"`
-			IncludeFuture bool `json:"include_future"`
+			FromIndex     int    `json:"from_index"`
+			KeepTail      *int   `json:"keep_tail"`
+			Mode          string `json:"mode"`
+			Title         string `json:"title"`
+			IncludeFuture bool   `json:"include_future"`
 		}
 		if err := DecodeJSON(w, r, &body); err != nil {
 			BadRequest(w, "invalid request")
@@ -83,7 +82,7 @@ func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine
 				"branch_mode":       res.BranchMode,
 				"branch_state":      res.BranchState,
 				"copied":            res.Copied,
-				"condensed": res.Condensed,
+				"condensed":         res.Condensed,
 			},
 		})
 	}
@@ -149,8 +148,8 @@ func BranchRetryHandler(sessionMgr *session.Manager, pythonClient *engine.Python
 		JSON(w, http.StatusAccepted, APIResponse{
 			Success: true,
 			Data: map[string]interface{}{
-				"session_id":  sessionID,
-				"branch_mode": info.BranchMode,
+				"session_id":   sessionID,
+				"branch_mode":  info.BranchMode,
 				"branch_state": "pending",
 			},
 		})

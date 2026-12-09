@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"crypto/ed25519"
 	"crypto/rand"
@@ -19,8 +18,8 @@ import (
 
 const (
 	deviceProofVersion = 1
-	deviceTicketTTL = 60 * time.Second
-	deviceProofSkew = 5 * time.Minute
+	deviceTicketTTL    = 60 * time.Second
+	deviceProofSkew    = 5 * time.Minute
 )
 
 func deviceProofMessage(deviceID string, issuedAt int64, nonce string) string {
@@ -48,12 +47,12 @@ type deviceTicket struct {
 	device    string
 	keyID     string
 	expiresAt time.Time
-	issuedAt time.Time
+	issuedAt  time.Time
 }
 
 type deviceTicketStore struct {
-	mu      sync.Mutex
-	tickets map[string]deviceTicket
+	mu       sync.Mutex
+	tickets  map[string]deviceTicket
 	bindings map[string]string
 	now      func() time.Time
 }

@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -26,9 +25,9 @@ const (
 )
 
 type SubagentHandler struct {
-	rdb db.RedisClient
+	rdb    db.RedisClient
 	engine *engine.PythonClient
-	store subagentStore
+	store  subagentStore
 }
 
 type subagentStore interface {
@@ -155,7 +154,6 @@ func (h *SubagentHandler) GetRunEvents(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]interface{}{"events": h.stepsFromDB(r.Context(), runID, limit), "source": "db"})
 }
 
-
 func (h *SubagentHandler) treeFromRedis(ctx context.Context, tenant, sessionID string) ([]map[string]interface{}, error) {
 	if h.rdb == nil || tenant == "" {
 		return nil, nil
@@ -255,7 +253,6 @@ func (h *SubagentHandler) eventsFromRedis(ctx context.Context, tenant, runID str
 func (h *SubagentHandler) hashAll(ctx context.Context, key string) (map[string]string, error) {
 	return db.HashAll(ctx, h.rdb, key)
 }
-
 
 func (h *SubagentHandler) runsFromDB(ctx context.Context, tenant, userID, sessionID, parentRunID string) []map[string]interface{} {
 	out := []map[string]interface{}{}

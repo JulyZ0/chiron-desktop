@@ -19,7 +19,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
 const mediaSignTTL = 15 * time.Minute
 
 func mediaSignSecret() string {

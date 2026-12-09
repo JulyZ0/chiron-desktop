@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -18,12 +17,12 @@ import (
 )
 
 type imProfileCatalog struct {
-	providers map[string]struct{}
+	providers       map[string]struct{}
 	usableProviders map[string]struct{}
-	models map[string]map[string]struct{}
-	tools   map[string]struct{}
-	skills  map[string]struct{}
-	plugins map[string]struct{}
+	models          map[string]map[string]struct{}
+	tools           map[string]struct{}
+	skills          map[string]struct{}
+	plugins         map[string]struct{}
 }
 
 func (h *IMHandler) validateProfileBindingsForSave(w http.ResponseWriter, r *http.Request, claims *auth.Claims, p *im.Profile) bool {

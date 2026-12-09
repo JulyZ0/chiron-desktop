@@ -29,7 +29,6 @@ func (h *MediaHandler) SetMediaRoot(root string) {
 	h.root = root
 }
 
-
 type MediaAsset struct {
 	ID        string                 `json:"id"`
 	Type      string                 `json:"type"`
@@ -44,7 +43,6 @@ type MediaAsset struct {
 	CreatedAt time.Time              `json:"created_at"`
 	UpdatedAt time.Time              `json:"updated_at"`
 }
-
 
 func (h *MediaHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -140,7 +138,6 @@ func (h *MediaHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	OK(w, map[string]interface{}{"items": items, "total": total, "page": page, "page_size": pageSize})
 }
-
 
 func (h *MediaHandler) Create(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -239,7 +236,6 @@ func (h *MediaHandler) Create(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"id": assetID, "name": body.Name, "type": body.Type, "file_url": fileURL})
 }
 
-
 func (h *MediaHandler) ListFolders(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 
@@ -336,10 +332,9 @@ func (h *MediaHandler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 		"name":      leaf,
 		"type":      "folder",
 		"parent_id": parentID,
-		"path": strings.Join(segments, "/"),
+		"path":      strings.Join(segments, "/"),
 	})
 }
-
 
 func (h *MediaHandler) Update(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -490,7 +485,6 @@ func (h *MediaHandler) assetObjectKeys(ctx context.Context, ids []string, tenant
 	return keys, rows.Err()
 }
 
-
 func (h *MediaHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -544,7 +538,6 @@ func (h *MediaHandler) Delete(w http.ResponseWriter, r *http.Request) {
 
 	OK(w, map[string]interface{}{"status": "deleted", "deleted": len(ids)})
 }
-
 
 func (h *MediaHandler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -636,7 +629,6 @@ func (h *MediaHandler) BatchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, map[string]interface{}{"deleted": len(allIDs)})
 }
-
 
 func (h *MediaHandler) getChildren(ctx context.Context, tenantID int16, userID, parentID string) ([]string, error) {
 	rows, err := db.GlobalDBManager.Query(ctx,

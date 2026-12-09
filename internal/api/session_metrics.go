@@ -9,7 +9,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 type SessionTurnMetrics struct {
 	TurnID       string `json:"turn_id"`
 	Model        string `json:"model"`
@@ -17,10 +16,10 @@ type SessionTurnMetrics struct {
 	InputTokens  int    `json:"input_tokens"`
 	OutputTokens int    `json:"output_tokens"`
 	CachedTokens int    `json:"cached_tokens"`
-	CacheHit   bool   `json:"cache_hit"`
-	CostCents  int    `json:"cost_cents"`
-	DurationMs int64  `json:"duration_ms"`
-	CreatedAt  string `json:"created_at"`
+	CacheHit     bool   `json:"cache_hit"`
+	CostCents    int    `json:"cost_cents"`
+	DurationMs   int64  `json:"duration_ms"`
+	CreatedAt    string `json:"created_at"`
 }
 
 func RecordSessionMetrics(ctx context.Context, tenant int16, sessionID string, m SessionTurnMetrics) {

@@ -74,7 +74,7 @@ type SubmitHandler struct {
 	python     *engine.PythonClient
 	sessionMgr *session.Manager
 	eventHub   *broadcast.Hub
-	agentCfg *config.Config
+	agentCfg   *config.Config
 }
 
 func NewSubmitHandler(python *engine.PythonClient, sessionMgr *session.Manager, eventHub *broadcast.Hub, agentCfg *config.Config) *SubmitHandler {
@@ -91,11 +91,11 @@ func (h *SubmitHandler) SubmitApproval(w http.ResponseWriter, r *http.Request) {
 		SessionID  string `json:"session_id"`
 		ToolCallID string `json:"tool_call_id"`
 		Approved   bool   `json:"approved"`
-		Decision string `json:"decision,omitempty"`
-		Arguments string `json:"arguments,omitempty"`
-		Reason    string `json:"reason"`
-		UserID    string `json:"user_id,omitempty"`
-		RunToken string `json:"run_token,omitempty"`
+		Decision   string `json:"decision,omitempty"`
+		Arguments  string `json:"arguments,omitempty"`
+		Reason     string `json:"reason"`
+		UserID     string `json:"user_id,omitempty"`
+		RunToken   string `json:"run_token,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		BadRequest(w, "invalid request")
@@ -138,7 +138,7 @@ func (h *SubmitHandler) SubmitAnswer(w http.ResponseWriter, r *http.Request) {
 		ToolCallID string `json:"tool_call_id"`
 		Answer     string `json:"answer"`
 		UserID     string `json:"user_id,omitempty"`
-		RunToken string `json:"run_token,omitempty"`
+		RunToken   string `json:"run_token,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		BadRequest(w, "invalid request")
@@ -176,7 +176,7 @@ func (h *SubmitHandler) SubmitInterrupt(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		SessionID string `json:"session_id"`
 		UserID    string `json:"user_id,omitempty"`
-		RunToken string `json:"run_token,omitempty"`
+		RunToken  string `json:"run_token,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &req); err != nil {
 		BadRequest(w, "invalid request")
@@ -262,9 +262,9 @@ const GoalEnforceKey = "goal_enforce"
 const GoalEnforceSource = "goal_enforce"
 
 type goalEnforceContext struct {
-	Round int `json:"round"`
+	Round      int    `json:"round"`
 	BudgetAxis string `json:"budget_axis,omitempty"`
-	Pending int `json:"pending,omitempty"`
+	Pending    int    `json:"pending,omitempty"`
 }
 
 const goalKeyPrefix = "goal:"
@@ -364,7 +364,7 @@ func (h *SubmitHandler) saveGoal(ctx context.Context, g agentgoal.Goal) {
 
 type turnResult struct {
 	Report *agentgoal.Report
-	Items []agentgoal.SubGoalItem
+	Items  []agentgoal.SubGoalItem
 }
 
 type completionPayload struct {
@@ -451,12 +451,12 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		engineText = content
 	}
 	pythonReq := map[string]interface{}{
-		"session_id": sessionID,
-		"user_id":    userID,
-		"content":    engineText,
-		"history":    histMsgs,
-		"max_turns":  defaultMaxTurns,
-		"turn_id": turnID,
+		"session_id":       sessionID,
+		"user_id":          userID,
+		"content":          engineText,
+		"history":          histMsgs,
+		"max_turns":        defaultMaxTurns,
+		"turn_id":          turnID,
 		"detach_on_cancel": false,
 	}
 	if len(attachments) > 0 {
@@ -801,9 +801,9 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 			InputTokens:  usage.input,
 			OutputTokens: usage.output,
 			CachedTokens: usage.cached,
-			CacheHit:   usage.cached > 0,
-			CostCents:  cost,
-			DurationMs: time.Since(turnStarted).Milliseconds(),
+			CacheHit:     usage.cached > 0,
+			CostCents:    cost,
+			DurationMs:   time.Since(turnStarted).Milliseconds(),
 		})
 	}
 
@@ -830,8 +830,8 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		HasAnswer:    strings.TrimSpace(stripThinkingBlocks(finalContent)) != "",
 		Cancelled:    ctx.Err() != nil && !turnTruncated,
 		Truncated:    turnTruncated,
-		BudgetAxis: budgetAxis,
-		Pending: agentgoal.PendingOf(items),
+		BudgetAxis:   budgetAxis,
+		Pending:      agentgoal.PendingOf(items),
 	})
 	acceptance := agentgoal.Acceptance(goalBefore, goalReport, ev)
 	if b, err := json.Marshal(completionPayload{goalReport, acceptance}); err == nil {

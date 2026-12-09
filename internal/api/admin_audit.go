@@ -14,14 +14,13 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const (
 	auditDefaultPerPage = 20
 	auditMaxPerPage     = 100
 )
 
 const (
-	auditExportMaxRows = 50000
+	auditExportMaxRows    = 50000
 	auditExportFlushEvery = 500
 )
 

@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
-
 
 const (
 	monitorStatusOK          = "ok"
@@ -62,9 +60,9 @@ func (m *MonitorSectionMeta) note(component, msg string) {
 }
 
 type MonitorRequestStats struct {
-	HasSamples bool  `json:"has_samples"`
-	Samples    int64 `json:"samples"`
-	Success    int64 `json:"success"`
+	HasSamples       bool                   `json:"has_samples"`
+	Samples          int64                  `json:"samples"`
+	Success          int64                  `json:"success"`
 	ClientErrors     *int64                 `json:"client_errors"`
 	ServerErrors     int64                  `json:"server_errors"`
 	ErrorRatePercent float64                `json:"error_rate_percent"`
@@ -74,9 +72,9 @@ type MonitorRequestStats struct {
 	MaxMs            *float64               `json:"max_ms"`
 	Note             string                 `json:"note,omitempty"`
 	Buckets          []monitor.WindowBucket `json:"buckets"`
-	RollupSamples int64 `json:"rollup_samples"`
-	TailSamples   int64 `json:"tail_samples"`
-	Sources []string `json:"sources"`
+	RollupSamples    int64                  `json:"rollup_samples"`
+	TailSamples      int64                  `json:"tail_samples"`
+	Sources          []string               `json:"sources"`
 }
 
 type MonitorDBPool struct {
@@ -139,18 +137,18 @@ type MonitorStreamConsumption struct {
 }
 
 type MonitorStreamStats struct {
-	Name              string   `json:"name"`
-	Key               string   `json:"key"`
-	Depth             *int64   `json:"depth"`
-	Pending           *int64   `json:"pending"`
-	Lag               *int64   `json:"lag"`
-	Groups            *int     `json:"groups"`
-	Consumers         *int     `json:"consumers"`
-	DLQDepth          *int64   `json:"dlq_depth"`
-	OldestWaitSeconds *float64 `json:"oldest_wait_seconds"`
-	OldestTaskAt      string   `json:"oldest_task_at,omitempty"`
-	Source            string   `json:"source"`
-	Consumption *MonitorStreamConsumption `json:"consumption"`
+	Name              string                    `json:"name"`
+	Key               string                    `json:"key"`
+	Depth             *int64                    `json:"depth"`
+	Pending           *int64                    `json:"pending"`
+	Lag               *int64                    `json:"lag"`
+	Groups            *int                      `json:"groups"`
+	Consumers         *int                      `json:"consumers"`
+	DLQDepth          *int64                    `json:"dlq_depth"`
+	OldestWaitSeconds *float64                  `json:"oldest_wait_seconds"`
+	OldestTaskAt      string                    `json:"oldest_task_at,omitempty"`
+	Source            string                    `json:"source"`
+	Consumption       *MonitorStreamConsumption `json:"consumption"`
 }
 
 type MonitorRunCounts struct {
@@ -208,7 +206,6 @@ type MonitorOverview struct {
 	Cache         MonitorCache       `json:"cache"`
 }
 
-
 func parseMonitorWindow(raw string) (time.Duration, string, bool) {
 	switch strings.TrimSpace(strings.ToLower(raw)) {
 	case "", "15m":
@@ -244,7 +241,6 @@ func (h *AdminHandler) GetMonitorOverview(w http.ResponseWriter, r *http.Request
 		out.Cache.Status != monitorStatusOK
 	OK(w, out)
 }
-
 
 func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window time.Duration, engineInfo *pyEngineInfo) MonitorPerformance {
 	meta := newSectionMeta(
@@ -443,7 +439,6 @@ func rollupReplicaLabel(agg rollupWindowAgg) string {
 		return fmt.Sprintf("%d 个副本参与落库", agg.Instances)
 	}
 }
-
 
 type monitorStreamSpec struct {
 	name string
@@ -678,7 +673,6 @@ func countRunLeases(ctx context.Context) (int64, error) {
 	}
 	return int64(len(keys)), nil
 }
-
 
 func (h *AdminHandler) collectMonitorCache(ctx context.Context, engineInfo *pyEngineInfo) MonitorCache {
 	meta := newSectionMeta(

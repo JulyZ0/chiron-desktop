@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -10,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-func resolveUserPermsDefault(_ context.Context, _ , fallbackRole string) []string {
+func resolveUserPermsDefault(_ context.Context, _, fallbackRole string) []string {
 	return fallbackPerms(fallbackRole)
 }
 

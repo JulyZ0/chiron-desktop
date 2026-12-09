@@ -10,10 +10,10 @@ import (
 )
 
 type onboardingFunnelStep struct {
-	Step string `json:"step"`
-	Completed int `json:"completed"`
-	Skipped   int `json:"skipped"`
-	Pending   int `json:"pending"`
+	Step           string  `json:"step"`
+	Completed      int     `json:"completed"`
+	Skipped        int     `json:"skipped"`
+	Pending        int     `json:"pending"`
 	CompletionRate float64 `json:"completion_rate"`
 	SkipRate       float64 `json:"skip_rate"`
 }

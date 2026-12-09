@@ -4,8 +4,6 @@ import (
 	"net/http"
 )
 
-
-
 func registerAuthRoutes(mux *http.ServeMux, authHandler *AuthHandler, authMW, rlMW routeMiddleware) {
 	mux.Handle("POST /v1/auth/login", rlMW(http.HandlerFunc(authHandler.Login)))
 	mux.Handle("POST /v1/auth/register", rlMW(http.HandlerFunc(authHandler.Register)))

@@ -168,7 +168,7 @@ func SanitizeMiddleware(sanitizer *InputSanitizer) func(http.Handler) http.Handl
 
 type OutputScanner struct {
 	systemPromptKeywords []string
-	apiKeyPatterns []*regexp.Regexp
+	apiKeyPatterns       []*regexp.Regexp
 }
 
 func NewOutputScanner() *OutputScanner {

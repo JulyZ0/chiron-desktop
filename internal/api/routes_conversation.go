@@ -4,8 +4,6 @@ import (
 	"net/http"
 )
 
-
-
 func registerConversationRoutes(
 	mux *http.ServeMux,
 	conversationHandler *ConversationHandler,

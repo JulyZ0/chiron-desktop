@@ -11,14 +11,13 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 var (
 	agentRunLockPrefix = db.RedisKey("agent:run-lock:")
 	agentCancelChannel = db.RedisKey("agent:cancel")
 )
 
 const (
-	agentRunLockTTL = 5 * time.Minute
+	agentRunLockTTL         = 5 * time.Minute
 	sessionRunLockHeartbeat = 60 * time.Second
 )
 

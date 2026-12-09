@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"log/slog"
@@ -26,10 +25,10 @@ const (
 )
 
 type adminKnowledgeInfo struct {
-	Saved map[string]interface{} `json:"saved"`
-	Runtime map[string]interface{} `json:"runtime"`
-	EngineAvailable bool `json:"engine_available"`
-	PendingRestart bool `json:"pending_restart"`
+	Saved           map[string]interface{} `json:"saved"`
+	Runtime         map[string]interface{} `json:"runtime"`
+	EngineAvailable bool                   `json:"engine_available"`
+	PendingRestart  bool                   `json:"pending_restart"`
 }
 
 func (h *AdminHandler) GetKnowledgeInfo(w http.ResponseWriter, r *http.Request) {

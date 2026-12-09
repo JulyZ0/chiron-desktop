@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -19,21 +18,21 @@ import (
 )
 
 var (
-	depsSpecRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:[<>=!~]=?[A-Za-z0-9.*+_-]+)?$`)
-	depsNameRe = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
-	depsJobIDRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+	depsSpecRe       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?(?:[<>=!~]=?[A-Za-z0-9.*+_-]+)?$`)
+	depsNameRe       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$`)
+	depsJobIDRe      = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
 	depsSnapshotIDRe = regexp.MustCompile(`^[0-9]{8}T[0-9]{9}Z-[a-z0-9]{6}$`)
 )
 
 const (
-	maxDepsSpecLen = 128
-	maxDepsNameLen = 128
+	maxDepsSpecLen          = 128
+	maxDepsNameLen          = 128
 	maxDepsSnapshotLabelLen = 120
 )
 
 type DepsHandler struct {
 	pythonClient *engine.PythonClient
-	busy int32
+	busy         int32
 }
 
 var depsEngineStatusRe = regexp.MustCompile(`returned (\d{3}): ([\s\S]*)$`)

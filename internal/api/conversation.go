@@ -20,7 +20,7 @@ import (
 type ConversationHandler struct {
 	authenticator *auth.Authenticator
 	sessionMgr    *session.Manager
-	pythonClient *engine.PythonClient
+	pythonClient  *engine.PythonClient
 }
 
 func NewConversationHandler(a *auth.Authenticator, sm *session.Manager, pythonClient *engine.PythonClient) *ConversationHandler {
@@ -50,46 +50,46 @@ func clampConversationPaging(page, perPage int) (int, int) {
 }
 
 type Conversation struct {
-	ID     string `json:"id"`
-	Title  string `json:"title"`
-	Pinned bool   `json:"pinned"`
-	Tag    string `json:"tag,omitempty"`
-	Alias string `json:"alias,omitempty"`
-	ParentSessionID string `json:"parent_session_id,omitempty"`
-	ParentTitle   string     `json:"parent_title,omitempty"`
-	BranchFromSeq int        `json:"branch_from_seq,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	Messages      []Message  `json:"messages,omitempty"`
-	ToolCalls     []ToolCall `json:"tool_calls,omitempty"`
-	Cursor        string     `json:"cursor,omitempty"`
-	HasMore       bool       `json:"has_more"`
-	ToolCursor string `json:"tool_cursor,omitempty"`
-	ToolHasMore bool `json:"tool_has_more"`
-	ToolCallsPartial bool `json:"tool_calls_partial,omitempty"`
-	Running bool `json:"running,omitempty"`
+	ID               string     `json:"id"`
+	Title            string     `json:"title"`
+	Pinned           bool       `json:"pinned"`
+	Tag              string     `json:"tag,omitempty"`
+	Alias            string     `json:"alias,omitempty"`
+	ParentSessionID  string     `json:"parent_session_id,omitempty"`
+	ParentTitle      string     `json:"parent_title,omitempty"`
+	BranchFromSeq    int        `json:"branch_from_seq,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+	UpdatedAt        time.Time  `json:"updated_at"`
+	Messages         []Message  `json:"messages,omitempty"`
+	ToolCalls        []ToolCall `json:"tool_calls,omitempty"`
+	Cursor           string     `json:"cursor,omitempty"`
+	HasMore          bool       `json:"has_more"`
+	ToolCursor       string     `json:"tool_cursor,omitempty"`
+	ToolHasMore      bool       `json:"tool_has_more"`
+	ToolCallsPartial bool       `json:"tool_calls_partial,omitempty"`
+	Running          bool       `json:"running,omitempty"`
 }
 
 type Message struct {
-	ID        string `json:"id"`
-	Role      string `json:"role"`
-	Content   string `json:"content"`
-	ToolCalls string `json:"tool_calls,omitempty"`
-	TurnID string `json:"turn_id,omitempty"`
-	Source string `json:"source,omitempty"`
+	ID        string    `json:"id"`
+	Role      string    `json:"role"`
+	Content   string    `json:"content"`
+	ToolCalls string    `json:"tool_calls,omitempty"`
+	TurnID    string    `json:"turn_id,omitempty"`
+	Source    string    `json:"source,omitempty"`
 	Origin    string    `json:"origin,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 type ToolCall struct {
-	ID        string    `json:"id"`
-	ToolName  string    `json:"tool_name"`
-	Input     string    `json:"input"`
-	Output    string    `json:"output"`
-	IsError   bool      `json:"is_error"`
-	CreatedAt time.Time `json:"created_at"`
-	OutputBytes     int  `json:"output_bytes,omitempty"`
-	OutputTruncated bool `json:"output_truncated,omitempty"`
+	ID              string    `json:"id"`
+	ToolName        string    `json:"tool_name"`
+	Input           string    `json:"input"`
+	Output          string    `json:"output"`
+	IsError         bool      `json:"is_error"`
+	CreatedAt       time.Time `json:"created_at"`
+	OutputBytes     int       `json:"output_bytes,omitempty"`
+	OutputTruncated bool      `json:"output_truncated,omitempty"`
 }
 
 func (h *ConversationHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -180,7 +180,7 @@ func (h *ConversationHandler) ForkPoints(w http.ResponseWriter, r *http.Request)
 		Success: true,
 		Data: map[string]interface{}{
 			"points": points,
-			"total": len(points),
+			"total":  len(points),
 		},
 	})
 }

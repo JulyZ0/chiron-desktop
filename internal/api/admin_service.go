@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"log/slog"
 	"net"
@@ -25,15 +24,13 @@ const bindAllInterfaces = "0.0.0.0"
 const bindLoopback = "127.0.0.1"
 
 type AdminServiceInfo struct {
-
-	ListenAddr string `json:"listen_addr"`
-	Port string `json:"port"`
-	BindHost string `json:"bind_host"`
-	PublicBaseURL string `json:"public_base_url"`
-	ServiceMode bool `json:"service_mode"`
-	CookieSecure bool `json:"cookie_secure"`
-	RestartRequired bool `json:"restart_required"`
-
+	ListenAddr      string `json:"listen_addr"`
+	Port            string `json:"port"`
+	BindHost        string `json:"bind_host"`
+	PublicBaseURL   string `json:"public_base_url"`
+	ServiceMode     bool   `json:"service_mode"`
+	CookieSecure    bool   `json:"cookie_secure"`
+	RestartRequired bool   `json:"restart_required"`
 
 	SavedBindHost      string `json:"saved_bind_host"`
 	SavedPublicBaseURL string `json:"saved_public_base_url"`

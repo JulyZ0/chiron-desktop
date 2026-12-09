@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"fmt"
@@ -23,10 +22,10 @@ type checkpointScaleStats struct {
 	AvgFileCount float64 `json:"avg_file_count"`
 	AvgByteSize  float64 `json:"avg_byte_size"`
 	WindowDays   int     `json:"window_days"`
-	CurrentFiles int64 `json:"current_files,omitempty"`
-	CurrentBytes int64 `json:"current_bytes,omitempty"`
-	StoreFiles int64 `json:"store_files,omitempty"`
-	StoreBytes int64 `json:"store_bytes,omitempty"`
+	CurrentFiles int64   `json:"current_files,omitempty"`
+	CurrentBytes int64   `json:"current_bytes,omitempty"`
+	StoreFiles   int64   `json:"store_files,omitempty"`
+	StoreBytes   int64   `json:"store_bytes,omitempty"`
 }
 
 func checkpointAverages(ctx context.Context, workspaceID string) checkpointScaleStats {
@@ -186,10 +185,10 @@ func mergeEngineScaleStats(stats checkpointScaleStats, result map[string]interfa
 }
 
 type checkpointGcBody struct {
-	RetentionDays int `json:"retention_days"`
-	DryRun *bool `json:"dry_run"`
-	WorkspaceID string `json:"workspace_id"`
-	PlanDigest string `json:"plan_digest"`
+	RetentionDays int    `json:"retention_days"`
+	DryRun        *bool  `json:"dry_run"`
+	WorkspaceID   string `json:"workspace_id"`
+	PlanDigest    string `json:"plan_digest"`
 }
 
 func resolveGcDryRun(v *bool) bool {

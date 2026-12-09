@@ -9,9 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-
 const (
-	maxAssetFolderDepth = 16
+	maxAssetFolderDepth  = 16
 	maxAssetSegmentChars = 200
 )
 

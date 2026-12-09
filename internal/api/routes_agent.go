@@ -16,11 +16,9 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
-
 func rejectSessionBusy(w http.ResponseWriter, msg string) {
 	JSONWithRetryable(w, http.StatusBadRequest, CodeSessionBusy, nil, msg, true)
 }
-
 
 func registerAgentRoutes(
 	mux *http.ServeMux,
@@ -70,10 +68,10 @@ func registerAgentRoutes(
 
 	submitHandlerFunc := func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Content   string                 `json:"content"`
-			SessionID string                 `json:"session_id"`
-			LLMConfig map[string]interface{} `json:"llm_config"`
-			Context map[string]interface{} `json:"context"`
+			Content     string                   `json:"content"`
+			SessionID   string                   `json:"session_id"`
+			LLMConfig   map[string]interface{}   `json:"llm_config"`
+			Context     map[string]interface{}   `json:"context"`
 			Attachments []map[string]interface{} `json:"attachments"`
 		}
 		if err := DecodeJSON(w, r, &body); err != nil {

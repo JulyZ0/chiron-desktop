@@ -35,7 +35,7 @@ type AdminHandler struct {
 	rateLimiter   *DistributedRateLimiter
 	appSecret     string
 	settingsStore *settings.Store
-	shares shareQueryStore
+	shares        shareQueryStore
 }
 
 func NewAdminHandler(cfg *config.Config, a *auth.Authenticator, store *storage.AtomicStore, redis *db.AtomicRedis, pythonClient *engine.PythonClient) *AdminHandler {
@@ -130,13 +130,13 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 }
 
 type AdminUser struct {
-	ID       string `json:"id"`
-	Email    string `json:"email"`
-	Username string `json:"username,omitempty"`
-	Name     string `json:"name"`
-	Nickname string `json:"nickname,omitempty"`
-	Role     string `json:"role"`
-	Status   string `json:"status"`
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	Username    string `json:"username,omitempty"`
+	Name        string `json:"name"`
+	Nickname    string `json:"nickname,omitempty"`
+	Role        string `json:"role"`
+	Status      string `json:"status"`
 	LastLoginAt string `json:"last_login_at,omitempty"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
@@ -520,7 +520,6 @@ func dbNameFromDSN() string {
 	return "chiron"
 }
 
-
 type StorageConfig struct {
 	Backend     string `json:"backend"`
 	StorageRoot string `json:"storage_root,omitempty"`
@@ -675,7 +674,6 @@ func (h *AdminHandler) TestStorage(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "backend must be 'local' or 's3'")
 	}
 }
-
 
 func (h *AdminHandler) GetRedis(w http.ResponseWriter, r *http.Request) {
 	if h.redis == nil {

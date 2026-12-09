@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"crypto/rand"
@@ -29,7 +28,7 @@ const (
 	deviceReadDeadline      = 90 * time.Second
 	deviceHeartbeatInterval = 30 * time.Second
 	deviceWriteTimeout      = 10 * time.Second
-	deviceDisconnectedMsg = "device disconnected"
+	deviceDisconnectedMsg   = "device disconnected"
 )
 
 type deviceFSTimings struct {
@@ -70,18 +69,18 @@ type deviceEntry struct {
 }
 
 type deviceOpRequest struct {
-	ID           string `json:"id"`
-	Op           string `json:"op"`
-	Root         string `json:"root,omitempty"`
-	Path         string `json:"path,omitempty"`
-	To           string `json:"to,omitempty"`
-	MaxBytes     int64  `json:"max_bytes,omitempty"`
-	Offset       int64  `json:"offset,omitempty"`
-	DataB64      string `json:"data_b64,omitempty"`
-	ExpectedHash string `json:"expected_hash,omitempty"`
-	Meta *deviceMeta `json:"meta,omitempty"`
-	Args []string `json:"args,omitempty"`
-	TimeoutMS int `json:"timeout_ms,omitempty"`
+	ID           string      `json:"id"`
+	Op           string      `json:"op"`
+	Root         string      `json:"root,omitempty"`
+	Path         string      `json:"path,omitempty"`
+	To           string      `json:"to,omitempty"`
+	MaxBytes     int64       `json:"max_bytes,omitempty"`
+	Offset       int64       `json:"offset,omitempty"`
+	DataB64      string      `json:"data_b64,omitempty"`
+	ExpectedHash string      `json:"expected_hash,omitempty"`
+	Meta         *deviceMeta `json:"meta,omitempty"`
+	Args         []string    `json:"args,omitempty"`
+	TimeoutMS    int         `json:"timeout_ms,omitempty"`
 }
 
 type deviceOpResponse struct {
@@ -98,9 +97,9 @@ type deviceOpResponse struct {
 	Truncated bool          `json:"truncated,omitempty"`
 	Entries   []deviceEntry `json:"entries,omitempty"`
 	Hash      string        `json:"hash,omitempty"`
-	Code   int    `json:"code,omitempty"`
-	Stdout string `json:"stdout,omitempty"`
-	Stderr string `json:"stderr,omitempty"`
+	Code      int           `json:"code,omitempty"`
+	Stdout    string        `json:"stdout,omitempty"`
+	Stderr    string        `json:"stderr,omitempty"`
 }
 
 type deviceConn struct {
@@ -140,8 +139,8 @@ func (c *deviceConn) pendingCount() int {
 }
 
 type deviceHub struct {
-	mu    sync.Mutex
-	conns map[string]*deviceConn
+	mu      sync.Mutex
+	conns   map[string]*deviceConn
 	timings deviceFSTimings
 
 	rdb        db.RedisClient

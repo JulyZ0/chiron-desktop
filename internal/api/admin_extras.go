@@ -15,7 +15,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
-
 const webhookStreamName = "webhook:events"
 
 type QueueStats struct {
@@ -100,7 +99,6 @@ func (h *AdminHandler) PauseQueue(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]interface{}{"paused": body.Pause})
 }
 
-
 type CacheStats struct {
 	TotalHitRate  float64 `json:"total_hit_rate"`
 	TotalRequests int64   `json:"total_requests"`
@@ -156,7 +154,6 @@ func (h *AdminHandler) GetCacheStats(w http.ResponseWriter, r *http.Request) {
 	OK(w, stats)
 }
 
-
 type PerformanceStats struct {
 	Gateway GatewayStats `json:"gateway"`
 	Python  PythonStats  `json:"python_engine"`
@@ -191,10 +188,10 @@ func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
 
 	stats := PerformanceStats{
 		Gateway: GatewayStats{
-			Instances: 1,
-			Version:   Version,
-			Connections: int(snapInt64(snap["requests_active"])),
-			Goroutines: int(snapInt64(snap["go_goroutines"])),
+			Instances:     1,
+			Version:       Version,
+			Connections:   int(snapInt64(snap["requests_active"])),
+			Goroutines:    int(snapInt64(snap["go_goroutines"])),
 			MemoryMB:      round2(float64(snapInt64(snap["go_memory_alloc_bytes"])) / (1024 * 1024)),
 			CPUPercent:    processCPUPercent(),
 			UptimeSeconds: int64(snapFloat64(snap["uptime_seconds"])),
@@ -239,9 +236,8 @@ func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
 	OK(w, stats)
 }
 
-
 type GatewayBreaker struct {
-	Provider string `json:"provider"`
+	Provider     string  `json:"provider"`
 	Chat         string  `json:"chat"`
 	Embed        string  `json:"embed"`
 	AvgLatencyMs float64 `json:"avg_latency_ms"`
@@ -319,7 +315,6 @@ func (h *AdminHandler) ResetGatewayBreaker(w http.ResponseWriter, r *http.Reques
 	OK(w, resp)
 }
 
-
 type ApiKey struct {
 	ID         string `json:"id"`
 	Provider   string `json:"provider"`
@@ -394,7 +389,6 @@ func (h *AdminHandler) DeleteApiKey(w http.ResponseWriter, r *http.Request) {
 	}
 	h.pythonClient.ForwardRequest(w, r, "/v1/admin/api-keys/"+id)
 }
-
 
 var settingsCategories = []string{
 	"rate_limit", "degradation", "cache", "api_key",

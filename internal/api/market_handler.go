@@ -8,7 +8,7 @@ import (
 )
 
 type MarketHandler struct {
-	svc *market.Service
+	svc     *market.Service
 	sources *MarketSourceHandler
 }
 

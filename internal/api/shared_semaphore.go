@@ -11,13 +11,12 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 var semaphoreKeyPrefix = db.RedisKey("sem:")
 
 const (
-	semaphoreTTL = 5 * time.Minute
+	semaphoreTTL   = 5 * time.Minute
 	semaphoreRenew = 100 * time.Second
-	semaphorePoll = 100 * time.Millisecond
+	semaphorePoll  = 100 * time.Millisecond
 )
 
 const semAcquireLua = `

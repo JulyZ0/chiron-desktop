@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"fmt"
 	"net/url"
@@ -128,7 +127,6 @@ func checkPluginArgsAllowed(args []string) error {
 	}
 	return nil
 }
-
 
 const (
 	TransportStdio   = "stdio"

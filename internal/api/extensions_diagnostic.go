@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"net/http"
@@ -29,15 +28,15 @@ type extensionsEngineState struct {
 }
 
 type extensionsDiagResponse struct {
-	GeneratedAt int64                     `json:"generated_at"`
-	Engine      extensionsEngineState     `json:"engine"`
+	GeneratedAt int64                        `json:"generated_at"`
+	Engine      extensionsEngineState        `json:"engine"`
 	Extensions  []market.ExtensionDescriptor `json:"extensions"`
-	Counts      map[string]int            `json:"counts"`
-	Warnings    []string                  `json:"warnings"`
+	Counts      map[string]int               `json:"counts"`
+	Warnings    []string                     `json:"warnings"`
 }
 
 type extensionsDiagnosticHandler struct {
-	py *engine.PythonClient
+	py      *engine.PythonClient
 	catalog func() []market.Item
 }
 

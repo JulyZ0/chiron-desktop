@@ -10,7 +10,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const tenantSemaphoreAcquireTimeout = 1 * time.Second
 
 const tenantResourceSyncDefault = 5 * time.Minute

@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"net/http"
@@ -10,14 +9,14 @@ import (
 )
 
 type AdminRetentionInfo struct {
-	Config retentionConfig `json:"config"`
-	Defaults retentionConfig `json:"defaults"`
-	SettingsCategory string `json:"settings_category"`
-	IntervalMinutes int `json:"interval_minutes"`
-	BatchLimit int `json:"batch_limit"`
-	DatabaseAvailable bool `json:"database_available"`
-	LastRun *retentionRunStats `json:"last_run"`
-	Note string `json:"note"`
+	Config            retentionConfig    `json:"config"`
+	Defaults          retentionConfig    `json:"defaults"`
+	SettingsCategory  string             `json:"settings_category"`
+	IntervalMinutes   int                `json:"interval_minutes"`
+	BatchLimit        int                `json:"batch_limit"`
+	DatabaseAvailable bool               `json:"database_available"`
+	LastRun           *retentionRunStats `json:"last_run"`
+	Note              string             `json:"note"`
 }
 
 func (h *AdminHandler) GetRetentionInfo(w http.ResponseWriter, r *http.Request) {

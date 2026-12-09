@@ -14,7 +14,7 @@ import (
 
 const (
 	sessionRecoverStaleAfter = 6 * time.Minute
-	reconcilerSweepInterval = 60 * time.Second
+	reconcilerSweepInterval  = 60 * time.Second
 )
 
 func (h *SubmitHandler) RecoverSession(w http.ResponseWriter, r *http.Request) {

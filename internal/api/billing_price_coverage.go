@@ -130,7 +130,7 @@ func buildPriceCoverage(
 		coverage = float64(pricedModels) / float64(total)
 	}
 	return map[string]any{
-		"period_days": days,
+		"period_days":      days,
 		"total_models":     total,
 		"priced_models":    pricedModels,
 		"unpriced_models":  len(unpriced),

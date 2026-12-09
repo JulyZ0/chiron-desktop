@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"log/slog"
 	"net/http"
@@ -11,7 +10,7 @@ import (
 )
 
 const (
-	audioTranscribePath = "/v1/audio/transcribe"
+	audioTranscribePath   = "/v1/audio/transcribe"
 	audioAvailabilityPath = "/v1/audio/availability"
 
 	audioMaxBodyBytes = 26 << 20

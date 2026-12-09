@@ -25,14 +25,13 @@ const (
 	gitCredentialKindHTTPSBasic = "https_basic"
 	gitCredentialKindSSHKey     = "ssh_key"
 
-	gitCredentialMaxPerUser = 50
+	gitCredentialMaxPerUser  = 50
 	gitCredentialLabelMax    = 120
 	gitCredentialHostMax     = 255
 	gitCredentialUsernameMax = 255
-	gitCredentialSecretMax = 64 << 10
+	gitCredentialSecretMax   = 64 << 10
 	gitCredentialScanTimeout = 10 * time.Second
 )
-
 
 type gitCredentialSecret struct {
 	Token      string `json:"token,omitempty"`
@@ -69,8 +68,8 @@ type gitCredentialDB interface {
 }
 
 type GitCredentialHandler struct {
-	store gitCredentialDB
-	enc   *settings.Store
+	store       gitCredentialDB
+	enc         *settings.Store
 	scanHostKey func(ctx context.Context, host string) (knownHosts, fingerprint string, err error)
 }
 
@@ -90,7 +89,6 @@ func (h *GitCredentialHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW r
 	mux.Handle("DELETE /v1/git/credentials/{id}", authMW(rlMW(http.HandlerFunc(h.Delete))))
 	mux.Handle("GET /v1/git/credentials/available", authMW(rlMW(http.HandlerFunc(h.Available))))
 }
-
 
 func (h *GitCredentialHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -353,7 +351,6 @@ func (h *GitCredentialHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	NoContent(w)
 }
 
-
 func (h *GitCredentialHandler) validateCreate(
 	ctx context.Context, tenant int16, userID string, body gitCredentialCreateRequest,
 ) (GitCredential, gitCredentialSecret, string, error) {
@@ -478,7 +475,6 @@ func (h *GitCredentialHandler) open(cipher string) (gitCredentialSecret, error) 
 	return secret, nil
 }
 
-
 const gitCredentialMetaSelect = `SELECT c.id, c.label, c.kind, c.host, c.username, c.status,
        c.ssh_fingerprint, c.created_at, c.updated_at, c.rotated_at, c.last_used_at,
        COALESCE(array_agg(p.project_id) FILTER (WHERE p.project_id IS NOT NULL), '{}') AS project_ids
@@ -602,7 +598,6 @@ func mapCredentialRow(row map[string]interface{}) gitCredentialRow {
 	}
 }
 
-
 func (h *GitCredentialHandler) replaceBindings(
 	ctx context.Context, tenant int16, credID string, projectIDs []string,
 ) error {
@@ -691,7 +686,6 @@ func normalizeGitHost(raw string) (string, error) {
 	return host, nil
 }
 
-
 var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerprint string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitCredentialScanTimeout)
 	defer cancel()
@@ -719,7 +713,6 @@ var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerp
 	}
 	return "", "", fmt.Errorf("no host key returned")
 }
-
 
 func auditGitCredential(
 	r *http.Request, claims *auth.Claims, tenant int16, action, credID, kind, host string, projects []string,

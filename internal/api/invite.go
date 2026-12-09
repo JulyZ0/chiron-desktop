@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-
 const inviteTokenTTL = 24 * time.Hour
 
 func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) {

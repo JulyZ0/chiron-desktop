@@ -44,14 +44,14 @@ type Agent struct {
 	MaxTurns       int             `json:"max_turns"`
 	TimeoutSeconds int             `json:"timeout_seconds"`
 	Enabled        bool            `json:"enabled"`
-	KbID    string          `json:"kb_id,omitempty"`
-	Skills  json.RawMessage `json:"skills,omitempty"`
-	Plugins json.RawMessage `json:"plugins,omitempty"`
-	UserID     string    `json:"user_id,omitempty"`
-	Visibility string    `json:"visibility,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
-	TenantID int16 `json:"-"`
+	KbID           string          `json:"kb_id,omitempty"`
+	Skills         json.RawMessage `json:"skills,omitempty"`
+	Plugins        json.RawMessage `json:"plugins,omitempty"`
+	UserID         string          `json:"user_id,omitempty"`
+	Visibility     string          `json:"visibility,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	TenantID       int16           `json:"-"`
 }
 
 type AgentSession struct {
@@ -64,7 +64,6 @@ type AgentSession struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
-
 
 type presetAgent struct {
 	Name        string           `json:"name"`
@@ -147,7 +146,6 @@ func (h *AgentHandler) seedPresetAgents() {
 		}
 	}
 }
-
 
 func (h *AgentHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -370,7 +368,6 @@ func (h *AgentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"status": "deleted"})
 }
 
-
 func (h *AgentHandler) Run(w http.ResponseWriter, r *http.Request) {
 	agentID := r.PathValue("id")
 	if agentID == "" {
@@ -479,8 +476,8 @@ func (h *AgentHandler) executeAgent(agent *Agent, task, sessionID, userID string
 		"tenant_id":     tenantID,
 		"user_id":       userID,
 		"session_id":    sessionID,
-		"kb_id":  agent.KbID,
-		"skills": agentSkillNames(agent.Skills),
+		"kb_id":         agent.KbID,
+		"skills":        agentSkillNames(agent.Skills),
 	}
 
 	var result any
@@ -575,7 +572,6 @@ func (h *AgentHandler) GetSession(w http.ResponseWriter, r *http.Request) {
 	OK(w, s)
 }
 
-
 func (h *AgentHandler) queryAgent(ctx context.Context, tenantID int16, userID, agentID string) (*Agent, error) {
 	return loadAgent(ctx, tenantID, userID, agentID)
 }
@@ -611,5 +607,3 @@ func (h *AgentHandler) resolveOwnerTenantID(ctx context.Context) (string, error)
 	}
 	return tenantID, nil
 }
-
-

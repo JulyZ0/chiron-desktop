@@ -8,9 +8,8 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 const (
-	codeTriesTTL = 15 * time.Minute
+	codeTriesTTL    = 15 * time.Minute
 	codeDailyWindow = 24 * time.Hour
 )
 

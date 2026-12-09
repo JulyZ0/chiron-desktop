@@ -6,12 +6,11 @@ import (
 	"strings"
 )
 
-
 type AdminPluginAllowlist struct {
-	Commands []string `json:"commands"`
+	Commands     []string `json:"commands"`
 	FileCommands []string `json:"file_commands"`
-	EnvCommands []string `json:"env_commands"`
-	Configured bool `json:"configured"`
+	EnvCommands  []string `json:"env_commands"`
+	Configured   bool     `json:"configured"`
 }
 
 func (h *AdminHandler) GetPluginAllowlist(w http.ResponseWriter, r *http.Request) {

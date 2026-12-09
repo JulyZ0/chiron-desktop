@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"bytes"
 	"context"
@@ -24,7 +23,7 @@ import (
 )
 
 const (
-	priceImportMaxRows = 2000
+	priceImportMaxRows  = 2000
 	priceImportMaxBytes = 4 << 20
 )
 

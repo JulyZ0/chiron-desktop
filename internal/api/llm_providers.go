@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -26,20 +25,20 @@ const (
 )
 
 type llmProviderPreset struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Vendor string `json:"vendor"`
-	Category string `json:"category"`
-	Kind string `json:"kind"`
-	BaseURL string `json:"base_url"`
-	APIKeyEnv string `json:"api_key_env"`
-	APIKeyPrefix string `json:"api_key_prefix"`
-	ModelPrefixes []string `json:"model_prefixes"`
-	DocsURL       string   `json:"docs_url"`
-	Cost    float64 `json:"cost"`
-	Quality float64 `json:"quality"`
-	RequiresKey bool `json:"requires_key"`
-	ModelDiscovery bool `json:"model_discovery"`
+	ID             string   `json:"id"`
+	Label          string   `json:"label"`
+	Vendor         string   `json:"vendor"`
+	Category       string   `json:"category"`
+	Kind           string   `json:"kind"`
+	BaseURL        string   `json:"base_url"`
+	APIKeyEnv      string   `json:"api_key_env"`
+	APIKeyPrefix   string   `json:"api_key_prefix"`
+	ModelPrefixes  []string `json:"model_prefixes"`
+	DocsURL        string   `json:"docs_url"`
+	Cost           float64  `json:"cost"`
+	Quality        float64  `json:"quality"`
+	RequiresKey    bool     `json:"requires_key"`
+	ModelDiscovery bool     `json:"model_discovery"`
 }
 
 var llmProviderCatalog = []llmProviderPreset{
@@ -388,7 +387,6 @@ func validLLMProviderName(name string) bool {
 	}
 	return true
 }
-
 
 type llmProviderView struct {
 	llmProviderPreset

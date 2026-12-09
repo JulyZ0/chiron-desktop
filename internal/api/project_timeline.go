@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"net/http"
@@ -18,19 +17,19 @@ const (
 )
 
 type TimelineEntry struct {
-	Kind string `json:"kind"`
+	Kind       string             `json:"kind"`
 	At         string             `json:"at"`
 	Commit     *ProjectCommit     `json:"commit,omitempty"`
 	Checkpoint *ProjectCheckpoint `json:"checkpoint,omitempty"`
 }
 
 type ProjectTimeline struct {
-	Entries []TimelineEntry `json:"entries"`
-	Repo       bool `json:"repo"`
-	GitMissing bool `json:"git_missing,omitempty"`
-	CommitCount     int `json:"commit_count"`
-	CheckpointCount int `json:"checkpoint_count"`
-	Truncated bool `json:"truncated,omitempty"`
+	Entries         []TimelineEntry `json:"entries"`
+	Repo            bool            `json:"repo"`
+	GitMissing      bool            `json:"git_missing,omitempty"`
+	CommitCount     int             `json:"commit_count"`
+	CheckpointCount int             `json:"checkpoint_count"`
+	Truncated       bool            `json:"truncated,omitempty"`
 }
 
 const (

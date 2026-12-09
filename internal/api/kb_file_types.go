@@ -13,7 +13,7 @@ import (
 
 var (
 	kbSelfHostedSuffixes = []string{".pdf"}
-	kbCloudSuffixes = []string{".doc", ".docx", ".pdf", ".ppt", ".pptx"}
+	kbCloudSuffixes      = []string{".doc", ".docx", ".pdf", ".ppt", ".pptx"}
 )
 
 func kbAllowedSuffixes(provider string) []string {

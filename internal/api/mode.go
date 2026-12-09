@@ -2,7 +2,6 @@ package api
 
 import "strings"
 
-
 const (
 	ModeAsk  = "ask"
 	ModeAuto = "auto"

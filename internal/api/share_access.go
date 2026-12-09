@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"crypto/sha256"
@@ -17,10 +16,10 @@ import (
 )
 
 type shareAccessEntry struct {
-	ShareID string
-	At      time.Time
-	IPHash string
-	UAClass string
+	ShareID     string
+	At          time.Time
+	IPHash      string
+	UAClass     string
 	RefererHost string
 }
 
@@ -108,7 +107,6 @@ func (h *ShareHandler) recordAccessAsync(r *http.Request, shareID string) {
 		writer(ctx, entry)
 	}()
 }
-
 
 const sharePasswordHeader = "X-Share-Password"
 

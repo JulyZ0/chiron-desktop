@@ -24,7 +24,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-
 var (
 	errInstallNotImplemented = errors.New("market install not supported in this deployment")
 	errInstallUpstream       = errors.New("market install upstream failed")
@@ -48,7 +47,7 @@ type installResponse struct {
 }
 
 type MarketInstallHandler struct {
-	svc *market.Service
+	svc     *market.Service
 	install *market.InstallService
 	plugins *PluginHandler
 }
@@ -396,7 +395,6 @@ func classifyUpstream(prefix string, err error) error {
 	return fmt.Errorf("%w: %s: %v", errInstallUpstream, prefix, err)
 }
 
-
 func newInstallStore() market.InstallStore {
 	if db.Pool != nil {
 		return &postgresInstallStore{pool: db.Pool}
@@ -587,7 +585,6 @@ func (s *memoryInstallStore) Delete(_ context.Context, tenantID, userID, source 
 	return nil
 }
 
-
 type agentMarketInstaller struct{}
 
 type agentPayload struct {
@@ -751,7 +748,6 @@ func (agentMarketInstaller) SetEnabled(ctx context.Context, item market.Item, re
 	return nil
 }
 
-
 type mcpMarketInstaller struct{ plugins *PluginHandler }
 
 type mcpPayload struct {
@@ -832,8 +828,8 @@ func (m mcpMarketInstaller) Install(ctx context.Context, item market.Item, env m
 		Version:     firstNonEmpty(p.Version, item.Version),
 		Status:      status,
 		Source:      "market",
-		Approved: false,
-		ReadOnly: p.ReadOnly,
+		Approved:    false,
+		ReadOnly:    p.ReadOnly,
 	})
 	if err := m.plugins.savePluginsFile(claims.UserID, pf); err != nil {
 		return nil, fmt.Errorf("%w: save plugins.json: %v", errInstallUpstream, err)
@@ -996,7 +992,6 @@ func (m mcpMarketInstaller) SetEnabled(ctx context.Context, item market.Item, re
 	return nil
 }
 
-
 type skillMarketInstaller struct{ py *engine.PythonClient }
 
 func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ map[string]string) (map[string]any, error) {
@@ -1100,18 +1095,17 @@ func (s skillMarketInstaller) Uninstall(ctx context.Context, item market.Item, r
 	return nil
 }
 
-
 type knowledgeMarketInstaller struct{ py *engine.PythonClient }
 
 type knowledgePayload struct {
-	Description string `json:"description"`
-	Visibility  string `json:"visibility"`
-	Documents []knowledgeDocument `json:"documents"`
+	Description string              `json:"description"`
+	Visibility  string              `json:"visibility"`
+	Documents   []knowledgeDocument `json:"documents"`
 }
 
 type knowledgeDocument struct {
-	Name string `json:"name"`
-	URL  string `json:"url"`
+	Name     string `json:"name"`
+	URL      string `json:"url"`
 	FileType string `json:"file_type"`
 }
 
@@ -1280,7 +1274,6 @@ func (k knowledgeMarketInstaller) Uninstall(ctx context.Context, item market.Ite
 	}
 	return nil
 }
-
 
 func identityQuery(claims *auth.Claims) string {
 	return "user_id=" + url.QueryEscape(claims.UserID) +

@@ -155,7 +155,7 @@ type usageDayRow struct {
 	outputTokens    int
 	cachedTokens    int
 	zeroTokenEvents int
-	unpricedCalls int
+	unpricedCalls   int
 }
 
 func buildDailyView(rows []usageDayRow, days int, today time.Time) map[string]any {
@@ -189,17 +189,17 @@ func buildDailyView(rows []usageDayRow, days int, today time.Time) map[string]an
 	}
 
 	return map[string]any{
-		"daily":             daily,
-		"total_spent":       totalSpent,
-		"period_days":       days,
-		"total_input":       totalInput,
-		"total_output":      totalOutput,
-		"total_cached":      totalCached,
-		"total_calls":       totalCalls,
-		"zero_token_events": zeroToken,
+		"daily":                daily,
+		"total_spent":          totalSpent,
+		"period_days":          days,
+		"total_input":          totalInput,
+		"total_output":         totalOutput,
+		"total_cached":         totalCached,
+		"total_calls":          totalCalls,
+		"zero_token_events":    zeroToken,
 		"total_unpriced_calls": unpriced,
 		"price_missing":        unpriced > 0,
-		"count_basis": "usage_rows",
+		"count_basis":          "usage_rows",
 	}
 }
 
@@ -214,8 +214,8 @@ func buildDailySeries(spentByDay, eventsByDay map[string]int, days int, today ti
 		spent := spentByDay[day]
 		total += spent
 		daily = append(daily, map[string]any{
-			"day":      day,
-			"tx_count": eventsByDay[day],
+			"day":           day,
+			"tx_count":      eventsByDay[day],
 			"credits_spent": spent,
 			"credits_added": 0,
 		})
@@ -303,7 +303,7 @@ func usageBreakdown(ctx context.Context, userID, groupBy string, days int) (map[
 		"period_days": days,
 		"breakdown":   breakdown,
 		"limit":       usageBucketLimit,
-		"daily": []any{},
+		"daily":       []any{},
 		"count_basis": "usage_rows",
 	}
 	if totals != nil {
@@ -366,7 +366,7 @@ func enrichBreakdownProviders(ctx context.Context, rows []map[string]any) int {
 }
 
 type usageBucketRow struct {
-	bucket string
+	bucket        string
 	provider      string
 	events        int
 	inputTokens   int

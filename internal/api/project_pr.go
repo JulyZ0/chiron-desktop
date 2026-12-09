@@ -399,7 +399,6 @@ func (h *ProjectGitDeliveryHandler) storePullRequest(
 		view.Head, view.Base, view.Title, view.State)
 }
 
-
 func gitProviderForHost(host string) string {
 	h := strings.ToLower(strings.TrimSpace(host))
 	if only, _, err := net.SplitHostPort(h); err == nil {

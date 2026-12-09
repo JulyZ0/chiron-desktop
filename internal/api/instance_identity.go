@@ -7,7 +7,6 @@ import (
 	"strings"
 )
 
-
 const instanceProtocolVersion = 1
 
 type instanceIdentity struct {

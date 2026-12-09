@@ -5,7 +5,6 @@ import (
 	"strings"
 )
 
-
 const usageEventType = "usage"
 
 const subagentEventPrefix = "subagent."

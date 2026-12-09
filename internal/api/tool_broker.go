@@ -15,7 +15,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 type flexTenantID string
 
 func (f *flexTenantID) UnmarshalJSON(b []byte) error {
@@ -56,8 +55,8 @@ type toolAuthorizeRequest struct {
 	ToolName   string          `json:"tool_name"`
 	Arguments  json.RawMessage `json:"arguments"`
 	ToolsMode  string          `json:"tools_mode"`
-	PlanPhase string `json:"plan_phase"`
-	PlanEpoch int    `json:"plan_epoch"`
+	PlanPhase  string          `json:"plan_phase"`
+	PlanEpoch  int             `json:"plan_epoch"`
 }
 
 type toolAuthorizeResponse struct {
@@ -66,8 +65,8 @@ type toolAuthorizeResponse struct {
 	RequiresUserApproval bool      `json:"requires_user_approval"`
 	RequiresSecondCheck  bool      `json:"requires_second_check"`
 	Rollback             string    `json:"rollback"`
-	Enforced bool   `json:"enforced,omitempty"`
-	Reason   string `json:"reason,omitempty"`
+	Enforced             bool      `json:"enforced,omitempty"`
+	Reason               string    `json:"reason,omitempty"`
 }
 
 func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
@@ -109,7 +108,6 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 		Rollback:             ToolRollbackCapability(body.ToolName),
 	}
 
-
 	if resp.RequiresSecondCheck {
 		detail := "level=" + string(level) + " mode=" + mode
 		if resp.Enforced {
@@ -132,7 +130,7 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 type planCredentialVerdict struct {
-	Allowed bool
+	Allowed  bool
 	Enforced bool
 	Reason   string
 }

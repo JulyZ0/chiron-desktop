@@ -30,7 +30,6 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request) (map[string]inte
 	return body, true
 }
 
-
 func escSeg(s string) string { return url.PathEscape(s) }
 
 func writeTypedProxyError(w http.ResponseWriter, payload interface{}) bool {
@@ -64,7 +63,6 @@ func writeTypedProxyError(w http.ResponseWriter, payload interface{}) bool {
 	return true
 }
 
-
 func registerProxyRoutes(
 	mux *http.ServeMux,
 	authMW, rlMW, kbRateMW routeMiddleware,
@@ -72,11 +70,11 @@ func registerProxyRoutes(
 	userSem *UserSemaphorePool,
 ) {
 	type proxyOpt struct {
-		methods []string
-		logTag  string
-		mutateBody func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool
-		guardBody func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool
-		forwardQuery []string
+		methods       []string
+		logTag        string
+		mutateBody    func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool
+		guardBody     func(w http.ResponseWriter, r *http.Request, body map[string]interface{}) bool
+		forwardQuery  []string
 		afterResponse func(r *http.Request, reqBody map[string]any, resp map[string]any)
 	}
 	newProxy := func(prefix string, opt proxyOpt) func(func(*http.Request) string) http.HandlerFunc {

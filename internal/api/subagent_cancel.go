@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -77,7 +76,7 @@ type subagentCancelBroadcast struct {
 	RunID     string `json:"run_id,omitempty"`
 	SessionID string `json:"session_id,omitempty"`
 	UserID    string `json:"user_id,omitempty"`
-	Reason string `json:"reason"`
+	Reason    string `json:"reason"`
 }
 
 func (h *SubagentHandler) publishCancel(b subagentCancelBroadcast) error {
@@ -175,5 +174,5 @@ var terminalRunStatuses = map[string]bool{
 	"failed":    true,
 	"cancelled": true,
 	"lost":      true,
-	"partial": true,
+	"partial":   true,
 }

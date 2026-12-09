@@ -17,14 +17,14 @@ import (
 )
 
 type IMHandler struct {
-	store   *im.Store
-	rt      *im.Runtime
-	dataDir string
-	python *engine.PythonClient
+	store                *im.Store
+	rt                   *im.Runtime
+	dataDir              string
+	python               *engine.PythonClient
 	profileCatalogLoader func(context.Context, *auth.Claims, *im.Profile) (*imProfileCatalog, error)
 
-	mu       sync.Mutex
-	weixinQR map[string]*weixinLogin
+	mu        sync.Mutex
+	weixinQR  map[string]*weixinLogin
 	feishuReg map[string]*feishuRegistrationState
 }
 

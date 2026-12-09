@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -21,7 +20,7 @@ const (
 	sessionRuntimeTTL = 24 * time.Hour
 	sessionMetricsTTL = 24 * time.Hour
 
-	fallbackMode = "normal"
+	fallbackMode      = "normal"
 	fallbackToolsMode = "yolo"
 	fallbackModel     = "deepseek-chat"
 )
@@ -43,16 +42,15 @@ type resolvedValue struct {
 }
 
 type runtimeView struct {
-	Model      string         `json:"model,omitempty"`
-	Provider   string         `json:"provider,omitempty"`
-	Compaction map[string]any `json:"compaction,omitempty"`
-	Context    map[string]any `json:"context,omitempty"`
-	PlanPhase string `json:"plan_phase,omitempty"`
+	Model           string         `json:"model,omitempty"`
+	Provider        string         `json:"provider,omitempty"`
+	Compaction      map[string]any `json:"compaction,omitempty"`
+	Context         map[string]any `json:"context,omitempty"`
+	PlanPhase       string         `json:"plan_phase,omitempty"`
 	ContextSnapshot map[string]any `json:"context_snapshot,omitempty"`
 	UpdatedAt       string         `json:"updated_at,omitempty"`
 	UpdatedBy       string         `json:"updated_by,omitempty"`
 }
-
 
 func sessionRuntimeKey(tenant, sessionID string) string {
 	return db.RedisKey(fmt.Sprintf("session:runtime:%s:%s", tenant, sessionID))
@@ -61,7 +59,6 @@ func sessionRuntimeKey(tenant, sessionID string) string {
 func sessionMetricsKey(tenant, sessionID string) string {
 	return db.RedisKey(fmt.Sprintf("session:metrics:%s:%s", tenant, sessionID))
 }
-
 
 func (h *SessionRuntimeHandler) GetRuntime(w http.ResponseWriter, r *http.Request) {
 	claims, tenant, sessionID, ok := h.authorize(w, r)
@@ -82,7 +79,6 @@ func (h *SessionRuntimeHandler) GetRuntime(w http.ResponseWriter, r *http.Reques
 		},
 	})
 }
-
 
 func (h *SessionRuntimeHandler) PutRuntime(w http.ResponseWriter, r *http.Request) {
 	claims, tenant, sessionID, ok := h.authorize(w, r)
@@ -138,7 +134,6 @@ func (h *SessionRuntimeHandler) PutRuntime(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-
 func (h *SessionRuntimeHandler) GetMetrics(w http.ResponseWriter, r *http.Request) {
 	_, tenant, sessionID, ok := h.authorize(w, r)
 	if !ok {
@@ -151,7 +146,6 @@ func (h *SessionRuntimeHandler) GetMetrics(w http.ResponseWriter, r *http.Reques
 	}
 	OK(w, h.metricsFromDB(ctx, sessionID))
 }
-
 
 func (h *SessionRuntimeHandler) authorize(w http.ResponseWriter, r *http.Request) (*auth.Claims, string, string, bool) {
 	claims := auth.GetClaims(r.Context())
@@ -518,7 +512,6 @@ func (h *SessionRuntimeHandler) hashAll(ctx context.Context, key string) (map[st
 	return db.HashAll(ctx, h.rdb, key)
 }
 
-
 func (h *SessionRuntimeHandler) metricsFromRedis(ctx context.Context, tenant, sessionID string) ([]map[string]any, string) {
 	if h.rdb == nil {
 		return nil, ""
@@ -581,9 +574,9 @@ func (h *SessionRuntimeHandler) metricsFromDB(ctx context.Context, sessionID str
 				"output_tokens": intOf(r["output_tokens"]),
 				"cached_tokens": intOf(r["cached_tokens"]),
 				"cache_hit":     r["cache_hit"] == true,
-				"model":      stringOf(r["model"]),
-				"status":     stringOf(r["status"]),
-				"created_at": stringOf(r["created_at"]),
+				"model":         stringOf(r["model"]),
+				"status":        stringOf(r["status"]),
+				"created_at":    stringOf(r["created_at"]),
 			})
 		}
 		out["turns"] = list

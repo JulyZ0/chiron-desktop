@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"archive/zip"
 	"context"
@@ -108,9 +107,8 @@ func normalizeExportValue(v interface{}) interface{} {
 	}
 }
 
-
 var (
-	ErrExportTooLarge = errors.New("export exceeds configured limits")
+	ErrExportTooLarge   = errors.New("export exceeds configured limits")
 	ErrExportInProgress = errors.New("export already in progress for this tenant")
 )
 

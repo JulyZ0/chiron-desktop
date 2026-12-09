@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"fmt"
@@ -13,8 +12,8 @@ import (
 const settingsCategoryQuota = "quota"
 
 type dailyCostLimits struct {
-	TenantCents int64
-	UserCents   int64
+	TenantCents            int64
+	UserCents              int64
 	DeviceWriteMaxProjects int
 }
 

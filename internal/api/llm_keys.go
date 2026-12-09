@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-
 var (
 	llmKeysHashPrefix     = db.RedisKey("llm:keys:")
 	llmKeysVerKey         = db.RedisKey("llm:keys:ver")
@@ -179,7 +178,6 @@ return redis.call('HLEN', KEYS[1])`
 	return n, nil
 }
 
-
 func (h *AdminHandler) ListLLMKeys(w http.ResponseWriter, r *http.Request) {
 	if db.Pool == nil {
 		InternalError(w, "database unavailable")
@@ -221,7 +219,7 @@ func (h *AdminHandler) AddLLMKey(w http.ResponseWriter, r *http.Request) {
 		Provider string `json:"provider"`
 		Key      string `json:"key"`
 		Remark   string `json:"remark"`
-		BaseURL string `json:"base_url"`
+		BaseURL  string `json:"base_url"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)

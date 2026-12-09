@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -107,9 +106,9 @@ func agentTemperature(raw json.RawMessage) float64 {
 
 const (
 	maxAgentBasePromptChars = 8000
-	maxSessionPromptChars = 4000
-	sessionPromptSeparator = "\n\n---\n\n## 本次会话的附加要求（优先于上面的通用人格）\n\n"
-	truncationNote         = "\n\n[已截断：内容超出长度上限]"
+	maxSessionPromptChars   = 4000
+	sessionPromptSeparator  = "\n\n---\n\n## 本次会话的附加要求（优先于上面的通用人格）\n\n"
+	truncationNote          = "\n\n[已截断：内容超出长度上限]"
 )
 
 func sessionSystemPrompt(wbCtx map[string]any) string {

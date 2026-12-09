@@ -17,7 +17,7 @@ import (
 const agentFilePrefix = "agent-files"
 
 const (
-	maxListDepth = 8
+	maxListDepth   = 8
 	maxListEntries = 5000
 )
 

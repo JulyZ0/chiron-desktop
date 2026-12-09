@@ -17,27 +17,27 @@ import (
 
 const (
 	maxProjectChanges = 2000
-	gitTimeout = 5 * time.Second
+	gitTimeout        = 5 * time.Second
 )
 
 var (
 	errNotGitRepo = errors.New("not a git work tree")
 	errGitMissing = errors.New("git is not installed")
-	errGitFailed = errors.New("git command failed")
+	errGitFailed  = errors.New("git command failed")
 )
 
 type ProjectChange struct {
-	Path string `json:"path"`
-	OldPath string `json:"old_path,omitempty"`
-	Status string `json:"status"`
-	Staged bool `json:"staged"`
-	Unstaged bool `json:"unstaged"`
-	Insertions *int `json:"insertions,omitempty"`
-	Deletions  *int `json:"deletions,omitempty"`
+	Path       string `json:"path"`
+	OldPath    string `json:"old_path,omitempty"`
+	Status     string `json:"status"`
+	Staged     bool   `json:"staged"`
+	Unstaged   bool   `json:"unstaged"`
+	Insertions *int   `json:"insertions,omitempty"`
+	Deletions  *int   `json:"deletions,omitempty"`
 }
 
 type ProjectChanges struct {
-	Repo bool `json:"repo"`
+	Repo       bool            `json:"repo"`
 	GitMissing bool            `json:"git_missing,omitempty"`
 	Branch     string          `json:"branch,omitempty"`
 	Head       string          `json:"head,omitempty"`
@@ -247,7 +247,6 @@ func filterDriverNames(out string) []string {
 	return names
 }
 
-
 func parseGitStatusZ(out string) []ProjectChange {
 	changes := []ProjectChange{}
 	if out == "" {
@@ -335,7 +334,6 @@ func addNumstat(changes []ProjectChange, out string) {
 	}
 }
 
-
 func collectProjectChanges(ctx context.Context, root string) (ProjectChanges, error) {
 	empty := ProjectChanges{Repo: false, Changes: []ProjectChange{}}
 
@@ -407,10 +405,10 @@ type ProjectDiff struct {
 	Repo       bool   `json:"repo"`
 	GitMissing bool   `json:"git_missing,omitempty"`
 	Path       string `json:"path"`
-	Untracked bool `json:"untracked,omitempty"`
-	Binary    bool `json:"binary,omitempty"`
-	Truncated bool `json:"truncated,omitempty"`
-	Diff string `json:"diff"`
+	Untracked  bool   `json:"untracked,omitempty"`
+	Binary     bool   `json:"binary,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
+	Diff       string `json:"diff"`
 }
 
 const (
@@ -542,7 +540,6 @@ func (h *SessionMapHandler) ListProjectChanges(w http.ResponseWriter, r *http.Re
 	OK(w, result)
 }
 
-
 type ProjectCommit struct {
 	SHA     string `json:"sha"`
 	Short   string `json:"short"`
@@ -552,13 +549,13 @@ type ProjectCommit struct {
 }
 
 type ProjectLog struct {
-	Repo       bool   `json:"repo"`
-	GitMissing bool   `json:"git_missing,omitempty"`
-	Branch     string `json:"branch,omitempty"`
-	Upstream string          `json:"upstream,omitempty"`
-	Ahead    int             `json:"ahead"`
-	Behind   int             `json:"behind"`
-	Commits  []ProjectCommit `json:"commits"`
+	Repo       bool            `json:"repo"`
+	GitMissing bool            `json:"git_missing,omitempty"`
+	Branch     string          `json:"branch,omitempty"`
+	Upstream   string          `json:"upstream,omitempty"`
+	Ahead      int             `json:"ahead"`
+	Behind     int             `json:"behind"`
+	Commits    []ProjectCommit `json:"commits"`
 }
 
 const maxProjectCommits = 100

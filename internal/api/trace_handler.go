@@ -15,16 +15,16 @@ import (
 )
 
 type TraceSpan struct {
-	TraceID    string    `json:"trace_id"`
-	SpanName   string    `json:"span_name"`
-	DurationMs int       `json:"duration_ms"`
-	Timestamp  time.Time `json:"timestamp"`
-	TenantID   string    `json:"tenant_id"`
-	UserID   string         `json:"user_id,omitempty"`
-	Metadata map[string]any `json:"metadata,omitempty"`
-	SpanID       string `json:"span_id,omitempty"`
-	ParentSpanID string `json:"parent_span_id,omitempty"`
-	Kind         string `json:"kind,omitempty"`
+	TraceID      string         `json:"trace_id"`
+	SpanName     string         `json:"span_name"`
+	DurationMs   int            `json:"duration_ms"`
+	Timestamp    time.Time      `json:"timestamp"`
+	TenantID     string         `json:"tenant_id"`
+	UserID       string         `json:"user_id,omitempty"`
+	Metadata     map[string]any `json:"metadata,omitempty"`
+	SpanID       string         `json:"span_id,omitempty"`
+	ParentSpanID string         `json:"parent_span_id,omitempty"`
+	Kind         string         `json:"kind,omitempty"`
 }
 
 type TraceGraphNode struct {
@@ -33,11 +33,11 @@ type TraceGraphNode struct {
 }
 
 type TraceGraph struct {
-	TraceID  string           `json:"trace_id"`
-	TenantID string           `json:"tenant_id"`
-	Roots    []TraceGraphNode `json:"roots"`
-	NodeCount   int `json:"node_count"`
-	OrphanCount int `json:"orphan_count"`
+	TraceID     string           `json:"trace_id"`
+	TenantID    string           `json:"tenant_id"`
+	Roots       []TraceGraphNode `json:"roots"`
+	NodeCount   int              `json:"node_count"`
+	OrphanCount int              `json:"orphan_count"`
 }
 
 type TraceQuery struct {

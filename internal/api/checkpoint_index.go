@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"errors"
 	"log/slog"
@@ -16,7 +15,7 @@ import (
 const checkpointIndexMaxPaths = 2000
 
 type checkpointIndexBody struct {
-	Mode string `json:"mode"`
+	Mode  string   `json:"mode"`
 	Paths []string `json:"paths"`
 }
 

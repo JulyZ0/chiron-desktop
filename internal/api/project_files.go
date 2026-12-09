@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"bufio"
 	"context"
@@ -23,15 +22,15 @@ import (
 
 const (
 	maxProjectListEntries = 2000
-	dirBatchEntries = 256
-	maxProjectFileBytes = 2 << 20
-	maxProjectRawBytes = 32 << 20
+	dirBatchEntries       = 256
+	maxProjectFileBytes   = 2 << 20
+	maxProjectRawBytes    = 32 << 20
 	maxProjectWindowLines = 2000
 	maxProjectWindowBytes = 1 << 20
-	binarySniffBytes = 8000
-	maxSearchEntries = 20000
-	maxSearchDepth = 12
-	maxSearchResults = 50
+	binarySniffBytes      = 8000
+	maxSearchEntries      = 20000
+	maxSearchDepth        = 12
+	maxSearchResults      = 50
 )
 
 var searchSkipDirs = map[string]bool{
@@ -53,7 +52,6 @@ var searchSkipDirs = map[string]bool{
 	".idea":         true,
 }
 
-
 var (
 	errPathNotRelative   = errors.New("path must be relative to the project root")
 	errPathEscapes       = errors.New("path escapes the project root")
@@ -65,32 +63,31 @@ var (
 	errFileTooLarge      = errors.New("file is too large to preview")
 	errFileTooLargeRaw   = errors.New("file is too large to open")
 	errPathCannotResolve = errors.New("path cannot be resolved")
-	errNotRegularFile = errors.New("path is not a regular file")
+	errNotRegularFile    = errors.New("path is not a regular file")
 )
 
 type ProjectFileEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`
 	Type string `json:"type"`
-	Size int64 `json:"size,omitempty"`
+	Size int64  `json:"size,omitempty"`
 }
 
 type ProjectListing struct {
-	Path    string             `json:"path"`
-	Entries []ProjectFileEntry `json:"entries"`
-	Truncated bool `json:"truncated"`
+	Path      string             `json:"path"`
+	Entries   []ProjectFileEntry `json:"entries"`
+	Truncated bool               `json:"truncated"`
 }
 
 type ProjectFile struct {
-	Path string `json:"path"`
-	Binary  bool   `json:"binary"`
-	Size    int64  `json:"size"`
-	Content string `json:"content,omitempty"`
-	TotalLines int `json:"total_lines,omitempty"`
-	Offset int `json:"offset,omitempty"`
-	Truncated bool `json:"truncated,omitempty"`
+	Path       string `json:"path"`
+	Binary     bool   `json:"binary"`
+	Size       int64  `json:"size"`
+	Content    string `json:"content,omitempty"`
+	TotalLines int    `json:"total_lines,omitempty"`
+	Offset     int    `json:"offset,omitempty"`
+	Truncated  bool   `json:"truncated,omitempty"`
 }
-
 
 func foldPath(p string) string {
 	if runtime.GOOS == "windows" {
@@ -167,7 +164,6 @@ func projectRelPath(root, abs string) string {
 	}
 	return filepath.ToSlash(rel)
 }
-
 
 func listProjectDir(root, rel string, showHidden bool) (*ProjectListing, error) {
 	abs, err := resolveProjectPath(root, rel)
@@ -506,7 +502,6 @@ func looksBinary(head []byte) bool {
 	return false
 }
 
-
 func (h *SessionMapHandler) resolveReadRoot(r *http.Request, loc projectLocator) (root string, shadowView bool) {
 	if loc.ID == "" || loc.RootPath == "" {
 		return loc.RootPath, false
@@ -643,7 +638,7 @@ func (h *SessionMapHandler) ListProjectFiles(w http.ResponseWriter, r *http.Requ
 		"path":      listing.Path,
 		"entries":   listing.Entries,
 		"truncated": listing.Truncated,
-		"shadow": shadowView,
+		"shadow":    shadowView,
 	})
 }
 
@@ -757,7 +752,6 @@ func (h *SessionMapHandler) RawProjectFile(w http.ResponseWriter, r *http.Reques
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	_, _ = io.Copy(w, f)
 }
-
 
 func clientCall(r *http.Request, loc projectLocator, req deviceOpRequest) (deviceOpResponse, error) {
 	claims := auth.GetClaims(r.Context())

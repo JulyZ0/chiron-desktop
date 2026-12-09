@@ -21,9 +21,9 @@ import (
 type ShareHandler struct {
 	authenticator *auth.Authenticator
 	sessionMgr    *session.Manager
-	cfg *config.Config
-	store shareQuerier
-	access shareAccessWriter
+	cfg           *config.Config
+	store         shareQuerier
+	access        shareAccessWriter
 	passwordGuard sharePasswordGuard
 }
 
@@ -80,10 +80,10 @@ func (h *ShareHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var body struct {
-		MessageIDs []string `json:"message_ids"`
-		Password string `json:"password"`
-		MaxViews *int `json:"max_views"`
-		ExpiresInDays *int `json:"expires_in_days"`
+		MessageIDs    []string `json:"message_ids"`
+		Password      string   `json:"password"`
+		MaxViews      *int     `json:"max_views"`
+		ExpiresInDays *int     `json:"expires_in_days"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)
@@ -302,7 +302,7 @@ func (h *ShareHandler) List(w http.ResponseWriter, r *http.Request) {
 			"title":         title,
 			"message_count": msgCount,
 			"created_at":    createdAt,
-			"url": sharePublicURL(h.cfg, r, shareID),
+			"url":           sharePublicURL(h.cfg, r, shareID),
 		})
 	}
 	if err := rows.Err(); err != nil {

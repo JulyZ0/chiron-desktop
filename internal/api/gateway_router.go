@@ -288,7 +288,6 @@ func NewGatewayRouter(
 
 	skillHandler := NewSkillHandler(pythonClient)
 
-
 	var traceHandler *TraceHandler
 	if atomicRedis != nil {
 		traceHandler = NewTraceHandler(atomicRedis.LoadRaw())
@@ -386,7 +385,6 @@ func NewGatewayRouter(
 
 	NewMarketInstallHandler(marketSvc, pythonClient, pluginHandler, cfg).
 		RegisterRoutes(mux, authMW, rlMW)
-
 
 	registerAdminRoutes(mux, authMW, rlMW, adminHandler, pythonClient)
 

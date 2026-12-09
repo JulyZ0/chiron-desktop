@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"bytes"
 	"context"
@@ -107,9 +106,9 @@ type deviceWebDAVWriteState struct {
 	mu          sync.Mutex
 	ifMatch     string
 	ifNoneMatch string
-	newHash string
-	conflict string
-	replayed bool
+	newHash     string
+	conflict    string
+	replayed    bool
 }
 
 func deviceWebDAVWriteStateFrom(ctx context.Context) *deviceWebDAVWriteState {
@@ -425,18 +424,18 @@ func (f *deviceWebDAVFile) loadBaseVersion(ctx context.Context) error {
 }
 
 type deviceWebDAVFile struct {
-	fs       *deviceWebDAVFS
-	ctx      context.Context
-	name     string
-	abs      string
-	flag     int
-	writable bool
-	dirty    bool
-	pos      int64
-	buf      []byte
-	info     os.FileInfo
-	dirs     []os.FileInfo
-	dirPos   int
+	fs         *deviceWebDAVFS
+	ctx        context.Context
+	name       string
+	abs        string
+	flag       int
+	writable   bool
+	dirty      bool
+	pos        int64
+	buf        []byte
+	info       os.FileInfo
+	dirs       []os.FileInfo
+	dirPos     int
 	baseHash   string
 	baseExists bool
 }
@@ -563,9 +562,9 @@ func (f *deviceWebDAVFile) Close() error {
 		return nil
 	}
 	req := deviceOpRequest{
-		Op:      "write",
-		Path:    f.abs,
-		DataB64: base64.StdEncoding.EncodeToString(f.buf),
+		Op:           "write",
+		Path:         f.abs,
+		DataB64:      base64.StdEncoding.EncodeToString(f.buf),
 		ExpectedHash: f.baseHash,
 	}
 	resp, err := f.fs.call(f.ctx, req)

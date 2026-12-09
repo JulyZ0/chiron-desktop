@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"log/slog"
@@ -20,7 +19,7 @@ type knowledgeModelPayload struct {
 	ChatModel string `json:"chat_model"`
 	BaseURL   string `json:"base_url"`
 	APIKey    string `json:"api_key"`
-	Reason string `json:"reason,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type knowledgeModelRow struct {
@@ -37,7 +36,7 @@ type knowledgeModelCandidate struct {
 }
 
 type knowledgeCatalogLookup struct {
-	RequiresKey map[string]bool
+	RequiresKey    map[string]bool
 	DefaultBaseURL map[string]string
 }
 

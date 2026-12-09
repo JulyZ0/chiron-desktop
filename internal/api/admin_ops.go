@@ -13,7 +13,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
-
 func (h *AdminHandler) registerOpsRoutes(r *http.ServeMux) {
 	r.HandleFunc("GET /database/configs", h.DatabaseConfigs)
 	r.HandleFunc("GET /database/status", h.DatabaseStatus)
@@ -30,7 +29,6 @@ func (h *AdminHandler) registerOpsRoutes(r *http.ServeMux) {
 	r.HandleFunc("DELETE /models/{id}", h.DeleteModel)
 
 }
-
 
 func (h *AdminHandler) DatabaseConfigs(w http.ResponseWriter, r *http.Request) {
 	rows, err := db.GlobalDBManager.Query(r.Context(),
@@ -150,7 +148,6 @@ func (h *AdminHandler) DatabaseOptimize(w http.ResponseWriter, r *http.Request) 
 func quoteIdent(s string) string {
 	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
 }
-
 
 type modelRow struct {
 	ID              string    `json:"id"`
@@ -310,8 +307,8 @@ func normalizeBatchModelIDs(raw []string) ([]string, error) {
 
 func (h *AdminHandler) BatchUpdateModels(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		IDs []string `json:"ids"`
-		Enabled *bool `json:"enabled"`
+		IDs     []string `json:"ids"`
+		Enabled *bool    `json:"enabled"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil || body.Enabled == nil {
 		BadRequest(w, "ids and enabled are required")

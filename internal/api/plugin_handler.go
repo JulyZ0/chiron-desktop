@@ -25,29 +25,29 @@ type PluginHandler struct {
 	authenticator *auth.Authenticator
 	dataDir       string
 	mu            sync.Mutex
-	python *engine.PythonClient
+	python        *engine.PythonClient
 }
 
 type MCPPlugin struct {
-	Name string `json:"name"`
-	Transport string `json:"transport,omitempty"`
-	Command string            `json:"command"`
-	Args    []string          `json:"args,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	URL         string `json:"url,omitempty"`
-	Description string `json:"description,omitempty"`
-	Version     string `json:"version,omitempty"`
-	Status      string `json:"status"`
-	Source      string `json:"source,omitempty"`
-	Approved bool `json:"approved,omitempty"`
-	ApprovalDigest string `json:"approval_digest,omitempty"`
-	ReadOnly bool `json:"read_only,omitempty"`
-	OAuth *PluginOAuth `json:"oauth,omitempty"`
+	Name           string            `json:"name"`
+	Transport      string            `json:"transport,omitempty"`
+	Command        string            `json:"command"`
+	Args           []string          `json:"args,omitempty"`
+	Env            map[string]string `json:"env,omitempty"`
+	URL            string            `json:"url,omitempty"`
+	Description    string            `json:"description,omitempty"`
+	Version        string            `json:"version,omitempty"`
+	Status         string            `json:"status"`
+	Source         string            `json:"source,omitempty"`
+	Approved       bool              `json:"approved,omitempty"`
+	ApprovalDigest string            `json:"approval_digest,omitempty"`
+	ReadOnly       bool              `json:"read_only,omitempty"`
+	OAuth          *PluginOAuth      `json:"oauth,omitempty"`
 }
 
 type pluginsFile struct {
-	MCPServers []MCPPlugin `json:"mcp_servers"`
-	CommandsEnabled bool `json:"commands_enabled,omitempty"`
+	MCPServers      []MCPPlugin `json:"mcp_servers"`
+	CommandsEnabled bool        `json:"commands_enabled,omitempty"`
 }
 
 func NewPluginHandler(cfg *config.Config, authenticator *auth.Authenticator, python ...*engine.PythonClient) *PluginHandler {
@@ -78,7 +78,6 @@ func (h *PluginHandler) resolveUser(r *http.Request) string {
 	return ""
 }
 
-
 func (h *PluginHandler) Builtin(w http.ResponseWriter, r *http.Request) {
 	if h.python == nil {
 		JSONWithCode(w, http.StatusServiceUnavailable, CodeServiceUnavailable, nil,
@@ -93,7 +92,6 @@ func (h *PluginHandler) Builtin(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, resp)
 }
-
 
 func (h *PluginHandler) List(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
@@ -121,7 +119,6 @@ func (h *PluginHandler) List(w http.ResponseWriter, r *http.Request) {
 	maskSensitiveEnv(plugins)
 	OK(w, plugins)
 }
-
 
 func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
@@ -213,7 +210,6 @@ func (h *PluginHandler) Install(w http.ResponseWriter, r *http.Request) {
 	OK(w, plugin)
 }
 
-
 func (h *PluginHandler) Uninstall(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
 	if userID == "" {
@@ -264,7 +260,6 @@ func (h *PluginHandler) Uninstall(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"status": "deleted", "name": name})
 }
 
-
 func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
 	if userID == "" {
@@ -286,7 +281,7 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 		Version     *string            `json:"version,omitempty"`
 		Status      *string            `json:"status,omitempty"`
 		ReadOnly    *bool              `json:"read_only,omitempty"`
-		OAuth json.RawMessage `json:"oauth,omitempty"`
+		OAuth       json.RawMessage    `json:"oauth,omitempty"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)
@@ -408,7 +403,6 @@ func (h *PluginHandler) Update(w http.ResponseWriter, r *http.Request) {
 	}
 	OK(w, map[string]string{"name": name, "updated": "true"})
 }
-
 
 func (h *PluginHandler) Test(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
@@ -555,7 +549,6 @@ func (h *PluginHandler) Test(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-
 func (h *PluginHandler) readPluginsFile(userID string) (pluginsFile, error) {
 	data, err := os.ReadFile(h.userPluginPath(userID))
 	if err != nil {
@@ -621,7 +614,6 @@ func (h *PluginHandler) writePlugins(userID string, plugins []MCPPlugin) error {
 	pf.MCPServers = plugins
 	return h.savePluginsFile(userID, pf)
 }
-
 
 func (h *PluginHandler) GetAuthorization(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)

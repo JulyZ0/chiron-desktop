@@ -8,8 +8,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-
-
 func registerSystemRoutes(
 	mux *http.ServeMux,
 	authMW, rlMW, _ routeMiddleware,

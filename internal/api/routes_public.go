@@ -8,8 +8,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-
-
 func registerPublicEndpoints(
 	mux *http.ServeMux,
 	authMW, rlMW, publicMW routeMiddleware,

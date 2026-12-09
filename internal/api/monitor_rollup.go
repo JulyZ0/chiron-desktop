@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -21,7 +20,7 @@ import (
 )
 
 const (
-	monitorRollupTick = 30 * time.Second
+	monitorRollupTick    = 30 * time.Second
 	monitorRollupTimeout = 10 * time.Second
 
 	monitorRollupLockKey int64 = 0x6d6f6e5f726f6c
@@ -141,13 +140,12 @@ func sanitizeClassSegment(seg string) string {
 	return b.String()
 }
 
-
 type rollupRow struct {
 	Minute time.Time
 	Class  string
 	Count  int64
 	Errors int64
-	P95 *float64
+	P95    *float64
 }
 
 func rollupRows(minute time.Time, byClass map[string]monitor.IntervalStats) []rollupRow {
@@ -252,7 +250,6 @@ func writeRollupMinute(ctx context.Context, now time.Time) {
 		"minute", minuteStart.Format(time.RFC3339), "rows", written, "instance", instance)
 }
 
-
 type rollupWindowSplit struct {
 	RollupFrom time.Time
 	RollupTo   time.Time
@@ -291,10 +288,10 @@ type rollupRowSample struct {
 }
 
 type rollupWindowAgg struct {
-	Count  int64
-	Errors int64
-	MaxP95 float64
-	Rows int64
+	Count     int64
+	Errors    int64
+	MaxP95    float64
+	Rows      int64
 	Instances int64
 }
 
@@ -469,7 +466,6 @@ func appendTailBucket(buckets []monitor.WindowBucket, at time.Time, tail monitor
 	}
 	return append(buckets, merged)
 }
-
 
 type MonitorHistoryPoint struct {
 	At     time.Time `json:"at"`

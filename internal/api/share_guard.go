@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"log/slog"
@@ -13,10 +12,10 @@ import (
 )
 
 const (
-	sharePasswordMaxFailures = 5
+	sharePasswordMaxFailures   = 5
 	sharePasswordFailureWindow = 10 * time.Minute
-	sharePasswordLockTTL = 60 * time.Second
-	shareGuardRedisTimeout = 1 * time.Second
+	sharePasswordLockTTL       = 60 * time.Second
+	shareGuardRedisTimeout     = 1 * time.Second
 )
 
 type sharePasswordGuard interface {

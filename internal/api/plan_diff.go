@@ -1,12 +1,11 @@
 package api
 
-
 type DiffKind string
 
 const (
 	DiffSame DiffKind = "same"
-	DiffAdd DiffKind = "add"
-	DiffDel DiffKind = "del"
+	DiffAdd  DiffKind = "add"
+	DiffDel  DiffKind = "del"
 )
 
 type DiffLine struct {

@@ -1,7 +1,5 @@
 package api
 
-
-
 import (
 	"context"
 	"encoding/json"
@@ -18,7 +16,7 @@ import (
 
 const (
 	NotifSubagentFailed = "subagent_failed"
-	NotifShareRevoked = "share_revoked"
+	NotifShareRevoked   = "share_revoked"
 )
 
 var notificationKinds = map[string]bool{

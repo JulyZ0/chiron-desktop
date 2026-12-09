@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"bytes"
 	"io/fs"

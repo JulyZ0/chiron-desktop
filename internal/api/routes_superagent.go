@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -93,7 +92,6 @@ func scanTakeover(sc interface{ Scan(...any) error }) (SuperagentTakeover, error
 	return t, err
 }
 
-
 func validateTakeover(t SuperagentTakeover, now time.Time) []string {
 	var errs []string
 
@@ -160,7 +158,6 @@ func takeoverWarnings(t SuperagentTakeover, siblings []SuperagentTakeover) []str
 
 	return warns
 }
-
 
 func (h *SuperagentHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -273,7 +270,7 @@ func (h *SuperagentHandler) Update(w http.ResponseWriter, r *http.Request) {
 		IntervalSeconds  *int            `json:"interval_seconds"`
 		ToolsMode        *string         `json:"tools_mode"`
 		DailyTokenBudget *int            `json:"daily_token_budget"`
-		ClearMelt *bool `json:"clear_melt"`
+		ClearMelt        *bool           `json:"clear_melt"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, ErrInvalidReq)
@@ -379,7 +376,6 @@ func (h *SuperagentHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"status": "deleted"})
 }
 
-
 func (h *SuperagentHandler) GetSettings(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	s, err := h.loadSettings(r.Context(), claims.TenantID, claims.UserID)
@@ -438,7 +434,6 @@ func (h *SuperagentHandler) PutSettings(w http.ResponseWriter, r *http.Request) 
 	OK(w, body)
 }
 
-
 func (h *SuperagentHandler) proxy(w http.ResponseWriter, r *http.Request, path string) {
 	if h.pythonClient == nil {
 		InternalError(w, "python engine not available")
@@ -471,7 +466,6 @@ func (h *SuperagentHandler) RegisterRoutes(
 		h.proxy(w, r, "/v1/superagent/interrupt")
 	}))))
 }
-
 
 func (h *SuperagentHandler) listAll(ctx context.Context, tenantID int16, userID string) ([]SuperagentTakeover, error) {
 	rows, err := db.GlobalDBManager.Query(ctx, superagentListQuery, tenantID, userID)

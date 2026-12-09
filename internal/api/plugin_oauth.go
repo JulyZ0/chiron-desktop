@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"encoding/json"
 	"errors"
@@ -18,10 +17,10 @@ import (
 )
 
 type PluginOAuth struct {
-	ClientID string `json:"client_id,omitempty"`
+	ClientID     string `json:"client_id,omitempty"`
 	ClientSecret string `json:"client_secret,omitempty"`
 	Scopes       string `json:"scopes,omitempty"`
-	RedirectURI string `json:"redirect_uri,omitempty"`
+	RedirectURI  string `json:"redirect_uri,omitempty"`
 }
 
 const oauthStateTTL = 10 * time.Minute

@@ -14,9 +14,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 )
 
-
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
-
 
 func snapInt64(v interface{}) int64 {
 	switch n := v.(type) {
@@ -49,7 +47,6 @@ func snapFloat64(v interface{}) float64 {
 	}
 	return 0
 }
-
 
 var (
 	cpuSampleMu     sync.Mutex
@@ -98,7 +95,6 @@ func processCPUPercent() float64 {
 	return round2(delta / elapsed / cores * 100)
 }
 
-
 var (
 	qpsMu        sync.Mutex
 	lastReqTotal int64
@@ -121,7 +117,6 @@ func requestsPerSecond(total int64) float64 {
 	}
 	return round2(float64(delta) / elapsed)
 }
-
 
 func redisInfoSection(ctx context.Context, section string) map[string]string {
 	if db.Redis == nil {
@@ -157,7 +152,6 @@ func infoInt64(m map[string]string, key string) int64 {
 	return n
 }
 
-
 func streamLen(ctx context.Context, key string) int64 {
 	if db.Redis == nil {
 		return 0
@@ -170,10 +164,10 @@ func streamLen(ctx context.Context, key string) int64 {
 }
 
 type streamGroups struct {
-	Groups    int
-	Pending   int64
-	Lag       int64
-	Consumers int
+	Groups          int
+	Pending         int64
+	Lag             int64
+	Consumers       int
 	LastDeliveredID string
 }
 
@@ -289,7 +283,7 @@ type pyEngineInfo struct {
 	ActiveTasks   int     `json:"active_tasks"`
 	Gateway       struct {
 		Providers map[string]struct {
-			CircuitState string `json:"circuit_state"`
+			CircuitState      string  `json:"circuit_state"`
 			EmbedCircuitState string  `json:"embed_circuit_state"`
 			AvgLatencyMs      float64 `json:"avg_latency_ms"`
 		} `json:"providers"`
@@ -314,7 +308,6 @@ func (h *AdminHandler) fetchPyEngineInfo(ctx context.Context) *pyEngineInfo {
 	}
 	return &info
 }
-
 
 func queueBacklog(ctx context.Context) int64 {
 	return streamLen(ctx, db.RedisKey(webhookStreamName))

@@ -9,14 +9,13 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
-
 type ToolOutputChunk struct {
 	Content    string `json:"content"`
 	TotalBytes int    `json:"total_bytes"`
-	TotalChars int `json:"total_chars"`
-	Offset int `json:"offset"`
-	Limit  int `json:"limit"`
-	NextOffset int `json:"next_offset"`
+	TotalChars int    `json:"total_chars"`
+	Offset     int    `json:"offset"`
+	Limit      int    `json:"limit"`
+	NextOffset int    `json:"next_offset"`
 }
 
 func (h *ConversationHandler) ToolOutput(w http.ResponseWriter, r *http.Request) {

@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	gitWriteTimeout = 30 * time.Second
+	gitWriteTimeout  = 30 * time.Second
 	gitWriteMaxPaths = 500
 )
 

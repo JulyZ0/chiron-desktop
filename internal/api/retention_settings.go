@@ -10,7 +10,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-
 func retentionTightenConfirmRequired(oldCfg, newCfg retentionConfig) bool {
 	return newCfg.UsageDays < oldCfg.UsageDays ||
 		newCfg.ShareDays < oldCfg.ShareDays ||
@@ -18,10 +17,10 @@ func retentionTightenConfirmRequired(oldCfg, newCfg retentionConfig) bool {
 }
 
 type retentionChange struct {
-	Field string `json:"field"`
-	Old   int    `json:"old"`
-	New   int    `json:"new"`
-	Tightened bool `json:"tightened"`
+	Field     string `json:"field"`
+	Old       int    `json:"old"`
+	New       int    `json:"new"`
+	Tightened bool   `json:"tightened"`
 }
 
 func retentionChanges(oldCfg, newCfg retentionConfig) []retentionChange {

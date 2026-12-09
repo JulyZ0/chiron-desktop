@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"errors"
@@ -16,9 +15,9 @@ import (
 
 const (
 	checkpointGcIntervalDefault = 24 * time.Hour
-	checkpointGcTimeout = 10 * time.Minute
-	checkpointGcRootsLimit = 200
-	checkpointGcEnvInterval = "CHIRON_CHECKPOINT_GC_INTERVAL_HOURS"
+	checkpointGcTimeout         = 10 * time.Minute
+	checkpointGcRootsLimit      = 200
+	checkpointGcEnvInterval     = "CHIRON_CHECKPOINT_GC_INTERVAL_HOURS"
 )
 
 func checkpointGcInterval() (time.Duration, bool) {
@@ -66,8 +65,8 @@ func checkpointGcOnce(
 	payload := map[string]interface{}{
 		"roots":          roots,
 		"retention_days": retentionDays,
-		"dry_run": false,
-		"prune_refs": true,
+		"dry_run":        false,
+		"prune_refs":     true,
 	}
 	var result map[string]interface{}
 	if err := postCheckpointGc(cctx, python, payload, &result); err != nil {

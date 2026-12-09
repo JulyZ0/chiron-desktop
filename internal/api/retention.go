@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"fmt"
@@ -17,8 +16,8 @@ import (
 const (
 	retentionIntervalDefault = time.Hour
 	turnRetentionDaysDefault = 90
-	retentionTimeout = 2 * time.Minute
-	retentionLockTTL = 15 * time.Minute
+	retentionTimeout         = 2 * time.Minute
+	retentionLockTTL         = 15 * time.Minute
 
 	settingsCategoryRetention = "retention"
 
@@ -28,7 +27,7 @@ const (
 
 	retentionBatchLimit = 5000
 	retentionMaxBatches = 200
-	retentionMaxDays = 3650
+	retentionMaxDays    = 3650
 )
 
 type retentionConfig struct {
@@ -96,7 +95,6 @@ func loadRetentionConfig(ctx context.Context) retentionConfig {
 	}
 	return cfg.normalize()
 }
-
 
 type retentionExecutor interface {
 	CountBefore(ctx context.Context, cutoff time.Time) (int64, error)
@@ -202,7 +200,6 @@ func runRetentionPurge(
 	return stats
 }
 
-
 type checkpointGcStats struct {
 	RetentionDays int    `json:"retention_days"`
 	DryRun        bool   `json:"dry_run"`
@@ -268,7 +265,6 @@ func runCheckpointRetention(ctx context.Context, python *engine.PythonClient, da
 	}
 	return stats
 }
-
 
 type retentionRunStats struct {
 	RunAt        time.Time            `json:"run_at"`
@@ -359,7 +355,6 @@ func runCheckpointRetentionDryRun(ctx context.Context, python *engine.PythonClie
 	stats.KeptYoung = int64(intOf(result["kept_young"]))
 	return stats
 }
-
 
 var retentionLockKey = db.RedisKey("retention:lock")
 

@@ -11,7 +11,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-
 const gcPlanDigestVersion = 1
 
 func canonicalStr(v interface{}) string {

@@ -15,13 +15,13 @@ const (
 )
 
 type APIResponse struct {
-	Success bool        `json:"success"`
-	Data    interface{} `json:"data,omitempty"`
-	Error   string      `json:"error,omitempty"`
-	Code string `json:"code,omitempty"`
-	Params map[string]interface{} `json:"params,omitempty"`
-	Retryable *bool `json:"retryable,omitempty"`
-	Meta      *Meta `json:"meta,omitempty"`
+	Success   bool                   `json:"success"`
+	Data      interface{}            `json:"data,omitempty"`
+	Error     string                 `json:"error,omitempty"`
+	Code      string                 `json:"code,omitempty"`
+	Params    map[string]interface{} `json:"params,omitempty"`
+	Retryable *bool                  `json:"retryable,omitempty"`
+	Meta      *Meta                  `json:"meta,omitempty"`
 }
 
 func BoolPtr(v bool) *bool { return &v }

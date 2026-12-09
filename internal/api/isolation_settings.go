@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"context"
 	"encoding/json"
@@ -27,9 +26,9 @@ const (
 	NetworkPolicyOffline     = "offline"
 	CredentialPolicyStandard = "standard"
 	CredentialPolicyIsolated = "isolated"
-	GitNetworkAllow  = "allow"
-	GitNetworkDeny   = "deny"
-	IsolationInherit = "inherit"
+	GitNetworkAllow          = "allow"
+	GitNetworkDeny           = "deny"
+	IsolationInherit         = "inherit"
 
 	isolationSettingsCategory = "workspace_isolation"
 )
@@ -39,10 +38,10 @@ var shadowPythonClient *engine.PythonClient
 func SetShadowPythonClient(client *engine.PythonClient) { shadowPythonClient = client }
 
 type isolationConfig struct {
-	WorkspaceMode    string `json:"workspace_mode"`
-	NetworkPolicy    string `json:"network_policy"`
-	CredentialPolicy string `json:"credential_policy"`
-	GitNetwork string `json:"git_network"`
+	WorkspaceMode     string `json:"workspace_mode"`
+	NetworkPolicy     string `json:"network_policy"`
+	CredentialPolicy  string `json:"credential_policy"`
+	GitNetwork        string `json:"git_network"`
 	ShadowRoot        string `json:"shadow_root"`
 	SourceNetwork     string `json:"source_network"`
 	SourceCredentials string `json:"source_credentials"`
@@ -244,7 +243,6 @@ func isolationContext(cfg isolationConfig) map[string]interface{} {
 	}
 }
 
-
 type IsolationHandler struct {
 	python *engine.PythonClient
 	store  *settings.Store
@@ -264,13 +262,13 @@ type egressCapability struct {
 	ContainerAvailable bool   `json:"container_available"`
 	Reason             string `json:"reason"`
 	Limitation         string `json:"limitation,omitempty"`
-	Source string `json:"source"`
-	Cached bool `json:"cached"`
-	Detail string `json:"-"`
+	Source             string `json:"source"`
+	Cached             bool   `json:"cached"`
+	Detail             string `json:"-"`
 }
 
 const (
-	egressCapabilityTTL = 30 * time.Second
+	egressCapabilityTTL     = 30 * time.Second
 	egressCapabilityTimeout = 3 * time.Second
 )
 
@@ -481,11 +479,11 @@ func (h *IsolationHandler) PutGlobal(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("workspace=%s network=%s credentials=%s git_network=%s shadow_root=%s",
 			cfg.WorkspaceMode, cfg.NetworkPolicy, cfg.CredentialPolicy, cfg.GitNetwork, cfg.ShadowRoot), "", nil)
 	OK(w, map[string]interface{}{
-		"workspace_mode":    cfg.WorkspaceMode,
-		"network_policy":    cfg.NetworkPolicy,
-		"credential_policy": cfg.CredentialPolicy,
-		"git_network":       cfg.GitNetwork,
-		"shadow_root":       cfg.ShadowRoot,
+		"workspace_mode":       cfg.WorkspaceMode,
+		"network_policy":       cfg.NetworkPolicy,
+		"credential_policy":    cfg.CredentialPolicy,
+		"git_network":          cfg.GitNetwork,
+		"shadow_root":          cfg.ShadowRoot,
 		"previous_shadow_root": orphanRoot(previousShadowRoot, cfg.ShadowRoot),
 	})
 }
@@ -703,7 +701,6 @@ func (h *IsolationHandler) PutSession(w http.ResponseWriter, r *http.Request) {
 	h.GetSession(w, r)
 }
 
-
 func (h *IsolationHandler) shadowProject(w http.ResponseWriter, r *http.Request) (projectLocator, bool) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -805,10 +802,10 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		AllowDelete bool     `json:"allow_delete"`
-		Paths       []string `json:"paths"`
-		Force bool `json:"force"`
-		SkipCheckpoint bool `json:"skip_checkpoint"`
+		AllowDelete    bool     `json:"allow_delete"`
+		Paths          []string `json:"paths"`
+		Force          bool     `json:"force"`
+		SkipCheckpoint bool     `json:"skip_checkpoint"`
 	}
 	_ = DecodeJSON(w, r, &body)
 	claims := auth.GetClaims(r.Context())

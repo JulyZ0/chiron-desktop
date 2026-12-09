@@ -1,6 +1,5 @@
 package api
 
-
 import (
 	"errors"
 	"log/slog"
@@ -66,9 +65,9 @@ func (h *PlanHandler) GetPlan(w http.ResponseWriter, r *http.Request) {
 }
 
 type revisePlanRequest struct {
-	PlanID string `json:"plan_id"`
+	PlanID  string `json:"plan_id"`
 	Content string `json:"content"`
-	TurnID string `json:"turn_id"`
+	TurnID  string `json:"turn_id"`
 }
 
 func (h *PlanHandler) RevisePlan(w http.ResponseWriter, r *http.Request) {
