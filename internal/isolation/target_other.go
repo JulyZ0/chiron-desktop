@@ -51,3 +51,18 @@ func BuildGrantReport(paths []string) GrantReport {
 
 func Probe() bool                 { return false }
 func DesktopIsolationReady() bool { return false }
+
+// DesktopName 与 Windows 侧同名常量一致。
+const DesktopName = "ChironSandbox"
+
+// EnsureDesktop 在非 Windows 上失败：没有窗口站/桌面对象就没有隔离桌面。
+func EnsureDesktop(string) error { return ErrUnsupportedPlatform }
+
+// CurrentDesktopName 返回基名（没有真实桌面）。
+func CurrentDesktopName() string { return DesktopName }
+
+// DesktopReady 恒为 false。
+func DesktopReady() bool { return false }
+
+// ResetDesktopForTest 无状态可清。
+func ResetDesktopForTest() {}

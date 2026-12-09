@@ -124,14 +124,14 @@ func TestBuildGrantReport(t *testing.T) {
 	}
 }
 
-// DesktopIsolationReady 的判据来自 win_launch.desktop_ready()，那部分还没迁。
-// 在迁完之前它必须是 false——真起不出隔离进程时说 ready 是撒谎。
-func TestDesktopIsolationReadyIsHonest(t *testing.T) {
+// DesktopIsolationReady 现在接的是真实桌面判据（win_launch.desktop_ready 的等价物）。
+// 它**不等于**「能在沙箱里起进程」——那还需要 CreateProcessAsUser 那一套。
+func TestDesktopIsolationReadyMatchesDesktop(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("只在 Windows 上")
 	}
-	if DesktopIsolationReady() {
-		t.Fatal("win_launch 未迁移完成前 DesktopIsolationReady 必须为 false")
+	if got, want := DesktopIsolationReady(), DesktopReady(); got != want {
+		t.Fatalf("DesktopIsolationReady 应与 DesktopReady 一致：%v vs %v", got, want)
 	}
 }
 

@@ -201,10 +201,9 @@ func Probe() bool {
 	return true
 }
 
-// DesktopIsolationReady 对应 win_token.py:648，但它的判据来自
-// win_launch.desktop_ready()——那部分（1130 行进程创建）还没迁。
+// DesktopIsolationReady 对应 win_token.py:648，判据是 win_launch.desktop_ready()，
+// 也就是「独立桌面是否可用」。
 //
-// 这里明确返回 false 而不用 Probe() 冒充：两个问题的答案不一样。
-// 「能造受限令牌」不等于「能在桌面上真起出一个隔离进程」——后者还要
-// 处理窗口站、桌面对象、STARTUPINFO 与 CreateProcessAsUser 的一整套约束。
-func DesktopIsolationReady() bool { return false }
+// 注意它**不等于**「能在沙箱里起进程」：那需要 win_launch 的 CreateProcessAsUser
+// 那一套（窗口站、STARTUPINFOEX、属性列表），还没迁。桌面是它的前置条件之一。
+func DesktopIsolationReady() bool { return DesktopReady() }
