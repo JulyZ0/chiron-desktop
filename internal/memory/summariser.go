@@ -112,6 +112,8 @@ type ChatResponse struct {
 	Content      string
 	FinishReason string
 	Message      string
+	InputTokens  int64
+	OutputTokens int64
 }
 
 // ChatFunc 是 LLM 调用的抽象。
