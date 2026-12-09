@@ -9,15 +9,10 @@ import (
 	"strings"
 )
 
-// FileStore is the abstraction for file storage.
 type FileStore interface {
 	Read(ctx context.Context, path string) ([]byte, error)
 	Write(ctx context.Context, path string, data []byte) error
-	// WriteStream 流式写入（大文件不驻留内存）；size 未知传 -1。
-	// perm 仅在本地后端生效（对象存储忽略文件权限）。
-	// 供上传分片与合并落盘使用：多副本部署下写入共享后端，避免本地盘状态分裂。
 	WriteStream(ctx context.Context, path string, r io.Reader, size int64, perm os.FileMode) error
-	// OpenStream 返回只读流，调用方负责 Close（分片合并时逐片读取）。
 	OpenStream(ctx context.Context, path string) (io.ReadCloser, error)
 	Delete(ctx context.Context, path string) error
 	List(ctx context.Context, prefix string) ([]FileInfo, error)
@@ -30,7 +25,6 @@ type FileInfo struct {
 	Modified string `json:"modified"`
 }
 
-// LocalStore implements FileStore on the local filesystem.
 type LocalStore struct {
 	Root string
 }
@@ -74,7 +68,6 @@ func (s *LocalStore) Delete(ctx context.Context, path string) error {
 	return os.Remove(fullPath)
 }
 
-// WriteStream 流式写入；perm 为 0 时回退 0644。
 func (s *LocalStore) WriteStream(ctx context.Context, path string, r io.Reader, size int64, perm os.FileMode) error {
 	fullPath, err := s.safePath(path)
 	if err != nil {
@@ -97,7 +90,6 @@ func (s *LocalStore) WriteStream(ctx context.Context, path string, r io.Reader, 
 	return f.Sync()
 }
 
-// OpenStream 以流式方式打开本地文件。
 func (s *LocalStore) OpenStream(ctx context.Context, path string) (io.ReadCloser, error) {
 	fullPath, err := s.safePath(path)
 	if err != nil {
@@ -140,13 +132,11 @@ func (s *LocalStore) safePath(path string) (string, error) {
 	if err != nil || strings.HasPrefix(rel, "..") {
 		return "", fmt.Errorf("path traversal blocked: %s", path)
 	}
-	// Resolve symlinks and verify the real path is still under root.
 	resolved, err := filepath.EvalSymlinks(cleaned)
 	if err != nil {
-		// File may not exist yet (for writes) — check the parent directory.
 		resolved, err = filepath.EvalSymlinks(filepath.Dir(cleaned))
 		if err != nil {
-			return cleaned, nil // best effort; let the OS handle it
+			return cleaned, nil
 		}
 	}
 	resRoot := root
@@ -160,7 +150,6 @@ func (s *LocalStore) safePath(path string) (string, error) {
 	return cleaned, nil
 }
 
-// ─── Store helpers ─────────────────────────────────────────────────────────
 
 func NewStore(backend, root, endpoint, bucket, accessKey, secretKey string, useSSL bool) (FileStore, error) {
 	switch backend {

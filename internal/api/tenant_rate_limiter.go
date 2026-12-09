@@ -14,20 +14,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-// ── 双限流器说明 ──────────────────────────────────────────────────────
-//
-// 系统同时存在两个限流器，各有独立用途，非冗余：
-//
-// 1. TenantRateLimiter（本文件）— 令牌桶算法，QPS 级限流
-//    用于知识库（KB）等对 QPS 敏感的场景（每租户 QPS=50, Burst=100）。
-//    通过 Redis Lua 脚本实现分布式令牌桶，支持精确的秒级速率控制。
-//
-// 2. DistributedRateLimiter（distributed_ratelimit.go）— 固定窗口算法，RPM 级限流
-//    用于通用 API 限流（全局/租户/用户三级 RPM），基于 Redis INCR + TTL
-//    实现固定窗口计数，适合粗粒度每分钟限流。
-//
-// 二者算法不同、粒度不同、适用场景不同，不可合并。
-// ─────────────────────────────────────────────────────────────────────
 
 const tenantBucketLua = `
 local key = KEYS[1]
@@ -82,7 +68,7 @@ func NewTenantRateLimiter(rdb db.RedisClient, maxQPS, burst int) *TenantRateLimi
 
 func (rl *TenantRateLimiter) Allow(ctx context.Context, resource, tenantID string) (bool, float64) {
 	if rl.rdb == nil {
-		return false, 1 // fail-close
+		return false, 1
 	}
 	if tenantID == "" {
 		return false, 1
@@ -105,7 +91,6 @@ func (rl *TenantRateLimiter) Allow(ctx context.Context, resource, tenantID strin
 	return false, 1
 }
 
-// Middleware 返回 HTTP 处理程序，用于 tenant_id + 策略参数
 func (rl *TenantRateLimiter) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
@@ -120,8 +105,6 @@ func (rl *TenantRateLimiter) Middleware(next http.Handler) http.Handler {
 		if !allowed {
 			slog.Warn("tenant rate limit exceeded",
 				"resource", resource, "tenant", tenantID, "retry_after", retryAfter)
-			// `Allow` 返回的就是令牌桶补满所需的秒数 —— 有确定值就不该让客户端猜，
-			// 也不该只塞进响应头（代理常会吃掉它）。
 			TooManyRequestsAfterSeconds(w, int(math.Ceil(retryAfter)))
 			return
 		}

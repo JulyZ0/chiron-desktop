@@ -24,12 +24,10 @@ const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 
-/** 最近会话只取一屏（更多交给「查看全部」） */
 const RECENT_LIMIT = 6
 
 const selfCheckOpen = ref(false)
 
-// ── 能力入口（右侧栏竖排） ──
 interface Entry {
   path: string
   label: string
@@ -45,19 +43,16 @@ const entries = computed<Entry[]>(() => [
   { path: '/plugins', label: t('common.plugin'), icon: markRaw(ThunderboltOutlined) },
 ])
 
-/** 开场提示词：把"不知道能干什么"变成一次点击。 */
 const samplePrompts = computed(() => [
   t('common.home_sample_plan'),
   t('common.home_sample_code'),
   t('common.home_sample_research'),
 ])
 
-// ── 命令条 ──
 const quickInput = ref('')
 const quickRunning = ref(false)
 const quickInputRef = ref<InstanceType<typeof Input> | null>(null)
 
-/** 快捷键提示按平台给：Windows/Linux 显示 Ctrl，macOS 显示 ⌘。 */
 const shortcutKey = computed(() => {
   if (typeof navigator === 'undefined') return 'Ctrl K'
   return /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent) ? '⌘ K' : 'Ctrl K'
@@ -72,13 +67,11 @@ function onGlobalKeydown(event: KeyboardEvent) {
   const key = event.key.toLowerCase()
   const withModifier = event.metaKey || event.ctrlKey
   if ((withModifier && key === 'k') || (!withModifier && key === '/' && !isTyping(event))) {
-    // 已经在一个输入框里按 `/` 时不要抢走字符
     event.preventDefault()
     focusCommand()
   }
 }
 
-/** 事件目标是否已经是可编辑元素（避免把用户正在打的字吃掉）。 */
 function isTyping(event: KeyboardEvent): boolean {
   const target = event.target as HTMLElement | null
   if (!target) return false
@@ -103,8 +96,6 @@ async function runQuickCommand() {
     await executeQuickCommand(command)
     quickInput.value = ''
   } catch (error) {
-    // 引擎/网络失败必须当场给出提示：拦截器对 4xx 是静默的，
-    // 只保留输入内容会让用户以为"点了没反应"。
     message.error(
       error instanceof Error && error.message
         ? error.message
@@ -115,7 +106,6 @@ async function runQuickCommand() {
   }
 }
 
-// ── 最近会话 ──
 interface SessionRow {
   id?: string
   title?: string
@@ -144,17 +134,10 @@ async function loadSessions() {
   }
 }
 
-/** 展示名：别名优先（用户改过的名字比自动标题更可读），没有就退回标题 */
 function sessionName(s: SessionRow): string {
   return (s.alias || '').trim() || (s.title || '').trim() || t('common.no_title_yet')
 }
 
-/** 「继续上次」= 列表第一条（后端已按置顶 + 最近更新排序）。
- *
- * 副列的"继续上次"与主列表的首行是**同一件事**，但两者的角色不同：副列是
- * 一步到位的动作（大卡 + 时间 + 动作语），主列表是"全部最近会话"的事实清单。
- * 桌面产品的首页普遍允许这种重复 —— 删掉任意一侧反而让另一侧变得不完整。
- */
 const continueSession = computed(() => sessions.value[0] ?? null)
 
 function openSession(id?: string) {
@@ -162,7 +145,6 @@ function openSession(id?: string) {
   router.push({ path: '/chat', query: { session: id } })
 }
 
-/** 时段问候：让首页像"你的工具"而不是一块看板。 */
 const greeting = computed(() => {
   const h = new Date().getHours()
   if (h < 6) return t('common.home_greeting_night')
@@ -171,7 +153,6 @@ const greeting = computed(() => {
   return t('common.home_greeting_evening')
 })
 
-// ── 用量概览 ──
 interface DailyRow {
   day: string
   tx_count: number
@@ -207,7 +188,6 @@ async function loadUsage() {
   }
 }
 
-// ── 项目（session-map workspace）：个人 Agent 的"正在推进"视图 ──
 interface ProjectCard {
   id: string
   name: string
@@ -235,7 +215,6 @@ async function loadProjects() {
   }
 }
 
-// ── 本机脉搏：只读端点，普通账号也读得到；仍按"读不到就说读不到"降级 ──
 const isolation = ref<SystemPulse | null>(null)
 const pulseDenied = ref(false)
 
@@ -244,8 +223,6 @@ async function loadPulse() {
   try {
     isolation.value = await getSystemPulse()
   } catch {
-    // 连只读脉搏都读不到（引擎未起 / 网关老版本）—— 如实显示"读不到"，
-    // 不用默认值假装知道这台机器的状态。
     isolation.value = null
     pulseDenied.value = true
   }
@@ -269,7 +246,6 @@ const pulseItems = computed(() => {
       : t('common.home_pulse_network_default'),
     icon: markRaw(cfg.network_policy === 'offline' ? LockOutlined : GlobalOutlined),
   })
-  // git 网络命令是独立一项（与 network 策略解耦）：单独一行，别混进上面那条。
   items.push({
     key: 'git_network',
     label: (cfg.git_network ?? 'allow') === 'deny'
@@ -296,7 +272,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="home">
     <div class="home-shell">
-      <!-- 顶部：问候 + 全局动作。吸顶，滚动时上下文不丢。 -->
       <header class="home-head">
         <div class="home-greeting">
           <span class="greeting-line">{{ greeting }}</span>
@@ -319,7 +294,6 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <!-- 命令条：整页唯一的视觉焦点 -->
       <section class="command-bar" aria-labelledby="command-kicker">
         <div class="command-kicker" id="command-kicker">
           <span class="pulse-dot" aria-hidden />
@@ -361,9 +335,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
 
-      <!-- 双栏工作台 -->
       <div class="home-grid">
-        <!-- 主列：接着干的地方 -->
         <main class="home-main">
           <section class="panel sessions-panel">
             <div class="panel-head">
@@ -426,9 +398,7 @@ onBeforeUnmount(() => {
           </section>
         </main>
 
-        <!-- 副列：状态与入口 -->
         <aside class="home-aside">
-          <!-- 继续上次：副列第一块，因为它是最短路径 -->
           <section class="panel resume-panel">
             <span class="aside-kicker">{{ $t('common.home_continue_kicker') }}</span>
             <button
@@ -454,7 +424,6 @@ onBeforeUnmount(() => {
             </button>
           </section>
 
-          <!-- 本机脉搏：只报真实事实 -->
           <section v-if="pulseItems.length || pulseDenied" class="panel pulse-panel">
             <div class="panel-head">
               <h2 class="panel-title">{{ $t('common.home_pulse_title') }}</h2>
@@ -468,7 +437,6 @@ onBeforeUnmount(() => {
             <p v-else class="panel-hint">{{ $t('common.home_pulse_no_access') }}</p>
           </section>
 
-          <!-- 用量：次要事实，紧凑呈现 -->
           <section class="panel usage-panel">
             <div class="panel-head">
               <h2 class="panel-title">{{ $t('common.usage_overview') }}</h2>
@@ -490,7 +458,6 @@ onBeforeUnmount(() => {
             </div>
           </section>
 
-          <!-- 能力入口：竖排列表比六格方块更省视觉噪声 -->
           <nav class="panel dock-panel" :aria-label="$t('common.home_capabilities')">
             <div class="panel-head">
               <h2 class="panel-title">{{ $t('common.home_capabilities') }}</h2>
@@ -559,7 +526,6 @@ onBeforeUnmount(() => {
   gap: 16px;
 }
 
-/* ── 顶栏 ── */
 .home-head {
   display: flex;
   align-items: flex-start;
@@ -581,7 +547,6 @@ onBeforeUnmount(() => {
 }
 .pill-btn:hover { color: var(--primary); border-color: var(--primary); }
 
-/* ── 命令条 ── */
 .command-bar {
   border: 1px solid var(--border-card, var(--border));
   background: var(--bg-elevated, var(--bg-card));
@@ -620,7 +585,6 @@ onBeforeUnmount(() => {
 .sample-chip:hover { color: var(--primary); border-color: var(--primary); }
 .composer-hint { margin-inline-start: auto; font-size: var(--fs-xs); color: var(--text-tertiary); }
 
-/* ── 双栏 ── */
 .home-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
@@ -647,7 +611,6 @@ onBeforeUnmount(() => {
 .panel-hint { margin: 0; font-size: var(--fs-sm); color: var(--text-secondary); padding: 6px 0; line-height: 1.55; }
 .panel-note { margin: 0; font-size: var(--fs-xs); color: var(--text-tertiary); }
 
-/* 会话列表 */
 .session-list { list-style: none; margin: 0; padding: 0; }
 .session-list li + li { border-top: 1px solid var(--border-card, var(--border)); }
 .session-row {
@@ -663,7 +626,6 @@ onBeforeUnmount(() => {
 .session-go { font-size: var(--fs-xs); color: var(--text-tertiary); opacity: 0; transition: opacity var(--dur-fast) ease; }
 .session-row:hover .session-go, .session-row:focus-visible .session-go { opacity: 1; }
 
-/* 项目列表 */
 .project-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .project-card {
   inline-size: 100%; display: flex; align-items: center; gap: 10px;
@@ -683,7 +645,6 @@ onBeforeUnmount(() => {
 .project-path { font-size: var(--fs-xs); color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: ltr; }
 .project-meta { flex: none; font-size: var(--fs-xs); color: var(--text-tertiary); font-variant-numeric: tabular-nums; }
 
-/* 副列：继续上次 */
 .resume-panel { gap: 10px; }
 .aside-kicker {
   font-size: var(--fs-xs); letter-spacing: 0.1em; text-transform: uppercase;
@@ -711,7 +672,6 @@ onBeforeUnmount(() => {
 }
 .new-chat:hover { filter: brightness(1.06); }
 
-/* 副列：脉搏 */
 .pulse-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .pulse-item {
   display: flex; align-items: center; gap: 8px;
@@ -719,7 +679,6 @@ onBeforeUnmount(() => {
 }
 .pulse-icon { color: var(--text-tertiary); font-size: var(--fs-sm); }
 
-/* 副列：用量 */
 .usage-stats { display: flex; gap: 24px; }
 .usage-stat { display: inline-flex; align-items: baseline; gap: 6px; }
 .usage-value {
@@ -728,7 +687,6 @@ onBeforeUnmount(() => {
 }
 .usage-label { font-size: var(--fs-xs); color: var(--text-tertiary); }
 
-/* 副列：能力入口 */
 .dock-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .dock-item {
   inline-size: 100%; display: flex; align-items: center; gap: 10px;
@@ -741,7 +699,6 @@ onBeforeUnmount(() => {
 .dock-label { flex: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dock-go { font-size: var(--fs-xs); opacity: .45; }
 
-/* 页脚：只剩身份与出口，不再承载统计 */
 .home-footer {
   display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
   padding-block-start: 6px; color: var(--text-tertiary); font-size: var(--fs-xs);

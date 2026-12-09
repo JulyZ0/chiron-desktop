@@ -1,29 +1,4 @@
 #!/usr/bin/env python
-"""P0 存储验证（契约 §5）：跑五项，逐项给**实测** PASS/FAIL，失败给可执行建议。
-
-五项 =
-1. ``embedded-postgres`` 能启动 + 仓库根 ``alembic upgrade head`` 跑通；
-2. 数据目录可指定，停止后重启数据仍在；
-3. ``fakeredis`` 对 XADD / XREADGROUP / XACK / XCLAIM / XAUTOCLAIM / PUBLISH / SUBSCRIBE
-   的逐项支持情况；
-4. 冷启动耗时（毫秒）与数据目录体积；
-5. 失败时打印可执行的替代方案。
-
-**backend 一律打真实值**（``embedded-pack`` / ``binaries`` / ``external`` / ``none``），
-不按“应该是哪个”来写；想要“必须走某个后端”就在命令行上强制（默认不强制）。
-
-用法::
-
-    cd desktop-local
-    python scripts/verify_p0.py                          # 临时数据目录，跑完即删
-    python scripts/verify_p0.py --data-dir D:\\chiron-p0  # 指定目录（会复用已有实例）
-    python scripts/verify_p0.py --keep                   # 保留临时目录以便排查
-    python scripts/verify_p0.py --require-backend embedded-pack   # 不是这个后端就算 FAIL
-    python scripts/verify_p0.py --skip-pg --skip-redis   # 只跑骨架相关项
-
-退出码：0 = 全部 PASS 或跳过；1 = 有 FAIL（含 ``--require-backend`` 不满足）。
-``password`` 之类敏感值一律不打印（DSN 走 :func:`app.storage.pg.mask_dsn`）。
-"""
 
 from __future__ import annotations
 
@@ -38,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # desktop-local/
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.config import Settings  # noqa: E402
 from app.storage.pg import (  # noqa: E402
@@ -61,7 +36,6 @@ PROBE_DDL = (
 
 @dataclass
 class Check:
-    """一项结论。``ok is None`` 表示跳过（不算失败）。"""
 
     name: str
     ok: bool | None
@@ -85,7 +59,6 @@ def human_bytes(size: int) -> str:
 
 
 def _indent_attempt(text: str, prefix: str = "    ") -> str:
-    """把多行的“后端失败原因”重新缩进，让它在结论里读得下去。"""
     lines = text.splitlines()
     if not lines:
         return ""
@@ -100,7 +73,7 @@ def dir_size_bytes(path: Path) -> int:
         try:
             if item.is_file():
                 total += item.stat().st_size
-        except OSError:  # 被占用的文件（如正在写的 WAL）跳过，别把统计搞崩
+        except OSError:
             continue
     return total
 
@@ -120,7 +93,6 @@ def _print_check(index: int, total: int, check: Check) -> None:
 
 
 def _pg_stage(settings: Settings, skip: bool) -> tuple[Check, Check, PostgresServer | None, dict]:
-    """第 1、2 项：启动 + 迁移，然后停机重启验证持久化。"""
     if skip:
         return (
             Check("embedded PostgreSQL + alembic upgrade head", None, "跳过（--skip-pg）"),
@@ -132,7 +104,6 @@ def _pg_stage(settings: Settings, skip: bool) -> tuple[Check, Check, PostgresSer
     pg = PostgresServer(settings)
     migration: dict = {}
 
-    # --- 第 1 项 -------------------------------------------------------
     started = time.perf_counter()
     try:
         pg.start()
@@ -149,7 +120,7 @@ def _pg_stage(settings: Settings, skip: bool) -> tuple[Check, Check, PostgresSer
         return (
             Check("embedded PostgreSQL + alembic upgrade head", False, detail, suggestions),
             Check("停止后重启，数据仍在", None, "上一步失败，跳过"),
-            pg,  # 失败也要把实例带回去：embedded_probe / backend 要能上报
+            pg,
             migration,
         )
 
@@ -164,13 +135,11 @@ def _pg_stage(settings: Settings, skip: bool) -> tuple[Check, Check, PostgresSer
         detail += "\n后端差异（配置在该后端下不生效的部分）：\n" + "\n".join(f"  - {note}" for note in notes)
     attempts = list(getattr(pg, "attempts", []))
     if attempts:
-        # 有更优先的后端没起来才落到现在这个：原因必须跟着结论一起打出来
         detail += "\n回退原因（更优先的后端为什么没用上）：\n" + "\n".join(
             f"  - {_indent_attempt(item)}" for item in attempts
         )
     first = Check("embedded PostgreSQL + alembic upgrade head", True, detail)
 
-    # --- 第 2 项 -------------------------------------------------------
     try:
         run_sql(pg.dsn, PROBE_DDL)
         run_sql(pg.dsn, f"INSERT INTO {PROBE_TABLE} (marker) VALUES (%s)", (PROBE_MARKER,))
@@ -179,7 +148,7 @@ def _pg_stage(settings: Settings, skip: bool) -> tuple[Check, Check, PostgresSer
 
         pg.stop()
         pg_wait = time.perf_counter()
-        pg.start()  # 同一个 data-dir 再起
+        pg.start()
         restart_ms = (time.perf_counter() - pg_wait) * 1000
 
         after = int(run_sql(pg.dsn, f"SELECT count(*) FROM {PROBE_TABLE} WHERE marker = %s", (PROBE_MARKER,))[0][0])
@@ -213,7 +182,6 @@ async def _redis_stage(redis: RedisServer) -> list:
 
 
 def _redis_check(settings: Settings, skip: bool) -> tuple[Check, list[str]]:
-    """第 3 项：Redis 逐项实测。返回 (结论, 明细行)。"""
     if skip:
         return Check("Redis 命令逐项探测", None, "跳过（--skip-redis）"), []
 
@@ -253,7 +221,6 @@ def _json_summary(checks: list[Check], extras: dict) -> dict:
 
 
 def _pg_backend_of(pg: PostgresServer | None, skipped: bool) -> str:
-    """真实 backend（跳过/失败都要说出来，不能默认成功）。"""
     if skipped:
         return "skipped"
     if pg is None:
@@ -263,7 +230,6 @@ def _pg_backend_of(pg: PostgresServer | None, skipped: bool) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     if os.environ.get("CHIRON_P0_STACKS", "") == "1":
-        # 诊断用：卡住时每 30s 打印所有线程栈（默认关闭，不影响正常输出）
         import faulthandler
 
         faulthandler.dump_traceback_later(30, repeat=True)
@@ -296,7 +262,6 @@ def main(argv: list[str] | None = None) -> int:
     checks.append(pg_second)
     pg_backend = _pg_backend_of(pg, args.skip_pg)
 
-    # --- 后端要求（默认不强制，只在命令行上指定时才判定）-------------------
     if args.require_backend and not args.skip_pg:
         ok = pg_backend == args.require_backend
         checks.append(
@@ -316,7 +281,6 @@ def main(argv: list[str] | None = None) -> int:
     redis_check, redis_lines = _redis_check(settings, args.skip_redis)
     checks.append(redis_check)
 
-    # --- 第 4 项：冷启动耗时 + 数据目录体积 -----------------------------
     total_ms = (time.perf_counter() - cold_start) * 1000
     if pg is not None:
         try:
@@ -335,7 +299,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
 
-    # --- 输出 -----------------------------------------------------------
     print()
     for index, check in enumerate(checks, start=1):
         _print_check(index, len(checks), check)

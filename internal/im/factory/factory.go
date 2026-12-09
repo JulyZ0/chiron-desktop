@@ -1,7 +1,3 @@
-// Package factory 负责把持久化的 IM 连接构造成具体平台适配器。
-//
-// 单独一层是为了避免 import 环：适配器包依赖 internal/im 的类型，而 Runtime
-// 不能反向 import 适配器；API 启动时只把这里的函数注入 Runtime。
 package factory
 
 import (

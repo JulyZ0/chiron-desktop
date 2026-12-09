@@ -1,26 +1,3 @@
-// git_credentials.go —— 用户级 Git 凭据管理器（N8）。
-//
-// ## 为什么需要它
-//
-// N8 要开放"受控 push"。push 必然要凭据，而把 token 写进 URL、git config 或环境
-// 变量里，都会让它出现在日志、进程列表或仓库配置里。这里把凭据收进一个**写入即
-// 单向**的仓库：
-//
-//   - 创建 / 轮换时客户端提交一次明文；服务端用 `settings.Store` 的 v2 信封加密落库；
-//   - 列表与详情**永不 SELECT `secret_cipher`**，也不回传任何密钥片段；
-//   - push 请求只携带 `credential_id`；只有 push runner 在服务端解密使用。
-//
-// ## 作用域
-//
-// 凭据属于 `(tenant_id, user_id)`，可绑定到具体项目（`user_git_credential_projects`）。
-// 绑定为空 = 该用户全部项目可用；非空 = 仅这些项目可用。管理员**不能读**密钥；
-// 这条边界由 SQL 的 tenant+user 条件保证，不依赖任何前端隐藏。
-//
-// ## 为什么创建/轮换/删除拒绝 API Key 会话
-//
-// 长期 API Key 一旦泄漏，若还能铸造新的 Git 凭据，撤销就被拖成一条追不清的派生链。
-// 与 `api_keys_handler.go` 的 `rejectAPIKeyManagement` 同一理由：管理凭据本身必须
-// 重新走交互式登录。
 package api
 
 import (
@@ -48,19 +25,14 @@ const (
 	gitCredentialKindHTTPSBasic = "https_basic"
 	gitCredentialKindSSHKey     = "ssh_key"
 
-	// gitCredentialMaxPerUser 是防御性上限，不是产品限制。
 	gitCredentialMaxPerUser = 50
-	// gitCredentialLabelMax / HostMax / UsernameMax 与迁移列宽对齐（按字符计）。
 	gitCredentialLabelMax    = 120
 	gitCredentialHostMax     = 255
 	gitCredentialUsernameMax = 255
-	// gitCredentialSecretMax 限制单次提交的密钥体积；SSH 私钥通常 < 16KB。
 	gitCredentialSecretMax = 64 << 10
-	// gitCredentialScanTimeout 是保存 SSH 凭据时 ssh-keyscan 的上限。
 	gitCredentialScanTimeout = 10 * time.Second
 )
 
-// ── 数据面 ──
 
 type gitCredentialSecret struct {
 	Token      string `json:"token,omitempty"`
@@ -69,8 +41,6 @@ type gitCredentialSecret struct {
 	Passphrase string `json:"passphrase,omitempty"`
 }
 
-// GitCredential 是**对外可见**的元数据。字段里不能出现 secret / key 这类会被
-// 响应清洗器误伤的命名；SSH 指纹是公开信息，用 `ssh_fingerprint` 表达。
 type GitCredential struct {
 	ID             string   `json:"id"`
 	Label          string   `json:"label"`
@@ -92,8 +62,6 @@ type gitCredentialRow struct {
 	SSHHostKey   string
 }
 
-// gitCredentialDB 是 handler 需要的最小 DB 面。生产实现是 *db.DBManager；
-// 单测用窄替身即可覆盖"越权 404 / 不回密钥 / 绑定过滤"这些分支。
 type gitCredentialDB interface {
 	FetchOne(ctx context.Context, sql string, args ...interface{}) (map[string]interface{}, error)
 	FetchAll(ctx context.Context, sql string, args ...interface{}) ([]map[string]interface{}, error)
@@ -103,7 +71,6 @@ type gitCredentialDB interface {
 type GitCredentialHandler struct {
 	store gitCredentialDB
 	enc   *settings.Store
-	// scanHostKey 可替换，单测不依赖外网/ssh-keyscan。
 	scanHostKey func(ctx context.Context, host string) (knownHosts, fingerprint string, err error)
 }
 
@@ -116,7 +83,6 @@ func NewGitCredentialHandler(appSecret string) *GitCredentialHandler {
 }
 
 func (h *GitCredentialHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddleware) {
-	// 用户级路径：越权靠 SQL 的 tenant_id + user_id 条件挡住，不用 admin 中间件。
 	mux.Handle("GET /v1/git/credentials", authMW(rlMW(http.HandlerFunc(h.List))))
 	mux.Handle("POST /v1/git/credentials", authMW(rlMW(http.HandlerFunc(h.Create))))
 	mux.Handle("PATCH /v1/git/credentials/{id}", authMW(rlMW(http.HandlerFunc(h.Update))))
@@ -125,7 +91,6 @@ func (h *GitCredentialHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW r
 	mux.Handle("GET /v1/git/credentials/available", authMW(rlMW(http.HandlerFunc(h.Available))))
 }
 
-// ── HTTP handlers ──
 
 func (h *GitCredentialHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
@@ -221,7 +186,6 @@ func (h *GitCredentialHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := h.replaceBindings(r.Context(), tenant, credID, body.ProjectIDs); err != nil {
-		// 补偿：绑定失败时不要把半成品留在列表里。
 		_, _ = h.store.Execute(r.Context(),
 			`DELETE FROM user_git_credentials WHERE id=$1 AND tenant_id=$2 AND user_id=$3`,
 			credID, tenant, claims.UserID)
@@ -389,7 +353,6 @@ func (h *GitCredentialHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	NoContent(w)
 }
 
-// ── 校验 / 加密 ──
 
 func (h *GitCredentialHandler) validateCreate(
 	ctx context.Context, tenant int16, userID string, body gitCredentialCreateRequest,
@@ -417,8 +380,6 @@ func (h *GitCredentialHandler) validateCreate(
 		username = "git"
 	}
 	if kind == gitCredentialKindHTTPSToken && username == "" {
-		// token 认证的用户名按托管方给默认值：GitHub 认任意非空（惯用
-		// x-access-token），GitLab 认 oauth2。避免 askpass 先问用户名时拿到空串。
 		if strings.Contains(host, "gitlab") {
 			username = "oauth2"
 		} else {
@@ -442,7 +403,6 @@ func (h *GitCredentialHandler) validateCreate(
 	}, secret, hostKey, nil
 }
 
-// buildSecret 校验并返回 (secret, ssh指纹, ssh host key)。
 func (h *GitCredentialHandler) buildSecret(
 	ctx context.Context, kind, host string, body gitCredentialCreateRequest,
 ) (gitCredentialSecret, string, string, error) {
@@ -518,16 +478,13 @@ func (h *GitCredentialHandler) open(cipher string) (gitCredentialSecret, error) 
 	return secret, nil
 }
 
-// ── 查询 ──
 
-// meta 选择**不读 secret_cipher**：列表与详情从查询层就不该拿到密文。
 const gitCredentialMetaSelect = `SELECT c.id, c.label, c.kind, c.host, c.username, c.status,
        c.ssh_fingerprint, c.created_at, c.updated_at, c.rotated_at, c.last_used_at,
        COALESCE(array_agg(p.project_id) FILTER (WHERE p.project_id IS NOT NULL), '{}') AS project_ids
   FROM user_git_credentials c
   LEFT JOIN user_git_credential_projects p ON p.credential_id = c.id`
 
-// secret 选择只给 push/rotate 的内部路径用。
 const gitCredentialSecretSelect = `SELECT c.id, c.label, c.kind, c.host, c.username, c.status,
        c.ssh_fingerprint, c.created_at, c.updated_at, c.rotated_at, c.last_used_at,
        c.secret_cipher, c.ssh_host_key,
@@ -556,7 +513,6 @@ func (h *GitCredentialHandler) listAvailable(
 	}
 	if projectID != "" {
 		args = append(args, projectID)
-		// 绑定为空 = 通用；绑定非空时必须命中当前项目。
 		where += fmt.Sprintf(` AND (NOT EXISTS (SELECT 1 FROM user_git_credential_projects b WHERE b.credential_id=c.id)
 		      OR EXISTS (SELECT 1 FROM user_git_credential_projects b WHERE b.credential_id=c.id AND b.project_id=$%d))`, len(args))
 	}
@@ -578,8 +534,6 @@ func (h *GitCredentialHandler) count(ctx context.Context, tenant int16, userID s
 	return int(asInt64(row["n"])), nil
 }
 
-// loadRow 读取一条凭据（含密文）。`withSecret` 只影响调用方是否使用密文；
-// 这里始终不把密文放进返回给 HTTP 的结构体。
 func (h *GitCredentialHandler) loadRow(
 	ctx context.Context, tenant int16, userID, credID string, withSecret bool,
 ) (gitCredentialRow, error) {
@@ -648,7 +602,6 @@ func mapCredentialRow(row map[string]interface{}) gitCredentialRow {
 	}
 }
 
-// ── 绑定 / 项目校验 ──
 
 func (h *GitCredentialHandler) replaceBindings(
 	ctx context.Context, tenant int16, credID string, projectIDs []string,
@@ -712,10 +665,6 @@ func normalizeGitCredentialLabel(raw string) (string, error) {
 	return label, nil
 }
 
-// normalizeGitHost 只接受 host / host:port，不接受完整 URL。
-//
-// 让客户端传完整 URL 会把路径、userinfo 一起带进来；这里只留主机部分，push 时
-// 再与 `git remote get-url --push` 解析出的 host 做严格比较。
 func normalizeGitHost(raw string) (string, error) {
 	host := strings.ToLower(strings.TrimSpace(raw))
 	if host == "" {
@@ -727,7 +676,6 @@ func normalizeGitHost(raw string) (string, error) {
 	if strings.ContainsRune(host, '\x00') || utf8.RuneCountInString(host) > gitCredentialHostMax {
 		return "", fmt.Errorf("invalid host")
 	}
-	// 端口部分必须是数字（如果存在）；IPv6 字面量本版不承诺。
 	if strings.Count(host, ":") > 1 {
 		return "", fmt.Errorf("invalid host")
 	}
@@ -743,7 +691,6 @@ func normalizeGitHost(raw string) (string, error) {
 	return host, nil
 }
 
-// ── SSH host key pinning ──
 
 var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerprint string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, gitCredentialScanTimeout)
@@ -773,7 +720,6 @@ var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerp
 	return "", "", fmt.Errorf("no host key returned")
 }
 
-// ── 小工具 ──
 
 func auditGitCredential(
 	r *http.Request, claims *auth.Claims, tenant int16, action, credID, kind, host string, projects []string,
@@ -781,7 +727,6 @@ func auditGitCredential(
 	if claims == nil {
 		return
 	}
-	// detail/meta 只放可公开的定位信息；密钥、密文、passphrase 一律不进来。
 	db.AuditLog(r.Context(), claims.UserID, tenant, action, "user_git_credentials:"+credID,
 		"kind="+kind+" host="+host, remoteIP(r), map[string]interface{}{
 			"credential_id": credID,
@@ -804,7 +749,6 @@ func stringSliceOf(value interface{}) []string {
 		}
 		return out
 	case string:
-		// PostgreSQL array 在个别驱动下会以 `{a,b}` 形式返回。
 		v = strings.Trim(strings.TrimSpace(v), "{}")
 		if v == "" {
 			return nil

@@ -1,17 +1,3 @@
-"""按租户的沙箱/代码执行并发槽（R7）。
-
-哪些工具算"沙箱执行"：`run_code`、`execute_python`、`shell_exec`、`persistent_shell`。
-限制的是**同时真正跑代码**的数量，而不是文件读写/搜索这类轻工具 —— 后者已有每回合
-批内并发上限，再叠一层租户配额只会无谓地拖慢长任务。
-
-计数放 Redis（多引擎副本共享），键 `sem:sandbox:{tenant}`；limit<=0 关闭。
-Redis 不可用按放行处理（fail-open）：配额组件故障不该让代码执行全挂。
-
-嵌套调用：`run_code` 程序内部还会调 `shell_exec` 等工具。第一次获取槽位时在
-contextvar 里打标记，嵌套的那几次看到标记就不再占槽 —— 否则一个小配额会被
-"一个 run_code 里的五次 shell"瞬间打满，语义变成"限制嵌套次数"而不是"限制并发"。
-"""
-
 from __future__ import annotations
 
 import contextvars
@@ -24,7 +10,6 @@ from app.redis_keys import rkey
 
 logger = logging.getLogger(__name__)
 
-#: 计入沙箱并发的工具名（与注册表里的 name 一致）。
 SANDBOX_TOOL_NAMES = frozenset(
     {"run_code", "execute_python", "shell_exec", "persistent_shell"}
 )
@@ -61,7 +46,6 @@ def sandbox_slot_held() -> bool:
 
 
 class SandboxLease:
-    """一次槽位持有。`key` 为空表示未启用限额或 Redis 不可用（恒放行）。"""
 
     def __init__(self, key: str = "", redis: Any = None) -> None:
         self.key = key
@@ -87,7 +71,6 @@ class SandboxLease:
 
 
 async def acquire_sandbox_slot() -> SandboxLease | None:
-    """尝试获取租户槽位。返回 None 表示已满；未启用/Redis 故障返回空 key 的租约。"""
     from app.config import settings
     from app.tools.context import get_tenant_id_int
 

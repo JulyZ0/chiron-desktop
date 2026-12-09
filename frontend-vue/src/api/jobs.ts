@@ -1,6 +1,5 @@
 import { api } from './index'
 
-/** 后台作业的线上状态。`deferred/discarded` 来自队列事件，其余来自结果/元数据。 */
 export type BackgroundJobStatus =
   | 'running'
   | 'completed'
@@ -36,7 +35,6 @@ function unwrap<T>(payload: unknown): T | null {
   return (p.data ?? payload) as T
 }
 
-/** 列出会话的后台作业（网关已做会话归属校验）。 */
 export async function listBackgroundJobs(sessionId: string, limit = 50): Promise<BackgroundJob[]> {
   const resp = await api.get('/v1/jobs', {
     params: { session_id: sessionId, limit },
@@ -45,7 +43,6 @@ export async function listBackgroundJobs(sessionId: string, limit = 50): Promise
   return Array.isArray(data?.jobs) ? data!.jobs : []
 }
 
-/** 取单个作业（含完整输出）；列表接口只给 4KB 预览。 */
 export async function getBackgroundJob(sessionId: string, jobId: string): Promise<BackgroundJob | null> {
   const resp = await api.get(`/v1/jobs/${encodeURIComponent(jobId)}`, {
     params: { session_id: sessionId },
@@ -61,7 +58,6 @@ export async function getBackgroundJob(sessionId: string, jobId: string): Promis
   }
 }
 
-/** 终止作业。引擎会 kill 子进程；不存在/不属于该会话时抛错。 */
 export async function killBackgroundJob(sessionId: string, jobId: string): Promise<void> {
   await api.post(`/v1/jobs/${encodeURIComponent(jobId)}/kill`, null, {
     params: { session_id: sessionId },

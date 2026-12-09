@@ -1,22 +1,3 @@
-"""受控 Git 外呼：创建 PR / MR（N8）。
-
-## 为什么在 Python 侧
-
-Go 网关的约定是**不发外部 HTTP**，所有出站统一走 `app.tools.ssrf`。PR 创建是
-带 token 的 POST，`fetch_url_safe` 只做 GET，所以这里补一个 `post_json_safe`，
-仍然复用同一套 `assert_safe_url` + 连接级 IP 钉住 + 无重定向。
-
-## 输入是**受限的结构**，不是任意 URL
-
-调用方只传 provider / host / owner-repo 路径 / 分支 / 标题正文，URL 由本模块拼。
-这样即使网关被注入，也只能请求 GitHub/GitLab 的固定 API 端点，不能把 token
-发到任意地址。
-
-## token 生命周期
-
-token 只出现在这次请求的 JSON body / header 里；不写日志、不进错误详情。
-"""
-
 from __future__ import annotations
 
 import json
@@ -65,7 +46,6 @@ class PullRequestRequest(BaseModel):
 
 
 def _validate_target(provider: str, host: str) -> str:
-    """只允许官方托管域；自托管不在本版承诺（回退 compare URL）。"""
     host = host.strip().lower()
     if provider == "github":
         if host != "github.com":
@@ -234,7 +214,6 @@ async def create_pull_request(request: Request, body: PullRequestRequest) -> dic
     except HTTPException:
         raise
     except httpx.HTTPError as exc:
-        # 不回显 URL/headers；只给异常类型与脱敏后的短消息。
         raise HTTPException(status_code=502, detail=f"provider request failed: {_redact(str(exc), body.token)}") from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -245,11 +224,9 @@ async def create_pull_request(request: Request, body: PullRequestRequest) -> dic
     return result
 
 
-# ── 提交信息生成（staged diff → Conventional Commits）───────────────────
 
 
 class CommitMessageRequest(BaseModel):
-    """Go 网关从 `git diff --cached` 取出的**已暂存**内容（已截断/脱敏）。"""
 
     diff: str = Field("", max_length=64 * 1024)
     files: list[str] = Field(default_factory=list, max_length=500)
@@ -268,7 +245,6 @@ _COMMIT_SYSTEM = (
 
 
 def _clean_commit(raw: str) -> dict[str, str]:
-    """解析模型输出；容忍代码围栏/前后解释，解析失败返回空串让调用方回退。"""
     text = (raw or "").strip()
     text = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", text).strip()
     data: dict[str, object] = {}
@@ -277,7 +253,6 @@ def _clean_commit(raw: str) -> dict[str, str]:
         if isinstance(parsed, dict):
             data = parsed
     except (ValueError, TypeError):
-        # 非 JSON：把第一行当 subject，其余当 body。
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         if lines:
             data = {"subject": lines[0], "body": "\n".join(lines[1:])}
@@ -291,7 +266,6 @@ def _clean_commit(raw: str) -> dict[str, str]:
 
 @router.post("/commit-message")
 async def generate_commit_message(request: Request, body: CommitMessageRequest) -> dict[str, str]:
-    """根据**已暂存** diff 生成提交信息；不自动提交，只回填输入框。"""
     _verify_gateway_key(request)
     diff = body.diff.strip()
     if not diff:
@@ -316,8 +290,6 @@ async def generate_commit_message(request: Request, body: CommitMessageRequest) 
         {"role": "user", "content": user},
     ]
     try:
-        # 旁路调用：一次性的提交信息生成，与任何 run 的会话无关。给一个由 diff 派生的
-        # 稳定 scope，同一份暂存内容重复生成时落到同一路由（prompt 缓存与亲和性）。
         with llm_session_scope("git-commit-message", key=stable_key(diff)):
             response = await gateway.chat(
                 messages,

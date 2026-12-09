@@ -1,4 +1,3 @@
-# OpenTelemetry 分布式追踪
 from __future__ import annotations
 
 import logging
@@ -11,14 +10,6 @@ def configure_tracing(
     otlp_endpoint: str = "",
     insecure: bool | None = None,
 ) -> None:
-    """
-    配置 OpenTelemetry TracerProvider
-
-    如果 otlp_endpoint 为空，使用无操作 tracer（开发环境）。
-    生产环境通过 OTLP exporter 将 spans 发送到 collector。
-    insecure 参数覆盖 OTLP gRPC TLS 设置，默认从环境变量
-    OTEL_EXPORTER_OTLP_INSECURE 读取（true=明文，false=TLS）。
-    """
     if not otlp_endpoint:
         logger.info("OTel tracing disabled (no OTLP endpoint configured)")
         return

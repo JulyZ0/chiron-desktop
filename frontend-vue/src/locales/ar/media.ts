@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   unavailable_gone: "الملف لم يعد موجودًا",
   unavailable_unauthorized: "لا تملك صلاحية الوصول",
@@ -58,10 +57,6 @@ export default {
   new_folder: "مجلد جديد",
   no_downloadable_files_in_the_selected_items: "لا توجد ملفات قابلة للتنزيل في العناصر المحددة",
   audio: "صوت",
-  // إدخال صوتي: التسجيل يتم محليًا والتحويل يجري على faster-whisper في محرّك
-  // الجهاز — لا يغادر الصوت هذا الجهاز. النص القديم قال "يُنسخ محليًا في المتصفح"،
-  // وهو وصف حقبة Web Speech API: التعرّف جرى فعليًا على خدمة Google ولم يعمل في
-  // نسخة سطح المكتب أصلًا.
   voice_input_transcribed_locally_by_the_engine_audio_never_leaves_this_machine: "إدخال صوتي (يُحوَّل بواسطة محرّك الجهاز، ولا يغادر الصوت هذا الجهاز)",
   no_files_yet: "لا توجد ملفات بعد",
   this_run_did_not_write_any_files: "لم يكتب هذا التشغيل أي ملفات",

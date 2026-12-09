@@ -1,0 +1,543 @@
+// Package stack 是 P2 2b 组：本地栈编排（PostgreSQL / Redis 引导器、Go 网关、
+// Python 引擎、知识库检索服务、xerj 的启动、停止与自愈）。
+//
+// 包内对外只有两个入口：Services()（交给 application.Options.Services）与
+// Service 上的方法（10 条 IPC 通道的 Go 对等物）。其余导出符号是给 2a/主控
+// 复用的纯函数（运行时安装、环境构造、端口工具），组内不 import 其它 2x 包。
+package stack
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+// 两条 M→R 通道的 Wails 事件名，与 inventory-ipc.md 的通道名一致：
+// desktop:runtime-stage、desktop:engine-crash。
+const (
+	RuntimeStageEvent = "desktop:runtime-stage"
+	EngineCrashEvent  = "desktop:engine-crash"
+)
+
+// Services 返回本组注册进 application.Options.Services 的服务。
+func Services() []application.Service {
+	return []application.Service{
+		application.NewService(&Service{}),
+	}
+}
+
+// StartOptions 是 StartLocalBackend 的入参。
+//
+// 命令路径默认由 components.go（prepareCoreLaunch / resolveEngineLaunch /
+// resolveKnowledgeServiceLaunch）解析；显式传入的字段优先，供主控覆盖。
+type StartOptions struct {
+	DataDir      string
+	ResourcesDir string
+	RepoRoot     string
+	WebRoot      string
+
+	Launcher   LaunchSpec
+	GatewayExe string
+	Port       int
+	AppSecret  string
+
+	Engine        *LaunchSpec
+	EnginePort    int
+	Knowledge     *LaunchSpec
+	KnowledgePort int
+
+	KnowledgeSecrets *KnowledgeSecrets
+	Env              map[string]string
+	DisableXerj      bool
+
+	// EnsureRuntimes 额外要求先跑 ensureRuntime 的目标（core / engine / pageindex）。
+	// 默认按 Electron 的路径自动做：core 缺就装，engine / knowledge 缺失就装。
+	EnsureRuntimes []string
+	// SkipRuntimeInstall 跳过运行时准备（只给排障与测试用）。
+	SkipRuntimeInstall bool
+	// IndexURL 覆盖依赖源（对应 runtimeInstallControl.indexUrl）。
+	IndexURL string
+	// Force 强制重建环境（对应 reinstallRuntime）。
+	Force bool
+}
+
+// Service 是 2b 组的 Wails Service。
+//
+// 10 条通道的对应关系：
+//
+//	desktop:restart-local-backend        → RestartLocalBackend
+//	desktop:restart-component            → RestartComponent
+//	desktop:get-engine-env-settings      → GetEngineEnvSettings
+//	desktop:save-engine-env-settings     → SaveEngineEnvSettings
+//	desktop:mount-deps-status            → MountDepsStatus
+//	desktop:install-mount-dep            → InstallMountDep
+//	desktop:runtime-cancel               → CancelRuntimeInstall
+//	desktop:runtime-mirror               → RetryRuntimeInstallWithMirror
+//	desktop:runtime-stage（M→R）         → RuntimeStageEvent 事件
+//	desktop:engine-crash（M→R）          → EngineCrashEvent 事件
+type Service struct {
+	mu      sync.Mutex
+	stack   *Stack
+	deps    *MountDeps
+	control installControl
+	dataDir string
+	emit    func(name string, data any)
+	ctx     context.Context
+}
+
+// ServiceName 覆盖 Wails 日志里的服务名。
+func (s *Service) ServiceName() string { return "Stack" }
+
+// ServiceStartup 只做两件事：接上事件出口、记住应用上下文。
+func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	s.mu.Lock()
+	s.ctx = ctx
+	if s.emit == nil {
+		s.emit = func(name string, data any) {
+			app := application.Get()
+			if app == nil || app.Event == nil {
+				return
+			}
+			app.Event.Emit(name, data)
+		}
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+// ServiceShutdown 按逆序收尸：与 Stop 同一条路径（网关 → 引擎 → 知识库 → xerj → 引导器）。
+func (s *Service) ServiceShutdown() error {
+	s.mu.Lock()
+	instance := s.stack
+	ctx := s.ctx
+	s.mu.Unlock()
+	if instance == nil {
+		return nil
+	}
+	instance.Stop(orBackground(ctx))
+	return nil
+}
+
+// LocalDataDir 返回本地数据目录（Electron 的 userData/local）。
+func (s *Service) LocalDataDir() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dataDir == "" {
+		s.dataDir = defaultLocalDataDir()
+	}
+	return s.dataDir
+}
+
+func defaultLocalDataDir() string {
+	if explicit := os.Getenv("CHIRON_DESKTOP_LOCAL_DATA_DIR"); explicit != "" {
+		return explicit
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	return filepath.Join(base, "Chiron", "local")
+}
+
+// UserDataDir 返回 Electron 的 userData（本地数据目录的父目录）。
+// components.cjs / runtime-install.cjs 的 userDataPath 指的就是它。
+func (s *Service) UserDataDir() string {
+	if explicit := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_USER_DATA")); explicit != "" {
+		return explicit
+	}
+	return filepath.Dir(s.LocalDataDir())
+}
+
+// StartLocalBackend 拉起整条本地栈，返回值形状与 main.cjs startLocalBackend 对齐。
+//
+// 与 Electron 一致的顺序：先准备运行时（缺就装，阶段事件边装边发），
+// 再解析四条命令（引导器 / 网关 / 引擎 / 知识库），最后进 Stack.Start。
+func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
+	dataDir := opts.DataDir
+	if dataDir == "" {
+		dataDir = s.LocalDataDir()
+	}
+
+	ctx, cancel := s.control.Reset()
+	defer func() {
+		cancel()
+		s.control.Finish()
+	}()
+
+	components := NewComponents(ComponentsOptions{
+		UserDataPath:   s.UserDataDir(),
+		ResourcesDir:   opts.ResourcesDir,
+		RepoRoot:       opts.RepoRoot,
+		Ctx:            ctx,
+		IndexURL:       firstNonEmpty(opts.IndexURL, s.control.IndexURL()),
+		Force:          false,
+		OnRuntimeStage: s.emitStage,
+		OnRuntimeLine:  s.logRuntimeLine,
+	})
+
+	if !opts.SkipRuntimeInstall {
+		for _, target := range opts.EnsureRuntimes {
+			if _, err := components.InstallRuntimeFor(target, opts.Force); err != nil {
+				return map[string]any{
+					"ok":      false,
+					"reason":  "runtime-install-failed",
+					"message": fmt.Sprintf("%s 环境准备失败：%v", target, err),
+				}
+			}
+		}
+	}
+
+	launcher := opts.Launcher
+	if launcher.Command == "" {
+		resolved, err := components.PrepareCoreLaunch()
+		if err != nil {
+			return map[string]any{"ok": false, "reason": "runtime-unavailable", "message": err.Error()}
+		}
+		launcher = resolved.Spec()
+	}
+	gatewayExe := opts.GatewayExe
+	if gatewayExe == "" {
+		gatewayExe = components.ResolveGatewayExe()
+	}
+
+	engine := opts.Engine
+	if engine == nil {
+		if resolved, ok := components.ResolveEngineLaunch(); ok {
+			spec := resolved.Spec()
+			engine = &spec
+		}
+	}
+	knowledge := opts.Knowledge
+	if knowledge == nil {
+		if resolved, ok := components.ResolveKnowledgeServiceLaunch(); ok {
+			spec := resolved.Spec()
+			knowledge = &spec
+		}
+	}
+
+	effective := opts
+	effective.Launcher = launcher
+	effective.GatewayExe = gatewayExe
+	effective.Engine = engine
+	effective.Knowledge = knowledge
+
+	instance := s.newStack(effective, dataDir)
+	started, err := instance.Start(ctx)
+	if err != nil {
+		return map[string]any{
+			"ok":      false,
+			"reason":  "stack-failed",
+			"message": err.Error(),
+		}
+	}
+	return map[string]any{
+		"ok":             true,
+		"baseUrl":        started.BaseURL,
+		"port":           started.Port,
+		"dataDir":        dataDir,
+		"via":            "go-stack",
+		"token":          "",
+		"reason":         "",
+		"message":        "",
+		"schemaMismatch": started.SchemaMismatch,
+	}
+}
+
+func (s *Service) newStack(opts StartOptions, dataDir string) *Stack {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stack != nil {
+		return s.stack
+	}
+	instance := New(Options{
+		DataDir:          dataDir,
+		ResourcesDir:     opts.ResourcesDir,
+		WebRoot:          opts.WebRoot,
+		Launcher:         opts.Launcher,
+		GatewayExe:       opts.GatewayExe,
+		Port:             opts.Port,
+		AppSecret:        opts.AppSecret,
+		Engine:           opts.Engine,
+		EnginePort:       opts.EnginePort,
+		Knowledge:        opts.Knowledge,
+		KnowledgePort:    opts.KnowledgePort,
+		KnowledgeSecrets: opts.KnowledgeSecrets,
+		Env:              opts.Env,
+		DisableXerj:      opts.DisableXerj,
+		OnEngineExit: func(info EngineExitInfo) {
+			s.logf(fmt.Sprintf("[local-stack] python-engine 运行中退出（code=%s）", describeCode(info.Code)))
+		},
+		OnSupervisorGiveUp: func(role string, info GiveUpInfo) {
+			s.logf(fmt.Sprintf("[local-stack] %s 连续崩溃已达上限，停止自愈（reason=%s）", role, info.Reason))
+			if info.CrashLog != nil {
+				s.emitEvent(EngineCrashEvent, map[string]any{
+					"path":     info.CrashLog.Path,
+					"lastLine": info.CrashLog.LastLine,
+					"at":       info.CrashLog.At,
+				})
+			}
+		},
+		OnRuntimeStage: func(info StageInfo) { s.emitStage(info) },
+		OnRuntimeLine:  s.logRuntimeLine,
+		Logf:           s.logf,
+	})
+	s.stack = instance
+	return instance
+}
+
+func describeCode(code *int) string {
+	if code == nil {
+		return "null"
+	}
+	return fmt.Sprintf("%d", *code)
+}
+
+func (s *Service) stackInstance() *Stack {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.stack
+}
+
+func (s *Service) logf(message string) {
+	fmt.Fprintf(os.Stderr, "%s\n", message)
+}
+
+func (s *Service) logRuntimeLine(line string) {
+	s.logf("[runtime] " + line)
+}
+
+func (s *Service) emitStage(info StageInfo) {
+	s.emitEvent(RuntimeStageEvent, map[string]any{
+		"stage":       info.Stage,
+		"message":     info.Message,
+		"target":      info.Target,
+		"targetLabel": info.TargetLabel,
+	})
+}
+
+func (s *Service) emitEvent(name string, payload any) {
+	s.mu.Lock()
+	emit := s.emit
+	s.mu.Unlock()
+	if emit == nil {
+		return
+	}
+	emit(name, payload)
+}
+
+// RestartLocalBackend 对应 desktop:restart-local-backend。
+func (s *Service) RestartLocalBackend() map[string]any {
+	instance := s.stackInstance()
+	if instance == nil {
+		return map[string]any{"ok": false, "reason": "not-started", "message": "本地后端尚未启动"}
+	}
+	ctx := orBackground(s.context())
+	instance.Stop(ctx)
+	started, err := instance.Start(ctx)
+	if err != nil {
+		return map[string]any{"ok": false, "reason": "restart-failed", "message": err.Error()}
+	}
+	return map[string]any{
+		"ok":        true,
+		"baseUrl":   started.BaseURL,
+		"reloading": false,
+	}
+}
+
+// RestartComponent 对应 desktop:restart-component（只允许 engine / gateway / knowledge）。
+func (s *Service) RestartComponent(name string) map[string]any {
+	allowed := map[string]bool{"engine": true, "gateway": true, "knowledge": true}
+	if !allowed[name] {
+		return map[string]any{
+			"ok": false, "reason": "unknown-component",
+			"message": fmt.Sprintf("不支持重启的组件：%s", firstNonEmpty(name, "(空)")),
+		}
+	}
+	instance := s.stackInstance()
+	if instance == nil {
+		return map[string]any{"ok": false, "reason": "unsupported", "message": "本地栈尚未启动"}
+	}
+	result := instance.RestartProcess(s.context(), name)
+	return map[string]any{"ok": result.OK, "reason": result.Reason, "message": result.Message}
+}
+
+// GetEngineEnvSettings 对应 desktop:get-engine-env-settings。
+func (s *Service) GetEngineEnvSettings() map[string]any {
+	dataDir := s.LocalDataDir()
+	toggles := make([]EngineToggle, len(EngineToggles))
+	copy(toggles, EngineToggles)
+	return map[string]any{
+		"ok":      true,
+		"dataDir": dataDir,
+		"toggles": toggles,
+		"values":  ReadEngineEnvSettings(dataDir),
+	}
+}
+
+// SaveEngineEnvSettings 对应 desktop:save-engine-env-settings。
+func (s *Service) SaveEngineEnvSettings(toggles map[string]bool) map[string]any {
+	dataDir := s.LocalDataDir()
+	saved, err := WriteEngineEnvSettings(dataDir, toggles)
+	if err != nil {
+		return map[string]any{"ok": false, "reason": "write-failed", "message": err.Error()}
+	}
+	s.logf(fmt.Sprintf("[local-stack] engine env toggles saved: %v", SortedToggleNames(saved)))
+	return map[string]any{"ok": true, "values": saved}
+}
+
+// MountDepsStatus 对应 desktop:mount-deps-status。
+func (s *Service) MountDepsStatus() map[string]any {
+	deps := s.mountDeps()
+	status := deps.Status(s.context())
+	return map[string]any{
+		"platform":  status.Platform,
+		"arch":      status.Arch,
+		"supported": status.Supported,
+		"depsRoot":  status.DepsRoot,
+		"rclone":    status.Rclone,
+		"winfsp":    status.WinFSP,
+	}
+}
+
+// InstallMountDep 对应 desktop:install-mount-dep。
+func (s *Service) InstallMountDep(name string) map[string]any {
+	deps := s.mountDeps()
+	result := deps.Install(s.context(), name)
+	return map[string]any{
+		"ok":       result.OK,
+		"already":  result.Already,
+		"launched": result.Launched,
+		"path":     result.Path,
+		"reason":   result.Reason,
+		"message":  result.Message,
+	}
+}
+
+func (s *Service) mountDeps() *MountDeps {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.deps == nil {
+		s.deps = NewMountDeps(MountDepsOptions{
+			UserDataDir: filepath.Dir(s.dataDirOrLocal()),
+			Logf:        func(level, message string) { s.logf("[" + level + "] " + message) },
+		})
+	}
+	return s.deps
+}
+
+func (s *Service) dataDirOrLocal() string {
+	if s.dataDir != "" {
+		return s.dataDir
+	}
+	return s.LocalDataDir()
+}
+
+// CancelRuntimeInstall 对应 desktop:runtime-cancel。
+func (s *Service) CancelRuntimeInstall() map[string]any {
+	ok := s.control.Cancel("用户取消了这次安装")
+	if ok {
+		s.emitEvent(RuntimeStageEvent, map[string]any{
+			"stage":               "cancelled",
+			"message":             "已取消安装。可以重试，或改用镜像源后重试。",
+			"failed":              true,
+			"retryableWithMirror": true,
+		})
+		s.logf("[local-stack] 运行时安装已取消")
+		return map[string]any{"ok": true}
+	}
+	return map[string]any{"ok": false, "reason": "not-running"}
+}
+
+// RetryRuntimeInstallWithMirror 对应 desktop:runtime-mirror。
+func (s *Service) RetryRuntimeInstallWithMirror() map[string]any {
+	if len(PipIndexMirrors) == 0 {
+		return map[string]any{"ok": false, "reason": "no-mirror"}
+	}
+	mirror := PipIndexMirrors[0]
+	s.control.SetIndexURL(mirror.URL)
+	s.logf(fmt.Sprintf("[local-stack] 运行时安装改用镜像源：%s %s", mirror.Label, mirror.URL))
+	s.control.Cancel("改用镜像源 " + mirror.Label + " 重试")
+	return map[string]any{
+		"ok":     true,
+		"mirror": map[string]any{"id": mirror.ID, "label": mirror.Label, "url": mirror.URL},
+	}
+}
+
+// StackState 暴露编排状态，排障与控制台用（不占 IPC 通道号）。
+func (s *Service) StackState() map[string]any {
+	instance := s.stackInstance()
+	if instance == nil {
+		return map[string]any{"started": false}
+	}
+	state := instance.StackState()
+	state["started"] = true
+	return state
+}
+
+func (s *Service) context() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return orBackground(s.ctx)
+}
+
+// ---------------------------------------------------------------------------
+// 运行时安装控制（main.cjs:1097 runtimeInstallControl 的 Go 形态）
+// ---------------------------------------------------------------------------
+
+type installControl struct {
+	mu       sync.Mutex
+	cancelFn context.CancelFunc
+	indexURL string
+	running  bool
+}
+
+// Reset 中断上一次安装并开一份新的 context。
+func (c *installControl) Reset() (context.Context, context.CancelFunc) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cancelFn != nil {
+		c.cancelFn()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	c.cancelFn = cancel
+	c.running = true
+	return ctx, cancel
+}
+
+// Cancel 对应 runtimeInstallControl.cancel：没在装就返回 false。
+func (c *installControl) Cancel(_ string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.running || c.cancelFn == nil {
+		return false
+	}
+	c.cancelFn()
+	c.running = false
+	return true
+}
+
+// SetIndexURL / IndexURL 维护镜像源的覆盖值。
+func (c *installControl) SetIndexURL(url string) {
+	c.mu.Lock()
+	c.indexURL = url
+	c.mu.Unlock()
+}
+
+func (c *installControl) IndexURL() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.indexURL
+}
+
+// Finish 在安装流程结束时清掉运行态。
+func (c *installControl) Finish() {
+	c.mu.Lock()
+	c.running = false
+	c.cancelFn = nil
+	c.mu.Unlock()
+}

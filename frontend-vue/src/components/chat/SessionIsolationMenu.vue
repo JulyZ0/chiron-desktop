@@ -1,19 +1,4 @@
 <script setup lang="ts">
-/**
- * 会话级隔离覆盖：网络 / 凭证两个属性，`inherit` = 跟项目默认。
- *
- * 放在对话工具栏：这是“本会话”的临时决定，不该藏进全局设置页。改动只影响
- * 后续回合；运行中的 shell/进程不受影响。
- */
-/**
- * 会话级隔离覆盖：网络 / git 网络命令 / 凭证三个属性，`inherit` = 跟项目默认。
- *
- * 放在对话工具栏：这是"本会话"的临时决定，不该藏进全局设置页。改动只影响
- * 后续回合；运行中的 shell/进程不受影响。
- *
- * git 网络命令是**独立一挡**（不与网络策略联动）：`offline` 不会顺手禁掉
- * `git fetch`，关掉 git 网络也不会影响其它工具 —— 两个开关各自出现在这里。
- */
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { SafetyCertificateOutlined } from '@ant-design/icons-vue'
@@ -52,7 +37,6 @@ const label = computed(() => {
     ? t('settings.credential_policy_isolated')
     : t('settings.credential_policy_standard')
   const base = `${net} · ${cred}`
-  // git 网络只在被关掉时才进标签：默认允许是常态，一直显示会稀释真正需要注意的信息。
   return effective.value.git_network === 'deny'
     ? `${base} · ${t('settings.git_network_deny')}`
     : base

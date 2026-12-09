@@ -1,7 +1,3 @@
-/**
- * 后端稳定错误码 → 文案（en-US）。
- * 键与 internal/api/error_codes.go 的 Code* 常量一一对应，勿改键名。
- */
 export default {
   apiUrl: {
     empty: "Service address is empty",
@@ -10,12 +6,10 @@ export default {
     credentialsInUrl: "The service address must not embed a username or password",
     insecure: "Remote services must use HTTPS; enable “allow insecure” explicitly if you really need plaintext",
   },
-  // Authentication / authorization
   auth_required: 'Your session has expired. Please sign in again.',
   forbidden: 'You do not have permission to perform this action.',
   project_root_forbidden_in: 'The project path must be inside your project directory: {base}',
   device_offline: 'The device running Chiron is offline; open the app on that computer and retry.',
-  // Request
   invalid_request: 'The request was rejected. Please review and try again.',
   session_busy: 'The previous turn is still in progress. Wait for it to finish, or repair the session and retry.',
   session_busy_repair: 'Repair session',
@@ -23,34 +17,23 @@ export default {
   session_busy_auto_recover_in: 'auto-recovers in {time}',
   session_repaired: 'Session repaired — you can send again',
   not_found: 'The requested resource does not exist or has been deleted.',
-  // Rate limit & quota (each carries an actionable next step: wait / ask admin / top up)
   rate_limited: 'Too many requests. Please try again shortly.',
   rate_limited_in: 'Too many requests. Please try again in {retry_after_seconds} seconds.',
   quota_exceeded: "This period's quota is used up. Ask your tenant administrator to raise the quota or upgrade the plan.",
   insufficient_credits: 'Free quota exhausted and balance is insufficient — please top up under Billing.',
   insufficient_credits_action: 'Top up',
   quota_exceeded_action: 'View usage',
-  // Transaction export (P1-1): both failures are user-fixable — narrow the range
   export_too_many_rows: 'Too many transactions in that range. Please narrow the date range and try again.',
   export_too_many_rows_in: 'That range has {total} transactions, over the {limit}-row export limit. Please narrow the date range and try again.',
   export_range_too_wide: 'The export range is too wide. Please narrow it and try again.',
   export_range_too_wide_in: 'Exports support up to {max_days} days. Please narrow the range and try again.',
-  // Invoice requests (P1-2): the two 409s have different actors — the applicant
-  // checks the existing request; the admin refreshes because a colleague reviewed it.
   invoice_already_requested: 'An invoice has already been requested for this order. Check the list below for its status.',
   invoice_already_reviewed: 'This request has already been reviewed. Refresh the list to see the latest status.',
-  // Model not in the usable range (P2-2b): two keys for the same rejection with
-  // different next steps — package doesn't cover it → buy/renew; tenant policy
-  // forbids it → buying won't help, ask the admin. The `_in` variant interpolates
-  // only the model name, never the `reason` enum.
   model_not_allowed: 'This model is not in your usable range',
   model_not_allowed_in: 'Model {model} is not in your usable range',
   model_not_allowed_entitlement: 'This model requires a package that covers it. Buy or renew a package under Billing → Packages to use it.',
   model_not_allowed_policy: 'Your tenant policy does not allow this model. Ask your tenant administrator to update the allow-list.',
   model_not_allowed_buy_package: 'Buy a package',
-  // Project files (read-only browsing): the two failures need different actions —
-  // fix the project path vs. pick another file / open it with a system app. Merging
-  // them into one "failed" message would send the user to the wrong place.
   project_root_unavailable: 'The folder this project points to is not available — it may have been moved, renamed, or deleted. Pick the folder again in the project settings.',
   git_busy: 'This project still has a running turn or another git operation in progress. Try again when it finishes.',
   git_credential_not_found: 'Credential not found or unavailable',
@@ -68,12 +51,10 @@ export default {
   git_client_unsupported: 'Device projects do not support staging/commits yet. Operate on the device that owns the project.',
   git_dirty: 'The working tree has uncommitted changes. Commit or discard them before switching branches.',
   file_too_large: 'This file is too large to preview here. Open it with a system app instead.',
-  // Network & client-side (fallback when backend sends no code)
   timeout: 'Request timed out. Please try again.',
   network_error: 'Network connection failed. Please check your connection and try again.',
   payload_too_large: 'The payload is too large. Please trim it and try again.',
   http_status: 'Request failed (HTTP {status})',
-  // Server
   service_unavailable: 'Service temporarily unavailable. Please try again later.',
   internal_error: 'Something went wrong on our side. Please try again later.',
   request_failed: 'Request failed. Please try again later.',
@@ -338,15 +319,8 @@ export default {
   notion_style_high_information_density_clear_layout: "Notion style, high information density, clear layout",
   rsa2_key_pair_app_private_key_and_alipay_public_key_are_both_pem_blank_falls_back_to_the_alipay_environment_variables: "RSA2 key pair: app private key and Alipay public key are both PEM; blank falls back to the ALIPAY_* environment variables.",
   ssl_renewal_failed: "SSL renewal failed",
-  // Local mode only: endpoints the local backend (desktop-local) does not implement yet (501)
   local_mode_feature_unavailable: "This feature is not available in local mode yet (the local service does not implement this endpoint)",
-  // Local mode: local service not ready (503). Must stay distinct from the cloud
-  // rate-limit wording "Server busy" — "too many requests" vs "a local component
-  // hasn't come up". The concrete cause comes from error.response.data.detail.
   local_service_not_ready: "The local service isn't ready yet, so this action can't be completed right now. Try again in a moment; if it keeps failing, restart the app.",
-  // Schema drift (/schema-mismatch): the gateway is up but its migrations don't match
-  // the database. The wording must let the user fix it themselves, so the versions and
-  // the command get their own lines instead of being folded into one sentence.
   schema_mismatch_badge: "Database schema mismatch",
   schema_mismatch_title: "The database schema needs migrating",
   schema_mismatch_desc: "The gateway is running, but the database migration version does not match this build, so business endpoints are unavailable. Run the migration command below, then click Retry.",

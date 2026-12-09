@@ -11,16 +11,14 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-// SearchHandler provides a unified search endpoint across conversations, files, and media.
 type SearchHandler struct{}
 
 func NewSearchHandler() *SearchHandler {
 	return &SearchHandler{}
 }
 
-// SearchResult holds a single search hit.
 type SearchResult struct {
-	Type      string  `json:"type"` // message, file, media
+	Type      string  `json:"type"`
 	ID        string  `json:"id"`
 	Title     string  `json:"title"`
 	Snippet   string  `json:"snippet"`
@@ -36,12 +34,10 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 		OK(w, map[string]interface{}{"results": []interface{}{}})
 		return
 	}
-	// P0 性能：限制搜索词长度，防止全文搜索 CPU 耗尽
 	if len([]rune(q)) > 200 {
 		BadRequest(w, "search query too long (max 200 characters)")
 		return
 	}
-	// 多租户隔离修复（P0-S4）：必须按当前租户+用户过滤，否则任一租户用户可全文搜索全库。
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
 		Unauthorized(w, "missing tenant context")
@@ -56,11 +52,6 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 
 	var results []SearchResult
 
-	// 收尾2：**可选过滤** —— 会话内（`session_id`）与时间范围（`from` / `to`）。
-	//
-	// 两者都只作用于"用户自己的数据"（下面 `s.tenant_id = $2 AND s.user_id = $3` 是硬条件），
-	// 因此不引入新的越权面。**参数只拼占位符编号（$n），值一律走参数化** ——
-	// 用户输入永不进入 SQL 文本。
 	sessionFilter := strings.TrimSpace(r.URL.Query().Get("session_id"))
 	from, to, terr := parseSearchRange(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if terr != nil {
@@ -82,7 +73,6 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 		msgConds += fmt.Sprintf(" AND m.created_at < $%d", len(msgArgs))
 	}
 
-	// 1. Search messages (conversations)
 	msgRows, err := pool.Query(r.Context(),
 		`SELECT m.id, m.session_id, m.content, s.title,
 			ts_rank(to_tsvector('simple', m.content), plainto_tsquery('simple', $1)) as rank
@@ -115,7 +105,6 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// 2. Search files (from editor file list)
 	fileRows, err := pool.Query(r.Context(),
 		`SELECT id, name, file_path,
 			ts_rank(to_tsvector('simple', COALESCE(name,'')), plainto_tsquery('simple', $1)) as rank
@@ -149,11 +138,6 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// parseSearchRange 解析搜索的时间范围（收尾2）。
-//
-// 两个参数都可选。**非法格式一律拒绝（400）而不是静默忽略** —— 静默忽略会让用户以为
-// 过滤生效了，却拿到超出范围的旧结果，那比报错更误导。`to` 缺省表示"不限"（不默认取 now，
-// 这样"到今天为止"能包含当天全部）。
 func parseSearchRange(rawFrom, rawTo string) (from, to *time.Time, err error) {
 	parse := func(s string) (*time.Time, error) {
 		s = strings.TrimSpace(s)

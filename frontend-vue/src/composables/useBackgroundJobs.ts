@@ -32,8 +32,6 @@ async function refresh(sessionId: string, limit = 50): Promise<void> {
   try {
     const list = await listBackgroundJobs(sessionId, limit)
     if (refreshSeq.get(sessionId) !== seq) return
-    // SSE 可能比索引写入更早到达：保留尚未出现在列表里的非终态作业，
-    // 避免一次刷新把刚启动的作业从 UI 上抹掉。
     const merged = new Map(list.map(j => [j.job_id, j]))
     for (const prev of jobsBySession[sessionId] || []) {
       if (!merged.has(prev.job_id) && !isTerminalJob(String(prev.status))) {
@@ -60,16 +58,8 @@ function scheduleRefresh(sessionId: string): void {
   }, 250))
 }
 
-/**
- * 把 `job.started` / `job.settled` 事件并进列表。
- *
- * 事件里没有 command/output（那是作业载荷，不在旁路事件里），所以先乐观更新状态，
- * 再拉一次列表补齐命令与输出预览；事件本身保证"状态变化"不依赖轮询才可见。
- */
 function applyEvent(sessionId: string, raw: Record<string, unknown>): void {
   if (!sessionId) return
-  // 队列里还有 memory_save 等任务也会发 job.* 事件；后台任务面板只展示
-  // 用户可见的命令作业（tool_job），否则会出现没有命令的“幽灵任务”。
   if (raw.task_type && raw.task_type !== 'tool_job') return
   const jobId = String(raw.job_id || '')
   if (!jobId) return
@@ -126,9 +116,6 @@ async function kill(sessionId: string, jobId: string): Promise<void> {
     const index = list.findIndex(j => j.job_id === jobId)
     if (index >= 0) list[index] = { ...list[index], status: 'cancelled' }
     jobsBySession[sessionId] = sortJobs(list)
-    // 不立刻 refresh：引擎置 kill 标志到子进程真正退出有窗口期，此时列表仍可能
-    // 返回 running；用旧读覆盖刚写下的 cancelled 会让按钮"点了没反应"。
-    // 后续 job.settled 事件会带来真实终态。
   } finally {
     killing[jobId] = false
   }

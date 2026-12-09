@@ -1,12 +1,3 @@
-/**
- * unified diff 的轻量解析（纯函数，无 DOM）。
- *
- * 后端 edit_file 用 `difflib.unified_diff` 输出 diff
- * （python-engine/app/tools/edit_file.py），前端此前把它当普通 JSON 打印。
- * 这里只做行级分类与增删计数：着色交给 CSS，不引入额外依赖 ——
- * hunk 头里的范围数字对阅读没有帮助，完整解析器是过度设计。
- */
-
 export type DiffLineKind = 'file' | 'hunk' | 'add' | 'del' | 'context'
 
 export interface DiffLine {
@@ -18,14 +9,9 @@ export interface ParsedDiff {
   lines: DiffLine[]
   additions: number
   deletions: number
-  /** 参与改动的文件路径（已去掉 a/ b/ 前缀） */
   files: string[]
 }
 
-/**
- * 判据保守：必须出现 hunk 头（`@@`），或成对的 `---`/`+++` 文件头。
- * 只看 `+`/`-` 开头会把 Markdown 列表、`-` 分隔线误判成 diff。
- */
 export function looksLikeDiff(content: string): boolean {
   let sawOldFile = false
   for (const line of content.split('\n')) {
@@ -61,7 +47,6 @@ export function parseUnifiedDiff(content: string): ParsedDiff {
     }
   }
 
-  // split 产生的尾部空行不是 diff 内容，不进渲染序列
   while (lines.length > 0 && lines[lines.length - 1]!.kind === 'context' && lines[lines.length - 1]!.text === '') lines.pop()
   return { lines, additions, deletions, files }
 }

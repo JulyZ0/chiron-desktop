@@ -1,20 +1,3 @@
-"""用户邀请链接：一次性 token 换初始密码。
-
-Revision ID: 0010_user_invites
-Revises: 0009_personas
-Create Date: 2026-11-22
-
-## 为什么单独建表
-
-初始密码只展示一次的交付方式依赖聊天工具外传；邀请链接把"凭据交付"挪到一次性的
-HTTPS 链接上。token 只存 sha256 摘要（与 API Key 同口径），有效期 24 小时、用后即焚。
-
-## 不改 users 表
-
-`must_change_password` 状态机已经完整：邀请者设完密码仍要求首登改密（这里反过来，
-接受邀请时设的就是用户自己的密码，不再强制改）。因此只需要一张 token 表。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

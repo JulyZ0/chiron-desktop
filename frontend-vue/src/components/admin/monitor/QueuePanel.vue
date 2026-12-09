@@ -8,14 +8,6 @@ import SectionStatus from './SectionStatus.vue'
 import { useMonitorOverview } from '@/composables/useMonitorOverview'
 import { UNKNOWN, fmtDuration, fmtNum } from './format'
 
-/**
- * 「队列」面板。
- *
- * 深度 / pending / lag 来自 Redis Stream 命令（XLEN、XINFO GROUPS），最老等待来自
- * XRANGE 首条的 ID 时间戳；run 计数来自 agent_runs（DB）与 engine:run:* 租约（Redis）。
- * 任何一项读不到都显示「—」，不用 0 顶替 —— 队列深度 0 与"Redis 读不到"是两种
- * 完全相反的结论。
- */
 const { t } = useI18n()
 const { overview, loading, history } = useMonitorOverview()
 
@@ -196,8 +188,6 @@ function oldestWait(row: { oldest_wait_seconds: number | null }): string {
                   <td>{{ fmtNum(row.dlq_depth) }}</td>
                   <td>{{ oldestWait(row) }}</td>
                   <td :data-test="`stream-xack-${row.name}`">
-                    <!-- 速率是窗口采样（XACK）；无样本显示「—」并靠 title 说明只统计本进程，
-                         绝不写成 0（会把"引擎在消费"读成"消费者挂了"）。 -->
                     <span :title="row.consumption?.source || ''">
                       {{ row.consumption?.has_samples ? fmtNum(row.consumption.xack_per_minute) : UNKNOWN }}
                       <span

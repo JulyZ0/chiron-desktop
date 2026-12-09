@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * Agents 页的机器人 Tab：一条 IM 连接的行为配置。
- *
- * 连接/凭据在设置页维护；这里只编辑 Profile（模型、工具、技能、插件、知识库、
- * 人格、模式/风格/语言/思考）。保存后下一回合生效，不会重启连接。
- */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Button, Input, InputNumber, Select, Spin, Switch, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'

@@ -1,27 +1,4 @@
 <script setup lang="ts">
-/**
- * 通知中心（`/notifications`）。
- *
- * 这个页面此前**不存在**：账号菜单里有「通知中心」，`accountMenuRoute()` 也返回
- * `/notifications`，但路由表里没有这条路径 —— 点进去必然落到 404 兜底页。
- * 文案是从 SaaS 分支裁剪时残留的（支付成功 / 套餐到期 / 配额变更 / 加入团队），
- * 而本仓没有任何代码产生它们。
- *
- * 现在补齐的是**真实存在的事件**：子 Agent 运行失败（网关 `subagent_events_relay.go`
- * 的终态回调）与分享被管理员撤销（`admin_shares.go`）。两类都是用户"该知道但
- * 不一定在现场"的事 —— 这正是站内通知的边界，把每条终态都塞进来会让它变成日志流。
- *
- * ## 文案在客户端渲染
- *
- * 服务端只存 `kind` + `payload`，本页按**当前界面语言**套模板。所以历史通知也会
- * 跟着语言切换，代价是新增 kind 必须同时加三份文案 —— 缺失时会退回显示原始 key
- * （`unknown_title` + kind 本身），而不是白屏。
- *
- * ## 未读数来自服务端
- *
- * 不在这里 `items.filter(unread).length`：列表默认只取最近 50 条，本地数会随
- * 历史增长而少算。服务端那条 `COUNT(*)` 走部分索引，是常数级。
- */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Button, Card, Empty, Popconfirm, Segmented, Space, Spin, Tag, message } from 'ant-design-vue'
@@ -47,14 +24,10 @@ const loading = ref(false)
 const marking = ref(false)
 const items = ref<NotificationItem[]>([])
 const unreadCount = ref(0)
-/** 行级 loading：只标一条时要能看出点的是哪一条 */
 const markingId = ref('')
-/** 行级删除 loading */
 const deletingId = ref('')
-/** 批量清理已读 loading */
 const clearing = ref(false)
 
-/** 空态文案随筛选变化：'暂无通知' 与 '没有未读通知' 是两件事。 */
 const emptyText = computed(() =>
   filter.value === 'unread' ? t('notifications.empty_unread') : t('notifications.empty'),
 )
@@ -78,13 +51,6 @@ function switchFilter(next: Filter) {
   void load()
 }
 
-/**
- * 渲染一条通知的正文。
- *
- * payload 是自由 JSON，缺字段是**正常情况**（例如引擎没给 error_code）。
- * 每个模板都有 `*_anonymous` / `*_untitled` 这一档兜底，所以这里只做"有就用"，
- * 不为缺失字段报错 —— 一条通知显示得含糊，好过整页错误态。
- */
 function bodyText(item: NotificationItem): string {
   const p = item.payload
   const str = (k: string): string => (typeof p[k] === 'string' ? (p[k] as string) : '')
@@ -105,22 +71,16 @@ function bodyText(item: NotificationItem): string {
         : t('notifications.body.share_revoked_untitled')
     }
     default:
-      // 未知 kind：服务端比前端新时的必然结果。显示原始 key，便于排查而不用猜。
       return t('notifications.body.no_detail')
   }
 }
 
-/**
- * 分类标签。未知 kind 原样显示 —— 从前端视角它就是"一个新种类"，
- * 掩盖掉只会让排查的人以为后端没发。
- */
 function kindLabel(item: NotificationItem): string {
   const key = `notifications.kind.${item.kind}`
   const label = t(key)
   return label === key ? item.kind : label
 }
 
-/** 颜色只区分"该处理"与"被告知"：失败是警告色，撤销是中性色。 */
 function kindColor(item: NotificationItem): string {
   switch (item.kind) {
     case 'subagent_failed':
@@ -138,7 +98,6 @@ function formatTime(value: string): string {
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString()
 }
 
-/** 只有指向某个会话的通知才给"查看会话" —— 分享撤销也可能没有会话。 */
 function canOpenSession(item: NotificationItem): boolean {
   return Boolean(item.session_id)
 }
@@ -158,7 +117,6 @@ async function markOne(item: NotificationItem) {
       item.read_at = new Date().toISOString()
       unreadCount.value = Math.max(0, unreadCount.value - updated)
       announceNotificationsChanged()
-      // 在"仅未读"筛选下，标完的这一条已不属于当前视图 —— 就地移除。
       if (filter.value === 'unread') {
         items.value = items.value.filter(it => it.id !== item.id)
       }
@@ -188,7 +146,6 @@ async function markAll() {
   }
 }
 
-/** 行内删除一条（已读/未读都可删）。 */
 async function removeOne(item: NotificationItem) {
   deletingId.value = item.id
   try {
@@ -206,7 +163,6 @@ async function removeOne(item: NotificationItem) {
   }
 }
 
-/** 批量清理已读 —— 通知中心长期只增不减的主要来源就是这些已读行。 */
 async function clearRead() {
   clearing.value = true
   try {
@@ -394,7 +350,6 @@ onMounted(load)
   border-bottom: none;
 }
 
-/* 未读用左侧色条标记，而不是整行换底色：整行着色在暗色主题下会盖掉正文对比度 */
 .notification-row.is-unread {
   border-inline-start: 3px solid var(--node-indigo);
   padding-inline-start: 12px;

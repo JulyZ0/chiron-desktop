@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-/**
- * Node 版本漂移提醒：把"本地绿、CI 红"的常见来源变成一条能被看见的警告。
- *
- * ## 为什么需要
- *
- * `node:test` 的行为随主版本变化。一个真实案例：`runCommand` 的计时器全部
- * `unref()`（正确做法），测试用纯 EventEmitter 当假子进程 ⇒ 事件循环为空。
- * 在 Node 22 上 test runner 判定 `Promise resolution is still pending but the event
- * loop has already resolved` 并把后续用例标成 `cancelledByParent`；在 Node 24/25 上
- * 同样的用例是绿的。于是"本地全过、CI 红 10 条"。
- *
- * 口径：
- *   - 版本来源只有一处：`frontend-vue/.nvmrc`（CI 的 setup-node 也读它）；
- *   - 不一致时**只警告、不失败** —— 升级/降级是开发者的自由，但必须知道差异；
- *   - 一致时静默（不制造噪音）。
- *
- * 用法：node scripts/check-node-version.mjs
- */
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'

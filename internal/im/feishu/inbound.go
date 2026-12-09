@@ -13,7 +13,6 @@ import (
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
 
-// maxFeishuMediaBytes matches the bot gateway's inbound media cap.
 const maxFeishuMediaBytes = 25 * 1024 * 1024
 
 const resourceDownloadTimeout = 30 * time.Second
@@ -27,7 +26,6 @@ type fileContent struct {
 	FileName string `json:"file_name"`
 }
 
-// mentionRef 是 SDK 事件与 webhook 事件两种 mention 表示的归一化形态。
 type mentionRef struct {
 	Key    string
 	OpenID string
@@ -49,8 +47,6 @@ func sdkMentionRefs(mentions []*larkim.MentionEvent) []mentionRef {
 	return refs
 }
 
-// mentionsBot 判断消息是否 @ 了本 bot。bot open_id 未知时退回“任意 @ 均放行”
-// 的旧行为，避免因为 bot/v3/info 拉取失败而完全失聪。
 func (a *adapter) mentionsBot(mentions []mentionRef) bool {
 	botID := a.botOpenID()
 	if botID == "" {
@@ -64,8 +60,6 @@ func (a *adapter) mentionsBot(mentions []mentionRef) bool {
 	return false
 }
 
-// replaceMentionPlaceholders 把 "@_user_N" 占位符还原为可读的 "@显示名"；
-// bot 自己的占位符直接移除，模型看到的输入不再包含对 bot 的 @。
 func (a *adapter) replaceMentionPlaceholders(text string, mentions []mentionRef) string {
 	botID := a.botOpenID()
 	for _, m := range mentions {
@@ -81,8 +75,6 @@ func (a *adapter) replaceMentionPlaceholders(text string, mentions []mentionRef)
 	return strings.TrimSpace(text)
 }
 
-// parseInboundContent parses Feishu content without fetching remote resources.
-// Media loaders run later, after the gateway allowlist admits the sender.
 func (a *adapter) parseInboundContent(msgType, content, messageID string) (text string, media []bot.InboundMedia, ok bool) {
 	switch msgType {
 	case "text":
@@ -117,7 +109,6 @@ func (a *adapter) parseInboundContent(msgType, content, messageID string) (text 
 	}
 }
 
-// parsePostContent 解析富文本（post）消息：抽取文本、链接、@，并下载内嵌图片。
 func (a *adapter) parsePostContent(content, messageID string) (string, []bot.InboundMedia, bool) {
 	var post struct {
 		Title   string `json:"title"`
@@ -193,7 +184,6 @@ func (a *adapter) deferredMedia(messageID, key, typ, name, failureText string) b
 	}
 }
 
-// sdkFetchResource 经 SDK 鉴权接口下载消息资源（图片/文件）。
 func (a *adapter) sdkFetchResource(ctx context.Context, messageID, key, typ string) ([]byte, string, error) {
 	client, err := a.sdkClient()
 	if err != nil {

@@ -1,12 +1,3 @@
-/**
- * 后端稳定错误码 → 文案（zh-CN，源语言）。
- *
- * 键必须与 internal/api/error_codes.go 的 Code* 常量一一对应：
- * 后端在响应里带 `code`，前端按当前语言查本表渲染；查不到则回退响应里的 `error` 原文
- * （见 src/utils/apiError.ts 的优先级）。
- *
- * 改文案只改这里；不要改键名 —— 键是与后端约定的契约。
- */
 export default {
   apiUrl: {
     empty: "服务地址为空",
@@ -15,12 +6,10 @@ export default {
     credentialsInUrl: "服务地址不能内嵌用户名/密码",
     insecure: "远程服务必须使用 HTTPS；如确需明文，请显式开启「允许不安全连接」",
   },
-  // 认证 / 授权
   auth_required: '登录状态已失效，请重新登录',
   forbidden: '没有权限执行该操作',
   project_root_forbidden_in: '项目路径必须位于你的项目目录内：{base}',
   device_offline: '运行 Chiron 的设备当前离线；请在该电脑上打开应用后重试。',
-  // 请求
   invalid_request: '请求内容不被接受，请检查后重试',
   session_busy: '上一条回复仍在进行中。可以等它结束，或修复会话后重试',
   session_busy_repair: '修复会话',
@@ -28,32 +17,23 @@ export default {
   session_busy_auto_recover_in: '约 {time} 后自动恢复',
   session_repaired: '会话已修复，可以重新发送',
   not_found: '请求的资源不存在，可能已被删除',
-  // 限流与配额（三类失败各有**可执行动作**：稍等重试 / 找租户管理员 / 去充值）
   rate_limited: '请求过于频繁，请稍后再试',
   rate_limited_in: '请求过于频繁，请 {retry_after_seconds} 秒后重试',
   quota_exceeded: '本周期额度已用完，请联系租户管理员调整配额或升级套餐',
   insufficient_credits: '今日免费额度已用尽且余额不足，请到「计费」页充值',
   insufficient_credits_action: '去充值',
   quota_exceeded_action: '查看用量',
-  // 交易明细导出（P1-1）：两类失败都能由用户自己解决 —— 缩小时间范围
   export_too_many_rows: '时间范围内的交易记录过多，请缩小时间范围后重试',
   export_too_many_rows_in: '时间范围内有 {total} 条交易记录，超过单次导出上限 {limit} 条，请缩小时间范围后重试。',
   export_range_too_wide: '导出的时间范围过大，请缩小范围后重试',
   export_range_too_wide_in: '导出最多支持 {max_days} 天的时间范围，请缩小范围后重试。',
-  // 发票申请（P1-2）：两条 409 的**行动人不同** —— 前者由申请人处理（去看已有申请），
-  // 后者由管理员处理（多半是同事先审了）。文案必须能分开，否则用户会反复重试。
   invoice_already_requested: '这笔订单已经提交过开票申请，可在下方列表中查看进度',
   invoice_already_reviewed: '该申请已被其他管理员处理，请刷新列表查看最新状态',
-  // 模型不在可用范围（P2-2b）：两个键是**同一件事的两种归因**，动作完全不同 ——
-  // 套餐不覆盖 → 买了就可用；租户策略不允许 → 买套餐也没用，得找管理员。
-  // `_in` 变体只插值模型名，绝不插值 `reason` 枚举（否则界面会冒出 "entitlement"）。
   model_not_allowed: '当前模型不在你的可用范围内',
   model_not_allowed_in: '模型 {model} 不在你的可用范围内',
   model_not_allowed_entitlement: '这个模型需要套餐覆盖，可到「计费 → 套餐包」购买或续期后使用',
   model_not_allowed_policy: '你的租户策略未开放这个模型，请联系租户管理员调整白名单',
   model_not_allowed_buy_package: '去购买套餐',
-  // 项目文件（只读浏览）：两处失败的动作完全不同 —— 前者要去修项目路径，
-  // 后者换个文件或改用系统程序打开。合并成一句"失败"会让用户做错事。
   project_root_unavailable: '项目绑定的文件夹现在打不开，可能已被移动、重命名或删除。请在项目设置里重新选择文件夹',
   git_busy: '本项目还有正在运行的回合，或另一个 Git 操作未结束。完成后再试。',
   git_credential_not_found: '凭据不存在或不可用',
@@ -71,12 +51,10 @@ export default {
   git_client_unsupported: '设备项目暂不支持暂存/提交，请在项目所在设备上操作。',
   git_dirty: '工作区还有未提交的改动。请先提交或丢弃，再切换分支。',
   file_too_large: '这个文件太大，无法在这里预览。可以改用系统程序打开它',
-  // 网络与客户端（后端未给 code 时的兜底）
   timeout: '请求超时，请重试',
   network_error: '网络连接失败，请检查网络后重试',
   payload_too_large: '内容过大，请精简后重试',
   http_status: '请求失败（HTTP {status}）',
-  // 服务端
   service_unavailable: '服务暂时不可用，请稍后重试',
   internal_error: '服务异常，请稍后重试',
   request_failed: '请求失败，请稍后重试',
@@ -341,14 +319,8 @@ export default {
   notion_style_high_information_density_clear_layout: "Notion 风格，高信息密度，清晰排版",
   rsa2_key_pair_app_private_key_and_alipay_public_key_are_both_pem_blank_falls_back_to_the_alipay_environment_variables: "RSA2 密钥对：应用私钥与支付宝公钥均为 PEM 格式；留空则回退到环境变量 ALIPAY_*。",
   ssl_renewal_failed: "SSL 续期失败",
-  // 本地模式专用：本地后端（desktop-local）尚未实现的端点（501）
   local_mode_feature_unavailable: "本地模式暂不支持该功能（本地服务还没实现这个接口）",
-  // 本地模式专用：本地服务未就绪（503）。必须与云端限流的"服务繁忙"区分开 ——
-  // 后者是"请求太多"，前者是"本地组件还没起来"，成因与处置完全不同。
-  // 具体原因由 error.response.data.detail 带出（见 src/api/index.ts 拦截器）。
   local_service_not_ready: "本地服务还没准备好，暂时无法完成这个操作。稍等片刻再试；若一直失败，请重启应用。",
-  // schema 漂移（/schema-mismatch 页）：网关起来但数据库迁移版本与代码不符。
-  // 文案要能让人**自己动手修**，所以版本号与命令是单独的行，不要揉进一句话。
   schema_mismatch_badge: "数据库结构不一致",
   schema_mismatch_title: "数据库结构需要迁移",
   schema_mismatch_desc: "网关已启动，但数据库的迁移版本与当前程序不符，所以业务接口暂时不可用。执行下面的迁移命令后点「重试」即可。",

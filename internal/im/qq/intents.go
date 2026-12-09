@@ -6,9 +6,6 @@ import (
 	"fmt"
 )
 
-// QQ rejects Identify when it contains an intent the bot is not authorized
-// for. Try the private-guild profile first to preserve MESSAGE_CREATE support,
-// then remember a public-guild fallback for this adapter lifetime if rejected.
 const (
 	intentGuilds               = 1 << 0
 	intentGuildMembers         = 1 << 1

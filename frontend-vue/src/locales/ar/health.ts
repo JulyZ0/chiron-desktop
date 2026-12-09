@@ -1,4 +1,3 @@
-/** health 域（ar，RTL）：系统自检面板，键与 zh-CN/health.ts 一一对应。 */
 export default {
   title: 'الفحص الذاتي للنظام',
   entry: 'الفحص الذاتي',

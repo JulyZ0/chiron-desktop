@@ -1,5 +1,3 @@
-"""MCP Registry — registers MCP tools into the local Python tool registry."""
-
 from __future__ import annotations
 
 import logging
@@ -13,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 async def init_mcp(config_path: str) -> MCPClient | None:
-    """Load MCP config, connect servers, register tools. Returns client or None."""
     servers = await load_mcp_config(config_path)
     if not servers:
         return None
@@ -25,7 +22,6 @@ async def init_mcp(config_path: str) -> MCPClient | None:
         logger.error("MCP initialization failed: %s", e)
         return None
 
-    # Register each MCP tool into the local tool registry
     for tool in client.tools:
         _register_mcp_tool(client, tool)
 
@@ -34,9 +30,7 @@ async def init_mcp(config_path: str) -> MCPClient | None:
 
 
 def _register_mcp_tool(client: MCPClient, tool: MCPTool) -> None:
-    """Register a single MCP tool as a callable tool in the local registry."""
 
-    # Build JSON Schema for parameters
     properties = {}
     required = []
     if isinstance(tool.input_schema, dict):

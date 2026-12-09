@@ -1,36 +1,7 @@
-"""影子模式下的 git 子命令护栏。
-
-## 为什么需要这一层
-
-影子是 ``git worktree``，它的 ``.git`` 只是指向**真实仓库** ``.git/worktrees/<name>``
-的小文件。也就是说：对象库、refs、仓库配置、hooks 全都是**用户真实仓库的**。
-于是"影子只影响工作区"这句话只对**文件**成立，对 git 元数据不成立：
-
-* ``git branch -D`` / ``git tag -d`` / ``git gc`` / ``git worktree add`` 会改真实仓库；
-* ``git checkout <branch>`` 之后 apply 的内容可能来自另一个分支的上下文；
-* ``credential=isolated`` 下 ``git show HEAD:.env`` / ``git log -p`` / ``git config -l``
-  能读到**已提交**的密钥或带 token 的 remote URL —— 影子遮住了工作区的 ``.env``，
-  遮不住对象库。这是"项目密钥脱敏"最容易漏的一侧。
-
-## 分成两层，理由不同
-
-1. **破坏性 subcommand**：任何 credential 策略下都拦 —— 它伤的是用户仓库的元数据；
-2. **对象/配置读取**：只在 ``credential=isolated`` 下拦 —— 那里读得到脱敏没覆盖的密钥。
-   换成 ``standard`` 就不用管：那时用户本来就允许 Agent 看真实 ``.env``。
-
-## 边界（必须说清）
-
-这是**策略级**护栏，不是 git 的能力边界：它只覆盖引擎自己的 git 入口
-（``git_*`` 工具 / ``shell_exec`` / 持久 shell / 后台命令）。能绕过命令白名单的
-进程仍可直接 ``git`` 读对象库 —— 彻底的做法是 shadow-local clone（P2，见
-``tmp/shadow.md`` 里的影子缺口清单）。
-"""
-
 from __future__ import annotations
 
 from app.tools.context import get_tool_context
 
-#: 全局选项：吃一个值（`git -C dir status` 的 `dir` 不能被当成子命令）。
 _VALUE_OPTIONS: frozenset[str] = frozenset(
     {
         "-C",
@@ -47,7 +18,6 @@ _VALUE_OPTIONS: frozenset[str] = frozenset(
     }
 )
 
-#: 无条件拦截的 subcommand（伤真实仓库的 refs / 对象库 / worktree 元数据）。
 _DESTRUCTIVE: dict[str, str] = {
     "worktree": "影子本身就是一个 linked worktree，增删 worktree 会改真实仓库的 .git/worktrees",
     "gc": "会重写真实仓库的对象库，并可能回收影子正在引用的对象",
@@ -64,7 +34,6 @@ _DESTRUCTIVE: dict[str, str] = {
     "clean": "会删掉影子里的未跟踪文件（含密钥占位），使 base manifest 与磁盘脱节",
 }
 
-#: 带危险参数的 subcommand：``(subcommand, 命中的参数集, 原因)``。
 _DESTRUCTIVE_FLAGS: tuple[tuple[str, frozenset[str], str], ...] = (
     (
         "branch",
@@ -83,7 +52,6 @@ _DESTRUCTIVE_FLAGS: tuple[tuple[str, frozenset[str], str], ...] = (
     ),
 )
 
-#: ``credential=isolated`` 下拦截的 subcommand：它们能读到**已提交**的内容或仓库配置。
 _CREDENTIAL_SENSITIVE: dict[str, str] = {
     "show": "能直接读历史里的 blob（`git show HEAD:.env` 绕过影子里的占位文件）",
     "cat-file": "能直接读对象库里的历史内容",
@@ -91,7 +59,6 @@ _CREDENTIAL_SENSITIVE: dict[str, str] = {
     "reflog": "能读到历史操作与提交内容",
 }
 
-#: 会让 log/diff 输出**文件内容**的参数。
 _PATCH_FLAGS: frozenset[str] = frozenset(
     {
         "-p",
@@ -104,14 +71,12 @@ _PATCH_FLAGS: frozenset[str] = frozenset(
     }
 )
 
-#: 看起来像"提交范围/历史引用"的参数标记。
 _REVISION_MARKERS: tuple[str, ...] = ("~", "^", "..", "@{")
 
 _PREFIX = "shadow_git_denied: "
 
 
 def shadow_active() -> bool:
-    """当前回合是否在影子里执行（runtime 注入 ``shadow_root``/``workspace_mode``）。"""
     raw = get_tool_context("shadow_root")
     if raw and str(raw).strip():
         return True
@@ -120,7 +85,6 @@ def shadow_active() -> bool:
 
 
 def split_subcommand(argv: list[str]) -> tuple[str, list[str]]:
-    """剥掉全局选项，返回 ``(subcommand, 子命令参数)``；没有子命令时返回 ``("", [])``。"""
     index = 0
     items = list(argv)
     while index < len(items):
@@ -132,7 +96,6 @@ def split_subcommand(argv: list[str]) -> tuple[str, list[str]]:
             if token in _VALUE_OPTIONS:
                 index += 2
                 continue
-            # `-C=dir` / `--git-dir=...` 这类紧贴写法：整体跳过，不吞下一个 token
             index += 1
             continue
         return token, items[index + 1 :]
@@ -198,11 +161,6 @@ def _credential_reason(subcommand: str, args: list[str]) -> str | None:
 def shadow_git_denial(
     argv: list[str], *, isolated_credentials: bool | None = None
 ) -> str | None:
-    """影子里的 git 准入判定；``None`` = 放行。
-
-    ``isolated_credentials`` 留空时按当前会话策略判定；显式传入便于单测断言
-    （测试不必为了一个判定去构造 contextvar + 影子目录）。
-    """
     if not argv or not shadow_active():
         return None
     if isolated_credentials is None:
@@ -220,13 +178,10 @@ def shadow_git_denial(
     return None
 
 
-#: 会把"整个工作树"加进索引的 `git add` 形式。用它们时无法逐个确认被加入的路径，
-#: 于是密钥文件会**静默进对象库**（`git add` 之后即使不提交，blob 也已经写进 `.git`）。
 WHOLE_TREE_ADD_FLAGS = frozenset({"-A", "--all", "--no-ignore-removal", ":/"})
 
 
 def stages_whole_tree(argv: list[str]) -> bool:
-    """``git add`` 是否会整树暂存（``-A`` / ``--all`` / ``.`` / ``:/``）。纯 argv 判定。"""
     subcommand, rest = split_subcommand(argv)
     if subcommand != "add":
         return False
@@ -235,7 +190,6 @@ def stages_whole_tree(argv: list[str]) -> bool:
             continue
         if token in WHOLE_TREE_ADD_FLAGS or token == ".":
             return True
-        # 合并短选项（`-Av`）同样会整树暂存。
         if token.startswith("-") and not token.startswith("--") and "A" in token[1:]:
             return True
     return False

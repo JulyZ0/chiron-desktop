@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 受邀人设置密码（一次性邀请链接）。
- *
- * 公开页面：凭链接里的 token 换一次"设置自己的密码"，成功后跳到登录页。
- * 失败语义要分清：链接无效/过期与密码不合规都来自后端，页面就地展示。
- */
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, Button, Card, Input } from 'ant-design-vue'

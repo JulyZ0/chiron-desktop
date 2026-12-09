@@ -1,9 +1,3 @@
-/**
- * admin 域译文（ar，RTL）—— 管理后台页面。
- *
- * 键与 zh-CN/admin.ts 一一对应（scripts/check-i18n-keys.mjs 会强制校验）。
- * 含 {占位符} 的文案必须登记：vue-i18n 在键不存在时会原样返回 key 并跳过插值。
- */
 export default {
   table_label: 'جدول البيانات',
   providers: {
@@ -15,7 +9,6 @@ export default {
     base_url: 'عنوان URL الأساسي',
     empty: 'لا توجد مفاتيح مزوّدين',
     empty_hint: 'أضف مفتاح مزوّد لإدارة حالته ونقطة النهاية ووزن حركة المرور هنا.',
-    /** {name} = provider 名称 */
     configuredName: '{name} (تم تكوين المفتاح)',
   },
   keyCategories: {
@@ -268,7 +261,6 @@ export default {
   redis_latency: "زمن استجابة Redis",
   userinfo_endpoint_override: "تجاوز نقطة نهاية Userinfo",
   user_3: "🧑 مستخدم",
-  // ── D1: التشخيص الذاتي ──
   diagnostics: "تشخيص النظام",
   diagnostics_desc: "افحص الإعدادات والاعتماديات للإجابة عن حالات «تم الإعداد لكنه لا يعمل».",
   diagnostics_empty: "لا توجد عناصر تشخيص لعرضها.",
@@ -281,7 +273,6 @@ export default {
   diag_category_config: "سلامة الإعدادات",
   diag_category_capability: "توفّر القدرات",
   diag_category_other: "أخرى",
-  // ── P0-1: قائمة التحقق المجمّعة (المخطط / الجداول / المعرفة / نقاط الحفظ / الاعتماديات) ──
   diag_summary_title: "ما يعمل فعليًا",
   diag_summary_desc: "اطّلع سريعًا على العناصر التي تم إعدادها ولم تصبح فعّالة؛ كل عنصر يحمل إرشاد إصلاح.",
   diag_summary_unavailable: "تعذّر تحميل قائمة التشخيص",
@@ -289,14 +280,12 @@ export default {
   diag_sum_status_ok: "سليم",
   diag_sum_status_warn: "مشبوه",
   diag_sum_status_error: "معطّل",
-  // «غير معروف» لا يعني «معطّل»: بل «لا يمكن رؤيته» (المحرّك أو قاعدة البيانات متوقفة).
   diag_sum_status_unknown: "غير معروف",
   diag_sum_key_schema: "إصدار المخطط",
   diag_sum_key_tables: "الجداول المطلوبة",
   diag_sum_key_knowledge: "خدمة المعرفة",
   diag_sum_key_checkpoints: "حماية نقاط الحفظ",
   diag_sum_key_deps: "قناة اعتماديات Python",
-  // ── قواطع دائرة LLM: القراءات والاستعادة اليدوية ──
   breaker_title: "قواطع دائرة LLM",
   breaker_desc: "حالة القاطع لكل مزوّد على حدة؛ المحادثة والتضمين جدولان مستقلان.",
   breaker_col_provider: "المزوّد",
@@ -315,7 +304,6 @@ export default {
   breaker_state_half_open: "نصف مفتوح",
   breaker_state_open: "مفتوح",
   breaker_state_unknown: "غير معروف",
-  // ── D3: دليل الاستخدام ──
   usage_catalog: "دليل الاستخدام",
   usage_catalog_desc: "توزيع الرموز والتكلفة حسب اليوم / النموذج / المستخدم — استخدام الحصة يجيب عن «كم تبقّى»، وهذا يجيب عن «أين ذهب».",
   usage_total: "الإجمالي",
@@ -327,7 +315,6 @@ export default {
   usage_group_day: "التاريخ",
   usage_group_model: "النموذج",
   usage_group_user: "المستخدم",
-  // ── مراجعة الفواتير (P1-2، جهة الإدارة) ──
   invoice_review: "مراجعة الفواتير",
   invoice_review_desc: "طلبات الفواتير التي قدّمها المستخدمون. تُعرض الطلبات المعلّقة فقط افتراضيًا، والقرار غير قابل للتغيير — الموافقة تعني أن الفاتورة أُصدرت فعليًا خارجيًا.",
   invoice_review_filter_pending: "قيد المراجعة",
@@ -353,7 +340,6 @@ export default {
   invoice_status_pending: "قيد المراجعة",
   invoice_status_approved: "موافَق عليه",
   invoice_status_rejected: "مرفوض",
-  // ── قمع إرشاد المستخدم الجديد (P0-3) ──
   onboarding_funnel_title: "نسبة إكمال إرشاد المستخدم الجديد",
   onboarding_funnel_entered: "بدأوا الإرشاد",
   onboarding_funnel_finished: "أكملوا المسار",
@@ -362,7 +348,6 @@ export default {
   onboarding_funnel_skipped: "تم التخطي",
   onboarding_funnel_pending: "معلّقة",
   onboarding_funnel_empty: "لم يبدأ أي مستخدم الإرشاد بعد — تغطي هذه الإحصاءات الحسابات المسجَّلة بعد إطلاق الميزة فقط.",
-  // ── إدارة كتالوج الحزم (P2-2c) ──
   packages_admin_title: "كتالوج الحزم",
   packages_admin_desc: "تظهر الحزم المُعدّة هنا في تبويب «الحزم» لدى المستخدم وتؤثر على المبالغ المحصّلة فعليًا. تغيير السعر لا يمسّ الاستحقاقات المُباعة سابقًا — فقد تم التقاط نسخة منها عند الشراء.",
   packages_admin_new: "حزمة جديدة",
@@ -399,7 +384,6 @@ export default {
   packages_admin_restored_msg: "تمت إعادة عرض الحزمة",
   packages_admin_required_hint: "أدخل الاسم وأيام الصلاحية، وتأكد من صحة المعرّف والسعر و Credits",
   packages_admin_disable_hint: "بعد الإيقاف تختفي عن المستخدمين، ولا تتأثر الاستحقاقات المُباعة.",
-  // ── مصادر السوق الخارجية (لوحة الإدارة) ──
   market: {
     page_title: "سوق الموارد · المصادر الخارجية",
     page_desc: "تحدّد المصادر الخارجية من أين يجلب السوق المحتوى إلى جانب الكتالوج المدمج. كل شيء مغلق افتراضيًا: لا يبدأ هذا الجهاز بالوصول إلى عناوين خارجية إلا بعد تفعيلك.",
@@ -442,7 +426,6 @@ export default {
   share_untitled: "(محادثة بلا عنوان)",
   share_load_failed: "تعذّر تحميل المشاركات",
   share_revoke_failed: "تعذّر إبطال المشاركة",
-  // ── P1-8 عمليات المشاركة: إحصاءات الزيارات / الإبطال الجماعي ──
   share_col_views_24h: "الزيارات (24 ساعة)",
   share_col_views_total: "إجمالي الزيارات",
   share_col_last_viewed: "آخر زيارة",
@@ -459,7 +442,6 @@ export default {
   share_bulk_done: "تم إبطال {n} مشاركة",
   share_bulk_partial: "تعذّر إبطال {n} (مبطلة مسبقًا أو في مستأجر آخر)",
   share_bulk_failed: "فشل إبطال المشاركات المحددة",
-  // ── صفحة الخدمة: من يستطيع الوصول إلى هذا الجهاز ──
   userAdmin: {
     page_title: "إدارة المستخدمين",
     page_desc: "أنشئ حسابات الفريق وأدرها من هنا. كلمة المرور الأولية تُعرض مرة واحدة ويجب تغييرها عند أول دخول.",
@@ -561,9 +543,6 @@ export default {
     save_failed: "تعذّر حفظ إعدادات الخدمة",
     refresh: "تحديث",
   },
-  // ── صفحة قاعدة المعرفة: الوضع المحلي أم خدمة pageindex خارجية ──
-  // أمران لا يجوز الخلط بينهما: ① الحفظ لا يعني أن المحرّك تبنّاه؛
-  // ② في الوضع المحلي لا يمكن تعديل العنوان من هنا.
   knowledge: {
     page_title: "قاعدة المعرفة",
     page_desc: "يحدّد من يقوم بالفهرسة والاسترجاع: الخدمة المدمجة على هذا الجهاز، أم خدمة pageindex تحددها أنت.",
@@ -598,7 +577,6 @@ export default {
     saved_mode: "الوضع",
     saved_url: "عنوان الخدمة",
   },
-  // ── إدارة اعتماديّات Python (حزم pip) ──
   deps_title: "اعتماديّات Python",
   deps_desc: "اعرض وابحث وثبّت وأزل حزم pip في مفسّر المحرّك. التثبيت يغيّر بيئة التشغيل المشتركة على الجهاز بالكامل — راجع قبل التنفيذ.",
   deps_python_version: "Python {version}",
@@ -643,14 +621,12 @@ export default {
   deps_load_failed: "تعذّر قراءة الحزم المثبّتة",
   deps_action_failed: "فشل الإجراء. أعد المحاولة",
 
-  // ── تأكيد التثبيت ──
   deps_install_confirm_title: "تأكيد تثبيت الاعتماديّة",
   deps_install_confirm_ok: "تثبيت",
   deps_install_confirm_spec: "سيُنفَّذ pip install بالمتطلّب التالي:",
   deps_install_confirm_warning: "هذا يغيّر بيئة تشغيل المحرّك نفسه (مشتركة على الجهاز بالكامل). قد تؤثّر الحزم المثبّتة أو المرقّاة على ميزات أخرى، ويلزم إعادة التشغيل ليسري كل شيء.",
   deps_install_confirm_snapshot: "تُلتقط لقطة تلقائيًا قبل التنفيذ، فيمكنك التراجع إن تعطّل شيء.",
 
-  // ── اللقطات والتراجع ──
   deps_snapshot_title: "اللقطات والتراجع",
   deps_snapshot_desc: "تُلتقط لقطة تلقائيًا قبل كل تثبيت / إزالة / استعادة، ويمكنك إنشاء واحدة يدويًا. يُحتفظ بأحدث {retention} فقط (تُحذف الأقدم).",
   deps_snapshot_create: "إنشاء لقطة",
@@ -676,13 +652,11 @@ export default {
   deps_restore_missing: "ستُثبَّت (مفقودة الآن، {count})",
   deps_restore_changed: "سيُغيَّر الإصدار ({count})",
 
-  // ── تنبيه إعادة التشغيل بعد التغيير وفحص التعارضات المسبق ──
   deps_restart_banner: "تغيّرت التبعيات — أعد تشغيل المحرك لتفعيلها",
   deps_restart_banner_desc: "التثبيت / الإزالة / الاستعادة يعيد كتابة site-packages على القرص فقط، والوحدات المحمّلة مسبقًا في عملية المحرك لا تزال بالإصدار القديم. أعد تشغيل محرك Python (سطح المكتب: أغلق التطبيق وأعد فتحه؛ الخادم: أعد تشغيل عملية المحرك) قبل الاعتماد على التغيير.",
   deps_restart_banner_ack: "تمت إعادة التشغيل — تحديث",
   deps_conflict_title: "تم اكتشاف تعارض في التبعيات — تم رفض العملية",
   deps_snapshot_storage_file: "قاعدة البيانات غير متاحة: تحوّلت اللقطات إلى ملفات محلية، وقد لا ترى نسخة أخرى من المحرك هذا السجل.",
-  // ── مراقبة التشغيل (الأداء / الطابور / التخزين المؤقت) ──
   monitor_status_ok: "بيانات مكتملة",
   monitor_status_partial: "متاح جزئيًا",
   monitor_status_unavailable: "غير متاح",
@@ -794,7 +768,6 @@ export default {
   monitor_redis_hit_trend: "اتجاه إصابة Redis",
   monitor_llm_hit_trend: "اتجاه إصابة LLM",
 
-  // إدارة الشخصيات
   persona_title: "إدارة الشخصيات",
   persona_hint: "أدِر الشخصيات القابلة للاختيار في المحادثة؛ عند عدم الاختيار تُستخدم الشخصية الافتراضية (وإن لم توجد لا تُحقن).",
   persona_add: "شخصية جديدة",

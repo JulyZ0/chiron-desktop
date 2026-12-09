@@ -2,10 +2,6 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <!--
-      首次启动安装页：和 error.html 一样不依赖前端 dist 与网络，
-      因为它在应用「还没准备好」的时候就要能显示。
-    -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
@@ -149,10 +145,6 @@
     <main>
       <h1>正在准备本地环境</h1>
       <p>首次启动会创建 Python 环境并安装依赖，可能需要几分钟。之后启动会直接进入界面。</p>
-      <!--
-        本地模式要装**两套**环境（本地核心 / AI 引擎），彼此独立。没有这一行，
-        第二段进度看起来像是同一步"又失败了一次"。文案由脚本按 stage 事件的 target 填。
-      -->
       <p class="target" id="target">正在准备：本地核心</p>
       <div class="bar"><i id="progress"></i></div>
       <ol id="stages">

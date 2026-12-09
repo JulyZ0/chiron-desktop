@@ -7,12 +7,10 @@ import (
 	"sync/atomic"
 )
 
-// AtomicStore wraps a FileStore and supports atomic hot-swapping.
 type AtomicStore struct {
 	current atomic.Pointer[FileStore]
 }
 
-// NewAtomicStore creates an AtomicStore with the given initial backend.
 func NewAtomicStore(initial FileStore) *AtomicStore {
 	a := &AtomicStore{}
 	a.current.Store(&initial)
@@ -47,12 +45,10 @@ func (a *AtomicStore) List(ctx context.Context, prefix string) ([]FileInfo, erro
 	return a.load().List(ctx, prefix)
 }
 
-// Swap atomically replaces the underlying FileStore backend.
 func (a *AtomicStore) Swap(new FileStore) {
 	a.current.Store(&new)
 }
 
-// Backend returns the type name of the current backend: "local" or "s3".
 func (a *AtomicStore) Backend() string {
 	switch a.load().(type) {
 	case *LocalStore:
@@ -64,7 +60,6 @@ func (a *AtomicStore) Backend() string {
 	}
 }
 
-// LoadRaw returns the current underlying FileStore (for inspection).
 func (a *AtomicStore) LoadRaw() FileStore {
 	return a.load()
 }

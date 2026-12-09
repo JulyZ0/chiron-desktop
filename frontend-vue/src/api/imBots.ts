@@ -1,4 +1,3 @@
-/** IM 机器人连接（N15）：凭据写入即单向，响应永不包含 secret。 */
 import { api } from './index'
 
 export type IMProvider = 'feishu' | 'dingtalk' | 'qq' | 'weixin'
@@ -45,9 +44,7 @@ export interface IMConnectionInput {
     app_secret?: string
     client_secret?: string
     verification_token?: string
-    /** 钉钉 Webhook 模式：自定义机器人地址（含 access_token） */
     webhook_url?: string
-    /** 钉钉 Webhook 模式：加签密钥（可选） */
     sign_secret?: string
   }
 }
@@ -164,7 +161,6 @@ export interface FeishuRegistrationStart {
   expires_at: string
 }
 
-/** 飞书/Lark 扫码一键创建应用：返回可直接渲染成二维码的链接。 */
 export async function startFeishuRegistration(
   label: string,
   domain: IMDomain,

@@ -1,33 +1,4 @@
 #!/usr/bin/env python
-"""把 ``redis-server`` 二进制定位/拷贝到 ``desktop-local/bin/redis/``，并实测它能真的解释 Lua。
-
-**为什么需要这一步**：``app/storage/redis.py`` 的后端顺序是
-``外部 URL → 内置二进制 → fakeredis``。第二档要求 ``bin/redis/redis-server`` 存在，
-而本仓库 ``.gitignore`` 里 ``*.exe`` 是忽略的 —— 二进制**不入库**（合理：几十 MB，
-且各平台不同），所以必须有一个可复现的"就位 + 自检"动作，否则打包机上这一档会静默
-落空、退回 fakeredis，然后引擎的 Lua 脚本在运行时才炸。
-
-**为什么要连带拷 DLL**：Windows 上发行版 ``redis-server.exe`` 多是 MSYS2/MINGW 构建，
-自身不静态链接运行库。实测把 exe 单独拷走、清空 PATH 后无法启动；同目录带上
-``*.dll``（其中 ``msys-*.dll`` 是运行时）才能脱离 scoop/安装目录独立运行。
-
-用法::
-
-    # 从 PATH 找到的 redis-server 拷进 bin/redis/ 并自检
-    python desktop-local/scripts/prepare_redis.py
-
-    # 指定来源目录（某个已下载/已安装的 redis 目录）
-    python desktop-local/scripts/prepare_redis.py --from D:/scoop/apps/redis/8.6.2
-
-    # 只自检，不拷贝（CI 里验证"当前环境这一档是否可用"）
-    python desktop-local/scripts/prepare_redis.py --check
-
-    # 删掉已就位的二进制
-    python desktop-local/scripts/prepare_redis.py --clean
-
-自检内容（与 ``RedisServer.probe()`` 同一条路径）：起一个**独立端口**的实例、
-跑 8 条契约命令（含 EVAL），然后停掉并确认端口已释放。任何一条 FAIL 都以非零退出。
-"""
 
 from __future__ import annotations
 
@@ -49,19 +20,10 @@ from app.storage.redis import (  # noqa: E402
 )
 
 EXE_NAME = "redis-server.exe" if sys.platform == "win32" else "redis-server"
-# 需要一起带走的同目录文件：DLL（含 MSYS2 运行时）与随发行版附带的默认配置。
 EXTRA_GLOBS = ("*.dll", "*.conf")
 
 
 def _resolve_real_binary(exe: Path) -> Path:
-    """把 scoop/ShimGen 的 shim 解析成真身；普通二进制原样返回。
-
-    **为什么必须做**：scoop 在 ``shims/`` 下放的是一个 136KB 的转发器
-    ``redis-server.exe``，外加同名 ``redis-server.shim`` 文本记录真身路径。只把这个
-    exe 拷进 ``bin/redis/`` 后执行会报 ``Cannot open shim file for read.`` —— 它依赖
-    同目录的 .shim 元数据。实测自检因此掉到 ``backend=unavailable``，安装包里就带上了
-    一个**永远起不来的 redis**，用户侧表现为核心功能静默降级。
-    """
     if sys.platform != "win32":
         return exe
     meta = exe.with_suffix(".shim")
@@ -80,7 +42,6 @@ def _resolve_real_binary(exe: Path) -> Path:
 
 
 def _source_dir(explicit: str) -> Path:
-    """确定源目录：显式 ``--from`` 优先，否则用 PATH/内置目录里已找到的那份。"""
     if explicit:
         path = Path(explicit)
         if not path.is_dir():
@@ -89,7 +50,6 @@ def _source_dir(explicit: str) -> Path:
             raise SystemExit(f"{path} 里没有 {EXE_NAME}")
         return path
 
-    # 先看 PATH：内置目录里若已经躺着上一轮的坏 shim，不能拿它当来源（否则永远修不好）
     found: Path | None = None
     which = shutil.which(EXE_NAME)
     if which:
@@ -106,7 +66,6 @@ def _source_dir(explicit: str) -> Path:
 
 
 def install(src: Path, dest: Path) -> list[Path]:
-    """把 exe 与同目录的 DLL/conf 拷到 ``dest``，返回拷贝清单。"""
     if src.resolve() == dest.resolve():
         return []
     dest.mkdir(parents=True, exist_ok=True)
@@ -119,7 +78,6 @@ def install(src: Path, dest: Path) -> list[Path]:
 
 
 async def self_check(verbose: bool = True) -> int:
-    """真起一次内置实例并跑全量探测；返回退出码。"""
     data_dir = Path(tempfile.mkdtemp(prefix="chiron-redis-check-"))
     settings = Settings(pg_enabled=False, redis_enabled=True, data_dir=data_dir)
     binary = find_redis_binary(settings)
@@ -147,7 +105,6 @@ async def self_check(verbose: bool = True) -> int:
         print(f"FAIL {len(failed)}/{len(results)} 条命令不支持", file=sys.stderr)
         return 1
 
-    # 停止后端口必须释放：否则下次启动会撞端口，且日志里看不出谁占的
     import socket
 
     if server._port:
@@ -162,14 +119,6 @@ async def self_check(verbose: bool = True) -> int:
 
 
 def _force_utf8_stdio() -> None:
-    """把 stdout/stderr 固定成 UTF-8，不依赖宿主 locale。
-
-    **为什么必须做**：windows-latest 跑的是 en-US 镜像，stdout 默认 cp1252，
-    而本脚本的输出含中文。cp1252 编不出来就抛 UnicodeEncodeError，
-    构建会在打印进度时崩掉 —— 与构建逻辑无关，纯粹是显示层。
-
-    用 ``getattr`` 而不是直接调：pytest 的捕获对象没有 ``reconfigure``。
-    """
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:

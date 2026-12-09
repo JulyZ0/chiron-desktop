@@ -1,8 +1,3 @@
-/*
- * 迷你输入框（F10）。刻意不引主题变量：它可能在没有主界面渲染层的情况下
- * 独立显示（窗口最小化在托盘里），读不到 <html data-theme>。
- * 只用 prefers-color-scheme，与 Electron 的 nativeTheme 同源。
- */
 :root {
   color-scheme: light dark;
 }

@@ -1,35 +1,4 @@
 #!/usr/bin/env bash
-# run.sh —— P0-2 真机集成测试带：一条命令在干净容器环境跑通关键链路。
-#
-# 链路（每一步失败即退出，并打印相关容器日志尾部）：
-#
-#   1. 就绪    ：postgres / redis / migrate / gateway / python-engine / pageindex / fake-llm
-#   2. 鉴权    ：用共享 JWT_SECRET 现签 owner JWT，打 /v1/admin/database/status
-#   3. submit  ：建项目 → git init → 建会话 → 绑项目 → SSE 订阅 → POST /v1/agent/submit
-#                → 等 turn_done → 断言消息落库
-#   4. usage   ：断言 usage_events 有行**且 token 非零**（来自假 LLM 的 usage chunk）
-#   5. checkpoint：断言 project_checkpoints 有 state=ok 的行 → 时间线接口 → 回滚 200
-#   6. share   ：建分享 → **不带任何凭据** GET /v1/share/<token> 读到消息
-#   7. 知识库  ：pageindex ready + worker 心跳 + /v1/kb 可用；真实建库/上传/索引/查询
-#                （索引失败、90s 未 ready、查询空引用都是 **FAIL**，不再降级为 SKIP）
-#   8. deps    ：GET /v1/admin/deps/list
-#   9. 隔离    ：GET → PUT level=job → GET 复核 effective 一致
-#
-# 环境要求与退出码：
-#   * 需要 docker（含 compose v2 插件或 docker-compose）与 python3（签 JWT）；
-#   * 缺少 docker / 守护进程未启动 / 缺 compose / 缺 python → **退出 77（skipped）**，
-#     与 `make`/CI 的"环境不具备"约定一致，不算失败；
-#   * 任一断言失败 → 退出 1。
-#
-# 常用环境变量：
-#   KEEP_CONTAINERS=1     失败/成功后都不 compose down（排查现场用）
-#   INTEGRATION_TIMEOUT=300  等待 turn_done 的秒数
-#   INTEGRATION_*_PORT    覆盖宿主机端口（默认见下）
-#   INTEGRATION_TOKEN     直接使用外部 JWT（跳过自签；必须与网关 JWT_SECRET 匹配）
-#
-# 用法：
-#   bash scripts/integration/run.sh
-#   make integration
 
 set -u
 
@@ -54,7 +23,6 @@ FAKE_LLM_URL="http://127.0.0.1:${INTEGRATION_FAKE_LLM_PORT}"
 JWT_SECRET="integration-jwt-secret-0123456789abcdef"
 OWNER_ID="00000000-0000-0000-0000-0000000000a1"
 OWNER_EMAIL="owner@chiron.local"
-#: 容器内共享卷上的项目根（网关与引擎必须看到同一个绝对路径）。
 PROJECT_ROOT_IN_CONTAINER="/srv/chiron/projects/demo"
 
 TURN_TIMEOUT="${INTEGRATION_TIMEOUT:-300}"
@@ -66,7 +34,6 @@ START_EPOCH="$(date +%s)"
 SSE_FILE=""
 SSE_PID=""
 
-# ── 输出与失败处理 ──────────────────────────────────────────────────────
 
 log() { printf '%s\n' "$*"; }
 
@@ -93,7 +60,6 @@ dump_logs() {
 }
 
 fail_assert() {
-  # fail_assert <断言名> <原因>
   FAIL=$((FAIL + 1))
   log "FAIL  $1"
   log "      $2"
@@ -128,7 +94,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# ── 预检：docker / compose / python / curl ──────────────────────────────
 
 if ! command -v docker >/dev/null 2>&1; then
   skipped_exit "找不到 docker 命令（请安装 Docker Desktop / Docker Engine）"
@@ -166,10 +131,8 @@ command -v jq >/dev/null 2>&1 && HAVE_JQ=1
 
 compose config >/dev/null 2>&1 || skipped_exit "docker-compose.integration.yml 校验失败（先跑 docker compose config 看原因）"
 
-# ── JSON 取值（jq 优先，缺省回落 python）─────────────────────────────────
 
 jget() {
-  # jget <json> <dotted.path>；取不到输出空串（不区分 null 与缺失）
   local json="$1" path="$2"
   if [ "$HAVE_JQ" = "1" ]; then
     printf '%s' "$json" | jq -r ".$path // empty" 2>/dev/null
@@ -199,13 +162,11 @@ print("" if cur is None else cur)
 ' "$path"
 }
 
-# ── HTTP 调用 ───────────────────────────────────────────────────────────
 
 HTTP_STATUS=""
 HTTP_BODY=""
 
 http_call() {
-  # http_call <method> <path> [body] [auth=1]
   local method="$1" path="$2" body="${3:-}" auth="${4:-1}"
   local tmp code
   tmp="$(mktemp)" || fail_assert "http" "mktemp failed"
@@ -220,14 +181,12 @@ http_call() {
 }
 
 require_status() {
-  # require_status <expected> <断言名>
   if [ "$HTTP_STATUS" != "$1" ]; then
     fail_assert "$2" "期望 HTTP $1，实际 $HTTP_STATUS；响应：${HTTP_BODY:0:600}"
   fi
 }
 
 wait_http() {
-  # wait_http <url> <名称> <超时秒>
   local url="$1" name="$2" timeout="${3:-180}" i
   for ((i = 0; i < timeout; i++)); do
     if curl -fsS --max-time 3 "$url" >/dev/null 2>&1; then
@@ -238,14 +197,10 @@ wait_http() {
   fail_assert "$name 就绪" "等待 ${timeout}s 后 $url 仍不可达"
 }
 
-# ── 数据库只读断言（走网关平台 owner 端点，不依赖宿主机 psql）──────────
 
 DB_JSON=""
 
 db_query() {
-  # db_query <sql>：结果写进全局 DB_JSON。
-  # **不用命令替换调用**：fail_assert 里的 exit 在子 shell 里只会退出子 shell，
-  # 断言失败会被吞成"空结果"，后续报错点离真正原因很远。
   local sql="$1" payload
   payload="$("$PY" -c 'import json,sys; print(json.dumps({"query": sys.argv[1]}))' "$sql")"
   http_call POST /v1/admin/database/query "$payload"
@@ -253,7 +208,6 @@ db_query() {
   DB_JSON="$HTTP_BODY"
 }
 
-# ── 启动 ────────────────────────────────────────────────────────────────
 
 log "==> 启动集成环境（compose project=$PROJECT_NAME）"
 log "    compose: ${DC[*]}"
@@ -267,7 +221,6 @@ wait_http "$FAKE_LLM_URL/healthz" "fake-llm" 60
 wait_http "$PAGEINDEX_URL/healthz" "pageindex-service" 120
 log "==> 全部服务就绪，用时 $(( $(date +%s) - START_EPOCH ))s"
 
-# ── 1. 鉴权 ─────────────────────────────────────────────────────────────
 
 if [ -n "${INTEGRATION_TOKEN:-}" ]; then
   TOKEN="$INTEGRATION_TOKEN"
@@ -284,7 +237,6 @@ if [ "$(jget "$HTTP_BODY" 'data.connected')" != "True" ] && [ "$(jget "$HTTP_BOD
 fi
 ok_assert "鉴权与会话引导" "owner JWT + PG 可用"
 
-# ── 2. submit 链路：项目 → 会话 → 绑定 → 提交 → turn_done ──────────────
 
 payload="$("$PY" -c 'import json,sys; print(json.dumps({"name": "integration-demo", "root_path": sys.argv[1]}))' "$PROJECT_ROOT_IN_CONTAINER")"
 http_call POST /v1/session-map/projects "$payload"
@@ -293,7 +245,6 @@ PROJECT_ID="$(jget "$HTTP_BODY" 'data.id')"
 [ -n "$PROJECT_ID" ] || fail_assert "创建项目" "响应缺 data.id：${HTTP_BODY:0:400}"
 ok_assert "项目创建" "id=$PROJECT_ID"
 
-# 还原点前提：仓库必须存在。init 是幂等写操作（建 .git），与产品设置页同一个端点。
 http_call POST "/v1/session-map/projects/$PROJECT_ID/vcs/init"
 require_status 200 "项目 VCS 初始化（git init）"
 ok_assert "项目 VCS 初始化" "repo=true"
@@ -308,7 +259,6 @@ http_call PUT "/v1/session-map/projects/$PROJECT_ID/sessions/$SESSION_ID" '{}'
 require_status 200 "会话绑定到项目"
 ok_assert "会话绑定项目" "project=$PROJECT_ID"
 
-# SSE 必须先连：引擎事件在 turn 结束前就会发出，晚连会漏掉 turn_done。
 SSE_FILE="$(mktemp)"
 curl -sS -N --max-time "$((TURN_TIMEOUT + 30))" \
   -H "Authorization: Bearer $TOKEN" \
@@ -326,7 +276,6 @@ for ((turns = 0; turns < TURN_TIMEOUT * 2; turns++)); do
   if grep -q '"type":"turn_done"' "$SSE_FILE" 2>/dev/null; then
     break
   fi
-  # 引擎直接报 error 时不必等满超时：尽早把日志打出来。
   if grep -q '"type":"error"' "$SSE_FILE" 2>/dev/null; then
     break
   fi
@@ -346,12 +295,6 @@ MSG_JSON="$DB_JSON"
 MSG_COUNT="$(jget "$MSG_JSON" 'data.rows[0].id')"
 [ -n "$MSG_COUNT" ] || fail_assert "消息落库" "messages 表没有该会话的任何行"
 
-# ── 2b. 多租户：隐式建会话（消息先落库）的租户必须来自 claims（A3）──────
-#
-# 修前 `ensureSessionOwnedWithTitle` 硬编码 DefaultTenantID：邀请码/多租户用户
-# 经"首条消息创建会话"产生的会话落进默认租户 —— 本人列表看不见、项目侧按 claims
-# tenant 过滤也找不到。这里签一枚 tenant=2 的 token，用**一个新 session_id** 直接
-# submit（走隐式 upsert），再查库确认落到 2 而不是 1。
 TENANT2_ID=2
 TOKEN_TENANT2="$("$PY" "$ROOT/scripts/integration/mint_token.py" "$JWT_SECRET" "$OWNER_ID" "$OWNER_EMAIL" "$TENANT2_ID")" \
   || fail_assert "签发 tenant=2 JWT" "mint_token.py 执行失败"
@@ -375,7 +318,6 @@ done
   "期望 tenant_id=$TENANT2_ID，实际=$T2_TENANT —— 消息路径又写死了默认租户"
 ok_assert "隐式建会话租户来自 claims" "session=$TENANT2_SESSION tenant=$T2_TENANT"
 
-# ── 3. usage_events：非零 token ────────────────────────────────────────
 
 USAGE_SQL="SELECT COUNT(*)::int AS n, COALESCE(SUM(input_tokens),0)::int AS tin,
                   COALESCE(SUM(output_tokens),0)::int AS tout
@@ -390,7 +332,6 @@ U_OUT="$(jget "$USAGE_JSON" 'data.rows[0].tout')"
   "in=$U_IN out=$U_OUT —— 假 LLM 的 usage chunk 没被引擎带进 SSE done 事件"
 ok_assert "usage_events 非零" "rows=$U_N in=$U_IN out=$U_OUT"
 
-# ── 4. checkpoint：落库 → 时间线 → 回滚 ─────────────────────────────────
 
 CP_ID=""
 for ((turns = 0; turns < 60; turns++)); do
@@ -412,7 +353,6 @@ http_call POST "/v1/checkpoints/$CP_ID/restore" '{"allow_delete": false}'
 require_status 200 "检查点回滚（POST /v1/checkpoints/{id}/restore）"
 ok_assert "checkpoint 回滚" "id=$CP_ID"
 
-# ── 5. 分享：匿名可读 ───────────────────────────────────────────────────
 
 SHARE_PAYLOAD="$("$PY" -c '
 import json, sys
@@ -425,18 +365,14 @@ require_status 200 "创建分享"
 SHARE_ID="$(jget "$HTTP_BODY" 'data.share_id')"
 [ -n "$SHARE_ID" ] || fail_assert "创建分享" "响应缺 share_id：${HTTP_BODY:0:400}"
 
-# 关键：**不带 Authorization**（auth=0），验证免鉴权读。
 http_call GET "/v1/share/$SHARE_ID" "" 0
 require_status 200 "匿名读取 /v1/share/<token>"
 SHARED_N="$("$PY" -c 'import json,sys; d=json.load(sys.stdin); print(len(d.get("data", {}).get("messages", [])))' <<<"$HTTP_BODY" 2>/dev/null || echo 0)"
 [ "${SHARED_N:-0}" -gt 0 ] || fail_assert "匿名分享内容" "messages 为空"
 ok_assert "匿名分享可读" "token=$SHARE_ID messages=$SHARED_N"
 
-# /s/<token> 是前端的短链路由（frontend-vue/src/router/index.ts），数据面就是上面这条接口。
-# 集成带不构建前端产物，所以这里只确认短链形态，不把 HTML 断言伪装成已验证。
 skip_assert "SPA 短链 /s/<token> 的 HTML 渲染" "未构建前端产物；匿名数据面已由 /v1/share 验证"
 
-# ── 6. 知识库：服务就绪 + 真实检索命中（索引失败即 FAIL）──────────────
 
 PI_HEALTH="$(curl -sS --max-time 5 "$PAGEINDEX_URL/healthz" 2>/dev/null || true)"
 if [ "$(jget "$PI_HEALTH" 'status')" = "ready" ] || [ "$(jget "$PI_HEALTH" 'ok')" = "True" ] \
@@ -451,11 +387,6 @@ require_status 200 "知识库列表 /v1/kb"
 ok_assert "知识库接口可用" ""
 
 kb_hit_probe() {
-  # 返回 0=PASS, 1=FAIL。
-  #
-  # **不再有 SKIP 分支**：本带同时起了 pageindex-service 与 pageindex-worker，
-  # 索引失败/超时/空引用都是产品缺陷而不是"环境不具备"。修前把这些当 SKIP，
-  # 于是 schema 漂移（缺 index_engine 列）导致的**每次索引必失败**可以长期绿。
   local health alive i
   for ((i = 0; i < 30; i++)); do
     health="$(curl -sS --max-time 5 "$PAGEINDEX_URL/healthz" 2>/dev/null || true)"
@@ -476,13 +407,11 @@ kb_hit_probe() {
   local kb_id; kb_id="$(jget "$HTTP_BODY" 'data.id')"
   [ -n "$kb_id" ] || { log "    [kb] 建库响应缺 id"; return 1; }
 
-  # 生成一页合法 PDF（pageindex 自托管只收 text-based PDF），base64 后上传。
   local pdf_b64
   pdf_b64="$("$PY" - <<'PY'
 import base64
 import io
 
-# 手写一页 PDF：不依赖 reportlab。内容区必须含断言用的码词。
 text = "Chiron integration knowledge fixture. The codeword is ORANGE-COMPASS."
 stream = f"BT /F1 14 Tf 72 720 Td ({text}) Tj ET".encode()
 objects = [
@@ -528,8 +457,6 @@ PY
       ready) break ;;
       error) log "    [kb] 索引失败：${HTTP_BODY:0:400}"; return 1 ;;
     esac
-    # 状态端点现在**无条件**下发 worker 心跳（10s 缓存）：执行器没起时立刻失败，
-    # 不用等 2 分钟看门狗把它写成 error。
     alive="$(jget "$HTTP_BODY" 'data.worker_alive')"
     if [ "$alive" = "False" ] || [ "$alive" = "false" ]; then
       log "    [kb] 索引执行器未运行（status.worker_alive=false）：${HTTP_BODY:0:300}"
@@ -538,7 +465,6 @@ PY
     sleep 1
   done
   [ "$st" = "ready" ] || { log "    [kb] 90s 内未 ready（最后状态：${st:-unknown}）"; return 1; }
-  # ready 之后 status 必须能报出 worker_alive（新字段的接线探针）。
   http_call GET "/v1/kb/$kb_id/status"
   alive="$(jget "$HTTP_BODY" 'data.worker_alive')"
   [ "$alive" = "True" ] || [ "$alive" = "true" ] || {
@@ -565,7 +491,6 @@ case "$KB_RC" in
   *) fail_assert "@知识库命中" "自托管索引链路失败（见上方 [kb] 原因）" ;;
 esac
 
-# ── 7. deps list ────────────────────────────────────────────────────────
 
 http_call GET /v1/admin/deps/list
 require_status 200 "Python 依赖管理 deps list"
@@ -573,7 +498,6 @@ DEPS_N="$(jget "$HTTP_BODY" 'data.count')"
 [ "${DEPS_N:-0}" -gt 0 ] || fail_assert "deps list" "count=0（引擎 pip list 返回空）"
 ok_assert "deps list" "count=$DEPS_N"
 
-# ── 8. 隔离档切换 ───────────────────────────────────────────────────────
 
 http_call GET /v1/system/isolation
 require_status 200 "读取隔离档位"
@@ -590,11 +514,8 @@ require_status 200 "复核隔离档位"
 ISO_READBACK="$(jget "$HTTP_BODY" 'data.effective')"
 [ "$ISO_READBACK" = "$ISO_AFTER" ] || fail_assert "隔离档复核" \
   "PUT 返回 effective=$ISO_AFTER，GET 复核为 $ISO_READBACK"
-# Linux 容器里 POSIX 实现不支持 Windows 原生档位，effective 可能被归一到 none ——
-# 断言的是"切换动作被接受且读回一致"，而不是某个平台特定的档位名。
 ok_assert "隔离档切换" "before=$ISO_BEFORE after=$ISO_AFTER"
 
-# ── 收尾 ────────────────────────────────────────────────────────────────
 
 summary
 log "P0-2 集成链路全部通过。"

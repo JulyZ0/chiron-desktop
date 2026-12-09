@@ -1,15 +1,4 @@
 #!/usr/bin/env bash
-# Chiron 恢复：把 backup.sh 的产物恢复到**空环境**。
-#
-# 用法：
-#   POSTGRES_DSN='postgresql://...' CHIRON_DATA_DIR=/data \
-#   ./scripts/restore.sh /backups/chiron-2026-11-27 --yes
-#
-# 安全闸门：
-# - 必须显式 `--yes`（会覆盖目标库与卷目录）。
-# - 建议恢复到**新建的空库**；`pg_restore --clean` 会删同名对象。
-# - 恢复前先确认 `APP_SECRET` / `KMS_KEK_KEYS` 与备份时一致，否则密文配置与
-#   provider key 解不开（表现为配置为空、模型不可用，而不是报错）。
 set -euo pipefail
 
 SRC="${1:-}"

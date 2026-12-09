@@ -19,20 +19,16 @@ const TextArea = Input.TextArea
 
 const initialLoading = ref(true)
 
-// ── 数据库状态 ──
-// GET /v1/admin/database/status → { version, connected }
 interface DatabaseStatus {
   version?: string
   connected?: boolean
 }
-/** SQL 查询结果（POST /v1/admin/database/query → { columns, rows, count, truncated }） */
 interface QueryResult {
   columns?: unknown[]
   rows?: unknown[]
   count?: number
   truncated?: boolean
 }
-/** 列描述可能是字符串，也可能是 `{ name }` 对象（后端两条链路形状不同） */
 function columnName(c: unknown, fallback: string): string {
   const name = (c ?? {}) as { name?: unknown }
   return typeof name.name === 'string' && name.name ? name.name : fallback
@@ -53,8 +49,6 @@ async function loadStatus() {
   }
 }
 
-// ── 配置 ──
-// GET /v1/admin/database/configs → { configs: { k: v } }
 const configs = ref<Record<string, unknown>>({})
 const configLoading = ref(false)
 
@@ -82,8 +76,6 @@ async function loadConfigs() {
   }
 }
 
-// ── SQL 查询器（只读）──
-// POST /v1/admin/database/query { query } → { columns, rows, count, truncated }
 const queryText = ref('')
 const querying = ref(false)
 const queryResult = ref<QueryResult | null>(null)
@@ -130,8 +122,6 @@ async function executeQuery() {
   }
 }
 
-// ── 优化 ──
-// POST /v1/admin/database/optimize/{action: analyze|vacuum} { table }
 const optimizeTable = ref('')
 const optimizing = ref(false)
 
@@ -153,7 +143,6 @@ async function runOptimize(action: 'analyze' | 'vacuum') {
   }
 }
 
-// ── 工具函数 ──
 function cellText(v: unknown): string {
   if (v == null) return ''
   if (typeof v === 'object') return JSON.stringify(v)
@@ -177,7 +166,6 @@ onMounted(async () => {
     </div>
 
     <Spin :spinning="initialLoading">
-      <!-- 状态卡 -->
       <Card
         :title="$t('admin.database_status')"
         style="margin-bottom: 16px"
@@ -201,7 +189,6 @@ onMounted(async () => {
         </Descriptions>
       </Card>
 
-      <!-- 配置表 -->
       <Card
         :title="$t('admin.database_config')"
         style="margin-bottom: 16px"
@@ -220,11 +207,6 @@ onMounted(async () => {
         </AdminTable>
       </Card>
 
-      <!--
-        备份：已移除容器内备份/恢复（pg_dump/psql）。
-        企业部署使用云数据库，备份由服务商承担（快照 / PITR）—— 这里只保留说明，
-        不再提供创建/恢复入口（后端对应端点也已删除）。
-      -->
       <Card
         :title="$t('common.backup_list')"
         style="margin-bottom: 16px"
@@ -236,7 +218,6 @@ onMounted(async () => {
         />
       </Card>
 
-      <!-- SQL 查询器 -->
       <Card
         :title="$t('common.sql_query_read_only')"
         style="margin-bottom: 16px"
@@ -305,7 +286,6 @@ onMounted(async () => {
         </template>
       </Card>
 
-      <!-- 优化区 -->
       <Card
         :title="$t('admin.performance_optimization')"
         style="margin-bottom: 16px"

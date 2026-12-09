@@ -1,11 +1,9 @@
 #!/bin/bash
-# Test unified database and Redis management mode
 
 echo "=========================================="
 echo "Testing Unified DB/Redis Management"
 echo "=========================================="
 
-# Set environment variables
 export USE_UNIFIED_DB_CLIENT=true
 export USE_UNIFIED_REDIS_CLIENT=true
 export INTERNAL_TOKEN="test-token-for-development"

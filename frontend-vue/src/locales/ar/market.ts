@@ -1,13 +1,5 @@
-/**
- * سوق الموارد (/market). Keys mirror `zh-CN/market.ts` one for one.
- *
- * The same three rules drive the wording: the source is a first-class concept,
- * an unsigned item is a notice (not a blocker), and an item installed from an
- * external source starts disabled — the user must be told where to enable it.
- */
 export default {
   title: 'سوق الموارد',
-  // تسمية قصيرة لقائمة التنقّل: العنوان الكامل يُقتطع في سطر واحد
   nav: 'السوق',
   subtitle: 'تصفّح الوكلاء / المهارات / المعرفة / MCP حسب المصدر وثبّتها على الجهاز',
   search_placeholder: 'ابحث بالاسم أو الوصف أو المعرّف',

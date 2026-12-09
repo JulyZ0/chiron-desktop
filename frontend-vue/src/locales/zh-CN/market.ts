@@ -1,22 +1,10 @@
-/**
- * 资源市场（/market）。
- *
- * 三条口径决定了这里的文案：
- *   1) **来源是第一等概念** —— 同名条目在不同源是不同东西，所以每个源一个 Tab，
- *      文案里反复出现「来源」而不是笼统的「市场」；
- *   2) **签名不强制但要说明** —— `unsigned_*` 只做提醒，措辞不能像错误（不阻止安装）；
- *   3) **装完默认禁用** —— 外部源装成功 ≠ 可用，`installed_disabled_hint` 必须说清
- *      「去哪里启用」，否则用户会以为装坏了。
- */
 export default {
   title: '资源市场',
-  // 导航菜单里的短标签：菜单是单行文字，用 title 会被截断
   nav: '市场',
   subtitle: '按来源浏览 agents / skills / knowledge / mcp，装到本机工作台',
   search_placeholder: '搜索名称、描述或 ID',
   tags_all: '全部标签',
 
-  // 四类资源（与后端 market.Kind 一一对应）
   kind: {
     all: '全部',
     agent: 'Agent',
@@ -25,7 +13,6 @@ export default {
     mcp: 'MCP',
   },
 
-  // 来源：名字与信任级别分开展示 —— 名字可能重名，类型不会
   source: {
     builtin: '内置源',
     type_builtin: '内置',
@@ -37,14 +24,12 @@ export default {
     stale_source: '内容可能已过期',
   },
 
-  // 签名：只提醒，不阻止
   unsigned_badge: '未签名',
   unsigned_hint: '该条目没有发布方签名，无法校验内容完整性 —— 安装前请自行确认来源可信。',
 
   installed_badge: '已安装',
   installed_disabled_badge: '已安装（未启用）',
 
-  // 启用 / 停用（H75：装完 inert，显式信任才可用）
   enable: '启用',
   disable: '停用',
   enable_confirm_title: '启用「{name}」？',
@@ -56,7 +41,6 @@ export default {
   disable_success: '已停用「{name}」',
   quarantine_hint: '已安装但未启用：目前不会被注入、执行或连接。确认来源与权限需求后再启用。',
 
-  // 权限需求摘要（详情抽屉）
   permission: {
     env: '需要环境变量：{keys}',
     model: '需要可用模型',
@@ -106,7 +90,6 @@ export default {
   load_failed: '市场目录加载失败',
   load_failed_hint: '内置源不依赖网络，通常仍可用；外部源可能需要检查网络或配置。',
 
-  // 非致命告警（后端 warnings[].reason）。**一律本地化**，不要把原因码甩给用户。
   warn: {
     source_unreachable: '来源「{source}」当前无法访问，本次没有取到内容',
     source_invalid: '来源「{source}」返回的不是合法的市场目录',

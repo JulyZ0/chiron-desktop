@@ -12,17 +12,13 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/model"
 )
 
-// Activity 聚合最近活动（跨工作台），供前端 WorkstationNav 使用。
-//
-// Workstation 用 model.WorkstationType 而不是裸 string：六个标识此前散落在 SQL
-// 字面量里，新增一台时没有编译期检查（唯一事实源见 shared/workstations.json）。
 type Activity struct {
 	Workstation model.WorkstationType `json:"workstation"`
-	Route       string                `json:"route"`       // 跳转路由
-	Title       string                `json:"title"`       // 活动标题
-	Status      string                `json:"status"`      // 原始状态
-	StatusText  string                `json:"status_text"` // 展示文案
-	Timestamp   int64                 `json:"timestamp"`   // Unix 毫秒
+	Route       string                `json:"route"`
+	Title       string                `json:"title"`
+	Status      string                `json:"status"`
+	StatusText  string                `json:"status_text"`
+	Timestamp   int64                 `json:"timestamp"`
 }
 
 func activityStatusText(status string) string {
@@ -40,12 +36,6 @@ func activityStatusText(status string) string {
 	}
 }
 
-// handleActivities 返回当前用户跨工作台的活动（按时间倒序，租户+用户隔离）。
-// 优化：通过 UNION ALL 合并查询为单次数据库往返。
-//
-// 覆盖范围：对话 / Agent / 知识库 / 工作流四类有持久化表可查。技能与插件**没有**
-// 对应的表（技能是 python-engine/data/skills 下的文件，插件在 Python 侧 store），
-// 因此不产生活动条目 —— 这是数据源缺失，不是漏写；要补得先让它们落库。
 func handleActivities(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -69,22 +59,12 @@ func handleActivities(w http.ResponseWriter, r *http.Request) {
 	items := make([]item, 0, limit*4)
 	ctx := r.Context()
 
-	// Check if database pool is available
 	pool := db.ReadPool()
 	if pool == nil {
 		ServiceUnavailable(w, "database not available")
 		return
 	}
 
-	// Single combined query: UNION ALL across the three remaining workstations
-	// Each sub-query returns (workstation, route, title, status, ts)
-	//
-	// route 带上资源标识（?session=<id> 或 /knowledge/<kb_id>）：前端点"最近活动"
-	// 要能直达那条记录，而不是只落到列表页 —— 静态 '/agents' 让用户还得自己再找一遍。
-	//
-	// 工作台标识走 $4..$7 参数而非 SQL 字面量：字面量一旦与 model.WorkstationType
-	// 漂移，SQL 照样执行、前端拿到未知标识后静默不渲染，是最难查的一类 bug。
-	// 参数化后编译器能盯着常量，改动只需动 internal/model/workstation.go。
 	const combinedSQL = `
 		SELECT workstation, route, title, status, ts FROM (
 			SELECT $4::text as workstation, '/agents?session=' || id::text as route, COALESCE(name,'') as title, status, created_at as ts FROM agent_sessions

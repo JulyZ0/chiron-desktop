@@ -1,12 +1,3 @@
-"""
-Multi-Agent System — Claude Code 风格的子代理调度机制
-
-提供 SubAgent（子代理）和 AgentDispatcher（调度器），支持：
-- 注册命名子代理
-- 同步/异步调度子任务
-- 内置 code / review / research / test 代理
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -24,12 +15,10 @@ from app.tools.registry import ToolRegistry, registry
 logger = logging.getLogger(__name__)
 
 
-# ── 数据结构 ──────────────────────────────────────────────
 
 
 @dataclass
 class SubAgentResult:
-    """子代理执行结果"""
 
     success: bool
     output: str
@@ -39,16 +28,9 @@ class SubAgentResult:
     error: str = ""
 
 
-# ── 子代理 ────────────────────────────────────────────────
 
 
 class SubAgent:
-    """
-    可调度的子代理，拥有独立的推理循环上下文。
-
-    运行一个完整的 agent loop：构建 system prompt → 调 LLM → 解析结果，
-    最多迭代 max_turns 轮。
-    """
 
     def __init__(
         self,
@@ -72,13 +54,7 @@ class SubAgent:
         self.max_turns = max_turns
         self.max_tokens = max_tokens
         self.temperature = temperature
-        self._openai_tools: list[dict[str, Any]] | None = None  # P8: 缓存工具转换结果
-        # H38：工具执行入口可注入。
-        #
-        # 旧实现固定走 `registry.execute`，于是子 Agent **绕过** ToolGuard、服务端授权、
-        # 审批与副作用账本 —— 主 Agent 里"删文件要先确认"的规则在这里不生效。
-        # 生产调度器会注入一个走 guard 链的执行器（见 `subagent_execution.py`）；
-        # 不注入时保持原语义（独立使用/单测不受影响）。
+        self._openai_tools: list[dict[str, Any]] | None = None
         self._tool_executor = tool_executor
 
     async def run(
@@ -87,19 +63,6 @@ class SubAgent:
         context: dict[str, Any] | None = None,
         tenant_id: int = 0,
     ) -> SubAgentResult:
-        """
-        执行完整的子代理推理循环。
-
-        Args:
-            task: 用户消息内容 —— 纯文本，或 OpenAI 风格的多模态 parts 数组
-                （`[{"type":"text",...},{"type":"image_url",...}]`）。用 parts 是为了把
-                媒体库附件（图片）真正交给模型，与 SSE 链路的用户消息同一种形状。
-            context: 可选的上下文信息（会附加到 system prompt）
-            tenant_id: 租户 ID（用于 Gateway 预算/路由）
-
-        Returns:
-            SubAgentResult: 包含 output、tool_calls、token_usage、duration
-        """
         if not self._gateway:
             return SubAgentResult(
                 success=False,
@@ -113,13 +76,11 @@ class SubAgent:
         total_output_tokens = 0
         final_output = ""
 
-        # 构建 system prompt（可注入上下文）
         system_prompt = self.system_prompt
         if context:
             context_text = "\n".join(f"- {k}: {v}" for k, v in context.items())
             system_prompt = f"{system_prompt}\n\n## Context\n{context_text}"
 
-        # 将 tools 转换为 OpenAI function-calling 格式（缓存结果，P8 修复）
         openai_tools = self._openai_tools
         if openai_tools is None and self.tools:
             openai_tools = [
@@ -135,7 +96,6 @@ class SubAgent:
             ]
             self._openai_tools = openai_tools
 
-        # Agent loop
         messages: list[ChatMessage] = []
         if system_prompt:
             messages.append(ChatMessage(role="system", content=system_prompt))
@@ -154,11 +114,9 @@ class SubAgent:
                     temperature=self.temperature,
                     tools=openai_tools,
                 ):
-                    # 文本片段
                     if chunk.content:
                         response_content += chunk.content
 
-                    # 工具调用
                     if chunk.tool_calls:
                         for tc in chunk.tool_calls:
                             tool_calls.append(
@@ -169,13 +127,11 @@ class SubAgent:
                                 }
                             )
 
-                    # Token 用量
                     if chunk.input_tokens:
                         total_input_tokens += chunk.input_tokens
                     if chunk.output_tokens:
                         total_output_tokens += chunk.output_tokens
 
-                    # 完成
                     if chunk.finish_reason in ("stop", "length"):
                         break
                     if chunk.finish_reason == "error":
@@ -191,12 +147,9 @@ class SubAgent:
                             error="LLM returned error",
                         )
 
-                # 收集工具调用
                 all_tool_calls.extend(tool_calls)
 
-                # 如果有工具调用，将工具调用结果加入消息继续推理
                 if tool_calls:
-                    # Assistant 消息（带 tool_calls）
                     assistant_msg = ChatMessage(
                         role="assistant",
                         content=response_content or "",
@@ -209,10 +162,8 @@ class SubAgent:
                     )
                     messages.append(assistant_msg)
 
-                    # 工具结果消息（真实执行：走工具注册表沙箱，返回实际结果/错误）
                     from app.tools.context import set_tool_context
 
-                    # S 修复：优先用 context 携带的 user_id（缺省回退 tenant），不再用 tenant 冒充 user
                     _ctx_user = (
                         context.get("user_id") if isinstance(context, dict) else ""
                     )
@@ -238,7 +189,6 @@ class SubAgent:
                         )
                     continue
 
-                # 无工具调用 → 推理完成
                 final_output = response_content
                 break
 
@@ -269,11 +219,6 @@ class SubAgent:
             )
 
     async def _execute_tool(self, tc: dict[str, Any]) -> dict[str, Any]:
-        """执行一次工具调用（含沙箱/SSRF 防护），返回真实结果或错误。
-
-        H38：有注入执行器时**一律走它** —— 那条路径包含 ToolGuard / 服务端授权 /
-        副作用账本，与主 Agent 同一口径；只有独立使用（无注入）时才直连注册表。
-        """
         name = tc.get("name", "")
         raw_args = tc.get("arguments", "{}")
         try:
@@ -290,15 +235,9 @@ class SubAgent:
         return {"tool": name, **result}
 
 
-# ── 调度器 ────────────────────────────────────────────────
 
 
 class AgentDispatcher:
-    """
-    子代理调度器 — 注册、分发、管理子代理。
-
-    支持同步 dispatch（等待完成）和异步 dispatch_async（返回 task_id）。
-    """
 
     def __init__(
         self,
@@ -308,14 +247,11 @@ class AgentDispatcher:
     ):
         self._gateway = gateway
         self._tool_registry = tool_registry
-        # H38：主 Agent 的 runtime（有它才能让子 Agent 复用同一条执行链：
-        # ToolGuard → 服务端授权 → 副作用账本）。为空时子 Agent 退回直连注册表。
         self._runtime = runtime
         self._agents: dict[str, SubAgent] = {}
         self._active: dict[str, asyncio.Task[Any]] = {}
         self._results: dict[str, SubAgentResult] = {}
 
-    # ── 注册 ──
 
     def register_agent(
         self,
@@ -326,12 +262,8 @@ class AgentDispatcher:
         model: str = "claude-sonnet-4-20250514",
         max_turns: int = 5,
     ) -> SubAgent:
-        """注册一个命名子代理"""
         tool_executor = None
         if self._runtime is not None:
-            # 注入 guard 链执行器：子 Agent 的工具调用与主 Agent 同口径。
-            # 后台跑 ⇒ allow_approval=False，"需要确认"降级为显式拒绝（见
-            # `subagent_execution.py`）。
             from app.agent.subagent_execution import make_guarded_subagent_executor
 
             tool_executor = make_guarded_subagent_executor(self._runtime)
@@ -349,7 +281,6 @@ class AgentDispatcher:
         logger.info("Registered sub-agent: %s", name)
         return agent
 
-    # ── 同步调度 ──
 
     async def dispatch(
         self,
@@ -358,7 +289,6 @@ class AgentDispatcher:
         context: dict[str, Any] | None = None,
         tenant_id: int = 0,
     ) -> SubAgentResult:
-        """同步调度：向命名 agent 派发任务，等待完成"""
         agent = self._agents.get(name)
         if not agent:
             return SubAgentResult(
@@ -368,7 +298,6 @@ class AgentDispatcher:
             )
         return await agent.run(task, context=context, tenant_id=tenant_id)
 
-    # ── 异步调度 ──
 
     async def dispatch_async(
         self,
@@ -377,13 +306,8 @@ class AgentDispatcher:
         context: dict[str, Any] | None = None,
         tenant_id: int = 0,
     ) -> str:
-        """
-        异步调度：将任务派发到后台，立即返回 task_id。
-        用 get_result(task_id) 获取结果。
-        """
         agent = self._agents.get(name)
         if not agent:
-            # 存一个失败结果并返回 id
             task_id = str(uuid.uuid4())
             self._results[task_id] = SubAgentResult(
                 success=False,
@@ -405,21 +329,11 @@ class AgentDispatcher:
         self._active[task_id] = atask
         return task_id
 
-    # ── 获取异步结果 ──
 
     async def get_result(self, task_id: str) -> SubAgentResult | None:
-        """
-        获取异步调度的结果。
-
-        - 如果任务已完成，直接返回
-        - 如果任务仍在运行，等待完成后返回
-        - 如果 task_id 不存在，返回 None
-        """
-        # 已完成
         if task_id in self._results:
             return self._results[task_id]
 
-        # 仍在运行 → 等待
         atask = self._active.get(task_id)
         if atask:
             await atask
@@ -427,10 +341,8 @@ class AgentDispatcher:
 
         return None
 
-    # ── 查询 ──
 
     def list_agents(self) -> list[dict[str, Any]]:
-        """列出所有已注册的子代理"""
         return [
             {
                 "name": agent.name,
@@ -442,16 +354,13 @@ class AgentDispatcher:
         ]
 
     def get_agent(self, name: str) -> SubAgent | None:
-        """按名称获取子代理"""
         return self._agents.get(name)
 
     @property
     def active_count(self) -> int:
-        """当前正在执行的异步任务数"""
         return len(self._active)
 
     async def cancel_all(self) -> None:
-        """取消所有正在执行的异步任务，等待它们完成"""
         tasks = list(self._active.values())
         if not tasks:
             return
@@ -461,15 +370,9 @@ class AgentDispatcher:
         self._active.clear()
 
     def cleanup_results(self, max_age: float = 3600.0) -> int:
-        """清理过期异步结果，返回清理数量。
-
-        S 修复：原实现用 result.duration(耗时秒)当时间戳与单调钟比较，恒为假 →
-        结果永不被清理、内存无限增长。现改为有界容量淘汰（保留最近 MAX_RESULTS 条）。
-        """
         return self._bound_results()
 
     def _bound_results(self, max_results: int = 500) -> int:
-        """将 _results 有界到最近 max_results 条（dict 保持插入序）。"""
         overflow = len(self._results) - max_results
         if overflow <= 0:
             return 0
@@ -478,7 +381,6 @@ class AgentDispatcher:
         return overflow
 
 
-# ── 内置代理定义 ──────────────────────────────────────────
 
 BUILTIN_AGENTS: dict[str, dict[str, Any]] = {
     "code": {
@@ -532,11 +434,6 @@ def create_dispatcher_with_builtins(
     model: str = "claude-sonnet-4-20250514",
     runtime: Any = None,
 ) -> AgentDispatcher:
-    """创建带内置 agent 定义的 AgentDispatcher。
-
-    H38：`runtime` 非空时，内置子 Agent 注入**走 guard 链**的工具执行器
-    （ToolGuard → 服务端授权 → 副作用账本），与主 Agent 同口径。
-    """
     dispatcher = AgentDispatcher(
         gateway=gateway, tool_registry=tool_registry, runtime=runtime
     )

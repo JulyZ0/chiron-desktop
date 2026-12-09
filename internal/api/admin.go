@@ -24,10 +24,8 @@ import (
 
 var validDBName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
-// Version 是构建时注入的版本号，通过 -ldflags 注入
 var Version = "dev"
 
-// AdminHandler provides admin-only management endpoints.
 type AdminHandler struct {
 	cfg           *config.Config
 	authenticator *auth.Authenticator
@@ -37,8 +35,6 @@ type AdminHandler struct {
 	rateLimiter   *DistributedRateLimiter
 	appSecret     string
 	settingsStore *settings.Store
-	// shares 是「分享管理」端点的数据来源（默认 nil → db.GlobalDBManager）。
-	// 抽成接口只为单测：批量撤销的"部分失败"分支无法用真库覆盖。
 	shares shareQueryStore
 }
 
@@ -46,10 +42,7 @@ func NewAdminHandler(cfg *config.Config, a *auth.Authenticator, store *storage.A
 	return &AdminHandler{cfg: cfg, authenticator: a, store: store, redis: redis, pythonClient: pythonClient}
 }
 
-// RegisterRoutes adds admin endpoints to the given router under /v1/admin.
-// Caller is responsible for auth middleware.
 func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
-	// 原有端点
 	r.HandleFunc("GET /metrics", h.Metrics)
 	r.HandleFunc("GET /audit-logs", h.ListAuditLogs)
 	r.HandleFunc("GET /audit-logs/export.csv", h.ExportAuditLogs)
@@ -68,23 +61,15 @@ func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
 	})
 	r.HandleFunc("POST /users/{id}/force-logout", h.ForceLogout)
 	r.HandleFunc("GET /system", h.SystemInfo)
-	// 人格管理：原「行为塑形」的后台落点（见 personas.go 的文件头）。
 	personas := NewPersonaHandler()
 	r.HandleFunc("GET /personas", personas.ListAdmin)
 	r.HandleFunc("POST /personas", personas.Create)
 	r.HandleFunc("PUT /personas/{id}", personas.Update)
 	r.HandleFunc("DELETE /personas/{id}", personas.Delete)
 	r.HandleFunc("POST /personas/{id}/default", personas.SetDefault)
-	// D1："配了但不生效"的自诊断 —— 与部署审计同一条线，把配置陷阱与依赖断链变成可自答。
 	r.HandleFunc("GET /diagnostics", h.GetDiagnostics)
-	// P0-1：同一问题的**聚合清单**（schema / 必需表 / 知识库 / 检查点 / 依赖）。
-	// 与上面是两条独立端点：逐项体检与"五行待办"的判据不同，混在一起会互相拉扯。
 	r.HandleFunc("GET /diagnostics/summary", h.GetDiagnosticsSummary)
-	// #9 P0：扩展的统一诊断表（部署级 / 内置 / 市场目录同表）。
-	// 与上面两条是不同问题：那两条问"配置与依赖对不对"，这条问
-	// "装了什么、从哪来、实际贡献了什么能力"。
 	r.HandleFunc("GET /diagnostics/extensions", h.GetExtensionsDiagnostic)
-	// 新用户引导漏斗：逐步完成/跳过/待办计数（供管理端看完成率与流失点）。
 	r.HandleFunc("GET /onboarding/funnel", h.GetOnboardingFunnel)
 	r.HandleFunc("POST /maintenance", h.TriggerMaintenance)
 	r.HandleFunc("GET /storage", h.GetStorage)
@@ -94,78 +79,52 @@ func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
 	r.HandleFunc("PUT /redis", h.UpdateRedis)
 	r.HandleFunc("POST /redis/test", h.TestRedis)
 
-	// 新增端点：队列管理
 	r.HandleFunc("GET /queue", h.GetQueueStats)
 	r.HandleFunc("POST /queue/flush", h.FlushQueue)
 	r.HandleFunc("POST /queue/pause", h.PauseQueue)
 
-	// 新增端点：缓存监控
 	r.HandleFunc("GET /cache/stats", h.GetCacheStats)
 
-	// 新增端点：性能监控
 	r.HandleFunc("GET /performance", h.GetPerformance)
-	// 运行时监控统一数据源：性能 / 队列 / 缓存三个面板一次取全（见 admin_monitor_overview.go）。
 	r.HandleFunc("GET /monitor/overview", h.GetMonitorOverview)
-	// 引擎池存活快照（R6）：逐实例 URL / 在途任务 / RSS / CPU，来自自注册心跳。
 	r.HandleFunc("GET /engines", h.ListEngines)
-	// 邮件通道配置与测试发信（邀请邮件的数据源，见 mail_config.go）。
 	r.HandleFunc("GET /mail", h.GetMailConfig)
 	r.HandleFunc("PUT /mail", h.SaveMailConfig)
 	r.HandleFunc("POST /mail/test", h.TestMail)
-	// 租户数据导出（R10）：ZIP + 每表 NDJSON，流式输出；不含秘密与二进制原文。
 	r.HandleFunc("GET /export", h.ExportTenantData)
-	// P2：历史趋势（最近 N 小时，来自 metrics_rollup_minute；跨副本、跨重启）。
 	r.HandleFunc("GET /monitor/history", h.GetMonitorHistory)
 
-	// P0-4：保留期配置与最近一轮回收量（删除由后台周期任务执行）。
 	r.HandleFunc("GET /retention", h.GetRetentionInfo)
 	r.HandleFunc("POST /retention/run", h.RunRetentionNow)
 
-	// LLM 熔断读数与手动恢复。引擎 `/v1/gateway/reset-breaker` 早就存在，
-	// 但网关此前没有任何转发路由 —— 前端只认网关，于是这个能力实际上用不了。
 	r.HandleFunc("GET /gateway/breakers", h.GetGatewayBreakers)
 	r.HandleFunc("POST /gateway/reset-breaker", h.ResetGatewayBreaker)
 
-	// 新增端点：API Key 管理
 	r.HandleFunc("GET /api-keys", h.ListApiKeys)
-	// 运维类端点（租户/域名/数据库/Redis/模型/定时任务）—— /admin 全栈实装
 	h.registerOpsRoutes(r)
 	r.HandleFunc("POST /api-keys", h.AddApiKey)
 	r.HandleFunc("PUT /api-keys/{id}", h.UpdateApiKey)
 	r.HandleFunc("DELETE /api-keys/{id}", h.DeleteApiKey)
 
-	// 新增端点：系统设置
 	r.HandleFunc("PUT /settings", h.SaveSettings)
 	r.HandleFunc("GET /settings", h.GetSettings)
 
-	// 「服务」页：局域网/广域网访问范围与对外域名（见 admin_service.go）。
-	// 读的是"当前生效"与"已保存待生效"两组事实，写的是 system_settings 的 service 分类。
 	r.HandleFunc("GET /service", h.GetServiceInfo)
 	r.HandleFunc("PUT /service", h.SaveServiceInfo)
 
-	// 「知识库」页：本地模式 ↔ 外部 pageindex 服务（见 admin_knowledge.go）。
-	// 与「服务」页同一形态：读回"已保存"与"引擎生效中"两组事实，由页面呈现差异。
 	r.HandleFunc("GET /knowledge", h.GetKnowledgeInfo)
 	r.HandleFunc("PUT /knowledge", h.SaveKnowledgeInfo)
-	// 测试连接：让**引擎**去探候选地址（保存前就能验），响应恒 200。
 	r.HandleFunc("POST /knowledge/test", h.TestKnowledgeService)
 
 }
 
 func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 	snap := monitor.Snapshot()
-	// Map internal metric names to dashboard-expected field names
 	if v, ok := snap["requests_active"]; ok {
 		snap["concurrent_connections"] = v
 	}
-	// queue_backlog：真实的事件队列积压（Redis Stream webhook:events）。
-	// 此前误赋为 requests_total（累计请求数、单调递增），使看板把"累计请求数"
-	// 显示成"队列积压"并恒定越过告警阈值。
 	snap["queue_backlog"] = queueBacklog(r.Context())
-	// cache_hit_rate：引擎侧多级缓存总命中率（%）。此前该字段从未返回，前端恒为 0。
 	snap["cache_hit_rate"] = h.cacheHitRate(r.Context())
-	// api_latency_p99：请求耗时的 P99（毫秒），采样自 MonitoringMiddleware。
-	// 此前该字段从未返回（RequestHistogram 无写入点）。
 	snap["api_latency_p99"] = requestLatencyP99Ms()
 	OK(w, snap)
 }
@@ -178,14 +137,11 @@ type AdminUser struct {
 	Nickname string `json:"nickname,omitempty"`
 	Role     string `json:"role"`
 	Status   string `json:"status"`
-	// LastLoginAt 为空表示从未登录（团队建号后还没交付/激活）。
 	LastLoginAt string `json:"last_login_at,omitempty"`
 	CreatedAt   string `json:"created_at"`
 	UpdatedAt   string `json:"updated_at"`
 }
 
-// formatOptionalTime 把可空时间列格式化成 RFC3339；NULL 输出空串。
-// users.created_at/updated_at 在基线迁移里可空，本地引导建号曾不写这两列。
 func formatOptionalTime(t *time.Time) string {
 	if t == nil {
 		return ""
@@ -200,7 +156,6 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 分页参数
 	page := 1
 	perPage := 20
 	if p := r.URL.Query().Get("page"); p != "" {
@@ -215,7 +170,6 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	}
 	offset := (page - 1) * perPage
 
-	// 查询总数
 	var total int
 	err := db.GlobalDBManager.QueryRow(r.Context(),
 		`SELECT COUNT(*) FROM users WHERE tenant_id = $1`, tenantID).Scan(&total)
@@ -241,10 +195,6 @@ func (h *AdminHandler) ListUsers(w http.ResponseWriter, r *http.Request) {
 	users := make([]AdminUser, 0)
 	for rows.Next() {
 		var u AdminUser
-		// 必须是**可空**的 *time.Time：本地免口令引导创建的 owner 不写
-		// created_at/updated_at（见 auth_local_session.go），而 pgx 把 NULL 扫进
-		// time.Time 会 fatal 整条结果集 —— 表现为「用户管理整页 500: failed to
-		// iterate users」。这里按可空读，缺值展示为空串。
 		var createdAt, updatedAt *time.Time
 		if err := rows.Scan(&u.ID, &u.Email, &u.Username, &u.Name, &u.Nickname, &u.Role,
 			&u.Status, &u.LastLoginAt, &createdAt, &updatedAt); err != nil {
@@ -329,7 +279,6 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate role
 	if body.Role != "" && body.Role != "owner" && body.Role != "admin" && body.Role != "user" {
 		BadRequest(w, "invalid role: must be owner, admin, or user")
 		return
@@ -374,8 +323,6 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Build dynamic UPDATE with column name whitelist —— tenant_id 作为额外 WHERE 条件防越权
-	// S 安全修复：列名必须来自白名单，防止 SQL 注入
 	userColumnMap := map[string]string{
 		"email":    "email",
 		"username": "username",
@@ -458,8 +405,6 @@ func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 软删除：保留消息归属与审计。邮箱/用户名改写为按 id 唯一的值，
-	// 释放 (tenant_id, email) 与 (tenant_id, lower(username)) 的唯一约束。
 	if _, err := db.GlobalDBManager.Exec(r.Context(),
 		`UPDATE users
 		    SET status = 'deleted',
@@ -470,7 +415,6 @@ func (h *AdminHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 		logAndRespond(w, err, http.StatusInternalServerError, "delete user failed")
 		return
 	}
-	// 删除后必须立刻失效：只标状态的话，已签发的 token 还能继续用。
 	if err := revokeUserSessions(r.Context(), id); err != nil {
 		slog.Warn("user deleted but session revoke failed", "user_id", id, "error", err)
 	}
@@ -496,7 +440,7 @@ func (h *AdminHandler) SystemInfo(w http.ResponseWriter, r *http.Request) {
 
 func (h *AdminHandler) TriggerMaintenance(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Action string `json:"action"` // vacuum | reindex | analyze | flush_cache
+		Action string `json:"action"`
 	}
 	if err := DecodeJSON(w, r, &body); err != nil {
 		BadRequest(w, "action is required (vacuum, reindex, analyze, flush_cache)")
@@ -527,13 +471,11 @@ func (h *AdminHandler) TriggerMaintenance(w http.ResponseWriter, r *http.Request
 	case "flush_cache":
 		if db.Redis != nil {
 			const prefix = "chiron_cache:*"
-			// 跨节点扫描：Cluster 下 SCAN 只覆盖单个节点，直接用 Lua/Scan 会漏清其它 master 的缓存。
 			keys, err := db.Redis.ScanAll(r.Context(), prefix, 500)
 			if err != nil {
 				logAndRespond(w, err, http.StatusInternalServerError, "flush_cache failed")
 				return
 			}
-			// 分批 UNLINK（非阻塞释放，避免 DEL 大 key 时卡住服务端，也避免单命令过大）
 			deleted := 0
 			const batch = 500
 			for i := 0; i < len(keys); i += batch {
@@ -563,25 +505,21 @@ func (h *AdminHandler) TriggerMaintenance(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// dbNameFromDSN extracts the database name from POSTGRES_DSN environment variable.
 func dbNameFromDSN() string {
 	dsn := os.Getenv("POSTGRES_DSN")
 	if dsn == "" {
-		return "chiron" // fallback
+		return "chiron"
 	}
-	// Parse URL format: postgres://user:pass@host:port/dbname?params
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return "chiron"
 	}
 	if u.Path != "" && u.Path != "/" {
-		// Path is /dbname — trim leading slash
 		return u.Path[1:]
 	}
 	return "chiron"
 }
 
-// ─── Storage Management ────────────────────────────────────────────
 
 type StorageConfig struct {
 	Backend     string `json:"backend"`
@@ -656,8 +594,6 @@ func (h *AdminHandler) UpdateStorage(w http.ResponseWriter, r *http.Request) {
 
 	h.store.Swap(newStore)
 
-	// 持久化到 system_settings（重启后仍生效）+ 跨副本广播（其它副本即时一致）。
-	// 此前这两个端点只做**本实例内存** Swap：重启即丢、多副本各说各话。
 	cfgMap := storageConfigMap(body.Backend, body.S3Endpoint, body.S3Bucket, body.S3AccessKey, body.S3SecretKey, body.S3UseSSL)
 	userID := ""
 	if claims := auth.GetClaims(r.Context()); claims != nil {
@@ -740,7 +676,6 @@ func (h *AdminHandler) TestStorage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ─── Redis Management ────────────────────────────────────────────
 
 func (h *AdminHandler) GetRedis(w http.ResponseWriter, r *http.Request) {
 	if h.redis == nil {

@@ -1,16 +1,3 @@
-"""Agent 运行中断（**真取消**）—— ACP `session/cancel` 的引擎侧前置。
-
-**为什么不是"客户端停止读 SSE"**：那样引擎仍在跑、仍在烧 token、仍可能写文件 —— 用户以为停了
-实际没停。真取消要求**引擎自己**在轮次边界停下来。
-
-**为什么只在轮次边界检查**：轮次之间是唯一"没有半成品"的点。工具执行到一半被打断会留下说不清
-的现场（与 C1 的 `pending_tool_calls` 同一类问题）。代价是取消最多延迟一轮 —— 这是刻意的取舍：
-宁可慢一点，也不要一个状态说不清的工作区。
-
-**跨副本**：中断请求可能落在与 run 不同的引擎副本上（网关按 session 路由，不保证同副本），
-所以信号要落 Redis；同时保留一个进程内标志作为**快路径**（同副本时零网络往返）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -20,10 +7,8 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: 信号存活时间（秒）。够一轮跑完即可；过期自动消失，避免"上一次的取消"误伤下一次会话。
 INTERRUPT_TTL_SECONDS = 300
 
-#: 进程内快路径：session_id → (run_token, generation, 置位时间)。
 _LOCAL: dict[str, tuple[str, int, float]] = {}
 
 
@@ -73,7 +58,6 @@ def _is_legacy_local(value: tuple[str, int, float] | None) -> bool:
 
 
 def interrupt_key(session_id: str) -> str:
-    """Redis 键名（与 `run_registry.run_key` 同一命名约定）。"""
     from app.redis_keys import rkey
 
     return rkey("engine:interrupt:") + session_id
@@ -94,7 +78,6 @@ async def _resolve_redis(redis: Any = None) -> Any:
 def request_interrupt_local(
     session_id: str, *, run_token: str = "", generation: int = 0
 ) -> None:
-    """只置本地标志（同副本快速路径 / 测试用）。"""
     if session_id:
         token, gen = _fence_for(session_id, run_token, generation)
         if run_token and (not token or gen < 1):
@@ -108,11 +91,6 @@ def request_interrupt_local(
 async def request_interrupt(
     session_id: str, *, redis: Any = None, run_token: str = "", generation: int = 0
 ) -> bool:
-    """置位中断信号（本地 + Redis）。
-
-    返回 **Redis 是否置位成功**。Redis 失败**不影响**本地置位 —— 同副本的 run 照样能停下来；
-    只有"run 在别的副本"这一种情况会因此失效，而那种情况下请求方本来就拿不到本地的 run。
-    """
     if not session_id:
         return False
     token, gen = _fence_for(session_id, run_token, generation)
@@ -171,14 +149,6 @@ async def request_interrupt(
 async def is_interrupted(
     session_id: str, *, redis: Any = None, run_token: str = "", generation: int = 0
 ) -> bool:
-    """查中断信号：**先本地**（免费），未置位才查 Redis（跨副本）。
-
-    顺序有意如此：绝大多数取消来自同一副本（用户在同一个连接上点了取消），本地命中时不必付
-    网络往返；跨副本是少数情况，那时才查 Redis。
-
-    **读不到等于没被取消**（`None` 折成 `False`）：run 循环不该因为 Redis 抽风就停下。
-    需要区分"确认没有信号"与"读不到"的调用方（收尾判据）用 :func:`probe_interrupt`。
-    """
     return bool(
         await probe_interrupt(
             session_id, redis=redis, run_token=run_token, generation=generation
@@ -193,14 +163,6 @@ async def probe_interrupt(
     run_token: str = "",
     generation: int = 0,
 ) -> bool | None:
-    """三态查中断信号：`True` 被叫停 / `False` 确认没有信号 / `None` 读不到。
-
-    为什么要三态：run 收尾时要判断"这次中断是不是用户下的令" —— 有令写终态
-    `cancelled`，无令保留现场待续跑。把"读不到"混进 `False` 会让**用户刚停掉、
-    而 Redis 恰好不可用**的 run 被当成外因中断，等 Redis 恢复后被 reconciler
-    自动复活并继续烧 token。折进 `True` 又会把断线/超时错判成用户意图、销毁现场。
-    两种折法都错，所以这里把"不知道"如实暴露出来，让调用方自己选保守方向。
-    """
     if not session_id:
         return False
     token, gen = _fence_for(session_id, run_token, generation)
@@ -223,11 +185,6 @@ async def probe_interrupt(
 async def clear_interrupt(
     session_id: str, *, redis: Any = None, run_token: str = "", generation: int = 0
 ) -> None:
-    """清除信号（run 收尾时调用）。
-
-    **不清会误伤下一次会话** —— 同一个 `session_id` 的下一次 run 会在第一轮就"被取消"，
-    而用户会以为自己什么都没做。这是本模块最容易漏的一步。
-    """
     token, gen = _fence_for(session_id, run_token, generation)
     if run_token and (not token or gen < 1):
         return
@@ -257,7 +214,6 @@ async def clear_interrupt(
         logger.warning("interrupt: failed to clear redis flag: %s", exc)
 
 
-# Only the current owner may create a cancellation signal.
 _REQUEST_LUA = """
 local cur = redis.call('GET', KEYS[1])
 if not cur then return 0 end
@@ -270,7 +226,6 @@ redis.call('SET', KEYS[2], ARGV[3], 'EX', ARGV[4])
 return 1
 """
 
-# Legacy callers may create/refresh a legacy signal, but never replace a fenced one.
 _REQUEST_LEGACY_LUA = """
 local cur = redis.call('GET', KEYS[1])
 if cur and cur ~= '1' then return 0 end
@@ -278,7 +233,6 @@ redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
 return 1
 """
 
-# Clear only a matching signal while the same owner is still registered.
 _CLEAR_LUA = """
 local owner = redis.call('GET', KEYS[1])
 if owner then
@@ -298,7 +252,6 @@ end
 return 0
 """
 
-# An unfenced cleanup may remove only the legacy value, atomically.
 _CLEAR_LEGACY_LUA = """
 local cur = redis.call('GET', KEYS[1])
 if cur == '1' then

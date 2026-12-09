@@ -1,13 +1,3 @@
-// Package dingtalk 的 Webhook 模式适配器。
-//
-// 边界（现实中必须说清楚）：钉钉「自定义机器人」只提供**出站** webhook，
-// 它不能接收用户消息。想双向对话只能用企业内部应用 + Stream 模式。
-// 因此这个适配器实现的是「通知机器人」：连接建立后可以主动推送文本，
-// 不存在入站消息 —— Messages() 永远不产出。设置页会把这类连接标为「仅通知」，
-// 不显示「绑定账号」。
-//
-// 为什么仍然实现完整的 bot.Adapter：连接表、凭据加密、启用/停用、测试发送
-// 这些生命周期与其它平台一致；为通知再建一套平行的存储只会多一份要维护的凭据路径。
 package dingtalk
 
 import (
@@ -32,22 +22,17 @@ import (
 )
 
 const (
-	// webhookSendPath 是自定义机器人发送消息的固定路径。
 	webhookSendPath = "/robot/send"
-	// webhookSendTimeout 单条通知的超时。
 	webhookSendTimeout = 15 * time.Second
-	// webhookMaxResponseBytes 读取响应体的上限，避免异常端点撑爆内存。
 	webhookMaxResponseBytes = 64 << 10
 )
 
-// webhookAdapter 是钉钉自定义机器人的出站适配器。
 type webhookAdapter struct {
 	cfg    config.DingtalkBotConfig
 	logger *slog.Logger
 	msgCh  chan bot.InboundMessage
 
 	httpClient *http.Client
-	// allowedHosts 与 allowHTTP 属于实例，避免测试修改包级安全策略。
 	allowedHosts []string
 	allowHTTP    bool
 
@@ -55,7 +40,6 @@ type webhookAdapter struct {
 	once   sync.Once
 }
 
-// NewWebhook 创建钉钉 Webhook（通知）适配器。
 func NewWebhook(cfg config.DingtalkBotConfig, logger *slog.Logger) bot.Adapter {
 	return &webhookAdapter{
 		cfg:          cfg,
@@ -74,9 +58,6 @@ func (a *webhookAdapter) Start(ctx context.Context) error {
 	}
 	ctx, a.cancel = context.WithCancel(ctx)
 	a.msgCh = make(chan bot.InboundMessage)
-	// Webhook 机器人无入站消息。channel 保持打开：runtime 的 dispatchLoop 会在
-	// ctx 取消时退出（Stop 会 cancel），这里不需要额外把 channel 关掉 —— 关闭
-	// 反而会让连接在启动后立刻被当作"消息源结束"。
 	return nil
 }
 
@@ -103,7 +84,6 @@ func (a *webhookAdapter) SendTyping(context.Context, string) error { return nil 
 
 func (a *webhookAdapter) Messages() <-chan bot.InboundMessage { return a.msgCh }
 
-// TestSend 发一条固定的连通性消息（不依赖"先收到用户消息"）。
 func (a *webhookAdapter) TestSend(ctx context.Context, text string) (bot.SendResult, error) {
 	return a.Send(ctx, bot.OutboundMessage{Text: text})
 }
@@ -125,9 +105,6 @@ func (a *webhookAdapter) validateConfig() error {
 	return nil
 }
 
-// ValidateWebhookURL 供 API 层在建连接时先拦一次。与适配器启动时同一判据：
-// 只接受 https + oapi.dingtalk.com/robot/send + access_token，避免把 SSRF
-// 面留到"连接已保存、后台启动失败"才暴露。
 func ValidateWebhookURL(raw string) error {
 	u, err := parseWebhookURL(raw)
 	if err != nil {

@@ -1,22 +1,3 @@
-"""子 Agent Profile（定义层）—— 复用 ``agents`` 表，``kind='subagent'``。
-
-设计见 ``python-engine/app/subagent/``。承载列的选择（重要）：
-
-* ``system_prompt`` / ``max_turns`` / ``timeout_seconds`` / ``skills`` / ``plugins`` /
-  ``workflows`` / ``kb_id`` / ``visibility`` —— 直接复用既有列；
-* ``model`` / ``effort`` 与 Profile 专属项（``allowed_tools`` / ``disallowed_tools`` /
-  ``read_only`` / ``write_paths`` / ``max_depth`` / ``output_max_chars`` /
-  ``summary_max_chars`` / ``isolation``）—— 放 ``llm_config`` JSON，形如::
-
-      {"model": "deepseek-chat", "effort": "high",
-       "subagent": {"read_only": true, "allowed_tools": ["read_file", "grep"],
-                    "write_paths": ["docs/"]}}
-
-  也兼容 ``llm_config`` 顶层直接写这些键。**不放在 ``tools`` 列**：该列的既有语义是
-  "工具定义数组"（Go 网关会把它作为 ``tools`` 透传给引擎），复用会与既有语义冲突。
-
-本模块只做「DB 行 → ProfileSpec」的解析与校验，不涉及执行。
-"""
 from __future__ import annotations
 
 import json
@@ -29,12 +10,11 @@ from app.tools.context import to_tenant_int
 
 logger = logging.getLogger(__name__)
 
-# ── 默认值（与运行层一致）──
 DEFAULT_MAX_TURNS = 5
 DEFAULT_TIMEOUT_SECONDS = 120
-DEFAULT_MAX_DEPTH = 1            # 默认禁止子 Agent 再委派（对标 Claude Code 默认不给 Agent 工具）
-DEFAULT_OUTPUT_MAX_CHARS = 2000  # L2 回传父上下文的上限
-DEFAULT_SUMMARY_MAX_CHARS = 4000  # L1 摘要上限
+DEFAULT_MAX_DEPTH = 1
+DEFAULT_OUTPUT_MAX_CHARS = 2000
+DEFAULT_SUMMARY_MAX_CHARS = 4000
 PROFILE_KIND = "subagent"
 
 LOAD_PROFILE_SQL = """
@@ -51,7 +31,6 @@ SELECT id, name, description, system_prompt, llm_config, max_turns, timeout_seco
 
 @dataclass(frozen=True)
 class ProfileSpec:
-    """解析后的 Profile（不可变，供 SubAgentRunner 装配子 Agent）。"""
 
     id: str = ""
     name: str = ""
@@ -60,9 +39,6 @@ class ProfileSpec:
     allowed_tools: tuple[str, ...] = ()
     disallowed_tools: tuple[str, ...] = ()
     read_only: bool = False
-    #: R2：这个 worker **声明**要写的路径（相对工作区或绝对路径，目录用尾部分隔符标记）。
-    #: 只在开启写路径仲裁（`settings.subagent_write_arbitration`）时生效：
-    #: 声明了 ⇒ 与其它可写委派按路径冲突排队；空 ⇒ 可写时按整工作区独占。
     write_paths: tuple[str, ...] = ()
     model: str = ""
     effort: str = ""
@@ -77,7 +53,6 @@ class ProfileSpec:
     kb_id: str = ""
 
     def llm_config(self) -> dict[str, Any]:
-        """转成 ``AgentTask.llm_config``：只在非空时注入，避免覆盖租户/会话默认。"""
         cfg: dict[str, Any] = {}
         if self.model:
             cfg["model"] = self.model
@@ -86,11 +61,9 @@ class ProfileSpec:
         return cfg
 
 
-# ── 解析 helpers（容错优先：脏数据不应让子 Agent 起不来）──
 
 
 def _as_tuple(value: Any) -> tuple[str, ...]:
-    """JSON 数组 / 逗号串 / None → 字符串元组。"""
     if value is None:
         return ()
     if isinstance(value, str):
@@ -123,7 +96,6 @@ def _as_bool(value: Any, default: bool = False) -> bool:
 
 
 def _as_mapping(value: Any) -> dict[str, Any]:
-    """JSONB 列（可能是 dict / JSON 字符串 / None）→ dict。"""
     if isinstance(value, Mapping):
         return dict(value)
     if isinstance(value, str) and value.strip():
@@ -136,10 +108,6 @@ def _as_mapping(value: Any) -> dict[str, Any]:
 
 
 def parse_profile_row(row: Mapping[str, Any]) -> ProfileSpec:
-    """把 ``agents`` 行解析为 :class:`ProfileSpec`。
-
-    读取顺序：``llm_config["subagent"]`` 子对象 → ``llm_config`` 顶层同名键 → 默认值。
-    """
     llm = _as_mapping(row.get("llm_config"))
     sub = _as_mapping(llm.get("subagent"))
 
@@ -178,11 +146,6 @@ async def load_profile(
     tenant_id: int = 0,
     user_id: str = "",
 ) -> ProfileSpec | None:
-    """按 id 或 name 加载 Profile（限 ``kind='subagent'`` 且同租户）。
-
-    ``pool`` 为 ``app.db.get_pool()`` 返回的对象（asyncpg / 统一客户端均可，需支持 ``fetchrow``）。
-    查不到 / 表不可用 / 不是 Profile 时返回 ``None``，调用方回退为通用子 Agent。
-    """
     ref = (ref or "").strip()
     if not ref:
         return None

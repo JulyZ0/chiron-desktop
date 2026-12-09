@@ -19,21 +19,8 @@ import (
 	"time"
 )
 
-// mail_mime.go —— 邮件报文的 **MIME 组装**。
-//
-// 由 mail.go 按职责拆出（L3-4 批次 A，同包纯移动，逐字未改）。
-//
-// 为什么单独一个文件：MIME 组装是**纯函数**——给配置与消息，吐一个字节数组，
-// 不触碰网络、不解密凭据、不读数据库。把它与 SMTP 发送、HTTP 通道、
-// 地址规范化放在一起，会让「改一行编码逻辑」和「改一次发送超时」在同一个
-// 900 行文件里互相干扰。这里的每个函数都能单独写表驱动测试。
 
-// ── MIME 组装 ───────────────────────────────────────────
 
-// buildMIMEMessage 组装完整 RFC 5322 报文（含附件）。
-// 结构：无附件 → text/html|text/plain 或 multipart/alternative；
-//
-//	有附件 → multipart/mixed[ multipart/alternative[...], attachment... ]
 func buildMIMEMessage(cfg *MailConfig, msg *MailMessage, from string) ([]byte, error) {
 	var buf bytes.Buffer
 	name, addr := parseMailbox(from)
@@ -78,7 +65,6 @@ func buildMIMEMessage(cfg *MailConfig, msg *MailMessage, from string) ([]byte, e
 		return buf.Bytes(), nil
 	}
 
-	// multipart/mixed：正文 + 附件
 	mw := multipart.NewWriter(&buf)
 	buf.WriteString("Content-Type: multipart/mixed; boundary=" + strconv.Quote(mw.Boundary()) + "\r\n\r\n")
 	if err := writeBodyPart(mw, msg); err != nil {
@@ -95,7 +81,6 @@ func buildMIMEMessage(cfg *MailConfig, msg *MailMessage, from string) ([]byte, e
 	return buf.Bytes(), nil
 }
 
-// writeAlternativeBody 写出 multipart/alternative（plain + html）。
 func writeAlternativeBody(buf *bytes.Buffer, msg *MailMessage) error {
 	var inner bytes.Buffer
 	aw := multipart.NewWriter(&inner)
@@ -126,7 +111,6 @@ func writeAlternativeParts(w *multipart.Writer, msg *MailMessage) error {
 	return nil
 }
 
-// writeBodyPart 在 multipart/mixed 中写正文（一个 alternative 子部件）。
 func writeBodyPart(w *multipart.Writer, msg *MailMessage) error {
 	var inner bytes.Buffer
 	aw := multipart.NewWriter(&inner)
@@ -160,7 +144,6 @@ func writeTextPart(w *multipart.Writer, contentType, body string) error {
 	return nil
 }
 
-// writeAttachmentPart 写一个附件部件；Content 为空时按 FilePath 读盘。
 func writeAttachmentPart(w *multipart.Writer, att MailAttachment) error {
 	content, err := att.resolve()
 	if err != nil {
@@ -187,7 +170,6 @@ func writeAttachmentPart(w *multipart.Writer, att MailAttachment) error {
 	return nil
 }
 
-// resolve 解析附件内容：优先 Content，其次 FilePath（本地读盘，10MB 上限）。
 func (a MailAttachment) resolve() ([]byte, error) {
 	if len(a.Content) > 0 {
 		if len(a.Content) > MaxMailAttachmentBytes {
@@ -214,8 +196,6 @@ func (a MailAttachment) resolve() ([]byte, error) {
 	return data, nil
 }
 
-// contentDisposition 生成附件的 Content-Disposition 值：
-// 纯 ASCII 文件名用 filename=，含非 ASCII 时补 RFC 2231 的 filename*=。
 func contentDisposition(filename string) string {
 	if filename == "" {
 		return "attachment"
@@ -232,7 +212,6 @@ func contentDisposition(filename string) string {
 	return `attachment; filename="` + fallback + `"; filename*=UTF-8''` + url.PathEscape(filename)
 }
 
-// writeAddrHeader 写出地址头：有显示名时用 "显示名 <addr>"，显示名非 ASCII 时按 RFC 2047 编码。
 func writeAddrHeader(buf *bytes.Buffer, key, display, addr string) {
 	if display == "" {
 		buf.WriteString(key + ": " + addr + "\r\n")
@@ -241,7 +220,6 @@ func writeAddrHeader(buf *bytes.Buffer, key, display, addr string) {
 	buf.WriteString(key + ": " + encodeHeader(display) + " <" + addr + ">\r\n")
 }
 
-// parseMailbox 拆分 "显示名 <addr>" 或裸地址。
 func parseMailbox(raw string) (name, addr string) {
 	if a, err := mail.ParseAddress(raw); err == nil {
 		return a.Name, a.Address
@@ -249,10 +227,8 @@ func parseMailbox(raw string) (name, addr string) {
 	return "", strings.TrimSpace(raw)
 }
 
-// encodeHeader 对含非 ASCII 的头值做 RFC 2047 编码。
 func encodeHeader(v string) string {
 	if isASCII(v) {
-		// 折叠掉头注入：换行符一律剔除（值可能来自后台配置）
 		return strings.NewReplacer("\r", " ", "\n", " ").Replace(v)
 	}
 	return mime.QEncoding.Encode("UTF-8", strings.NewReplacer("\r", " ", "\n", " ").Replace(v))
@@ -267,7 +243,6 @@ func isASCII(s string) bool {
 	return true
 }
 
-// writeBase64Lines 以 76 字符折行写出 Base64（RFC 2045 要求的行长）。
 func writeBase64Lines(w io.Writer, data []byte) {
 	enc := base64.StdEncoding.EncodeToString(data)
 	for len(enc) > 76 {
@@ -279,7 +254,6 @@ func writeBase64Lines(w io.Writer, data []byte) {
 	}
 }
 
-// newMessageID 生成形如 <rand@domain> 的 Message-ID。
 func newMessageID(from string) string {
 	buf := make([]byte, 12)
 	if _, err := rand.Read(buf); err != nil {
@@ -292,7 +266,6 @@ func newMessageID(from string) string {
 	return "<" + hex.EncodeToString(buf) + "@" + domain + ">"
 }
 
-// htmlToPlainText 是极简 HTML 去标签，仅用于 multipart/alternative 的纯文本兜底。
 func htmlToPlainText(html string) string {
 	var out strings.Builder
 	depth := 0

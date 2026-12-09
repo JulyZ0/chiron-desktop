@@ -12,28 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// media_copy.go —— `POST /v1/media/copy`：复制资产（含文件夹整棵子树）。
-//
-// 为什么需要这个接口：前端右键菜单里"复制/粘贴"是一等公民操作，但在本接口出现
-// 之前，剪贴板只能承载"剪切"（落地走已有的 PUT /v1/media/{id} 移动）。用户复制
-// 一个文件后按 Ctrl+V 没有任何反应，菜单项也只好长期置灰 —— 一个每天都要用的
-// 交互缺失，比缺一个高级功能更伤。
-//
-// 三个设计取舍：
-//
-//  1. **字节流搬运用 OpenStream + WriteStream**，不用 Read/Write。后者把整个对象
-//     读进内存，复制一个 2GB 视频就会打爆进程 —— 这是纯内存实现的经典事故点。
-//
-//  2. **库记录在单个事务内建完，对象字节在提交后搬运**。反过来（先写对象再建库）
-//     一旦中途失败，对象存储里会留下一批无人引用的孤儿文件，既占空间又无法从界面
-//     删除。而先建库后搬字节的最坏情况是"记录存在但 file_url 为空"，前端表现为
-//     一条待修复的条目，可被重试，不会污染存储。
-//
-//  3. **同名冲突按 Windows 规则改名**（`a.pdf` → `a (2).pdf`），而不是报错拒绝。
-//     资源管理器里 Ctrl+V 到同一目录就是这个行为；报错会让"复制到原目录"这条
-//     最常用的路径直接失败，而用户的意图通常是"我要一份副本"。
 
-// copyNode 是从 media_assets 取出的、复制时需要的最小字段集。
 type copyNode struct {
 	Name     string
 	Type     string
@@ -42,7 +21,6 @@ type copyNode struct {
 	Size     int64
 }
 
-// pendingObject 描述"事务提交后要把哪个源对象搬到哪个新键"。
 type pendingObject struct {
 	AssetID string
 	SrcKey  string
@@ -50,7 +28,6 @@ type pendingObject struct {
 	Size    int64
 }
 
-// Copy 复制一个或多个资产到指定目录。
 func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -74,7 +51,6 @@ func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	tenantID, userID := claims.TenantID, claims.UserID
 
-	// 源资产的对象键一次批量解析（含存量旧布局），避免逐资产查询。
 	srcKeys, err := h.assetObjectKeys(ctx, body.IDs, tenantID, userID)
 	if err != nil {
 		logAndRespond(w, err, http.StatusInternalServerError, "resolve source keys failed")
@@ -86,14 +62,11 @@ func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 		logAndRespond(w, err, http.StatusInternalServerError, "begin copy tx failed")
 		return
 	}
-	// 提交前任何早退都回滚，避免半棵树落库。
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var created []string
 	var pending []pendingObject
 	for _, srcID := range body.IDs {
-		// 逐个复制；同一请求内先复制的项已成为后续冲突检查的"已有项"，
-		// 因此"复制两个同名文件到同一目录"会得到 `a` 与 `a (2)` 而不是互相覆盖。
 		if err := h.copyTree(ctx, tx, tenantID, userID, srcID, body.ParentID, srcKeys, &created, &pending); err != nil {
 			if err == errAssetNotFound {
 				NotFound(w, "media asset not found")
@@ -109,8 +82,6 @@ func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 库记录已落定，再搬字节。单条失败只记日志：记录已存在、可重试，
-	// 不因此让整个请求失败（用户已拿到可用的空条目，而不是"全部失败"）。
 	for _, p := range pending {
 		if err := h.streamCopy(ctx, p); err != nil {
 			slog.Warn("copy object failed", "asset_id", p.AssetID, "src", p.SrcKey, "dst", p.DstKey, "error", err)
@@ -128,9 +99,6 @@ func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 
 var errAssetNotFound = fmt.Errorf("media asset not found")
 
-// copyTree 递归复制一项。文件夹会先建自身，再对每个子项递归调用。
-//
-// `tx` 而不是全局连接：整棵子树的库记录要么全成、要么全不成。
 func (h *MediaHandler) copyTree(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -174,8 +142,6 @@ func (h *MediaHandler) copyTree(
 		return nil
 	}
 
-	// 文件：记下待搬运对象。源键可能为空（存量记录 file_path 为空且旧布局也解析不到），
-	// 此时只建记录、不搬字节 —— 与 Create 的"空内容资产"语义一致。
 	if srcKey := srcKeys[srcID]; srcKey != "" {
 		*pending = append(*pending, pendingObject{
 			AssetID: newID,
@@ -187,7 +153,6 @@ func (h *MediaHandler) copyTree(
 	return nil
 }
 
-// streamCopy 把一个对象从源键流式搬到目标键，内存占用与文件大小无关。
 func (h *MediaHandler) streamCopy(ctx context.Context, p pendingObject) error {
 	rc, err := h.store.OpenStream(ctx, p.SrcKey)
 	if err != nil {
@@ -235,11 +200,6 @@ func childIDsInTx(ctx context.Context, tx pgx.Tx, tenantID int16, userID, parent
 	return ids, rows.Err()
 }
 
-// uniqueSiblingNameInTx 在 `parent` 下找一个不冲突的名字（Windows 资源管理器规则）。
-//
-// 文件夹没有扩展名，` (2)` 直接追加；文件则插在最后一个点之前 —— `report.pdf`
-// 的副本是 `report (2).pdf` 而不是 `report.pdf (2)`（后者会变成一个无扩展名文件，
-// 在 Windows 上双击打不开）。
 func uniqueSiblingNameInTx(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -253,7 +213,6 @@ func uniqueSiblingNameInTx(
 		}
 	}
 	candidate := name
-	// 上限防止病态数据下无限循环；1000 个同名副本已经远超正常使用。
 	for n := 2; n < 1000; n++ {
 		var exists bool
 		if err := tx.QueryRow(ctx,

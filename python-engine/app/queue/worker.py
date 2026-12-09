@@ -1,5 +1,3 @@
-# 队列消费者 — Redis Streams Consumer Group
-# P1-2: 信号处理与优雅关闭 (生产安全检查 2026-08-17)
 from __future__ import annotations
 
 import asyncio
@@ -20,10 +18,6 @@ from app.redis_keys import rkey
 
 logger = logging.getLogger(__name__)
 
-# 队列规格（stream / 消费组 / DLQ / 延迟键）统一在 app/queue/streams.py：引擎任务与
-# 知识库索引**分属两条 stream** —— Redis Stream 单消费组语义下，"让引擎 worker 别碰
-# kb_index"不能靠过滤（消息已被取走），只能换队列。此前本文件自己又定义了一份流名，
-# 且重投用了比生产者更小的 maxlen —— 积压时一次重投就会静默修剪掉最老的任务。
 from app.queue.streams import (  # noqa: E402
     ENGINE_QUEUE,
     QueueSpec,
@@ -35,26 +29,15 @@ from app.queue.streams import (  # noqa: E402
 
 CONSUMER_PREFIX = "worker"
 MAX_RETRIES = 3
-# 重领（reclaim）上限：与业务失败分开计数。滚动发布/空闲自停会让一条**从未失败**的
-# 长任务被反复 reclaim；旧实现把它算进 retry_count，三次发布后就进 DLQ。
 MAX_RECLAIMS = 20
 
-# ── 跨实例全局并发门控(N5,防多引擎实例后台 10×N 洪峰)──
-# Redis 计数键 engine:worker:inflight;TTL 防进程崩溃泄漏;0=关闭。
 GATE_KEY = rkey("engine:worker:inflight")
 GATE_TTL = 300
 GATE_WAIT_SECS = 3.0
 GATE_RETRY_INTERVAL = 0.5
 
-# ── PEL 崩溃恢复（XCLAIM 认领）─────────────────────────────────────────────
-# worker 崩溃后其未 ACK 消息停留在消费组 PEL；本实例周期认领 idle 超阈值的
-# pending 消息重投（tool_job 重执行）。
-# 处理中的消息由 _heartbeat_lease 周期刷新 idle（lease），所以阈值不必再大于
-# 单任务处理上限——只有真正失联（崩溃/被杀/网络分区）的消息才会 idle 超时。
-# 原值 (3600+180)s 使崩溃任务最长滞留约 1 小时才被恢复；现默认 600s。
 CLAIM_MIN_IDLE_SECS = int(os.getenv("QUEUE_CLAIM_MIN_IDLE_SECS", "600"))
 CLAIM_MIN_IDLE_MS = CLAIM_MIN_IDLE_SECS * 1000
-# lease 心跳周期：阈值 1/3（下限 30s），保证阈值窗口内至少刷新两次。
 HEARTBEAT_SECS = max(1, CLAIM_MIN_IDLE_SECS // 3)
 CLAIM_LOOP_SECS = 60
 CLAIM_BATCH = 50
@@ -78,15 +61,6 @@ return 0
 """
 
 
-# ── 延迟重试（P2-3）─────────────────────────────────────────────────────────
-#
-# 为什么需要：`agent_followup` 最常见的失败不是"任务本身有问题"，而是**父会话此刻正忙**
-# （会话运行锁 409）。原来的重试是"立刻放回队尾"——3 次重试预算在毫秒级耗尽，随后进 DLQ，
-# 而需要等的条件通常要几十秒甚至几分钟才释放。结果就是：子 Agent 的结论明明已经落库，
-# 却因为一次锁竞争再也回不到主对话。
-# 这里给"等一会儿再试"一条独立通路：延迟集合（ZSET，score=可执行时间），
-# 到点由 `_promote_delayed` 搬回主队列，**不消耗重试预算**（它没有失败），
-# 由 deadline 与 delay 次数上限兜底，超限则进 DLQ（可见、可人工重投）。
 DELAYED_ZSET = ENGINE_QUEUE.delayed
 DELAY_LOOP_SECS = float(os.getenv("QUEUE_DELAY_LOOP_SECS", "15"))
 DELAY_BASE_SECONDS = float(os.getenv("QUEUE_DELAY_BASE_SECONDS", "20"))
@@ -96,24 +70,13 @@ DELAY_BATCH = 50
 
 
 class RetryLaterError(RuntimeError):
-    """"现在不行，等一会儿再来"——**不是失败**。
-
-    抛出它的 handler 表示：条件（会话锁、并发配额、上游暂时不可达）会自行好转，
-    应当延迟重投而不是消耗重试预算、更不该进 DLQ。
-    """
 
     def __init__(self, message: str, delay_seconds: float = 0.0) -> None:
         super().__init__(message)
-        #: 退避基值（秒）。0 表示用全局默认基值；上游给了 Retry-After 时用它。
         self.delay_seconds = float(delay_seconds or 0)
 
 
 def _as_int(value: Any, default: int = 0) -> int:
-    """把消息字段（bytes / str / int / None）解析成 int，解析不了回落默认值。
-
-    队列消息来自 Redis，字段可能是 bytes、str 或干脆缺失；直接 ``int()`` 会抛异常，
-    而那等于把"一条字段脏掉的消息"变成"延迟重试逻辑本身崩溃"。
-    """
     if isinstance(value, (bytes, bytearray)):
         try:
             value = value.decode()
@@ -141,10 +104,6 @@ def _text_fields(fields: dict[Any, Any]) -> dict[str, str]:
 
 
 def _retry_after(resp: Any) -> float:
-    """读上游的 ``Retry-After``（秒）。解析不了就返回 0（用默认退避基值）。
-
-    网关目前不发这个头，但读它是为了让"上游明确告诉我们等多久"时不必猜。
-    """
     raw = ""
     try:
         raw = str(resp.headers.get("retry-after") or "").strip()
@@ -157,16 +116,6 @@ def _retry_after(resp: Any) -> float:
 
 
 class QueueWorker:
-    """
-    Redis Streams 消费者
-
-    生命周期:
-      - 启动: XREADGROUP BLOCK 5s
-      - 处理: ACK 成功 / NACK 失败
-      - 重试: NACK 后超时 30s 可被 XCLAIM
-      - 死信: retry_count >= 3 → XADD 到 DLQ
-      - 关闭: 停止消费 → 等待 in-flight → 退出
-    """
 
     def __init__(
         self,
@@ -181,40 +130,30 @@ class QueueWorker:
         self._redis = redis
         self._concurrency = concurrency
         self._gate_limit = global_concurrency
-        self._gateway = gateway  # GatewayRouter（用于 RAG 构建/嵌入），可为 None
+        self._gateway = gateway
         self._memory_service = (
-            memory_service  # MemoryService（用于记忆存储），可为 None
+            memory_service
         )
         self._running = False
         self._semaphore = asyncio.Semaphore(concurrency)
         self._in_flight: set[asyncio.Task[Any]] = set()
-        # 本 worker 消费哪条队列（引擎 / 知识库索引）—— 见 app/queue/streams.py
         self._q = queue
         self._consumer_name = f"{CONSUMER_PREFIX}-{id(self):x}"
-        # G16：任务级心跳周期（秒）。``None`` = 用 ``QUEUE_JOB_HEARTBEAT_SECS`` 的默认值。
-        # 注入它是为了让测试用毫秒级间隔、不必真的等 30 秒，而不是为了让生产改行为。
         self._job_heartbeat_interval = job_heartbeat_interval
         self._reclaim_task: asyncio.Task[Any] | None = None
         self._delay_task: asyncio.Task[Any] | None = None
-        #: Super-agent 看门狗的定时循环（P1-3）。**默认不创建** —— 见 `start()`。
         self._watchdog_task: asyncio.Task[Any] | None = None
-        #: Super-agent 接管的巡检循环。**默认不创建** —— 见 `_start_takeover()`。
-        #: 与看门狗分开是刻意的：两者节奏不同（看门狗全局 5 分钟，接管按每会话间隔到点）。
         self._takeover_task: asyncio.Task[Any] | None = None
 
     @property
     def in_flight_count(self) -> int:
-        """本地正在执行的任务数（供空闲自停/诊断判断"是否真的没人用"）。"""
         return len(self._in_flight)
 
     async def start(self) -> None:
-        """启动消费者"""
         self._running = True
 
-        # P1-2: 注册信号处理器（支持 SIGTERM/Kill -15）
         await self._register_signal_handlers()
 
-        # 确保 Consumer Group 存在
         try:
             await self._redis.xgroup_create(
                 self._q.stream, self._q.group, id="0", mkstream=True
@@ -231,40 +170,24 @@ class QueueWorker:
             self._concurrency,
         )
 
-        # PEL 崩溃恢复：后台认领循环（worker 崩溃后由其它实例接管其 pending 任务）
         self._reclaim_task = asyncio.create_task(self._reclaim_loop())
         logger.info("Queue worker reclaim loop started (idle=%ds)", CLAIM_MIN_IDLE_MS // 1000)
 
-        # 延迟重试：把到期的"等一会儿再来"任务搬回主队列
         self._delay_task = asyncio.create_task(self._delay_loop())
         logger.info("Queue worker delayed-retry loop started (every %.0fs)", DELAY_LOOP_SECS)
 
-        # Super-agent 看门狗（P1-3）：**只有显式开启才创建**任务。
-        # 关掉时连一个空转的协程都没有 —— "关掉它时零影响"是硬要求，不是"影响很小"。
         self._start_watchdog()
 
-        # Super-agent 接管：同款取向 —— 关着就不创建任务。
-        # 它比看门狗更"重"（会真的起 run、花钱、改文件），所以默认关的理由更充分。
         self._start_takeover()
 
         while self._running:
             try:
-                # 管理端「暂停队列」：置位期间不消费新任务。
-                # P1 修复：queue:paused 此前只被网关写入（admin_extras.go 的
-                # PauseQueue）、全仓库无人读取 —— 后台按钮是死功能。
                 if await self._redis.exists(rkey("queue:paused")):
                     await asyncio.sleep(0.5)
                     continue
 
-                # 管理端「清空队列」：先把本 group 的 pending 全部 ACK（避免残留
-                # dangling PEL 被 reclaim 循环反复认领），再截断主队列与延迟队列。
-                # 同样修复了 queue:flush 只写不读的死功能。
                 if await self._redis.exists(rkey("queue:flush")):
                     await self._redis.delete(rkey("queue:flush"))
-                    # PEL 是**组级共享**的：别的实例正在执行的消息也在里面。旧实现把
-                    # 它们一起 XACK + xtrim(0)，对方完成时对不上 PEL，任务被标 failed
-                    # 而副作用已经发生。有他人在跑就拒绝本轮 flush（管理员稍后重试），
-                    # 只清理本 consumer 的 pending。
                     other_pending = await self._other_consumers_pending()
                     if other_pending:
                         logger.warning(
@@ -296,10 +219,7 @@ class QueueWorker:
                 await asyncio.sleep(1)
 
     async def stop(self) -> None:
-        """P1-2: 优雅停止（带超时保护）。"""
         self._running = False
-        # 先抓引用再 cancel：cancel() 只是投递请求，不等它跑完 finally（心跳 detach /
-        # 子进程 terminate），后面的 close_pool/aclose 可能先执行，留下孤儿任务。
         background = [
             t for t in (
                 self._reclaim_task,
@@ -323,11 +243,10 @@ class QueueWorker:
             len(self._in_flight),
         )
         if self._in_flight:
-            # P1-2: 设置超时，防止 task 永久挂起
             try:
                 await asyncio.wait_for(
                     asyncio.gather(*self._in_flight, return_exceptions=True),
-                    timeout=30.0,  # 最多等待 30 秒
+                    timeout=30.0,
                 )
             except TimeoutError:
                 logger.error(
@@ -335,16 +254,13 @@ class QueueWorker:
                 )
                 for task in self._in_flight:
                     task.cancel()
-                # cancel 后必须再等一轮：被取消任务的 finally 才是心跳/子进程清理点。
                 await asyncio.gather(*self._in_flight, return_exceptions=True)
         logger.info("Queue worker stopped")
 
     async def _register_signal_handlers(self) -> None:
-        """P1-2: 注册 UNIX 信号处理器（Kubernetes Docker Pod 兼容）"""
         loop = asyncio.get_event_loop()
 
         def _signal_handler() -> None:
-            """信号回调：触发异步停止"""
             asyncio.create_task(self.stop())
 
         try:
@@ -352,18 +268,16 @@ class QueueWorker:
             loop.add_signal_handler(signal.SIGINT, _signal_handler)
             logger.info("Registered signal handlers for SIGTERM/SIGINT")
         except NotImplementedError:
-            # Windows 不支持 add_signal_handler
             logger.debug("Signal handling not supported on this platform")
 
     async def _consume_batch(self) -> None:
-        """批量消费一批消息"""
         try:
             results = await self._redis.xreadgroup(
                 self._q.group,
                 self._consumer_name,
                 {self._q.stream: ">"},
                 count=self._concurrency,
-                block=5000,  # 5 秒超时
+                block=5000,
             )
         except asyncio.CancelledError:
             raise
@@ -374,8 +288,6 @@ class QueueWorker:
         if not results:
             return
 
-        # Redis 的 XREADGROUP 返回 (stream, [(id, fields), ...])；stub 的返回类型比这更宽
-        # （含 str），这里按实际协议收窄，避免把 str 解包成两个字符。
         for _stream, messages in cast(
             "list[tuple[Any, list[tuple[str, dict[str, Any]]]]]", results
         ):
@@ -383,11 +295,6 @@ class QueueWorker:
                 await self._spawn_message(stream_id, fields)
 
     async def _requeue_unprocessed(self, stream_id: str, fields: dict[Any, Any]) -> None:
-        """把停机窗口里已读入但未处理的消息放回队列并 ACK 原条目。
-
-        先 XADD 再 XACK：两步之间进程崩溃会留下一条重复（原 pending + 新条目），
-        但任务幂等键保证不会执行两次；反过来先 ACK 再 XADD，崩溃就是丢任务。
-        """
         try:
             await self._redis.xadd(self._q.stream, fields)
             await self._redis.xack(self._q.stream, self._q.group, stream_id)
@@ -396,7 +303,6 @@ class QueueWorker:
             logger.warning("requeue unprocessed task failed (id=%s): %s", stream_id, exc)
 
     async def _other_consumers_pending(self) -> int:
-        """返回**其他 consumer** 的 pending 条数（用于拒绝会误伤他们的 flush）。"""
         try:
             summary = await self._redis.xpending(self._q.stream, self._q.group)
         except Exception:  # noqa: BLE001 - 读不到就不做危险操作
@@ -412,15 +318,10 @@ class QueueWorker:
         return total
 
     async def _spawn_message(self, stream_id: str, fields: dict[Any, Any]) -> None:
-        """把一条消息投入本地处理：本地信号量 + 跨实例全局门控 + 超时保护。"""
         if not self._running:
-            # 停机窗口里 XREADGROUP 可能已把消息读进来（返回后才看到 _running=false）。
-            # 直接丢弃会让它滞留 PEL 直到 reclaim（默认 600s）；先放回队列再 ACK。
             await self._requeue_unprocessed(stream_id, fields)
             return
-        # 等待本地信号量（每实例）
         await self._semaphore.acquire()
-        # 跨实例全局门控：超限等待上限后把消息放回队尾并 ACK（避免认领窗口重复处理）
         if not await self._try_acquire_gate(stream_id, fields):
             self._semaphore.release()
             return
@@ -435,7 +336,6 @@ class QueueWorker:
         claim: idempotency.Attempt,
         owner: asyncio.Task[Any],
     ) -> None:
-        """Renew ownership and PEL idle time with the same fenced token."""
         while not owner.done():
             try:
                 await asyncio.sleep(HEARTBEAT_SECS)
@@ -463,17 +363,11 @@ class QueueWorker:
                 logger.debug("worker lease heartbeat failed for %s: %s", stream_id, e)
 
     async def _reclaim_loop(self) -> None:
-        """PEL 崩溃恢复认领循环：周期接管 idle 超阈值的 pending 消息。"""
         while self._running:
             try:
                 await asyncio.sleep(CLAIM_LOOP_SECS)
                 await self._reclaim_pending()
-                # 队列深度指标：此前 update_queue_depth() 全仓没有调用点，
-                # prometheus_alerts 里基于 queue_depth 的积压告警永远不会触发。
                 await self.update_queue_depth()
-                # G16：顺手盘点"心跳停了、但还没到 claim 阈值"的任务。
-                # 修前这一档完全不可见：它们看起来和正常跑着的一样，直到 lease 超时
-                # 才以"失联"的形式被重领 —— 而重领既晚，也说不清上一次是卡住的。
                 await self._sweep_stale_heartbeats()
             except asyncio.CancelledError:
                 return
@@ -481,11 +375,6 @@ class QueueWorker:
                 logger.warning("worker reclaim loop error: %s", e)
 
     async def _sweep_stale_heartbeats(self) -> int:
-        """只读盘点卡住的任务，返回本轮发现的数量（G16）。
-
-        **不改任何队列状态**：卡住之后怎么处置（放弃、重投、叫人来看）是上层的决定。
-        指标与日志在这里落地 —— 没有它们，"卡住"只能靠人去翻 Redis。
-        """
         try:
             stale = await heartbeat.scan_stale_heartbeats(
                 self._redis, interval=self._job_heartbeat_interval
@@ -496,12 +385,6 @@ class QueueWorker:
         return len(stale)
 
     async def _reclaim_pending(self) -> None:
-        """认领本组内 idle 超过 CLAIM_MIN_IDLE_MS 的 pending 消息并重新处理。
-
-        覆盖场景：worker 崩溃/被杀后其未 ACK 消息滞留 PEL；其它实例接管后
-        tool_job 重新执行（retry_count 递增，
-        超过 MAX_RETRIES 进 DLQ）。正在其它实例执行的长任务（idle < 阈值）不会被抢。
-        """
         try:
             pend = await self._redis.xpending_range(
                 self._q.stream,
@@ -537,14 +420,11 @@ class QueueWorker:
                 )
 
     async def _spawn_claimed(self, msg_id: str, fields: dict[Any, Any]) -> None:
-        """把一次 reclaim 记在**独立**的 claim_count 上（不是业务失败）。"""
         message = _text_fields(fields)
         message["claim_count"] = str(_as_int(message.get("claim_count")) + 1)
         await self._spawn_message(msg_id, message)
 
     async def _try_acquire_gate(self, stream_id: str, fields: dict[Any, Any]) -> bool:
-        """全局并发门控：抢到槽位返回 True；等待 GATE_WAIT_SECS 仍满则放回队尾返回 False。
-        Redis 故障/未配置：fail-open（返回 True，交由后续调用报错/本地并发约束）。"""
         if not self._gate_limit or self._redis is None:
             return True
         loop = asyncio.get_running_loop()
@@ -555,7 +435,7 @@ class QueueWorker:
                     _GATE_ACQUIRE_LUA, 1, GATE_KEY, GATE_TTL, self._gate_limit
                 )
             except Exception:
-                return True  # fail-open
+                return True
             if ok:
                 return True
             if loop.time() >= deadline:
@@ -590,14 +470,9 @@ class QueueWorker:
         try:
             await self._redis.eval(_GATE_RELEASE_LUA, 1, GATE_KEY)
         except Exception:
-            pass  # 计数键由 TTL 兜底
+            pass
 
     def _start_watchdog(self) -> None:
-        """按配置拉起 Super-agent 看门狗（P1-3）。
-
-        两道闸都读配置：``enabled`` 决定"要不要跑"，``act`` 决定"判断出来是否动手"。
-        ``enabled=False`` 时**不创建任务** —— 关掉它必须是真的零影响，而不是"影响很小"。
-        """
         try:
             from app.config import settings
 
@@ -615,11 +490,6 @@ class QueueWorker:
         logger.info("Super-agent watchdog started")
 
     def _start_takeover(self) -> None:
-        """按配置拉起 Super-agent 接管巡检。
-
-        与 `_start_watchdog` 同款：``enabled=False`` 时**不创建任务**，
-        关掉它必须是真零影响（不空转、不查库、不抢租约）。
-        """
         try:
             from app.config import settings
 
@@ -651,7 +521,6 @@ class QueueWorker:
         fields: dict[str, str],
         claim: idempotency.Attempt,
     ) -> None:
-        """Atomically forward the unchanged envelope and ACK the owned attempt."""
         target = queue_for_task(task_type)
         moved = await idempotency.forward(
             self._redis,
@@ -674,7 +543,6 @@ class QueueWorker:
             )
 
     async def _process_message(self, stream_id: str, fields: dict[Any, Any]) -> None:
-        """Process one message under an exclusive, fenced Redis attempt."""
         message = _text_fields(fields)
         task_type = message.get("task_type", "")
         task_id = message.get("task_id", "")
@@ -682,10 +550,6 @@ class QueueWorker:
         retry_count = _as_int(message.get("retry_count"))
         claim_count = _as_int(message.get("claim_count"))
         tenant_id = _as_int(message.get("tenant_id"))
-        # 队列 worker 在**另一个任务/进程**里运行：producer 把 trace_id 写进了
-        # envelope，但 contextvars 不会跨过去。不恢复的话这条任务的所有日志
-        # 都缺 trace_id，网关侧一跳转就断链。本函数在自己的 task 里跑，
-        # 直接用 set 即可（task 结束随之丢弃），不需要 reset。
         if _trace := message.get("trace_id"):
             trace_id_var.set(str(_trace))
         if tenant_id:
@@ -719,25 +583,9 @@ class QueueWorker:
         claim = decision.claim
         assert claim is not None
 
-        # ── G13：把这条任务的起停变成**会话级事件** ────────────────────────────
-        # 修前：起停/完成/失败只存在于队列内部（PEL + idempotency），会话（PG）与前端
-        # （SSE）各自靠约定再拼一份"进度"，三份之间没有任何共同来源。失败进 DLQ 时
-        # 会话里连一条记录都没有，用户只看到"没有结果"。
-        # 现在由 worker 在关键节点发 `job.started` / `job.settled`（经 Redis → Go relay
-        # → 会话 SSE），前端只订阅这一处。投递是**旁路**：见下面的 `emit`。
         job_id, session_id = job_events.resolve_job_identity(payload_raw, task_id)
 
         async def emit(event: str, status: str, error: str = "") -> None:
-            """本任务的作业事件。任何失败**只记日志**，绝不影响任务本身。
-
-            ``job_events.emit_job_event`` 内部已经吞掉异常；这里再兜一层，是因为
-            "事件投递故障把任务搞失败"这种耦合代价最高，两层都在才敢说绝不外溢。
-
-            为什么**等待**投递而不是丢给后台 task：``started`` 必须在 ``settled`` 之前
-            到达（前端的卡片状态机按顺序走），而"每条事件起一个 task"会把这个顺序交给
-            事件循环调度。等待的代价只多一次 Redis 往返 —— 这个 worker 本来就在同一条
-            连接上做 claim/complete，投递失败也只是记日志，不改变任务的成败。
-            """
             try:
                 await job_events.emit_job_event(
                     self._redis,
@@ -757,11 +605,6 @@ class QueueWorker:
                     str(exc)[:160],
                 )
 
-        # ── G16：任务级心跳 ────────────────────────────────────────────────────
-        # 修前：claim 之后只有 lease 续租，续租失败也只记 debug —— 任务"还占着但不动了"
-        # 完全没有痕迹，上层只能等 lease 超时把它当成"失联"重领，且说不出它卡过。
-        # 这里先建好对象（未 attach 前 detach 是空操作），保证每一个提前 return 的出口
-        # 都走同一个 finally 把记录收掉。
         job_heartbeat = heartbeat.JobHeartbeat(
             self._redis,
             job_id=job_id,
@@ -784,8 +627,6 @@ class QueueWorker:
                 )
                 if moved:
                     logger.warning("Task moved to DLQ: id=%s (claims=%d)", task_id, claim_count)
-                # 没跑就被丢弃：只有 settled，没有 started ——
-                # 从没执行过的任务不该先闪一张"运行中"的卡片（G13）。
                 await emit(
                     job_events.EV_JOB_SETTLED,
                     job_events.ST_DISCARDED,
@@ -818,14 +659,9 @@ class QueueWorker:
                     return
 
             if is_foreign(task_type, self._q):
-                # 不是本队列的任务：它会在**目标队列**里发自己的 started/settled。
-                # 这里发一条只会让同一任务在会话里出现两份进度 —— 正是要消灭的东西。
                 await self._forward_foreign(stream_id, task_type, message, claim)
                 return
 
-            # 真正的执行开始：先挂心跳（处理期间持续可见），再发 started。
-            # 顺序是刻意的 —— started 一旦发出，前端就开始等"在动"的证据；
-            # 先有心跳再发事件，作者不必去想"卡片已经亮了但其实还没挂上心跳"。
             await job_heartbeat.attach(task_type=task_type)
             await emit(job_events.EV_JOB_STARTED, job_events.ST_RUNNING)
 
@@ -842,8 +678,6 @@ class QueueWorker:
             )
             if not completed:
                 logger.warning("Stale task completion ignored: id=%s", task_id)
-                # 执行过但完成转移被 fencing 拒了（attempt 已被别人接管）：
-                # 对外如实说"这次尝试没落地"，而不是留一张永远"运行中"的卡片。
                 await emit(
                     job_events.EV_JOB_SETTLED,
                     job_events.ST_FAILED,
@@ -858,14 +692,9 @@ class QueueWorker:
             await emit(job_events.EV_JOB_SETTLED, job_events.ST_COMPLETED)
 
         except RetryLaterError as e:
-            # "等一会儿再试"：条件（会话锁 / 并发配额 / 上游暂时不可达）会自行好转。
-            # 既不是失败，就不能走下面的"消耗重试预算"路径 —— 立即重投的预算会在
-            # 毫秒级耗尽并进 DLQ，而这里要等的条件通常要几十秒才释放。
             logger.warning(
                 "Task deferred: id=%s type=%s reason=%s", task_id, task_type, str(e)[:200]
             )
-            # 本次**尝试**结束（不是任务终态）：deferred 收掉这次的卡片说清"在等"，
-            # 重投后会再发一条 started。混成"还在跑"，前端就只能一直转圈。
             await emit(job_events.EV_JOB_SETTLED, job_events.ST_DEFERRED, str(e)[:200])
             await self._defer_message(claim, stream_id, message, e)
 
@@ -888,11 +717,8 @@ class QueueWorker:
             if lease_heartbeat is not None:
                 lease_heartbeat.cancel()
                 await asyncio.gather(lease_heartbeat, return_exceptions=True)
-            # 无论成功/失败/丢弃/延迟重投都收掉心跳：留着它，下一轮扫描就会把
-            # 已经结束的任务算成"卡住"（G16）。
             await job_heartbeat.detach()
 
-    # ── 延迟重试与死信 ──
 
     async def _move_to_dlq(
         self,
@@ -901,7 +727,6 @@ class QueueWorker:
         message: dict[str, str],
         error: str,
     ) -> bool:
-        """Atomically preserve the full envelope in DLQ and ACK this attempt."""
         fields = dict(message)
         fields["error"] = error
         moved = await idempotency.dead_letter(
@@ -926,7 +751,6 @@ class QueueWorker:
         message: dict[str, str],
         task_type: str,
     ) -> bool:
-        """Atomically requeue the unchanged envelope with an incremented retry budget."""
         fields = dict(message)
         fields["retry_count"] = str(_as_int(fields.get("retry_count")) + 1)
         moved = await idempotency.retry(
@@ -952,12 +776,6 @@ class QueueWorker:
 
     @staticmethod
     def _defer_delay(attempts: int, exc: RetryLaterError) -> float:
-        """退避时长：指数增长，上限 ``DELAY_MAX_SECONDS``。
-
-        上游给了明确等待时长（如 Retry-After）时以它作基值，否则用
-        ``DELAY_BASE_SECONDS``。会话锁的典型持有时长是"一个 turn"（数十秒到数分钟），
-        所以基值不能太小，否则会白跑很多轮。
-        """
         base = exc.delay_seconds or DELAY_BASE_SECONDS
         return float(min(base * (2 ** max(0, attempts - 1)), DELAY_MAX_SECONDS))
 
@@ -968,7 +786,6 @@ class QueueWorker:
         message: dict[str, str],
         exc: RetryLaterError,
     ) -> None:
-        """Atomically defer without spending the ordinary failure retry budget."""
         task_id = message.get("task_id", "")
         task_type = message.get("task_type", "")
         attempts = _as_int(message.get("delay_count")) + 1
@@ -1034,7 +851,6 @@ class QueueWorker:
         )
 
     async def _delay_loop(self) -> None:
-        """周期性把到期的延迟任务搬回主队列。"""
         while self._running:
             try:
                 await asyncio.sleep(DELAY_LOOP_SECS)
@@ -1045,7 +861,6 @@ class QueueWorker:
                 logger.warning("worker delayed-retry loop error: %s", e)
 
     async def _promote_delayed(self, now: float | None = None) -> int:
-        """Atomically promote due members; only one instance can remove each one."""
         ts = time.time() if now is None else now
         try:
             members: list[Any] = await self._redis.zrangebyscore(
@@ -1075,7 +890,6 @@ class QueueWorker:
     async def _dispatch(
         self, task_type: str, payload: dict[Any, Any], tenant_id: int = 0
     ) -> None:
-        """分发任务到具体处理器"""
         if task_type == "memory_save":
             await self._handle_memory_save(payload, tenant_id)
         elif task_type == "memory_consolidate":
@@ -1087,21 +901,9 @@ class QueueWorker:
         elif task_type == "agent_followup":
             await self._handle_agent_followup(payload)
         else:
-            # 未知任务类型：显式失败（回队重投）而非 ACK 丢弃。
-            # 滚动升级期间旧版 worker 收到新版 task_type（tool_job 等）时，
-            # 抛错使消息 retry++ 回队尾，由新版 worker 重取；超 MAX_RETRIES 进 DLQ，
-            # 避免新类型任务在升级窗口被静默确认丢弃。
             raise ValueError(f"unknown task type: {task_type}")
 
     async def _handle_agent_followup(self, payload: dict[Any, Any]) -> None:
-        """子 Agent 完成 → 请网关在父会话上开新一轮（真正的执行在 Go）。
-
-        payload: {run_id, session_id, tenant_id, user_id, status, profile, depth, summary}
-
-        为什么不在引擎侧开新一轮：``messages`` 落库、SSE 推送、turn 状态、计费与会话锁
-        全在 Go；引擎侧自己跑一遍，这一轮在对话里是"看不见"的（见
-        ``app/subagent/followup.py`` 与 ``internal/api/agent_followup.go``）。
-        """
         run_id = str(payload.get("run_id") or "")
         session_id = str(payload.get("session_id") or "")
         if not run_id or not session_id:
@@ -1124,18 +926,14 @@ class QueueWorker:
             raise RetryLaterError(f"agent_followup transport error: {exc}") from exc
 
         if resp.status_code == 409:
-            # 该会话正在跑别的 turn：**要等**，不是失败。走延迟重试，不消耗重试预算。
             raise RetryLaterError(
                 "agent_followup: session busy (409)", delay_seconds=_retry_after(resp)
             )
         if resp.status_code == 429:
-            # 实例/租户并发已满：同样只是要等
             raise RetryLaterError(
                 "agent_followup: too many requests (429)", delay_seconds=_retry_after(resp)
             )
         if 400 <= resp.status_code < 500:
-            # 载荷问题：重试也没用（重试只会把同一条坏消息反复送到 DLQ）。
-            # 明确记录并 ACK —— 可见地失败，而不是排队空转。
             logger.error(
                 "agent_followup rejected by gateway (no retry): status=%s run=%s session=%s body=%s",
                 resp.status_code, run_id, session_id, resp.text[:200],
@@ -1148,10 +946,6 @@ class QueueWorker:
         logger.info("agent_followup accepted: run=%s session=%s", run_id, session_id)
 
     async def _handle_tool_job(self, payload: dict[Any, Any]) -> None:
-        """处理后台命令任务（run_in_background 队列化）：独立子进程执行 + 结果写 Redis。
-
-        payload: {job_id, command, shell_key} + 投递时的身份（tenant_id/user_id/session_id）
-        """
         from app.tools.job_runner import execute_tool_job, restore_job_context
 
         job_id = payload.get("job_id") or ""
@@ -1159,8 +953,6 @@ class QueueWorker:
         if not job_id or not command:
             logger.warning("tool_job payload 缺失: %s", payload)
             return
-        # worker 的 contextvars 是空的：先从载荷恢复身份，再执行 —— 否则 exec_audit
-        # 只能记下"执行了什么"，答不出"谁执行的"。
         restore_job_context(payload)
         res = await execute_tool_job(self._redis, job_id, command)
         logger.info(
@@ -1172,13 +964,6 @@ class QueueWorker:
     async def _notify_job_finished(
         self, payload: dict[Any, Any], res: dict[str, Any]
     ) -> None:
-        """后台命令结束 → 请网关在源会话上开新一轮（P0-1）。
-
-        复用 agent_followup 那条已验证的通道（幂等 + 限流 + 会话锁 + 计费预检全在网关），
-        不另造一套。**取消不发**：那是用户自己停的，再唤起一轮只是噪音。
-
-        开关不在这里判：`users.settings` 只有网关能读，引擎无从知道用户要不要。
-        """
         status = str(res.get("status") or "")
         if status not in ("completed", "failed"):
             return
@@ -1192,7 +977,6 @@ class QueueWorker:
         from app.tools.context import to_tenant_int
 
         output = str(res.get("output") or "")
-        # 取尾部：错误与结论在那里，头部通常只是命令回显。
         tail = output[-1800:] if len(output) > 1800 else output
         try:
             await enqueue_followup(
@@ -1209,10 +993,6 @@ class QueueWorker:
             logger.warning("tool_job followup 投递失败: job=%s err=%s", job_id, str(exc)[:160])
 
     async def _handle_memory_save(self, payload: dict[Any, Any], tenant_id: int = 0) -> None:
-        """处理记忆持久化任务
-
-        payload: {key, value, source, user_id?, slot?, confidence?}
-        """
         key = payload.get("key")
         if not key:
             raise ValueError("memory_save payload 缺少 key")
@@ -1238,10 +1018,6 @@ class QueueWorker:
         logger.info("memory_save 完成: key=%s tenant=%s", key, tenant_id)
 
     async def _handle_memory_consolidate(self, payload: dict[Any, Any], tenant_id: int) -> None:
-        """处理记忆巩固任务：将对话消息巩固为 L3 摘要。
-
-        payload: {session_id, user_id, turn_count, trigger}
-        """
         if not self._memory_service:
             raise RuntimeError("memory_consolidate 需要 memory_service 支持")
 
@@ -1250,18 +1026,12 @@ class QueueWorker:
         if not session_id:
             raise ValueError("memory_consolidate payload 缺少 session_id")
 
-        # 从会话历史获取消息（简化：后续集成 ContextManager）
         messages = await self._get_session_messages(tenant_id, user_id, session_id)
         if not messages:
             logger.warning("No messages to consolidate: session=%s", session_id)
             return
 
         turn_count = int(payload.get("turn_count", 0) or 0)
-        # 走 MemoryService 而不是就地再建一个 Consolidator：过去这里 `Consolidator(store=…)`
-        # 只给了 store，embedder/summariser 都是空的 —— 摘要退化成抽取式、向量恒为 NULL，
-        # 与 app/main.py 装配的那一个口径分裂。装配只该有一处。
-        # turn 区间如实记 0..turn_count：`_get_session_messages` 取的是**整段会话**，
-        # 过去标成 `turn_count-10` 会让摘要的 lineage 与实际覆盖内容不符。
         outcome = await self._memory_service.save_summary(
             tenant_id,
             user_id,
@@ -1272,11 +1042,8 @@ class QueueWorker:
         )
 
         if outcome.get("error"):
-            # 抛出而不是记一条 error 日志就 ACK：巩固失败是"该写的记忆没写"，
-            # 静默确认等于永久丢失。走 worker 的重试→DLQ，失败至少看得见。
             raise RuntimeError(f"consolidate failed: {outcome['error']}")
         if outcome.get("skipped"):
-            # 模型判定"这一窗没什么值得记" —— 正常收口，不是失败，不该重试。
             logger.info("Consolidate skipped: session=%s 无值得长期记忆的内容", session_id)
         elif outcome.get("deduplicated"):
             logger.debug("Consolidate deduplicated: session=%s", session_id)
@@ -1288,10 +1055,6 @@ class QueueWorker:
             )
 
     async def _handle_memory_rollup(self, payload: dict[Any, Any], tenant_id: int) -> None:
-        """处理记忆 rollup 任务：会话结束时的总结归档。
-
-        payload: {session_id, user_id, trigger}
-        """
         if not self._memory_service:
             raise RuntimeError("memory_rollup 需要 memory_service 支持")
 
@@ -1300,14 +1063,11 @@ class QueueWorker:
         if not session_id:
             raise ValueError("memory_rollup payload 缺少 session_id")
 
-        # 获取会话全部消息
         messages = await self._get_session_messages(tenant_id, user_id, session_id)
         if not messages:
             logger.debug("No messages to rollup: session=%s", session_id)
             return
 
-        # 调用 Consolidator 进行完整 rollup —— 同样经 MemoryService，理由见
-        # `_handle_memory_consolidate`。
         outcome = await self._memory_service.save_summary(
             tenant_id,
             user_id,
@@ -1329,14 +1089,9 @@ class QueueWorker:
     async def _get_session_messages(
         self, tenant_id: int, user_id: str, session_id: str
     ) -> list[dict[str, Any]]:
-        """获取会话消息（从数据库）。"""
         from app.db import get_pool
 
         pool = get_pool()
-        # 租户条件不能省：巩固是"把会话内容写进长期记忆"的写入动作，此前只按 session_id
-        # 取消息（`session_id` 有 FK、全局唯一，所以不是已证实的越权，但任务信封里的
-        # tenant_id 一旦被投错就会白送给别人加记忆，且没有任何一道条件会拦）。
-        # unified_messages 自己没有租户列，只能经 unified_sessions 关联。
         rows = await pool.fetch(
             """SELECT m.role, m.content
                FROM unified_messages m
@@ -1352,9 +1107,6 @@ class QueueWorker:
             if row["content"] and isinstance(row["content"], str)
         ]
         if not messages:
-            # 空结果要分两种：会话真没内容，还是这个会话不属于该租户（含历史会话的
-            # tenant_id 为 NULL）。前者正常，后者是配置/数据问题，必须说出来 ——
-            # "记忆为什么没生效"不该变成一个查不出来的问题。
             owner = await pool.fetchval(
                 "SELECT tenant_id FROM unified_sessions WHERE id = $1", session_id
             )
@@ -1373,7 +1125,6 @@ class QueueWorker:
         return messages
 
     async def update_queue_depth(self) -> None:
-        """更新队列深度指标"""
         try:
             info = await self._redis.xinfo_stream(self._q.stream)
             QUEUE_DEPTH.labels(stream=self._q.stream).set(info.get("length", 0))

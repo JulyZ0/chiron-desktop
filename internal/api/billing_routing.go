@@ -1,19 +1,3 @@
-// billing_routing.go —— 成本建议（N13）。
-//
-// ## 只建议，不切换
-//
-// 这里不写任何模型选择、不改用户设置、不碰请求路由。它只回答一个问题：
-// 「按过去 N 天的真实用量与参考价，换成哪个更便宜的模型大概能省多少」。
-// 换不换由人决定 —— 不同模型的能力差异不是价格表能表达的。
-//
-// ## 为什么用参考价而不是账单金额
-//
-// `model_prices` 是多源交叉验证后的参考价（见 billing_prices.go），`usage_events`
-// 里的 `cost_cents` 才是当时实际记账。两者混用会得到自相矛盾的节省额。因此：
-//   - 当前模型有实际花费 → 按「候选价 / 当前价」的比例折算出节省；
-//   - 没有实际花费（缺价/免费）→ 用参考价估算，且只在两侧都有有效单价时给出。
-//
-// 跨 provider 的候选降到 `low` 置信度：价格可比，但能力/上下文/工具调用差异更大。
 package api
 
 import (
@@ -30,7 +14,6 @@ const (
 	routingDefaultDays = 30
 	routingMaxDays     = 90
 	routingMaxItems    = 5
-	// 至少便宜 5% 才提，避免把 1% 的价差包装成"建议"。
 	routingMinSavingRatio = 0.95
 )
 
@@ -67,7 +50,6 @@ type routingSuggestionView struct {
 	AutoSwitch     bool                `json:"auto_switch"`
 }
 
-// GetRoutingSuggestions 返回当前用户的成本建议。只读、按用户隔离。
 func GetRoutingSuggestions(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -99,7 +81,6 @@ func GetRoutingSuggestions(w http.ResponseWriter, r *http.Request) {
 	}
 	prices, _, err := fetchModelPrices(r.Context(), "", 1000)
 	if err != nil {
-		// 没有价格表就无法估节省额；这不是"没有建议"，是服务端暂时给不出。
 		ServiceUnavailable(w, "price query failed")
 		return
 	}
@@ -139,7 +120,6 @@ func fetchRoutingUsage(ctx context.Context, userID string, tenantID int, days in
 	return out, nil
 }
 
-// buildRoutingSuggestions 是纯函数：输入用量与参考价，输出建议；不读库、不写状态。
 func buildRoutingSuggestions(usages []routingUsageRow, prices []billablePrice, days int) routingSuggestionView {
 	view := routingSuggestionView{
 		PeriodDays:  days,
@@ -164,8 +144,6 @@ func buildRoutingSuggestions(usages []routingUsageRow, prices []billablePrice, d
 		if !ok {
 			continue
 		}
-		// 比例永远用**同一套参考价**算：实际花费与估算价混用会把单位搞错。
-		// 节省额再乘回实际花费（没有实际花费时才用估算值）。
 		currentEstimated := estimatedCostCents(u.Input, u.Output, current)
 		if currentEstimated <= 0 {
 			continue

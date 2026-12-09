@@ -10,18 +10,8 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
-// jobIDRe 与引擎侧 job_<10 hex> 的形状一致；这里只做路径卫生，避免把任意字符串
-// 拼进内部 URL。真正是否存在由引擎的 job:meta 判定。
 var jobIDRe = regexp.MustCompile(`^job_[a-f0-9]{6,32}$`)
 
-// JobsHandler 是浏览器侧后台作业管理入口。
-//
-// 不是"再包一层工具调用"：作业在引擎的 Redis 里有独立生命周期，即使发起它的
-// turn 已经结束、前端刷新过，列表与终止仍应可用。网关只做两件事：
-//  1. 用 claims 校验 session 归属（与 interactions / 取消同一口径）；
-//  2. 把请求按 session 亲和转发给引擎（job:meta / 队列都在那一侧）。
-//
-// 不缓存、不改写响应：作业状态是引擎的事实，网关多存一份就多一处漂移。
 type JobsHandler struct {
 	pythonClient *engine.PythonClient
 	sessionMgr   *session.Manager
@@ -48,7 +38,6 @@ func (h *JobsHandler) require(w http.ResponseWriter, r *http.Request) (string, s
 	return sessionID, claims.UserID, true
 }
 
-// List GET /v1/jobs?session_id=...&limit=20
 func (h *JobsHandler) List(w http.ResponseWriter, r *http.Request) {
 	if h.pythonClient == nil {
 		ServiceUnavailable(w, "engine unavailable")
@@ -72,7 +61,6 @@ func (h *JobsHandler) List(w http.ResponseWriter, r *http.Request) {
 	OK(w, resp)
 }
 
-// Get GET /v1/jobs/{job_id}?session_id=...
 func (h *JobsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	if h.pythonClient == nil {
 		ServiceUnavailable(w, "engine unavailable")
@@ -97,7 +85,6 @@ func (h *JobsHandler) Get(w http.ResponseWriter, r *http.Request) {
 	OK(w, resp)
 }
 
-// Kill POST /v1/jobs/{job_id}/kill?session_id=...
 func (h *JobsHandler) Kill(w http.ResponseWriter, r *http.Request) {
 	if h.pythonClient == nil {
 		ServiceUnavailable(w, "engine unavailable")

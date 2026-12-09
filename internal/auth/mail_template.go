@@ -1,10 +1,5 @@
 package auth
 
-// 邮件模板渲染与内置默认模板。
-//
-// 模板语法与晴辰云邮一致：Go 模板占位符 {{.变量名}}。
-// 使用 html/template 而非 text/template：模板里的插值按 HTML 上下文自动转义，
-// 于是"验证码/用户名里塞标签"不可能变成注入点；模板自身的 HTML 保持原样。
 
 import (
 	"bytes"
@@ -14,19 +9,17 @@ import (
 	"strings"
 )
 
-// 邮件模板可用的变量名（在后台「邮件配置」中直接写 {{.Code}} 这样引用）。
 const (
-	MailVarCode       = "Code"       // 验证码
-	MailVarSiteName   = "SiteName"   // 站点名
-	MailVarAction     = "Action"     // 动作描述（登录/注册/重置密码）
-	MailVarTTLMinutes = "TTLMinutes" // 有效期（分钟）
-	MailVarURL        = "URL"        // 操作链接
-	MailVarEmail      = "Email"      // 收件人邮箱
-	MailVarName       = "Name"       // 收件人昵称
-	MailVarIP         = "IP"         // 请求来源 IP
+	MailVarCode       = "Code"
+	MailVarSiteName   = "SiteName"
+	MailVarAction     = "Action"
+	MailVarTTLMinutes = "TTLMinutes"
+	MailVarURL        = "URL"
+	MailVarEmail      = "Email"
+	MailVarName       = "Name"
+	MailVarIP         = "IP"
 )
 
-// 内置默认模板。后台可整体覆盖，留空即回落到这里。
 const (
 	DefaultMailCodeSubject = "{{.SiteName}} 验证码"
 	DefaultMailCodeBody    = `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;font-size:14px;color:#333">
@@ -58,20 +51,16 @@ const (
   <p style="color:#999;font-size:12px">此邮件由 {{.SiteName}} 自动发送，请勿直接回复。</p>
 </div>`
 
-	// 邮箱验证码校验通过的注册流程里，"邮箱验证"复用默认验证码模板。
 	DefaultMailVerifySubject = "{{.SiteName}} 邮箱验证"
 )
 
-// ErrMailTemplateInvalid 模板语法错误（后台保存时应立即拒绝）。
 var ErrMailTemplateInvalid = errors.New("mail: invalid template")
 
-// RenderMailTemplate 用 vars 渲染主题与正文；模板为空时由调用方先行回落到默认值。
 func RenderMailTemplate(subjectTpl, bodyTpl string, vars map[string]string) (subject, body string, err error) {
 	subject, err = renderMailPiece("subject", subjectTpl, vars)
 	if err != nil {
 		return "", "", err
 	}
-	// 主题是邮件头，必须单行，否则可被用于头注入。
 	subject = strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(subject))
 	body, err = renderMailPiece("body", bodyTpl, vars)
 	if err != nil {
@@ -96,7 +85,6 @@ func renderMailPiece(name, tpl string, vars map[string]string) (string, error) {
 	return buf.String(), nil
 }
 
-// ValidateMailTemplate 校验模板语法（后台保存时前置调用，fail-loud）。
 func ValidateMailTemplate(tpl string) error {
 	if strings.TrimSpace(tpl) == "" {
 		return nil
@@ -107,7 +95,6 @@ func ValidateMailTemplate(tpl string) error {
 	return nil
 }
 
-// GenerateMailCode 生成 n 位纯数字验证码（与短信验证码同一实现）。
 func GenerateMailCode(n int) (string, error) {
 	return GenerateSmsCode(n)
 }

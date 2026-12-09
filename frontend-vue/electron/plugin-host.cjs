@@ -1,16 +1,5 @@
 'use strict'
 
-/**
- * ZCode 插件 UI 的只读资源宿主。
- *
- * 渲染进程通过 `chiron-plugin://<plugin>/<asset>` 加载已内置、且
- * `license_status=ok` 的插件包里的 `ui/` 文件。这里只做三件事：
- *   1. 从 manifest 找包（blocked / 无 ui 的包一律拒绝）；
- *   2. 把 URL 路径限制在 `<pkg>/ui/` 内（拒绝 `..`、绝对路径、符号链接逃逸）；
- *   3. 返回带 CSP 的只读响应，不允许插件页面发网络请求。
- *
- * 不把文件系统路径直接暴露给渲染进程：协议 URL 只有插件名与包内相对路径。
- */
 
 const fs = require('node:fs')
 const path = require('node:path')
@@ -18,7 +7,6 @@ const path = require('node:path')
 const SCHEME = 'chiron-plugin'
 const MAX_ASSET_BYTES = 20 * 1024 * 1024
 
-/** 插件页面禁止外连；脚本/样式只允许同源。 */
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -53,7 +41,6 @@ function pluginRoot(resourcesPath = process.resourcesPath) {
   const override = String(process.env.CHIRON_ZCODE_PLUGINS_PATH || '').trim()
   if (override) return override
   if (resourcesPath) return path.join(resourcesPath, 'zcode-plugins')
-  // 开发态：frontend-vue/electron/ -> 仓库根/bundled/zcode-plugins
   return path.join(__dirname, '..', '..', 'bundled', 'zcode-plugins')
 }
 
@@ -67,7 +54,6 @@ function readManifest(root) {
   }
 }
 
-/** manifest 中可展示 UI 的包；blocked / 无 ui / 无 path 一律不算。 */
 function findSurfacePackage(root, pluginName) {
   const manifest = readManifest(root)
   if (!manifest) return null
@@ -84,7 +70,6 @@ function findSurfacePackage(root, pluginName) {
   )
 }
 
-/** 插件 ui 的默认入口：优先 ui.entry，其次 surfaces[0].entry / resourceUri。 */
 function entryOf(pkg) {
   if (!pkg || !pkg.ui) return 'index.html'
   if (typeof pkg.ui.entry === 'string' && pkg.ui.entry) return pkg.ui.entry
@@ -93,7 +78,6 @@ function entryOf(pkg) {
   if (!first) return 'index.html'
   if (typeof first.entry === 'string' && first.entry) return first.entry
   if (typeof first.resourceUri === 'string') {
-    // ui://pdf/panel.html -> panel.html
     const tail = first.resourceUri.split('/').pop()
     if (tail) return tail
   }
@@ -105,10 +89,6 @@ function uiRootOf(root, pkg) {
   return path.resolve(root, pkg.path, rel)
 }
 
-/**
- * 把协议 URL 的路径解析成包内文件。
- * 返回 `{ file, pkg }`；越界 / 不存在 / 超限一律 null。
- */
 function resolveAsset(root, pluginName, assetPath) {
   const pkg = findSurfacePackage(root, pluginName)
   if (!pkg) return null
@@ -132,7 +112,6 @@ function contentType(file) {
   return MIME[path.extname(file).toLowerCase()] || 'application/octet-stream'
 }
 
-/** protocol.handle 的纯函数核心，测试可直接调用。 */
 function handleRequest(root, request) {
   let url
   try {
@@ -163,7 +142,6 @@ function handleRequest(root, request) {
   })
 }
 
-/** 每个 session 只注册一次；partition 不同会各自注册。 */
 function registerProtocol(ses, resourcesPath) {
   if (!ses || !ses.protocol || typeof ses.protocol.handle !== 'function') return false
   if (ses.__chironPluginProtocol) return false

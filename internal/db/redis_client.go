@@ -9,8 +9,6 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// RedisClient defines the interface for Redis operations.
-// Supports single, cluster, and sentinel modes.
 type RedisClient interface {
 	Get(ctx context.Context, key string) *redis.StringCmd
 	Set(ctx context.Context, key string, value interface{}, expiration time.Duration) *redis.StatusCmd
@@ -21,7 +19,6 @@ type RedisClient interface {
 	Subscribe(ctx context.Context, channels ...string) *redis.PubSub
 	Close() error
 	Stats() *redis.PoolStats
-	// Do 执行任意 Redis 命令（慢日志/FLUSH 等管理操作）
 	Do(ctx context.Context, args ...interface{}) *redis.Cmd
 	Scan(ctx context.Context, cursor uint64, match string, count int64) *redis.ScanCmd
 	Eval(ctx context.Context, script string, keys []string, args ...interface{}) *redis.Cmd
@@ -32,31 +29,20 @@ type RedisClient interface {
 	XAck(ctx context.Context, stream, group string, ids ...string) *redis.IntCmd
 	XGroupCreateMkStream(ctx context.Context, stream, group, start string) *redis.StatusCmd
 	XReadGroup(ctx context.Context, a *redis.XReadGroupArgs) *redis.XStreamSliceCmd
-	// XRange returns stream entries between start and stop; when start is "+"
-	// the scan is reversed (latest first). Optional count limits the results.
 	XRange(ctx context.Context, stream, start, stop string, count ...int64) *redis.XMessageSliceCmd
 	XLen(ctx context.Context, stream string) *redis.IntCmd
-	// XPendingExt 返回消费组 pending 明细（含 idle/delivery 计数），崩溃恢复认领用。
 	XPendingExt(ctx context.Context, a *redis.XPendingExtArgs) *redis.XPendingExtCmd
-	// XClaim 把 idle 超阈值的 pending 消息认领到本 consumer（崩溃恢复）。
 	XClaim(ctx context.Context, a *redis.XClaimArgs) *redis.XMessageSliceCmd
 	Exists(ctx context.Context, keys ...string) *redis.IntCmd
 	Publish(ctx context.Context, channel string, message interface{}) *redis.IntCmd
-	// ScanAll 跨节点遍历所有匹配 match 的键。
-	// 单机/哨兵：普通 SCAN 游标循环；Cluster：遍历全部 master（每 master 独立游标）。
-	// 注意：直接用 Scan 在 Cluster 下只覆盖单个节点，会漏键（模型发现曾因此漏读 provider key）。
 	ScanAll(ctx context.Context, match string, count int64) ([]string, error)
-	// ForEachMaster 在每个 master 上执行 fn（单机/哨兵仅执行一次）。
-	// 用于 FLUSHDB 这类必须逐节点执行、无法跨节点的管理命令。
 	ForEachMaster(ctx context.Context, fn func(ctx context.Context, rdb RedisClient) error) error
 }
 
-// SingleRedis implements RedisClient for a single Redis instance.
 type SingleRedis struct {
 	client *redis.Client
 }
 
-// NewSingleRedis creates a new single Redis client.
 func NewSingleRedis(addr, password string, db int, poolSize int) (*SingleRedis, error) {
 	if poolSize <= 0 {
 		poolSize = 50
@@ -130,7 +116,6 @@ func (s *SingleRedis) Scan(ctx context.Context, cursor uint64, match string, cou
 	return s.client.Scan(ctx, cursor, match, count)
 }
 
-// scanAllOn 在单个节点上完成 SCAN 游标循环（单机/哨兵与 Cluster 的每个 master 复用）。
 func scanAllOn(ctx context.Context, client *redis.Client, match string, count int64) ([]string, error) {
 	if count <= 0 {
 		count = 500
@@ -150,12 +135,10 @@ func scanAllOn(ctx context.Context, client *redis.Client, match string, count in
 	}
 }
 
-// ScanAll 单机只有一组键空间：直接做完整游标扫描。
 func (s *SingleRedis) ScanAll(ctx context.Context, match string, count int64) ([]string, error) {
 	return scanAllOn(ctx, s.client, match, count)
 }
 
-// ForEachMaster 单机只有一个节点：直接执行一次。
 func (s *SingleRedis) ForEachMaster(ctx context.Context, fn func(ctx context.Context, rdb RedisClient) error) error {
 	return fn(ctx, s)
 }
@@ -225,12 +208,10 @@ func (s *SingleRedis) Publish(ctx context.Context, channel string, message inter
 	return s.client.Publish(ctx, channel, message)
 }
 
-// ClusterRedis implements RedisClient for a Redis cluster.
 type ClusterRedis struct {
 	client *redis.ClusterClient
 }
 
-// NewClusterRedis creates a new Redis cluster client.
 func NewClusterRedis(addrs []string, password string, poolSize int) (*ClusterRedis, error) {
 	if poolSize <= 0 {
 		poolSize = 50
@@ -303,8 +284,6 @@ func (c *ClusterRedis) Scan(ctx context.Context, cursor uint64, match string, co
 	return c.client.Scan(ctx, cursor, match, count)
 }
 
-// ScanAll 遍历全部 master：Cluster 下 SCAN 只作用于被路由到的单个节点，
-// 必须逐 master 扫描才能不漏键（模型发现据此修复 provider key 漏读）。
 func (c *ClusterRedis) ScanAll(ctx context.Context, match string, count int64) ([]string, error) {
 	var out []string
 	err := c.client.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
@@ -321,7 +300,6 @@ func (c *ClusterRedis) ScanAll(ctx context.Context, match string, count int64) (
 	return out, nil
 }
 
-// ForEachMaster 在每个 master 上执行 fn（FLUSHDB 等命令无法跨节点执行）。
 func (c *ClusterRedis) ForEachMaster(ctx context.Context, fn func(ctx context.Context, rdb RedisClient) error) error {
 	return c.client.ForEachMaster(ctx, func(ctx context.Context, node *redis.Client) error {
 		return fn(ctx, &SingleRedis{client: node})
@@ -393,12 +371,10 @@ func (c *ClusterRedis) Publish(ctx context.Context, channel string, message inte
 	return c.client.Publish(ctx, channel, message)
 }
 
-// FailoverRedis implements RedisClient for Redis Sentinel (master-slave with automatic failover).
 type FailoverRedis struct {
 	client *redis.Client
 }
 
-// NewFailoverRedis creates a new Redis client with Sentinel failover.
 func NewFailoverRedis(masterName string, sentinelAddrs []string, password string, db int, poolSize int) (*FailoverRedis, error) {
 	if poolSize <= 0 {
 		poolSize = 50
@@ -473,12 +449,10 @@ func (f *FailoverRedis) Scan(ctx context.Context, cursor uint64, match string, c
 	return f.client.Scan(ctx, cursor, match, count)
 }
 
-// ScanAll 哨兵模式下只有一个 master：做完整游标扫描即可。
 func (f *FailoverRedis) ScanAll(ctx context.Context, match string, count int64) ([]string, error) {
 	return scanAllOn(ctx, f.client, match, count)
 }
 
-// ForEachMaster 哨兵模式只有一个 master：直接执行一次。
 func (f *FailoverRedis) ForEachMaster(ctx context.Context, fn func(ctx context.Context, rdb RedisClient) error) error {
 	return fn(ctx, f)
 }
@@ -548,25 +522,20 @@ func (f *FailoverRedis) Publish(ctx context.Context, channel string, message int
 	return f.client.Publish(ctx, channel, message)
 }
 
-// RedisConfig holds the configuration for Redis connection.
 type RedisConfig struct {
-	Mode string `json:"mode"` // "single", "cluster", "sentinel"
+	Mode string `json:"mode"`
 
-	// Single mode config
 	Addr     string `json:"addr"`
 	Password string `json:"password"`
 	DB       int    `json:"db"`
 	PoolSize int    `json:"pool_size"`
 
-	// Cluster mode config
 	Addrs []string `json:"addrs"`
 
-	// Sentinel mode config
 	MasterName    string   `json:"master_name"`
 	SentinelAddrs []string `json:"sentinel_addrs"`
 }
 
-// NewRedisClient creates a RedisClient based on the provided config.
 func NewRedisClient(cfg RedisConfig) (RedisClient, error) {
 	switch cfg.Mode {
 	case "single", "":

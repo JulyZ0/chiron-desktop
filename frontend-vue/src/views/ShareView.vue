@@ -20,27 +20,12 @@ const route = useRoute()
 const share = ref<PublicShare | null>(null)
 const loading = ref(true)
 const error = ref('')
-/** 失败是否值得重试：网络/超时/5xx 值得，404/410 不值得（重试一百次也还是失效）。 */
 const canRetry = ref(false)
-/**
- * 需要访问密码（后端 401 + `share_password_required`）。
- *
- * 单独一个状态而不是塞进 `error`：这不是失败终态，而是一个**等待输入**的中间态 ——
- * 用错误页展示它，访客会以为链接坏了，然后关掉页面。
- */
 const passwordRequired = ref(false)
-/** 已提交过的密码（重试时复用，避免访客再输一遍）。 */
 const password = ref('')
 const passwordError = ref('')
 const passwordSubmitting = ref(false)
 
-/**
- * 访客侧的显示选项：只影响本页渲染，不改分享数据、也不写服务端。
- *
- * 为什么放在前端：分享链接是匿名只读页面，创建者无法预先知道访客的屏幕与偏好；
- * 让访客自己调主题/版心/字号，比在创建时锁死一套排版更实用。选择存 localStorage，
- * 同一浏览器下次打开保持。
- */
 type ShareTheme = 'auto' | 'light' | 'dark'
 type ShareWidth = 'narrow' | 'wide'
 type ShareFont = 'small' | 'medium' | 'large'
@@ -61,14 +46,12 @@ try {
     if (saved.font === 'small' || saved.font === 'medium' || saved.font === 'large') display.value.font = saved.font
   }
 } catch {
-  /* 隐私模式 / 损坏的 JSON：用默认值，不影响阅读 */
 }
 
 watch(display, value => {
   try {
     localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(value))
   } catch {
-    /* 存不了只是下次要重选，不值得打断阅读 */
   }
 }, { deep: true })
 
@@ -87,20 +70,10 @@ const fontChoices = [
   { value: 'large', label: 'common.share_display_large' },
 ] as const
 
-/**
- * 请求硬超时（与 `getPublicShare` 内部的 axios timeout 同一量级）。
- *
- * 为什么视图层还要一道：axios 的 timeout 依赖适配器回包/取消**真的**被触发；
- * 代理把连接挂住、适配器被 mock、或宿主（file:// 外壳）吞掉错误时它可能永远不 settle。
- * 匿名落地页没有任何别的内容可看，"一直转圈"就是最差的终态 —— 这里用竞速保证
- * 10s 内必定落到 成功 / 失效 / 可重试 三种终态之一。
- */
 const SHARE_DEADLINE_MS = 10_000
 
-/** 本次加载的代号：重试或卸载后回来的旧响应直接丢弃，不再改写页面状态。 */
 let loadSeq = 0
 
-// 轻量 markdown 渲染（公开页不引入 KaTeX/mermaid，代码块带复制按钮）
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 md.renderer.rules.fence = (tokens: Token[], idx: number) => {
   const token = tokens[idx]
@@ -113,8 +86,6 @@ md.renderer.rules.fence = (tokens: Token[], idx: number) => {
 function renderMarkdown(src: string): string {
   try {
     return DOMPurify.sanitize(md.render(src), {
-      // button 必须放行：代码块的「复制」是真按钮才能键盘可达（<span> 无 tabindex 不可聚焦）；
-      // type 同理需在 ALLOWED_ATTR 里，否则被 DOMPurify 剥掉。
       ALLOWED_TAGS: ['p', 'br', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'a', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'div', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'del', 'sup', 'sub', 'button'],
       ALLOWED_ATTR: ['href', 'target', 'rel', 'class', 'data-code', 'type'],
       ALLOW_DATA_ATTR: true,
@@ -126,19 +97,6 @@ function renderMarkdown(src: string): string {
   }
 }
 
-/**
- * 渲染用的消息：把落库原文拆成「思考」与「正文」两段。
- *
- * `<user_input>` 包装由后端剥离（internal/api/share.go 的 stripUserInputTag），
- * 这里再剥一次只是兜底（老数据、缓存等）。
- *
- * `[thinking]` 块**保留**，拆到 reasoning 里由模板折叠展示 —— 公开页不该裸露标签，
- * 但也不该把"这次回答想了什么"整个丢掉。顺序与 ChatView 一致。
- */
-// 分享页是**只读降级**渲染：只出正文（+ 折叠的思考），不出任何运行时徽标。
-// 知识库检索事件（`knowledge_retrieval`）是实时过程事件、不落库，所以这里天然没有；
-// 即便将来把过程事件一并存下来，也不该在公开页展示 —— "检索了 3 个库 / 某库 403"
-// 泄露的是库的存在性与权限边界，而看分享页的人没有库权限。
 const messages = computed(() =>
   (share.value?.messages ?? []).map(m => {
     const { reasoning, body } = splitThinking(
@@ -157,15 +115,9 @@ function handleClick(e: MouseEvent) {
   copyTextOrThrow(code).then(() => {
     btn.textContent = t('common.copiedExcl')
     setTimeout(() => { btn.textContent = t('common.copy') }, 2000)
-  }).catch(() => { /* clipboard unavailable */ })
+  }).catch(() => { })
 }
 
-/**
- * 给任意 promise 加硬超时（超时 reject，不让页面无限等待）。
- *
- * 不接 AbortSignal：请求由 `getPublicShare` 自己的 axios timeout 负责取消，
- * 这里只管"页面状态必须收口"这一件事，避免两个取消源互相干扰。
- */
 function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -178,16 +130,8 @@ function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T> {
   })
 }
 
-/**
- * 加载分享内容 —— 本页**唯一**的状态机入口，保证必然收口到三种终态：
- *   成功（渲染会话内容）/ 明确失效（404 不存在或已过期、410 已被撤销或过期）/ 可重试失败。
- *
- * 之前的写法把清除 loading 只放在 `finally` 里，看似必然执行，实际漏了「等不到」这一态：
- * 请求被全局拦截器挂住（401 跳转、限流退避）、或迟迟不 settle 时，`finally` 永远不会到达。
- */
 async function loadShare() {
   const seq = ++loadSeq
-  // 短链 `/s/:token` 与兼容别名 `/share/:id` 共用本页，参数名不同，两处都读。
   const id = String(route.params.token || route.params.id || '')
 
   loading.value = true
@@ -198,10 +142,8 @@ async function loadShare() {
 
   try {
     if (!id) throw new Error('share: missing token')
-    // 有密码才带第二个参数：无密码的首次加载保持原来的调用形态（也避免发一个空头）。
     const request = password.value ? getPublicShare(id, password.value) : getPublicShare(id)
     const data = await withDeadline(request, SHARE_DEADLINE_MS)
-    // 空 body / 非 JSON（网关兜底吐了 HTML）也按失败处理：静默渲染空白同样是"没终态"。
     if (!data || !Array.isArray(data.messages)) throw new Error('share: malformed payload')
     if (seq === loadSeq) {
       share.value = data
@@ -212,34 +154,26 @@ async function loadShare() {
     const status = errorStatus(e)
     const code = errorCode(e)
     if (code === 'share_locked') {
-      // 失败次数过多：仍是"等待输入"态，但文案要说清是暂时锁定 ——
-      // 继续显示"密码不对"会让用户反复重试，把锁拖得更久。
       passwordRequired.value = true
       passwordError.value = t('errors.share_locked')
     } else if (code === 'share_password_required') {
-      // 需要密码（含密码错误）：停在"等待输入"态，不把访客赶到错误页。
       passwordRequired.value = true
       if (password.value) passwordError.value = t('errors.share_password_wrong')
     } else if (code === 'share_revoked') {
-      // 被创建者主动撤销：与"过了有效期"是两件事，文案必须分开
       error.value = t('common.this_share_was_deleted_by_its_creator')
     } else if (code === 'share_view_limit') {
-      // 达到创建者设定的访问次数上限：与"过期"分开说，否则访客以为链接太老
       error.value = t('errors.share_view_limit_reached')
     } else if (status === 410 || status === 404) {
-      // 410 share_expired 与 404 都可以用"不存在或已失效"覆盖（不误导成"被删除"）
       error.value = t('errors.share_does_not_exist_or_has_expired')
     } else {
       error.value = t('errors.load_failed_please_retry_later')
       canRetry.value = true
     }
   } finally {
-    // 只有"最新一次加载"才有权收口，避免旧请求把新一轮的 loading 提前关掉
     if (seq === loadSeq) loading.value = false
   }
 }
 
-/** 提交访问密码：立刻进入加载态，失败（密码错）时回到表单并提示。 */
 async function submitPassword() {
   if (passwordSubmitting.value) return
   const value = password.value.trim()
@@ -247,7 +181,6 @@ async function submitPassword() {
     passwordError.value = t('errors.share_password_empty')
     return
   }
-  // 用 trim 后的值提交，避免手机输入法带出的尾随空格被当成密码的一部分
   password.value = value
   passwordSubmitting.value = true
   try {
@@ -342,7 +275,6 @@ function formatDate(iso: string): string {
         variant="detail"
         :rows="4"
       />
-      <!-- 需要访问密码：表单态而不是错误态（链接是好的，只差一个口令） -->
       <form
         v-else-if="passwordRequired"
         class="share-password"
@@ -391,7 +323,6 @@ function formatDate(iso: string): string {
           size="page"
           :description="error"
         />
-        <!-- 只有"重试有意义"的失败才给按钮：失效链接重试一百次也还是失效 -->
         <button
           v-if="canRetry"
           type="button"
@@ -423,7 +354,6 @@ function formatDate(iso: string): string {
             :class="m.role"
           >
             <div class="share-msg-bubble">
-              <!-- 思考过程折叠展示：不裸露 [thinking] 标签，也不丢弃内容 -->
               <details
                 v-if="m.reasoning"
                 class="share-msg-reasoning"
@@ -458,7 +388,6 @@ function formatDate(iso: string): string {
 
 <style scoped>
 .share-page { min-height: var(--app-height); display: flex; flex-direction: column; background: var(--bg-page); color: var(--text-primary); }
-/* 访客侧显示选项：覆盖应用主题变量，只作用于本页 */
 .share-page[data-theme="light"] {
   color-scheme: light;
   --bg-page: #ffffff; --bg-card: #ffffff; --bg-secondary: #f6f8fa; --bg-hover: #eef1f4; --bg-code: #f6f8fa;
@@ -496,7 +425,6 @@ function formatDate(iso: string): string {
 .share-meta { font-size: var(--fs-sm); color: var(--text-tertiary); }
 .share-thread { display: flex; flex-direction: column; gap: 18px; }
 .share-error { display: flex; flex-direction: column; align-items: center; gap: 16px; }
-/* 密码表单：与内容同宽上限，居中；输入框 16px 防止 iOS 聚焦时放大页面 */
 .share-password { max-width: 360px; margin: 48px auto 0; display: flex; flex-direction: column; gap: 10px; }
 .share-password-title { margin: 0; font-size: var(--fs-xl); line-height: 26px; font-weight: var(--fw-semibold); color: var(--text-primary); }
 .share-password-hint { margin: 0; font-size: var(--fs-sm); line-height: 20px; color: var(--text-secondary); }
@@ -552,7 +480,6 @@ function formatDate(iso: string): string {
 .share-msg-text :deep(.code-lang) { font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--text-primary); }
 .share-msg-text :deep(.code-copy) { background: none; border: none; color: var(--text-tertiary); cursor: pointer; font-family: inherit; font-size: var(--fs-sm); padding: 4px 10px; min-height: 32px; border-radius: var(--radius-md); transition: color var(--dur-normal), background-color var(--dur-normal); }
 .share-msg-text :deep(.code-copy:hover) { color: var(--primary); background: var(--bg-hover); }
-/* 代码块：横向滚动而非折行，长行不撑破页面 */
 .share-msg-text :deep(pre) { margin: 0 !important; padding: 16px; overflow-x: auto; white-space: pre; word-break: normal; -webkit-overflow-scrolling: touch; }
 .share-msg-text :deep(pre code) { background: none; padding: 0; font-size: 0.9em; color: var(--text-code); }
 .share-msg-text :deep(table) { border-collapse: collapse; margin: 16px 0; width: 100%; }
@@ -560,7 +487,6 @@ function formatDate(iso: string): string {
 .share-msg-text :deep(th) { background: var(--bg-secondary); font-weight: var(--fw-semibold); }
 .share-footer { padding: 18px 24px; text-align: center; font-size: var(--fs-sm); color: var(--text-muted); border-top: var(--hairline-width) solid var(--border); }
 
-/* 移动端：小屏收紧 padding 和字号 */
 @media (max-width: 640px) {
   .share-header { height: auto; min-height: 48px; padding: 8px 16px; flex-wrap: wrap; }
   .share-display { justify-content: flex-start; }
@@ -573,12 +499,10 @@ function formatDate(iso: string): string {
   .share-msg-text :deep(h2) { font-size: var(--fs-xl); line-height: 26px; margin: 24px 0 12px; }
   .share-msg-text :deep(h3) { font-size: var(--fs-lg); line-height: 24px; margin: 24px 0 12px; }
   .share-msg-text :deep(pre) { padding: 12px; font-size: var(--fs-sm); }
-  /* 宽表格窄屏横向滚动，避免撑破页面 */
   .share-msg-text :deep(table) { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .share-footer { padding: 14px 16px; font-size: var(--fs-xs); }
 }
 
-/* 窄屏（≤576px）：复制按钮触控目标 ≥ 40px */
 @media (max-width: 576px) {
   .share-msg-text :deep(.code-copy) { min-height: 40px; padding: 8px 14px; font-size: var(--fs-sm); }
 }

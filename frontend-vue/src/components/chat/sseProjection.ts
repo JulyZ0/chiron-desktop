@@ -1,18 +1,7 @@
-/**
- * SSE 事件 → ChatItem 的**纯投影**（从 `ChatView.onSSEMessage` 抽出的第四刀）。
- *
- * 只包含"给定 items + 事件载荷就能算出结果"的分支：工具调用/结果、任务清单、
- * 完成判定、用量、steer 提示。审批、路由、工作台、子 Agent 生命周期仍留在视图里 ——
- * 那些依赖十余个局部状态，整段搬走的风险大于收益。
- *
- * 抽出的动机：这些分支各自对应一类"改坏了不报错"的展示问题（工具状态不落、
- * 清单串会话、用量堆成 N 行、完成判定只显示一半），而它们与视图无关，值得单测。
- */
 import type { ChatItem } from './chat-types'
 
 type Obj = Record<string, unknown>
 
-/** 工具调用到达：插入一条 running 卡片（id 取事件 id，缺失才用时间戳）。 */
 export function projectToolCall(items: ChatItem[], d: Obj): void {
   items.push({
     kind: 'tool_call',
@@ -23,7 +12,6 @@ export function projectToolCall(items: ChatItem[], d: Obj): void {
   })
 }
 
-/** 工具结果到达：把对应调用置 done，再插入结果块（空内容不插入）。 */
 export function projectToolResult(items: ChatItem[], d: Obj): void {
   const callId = String(d.tool_call_id ?? d.id ?? '')
   const call = items.find(it => it.kind === 'tool_call' && it.id === callId)
@@ -39,10 +27,6 @@ export function projectToolResult(items: ChatItem[], d: Obj): void {
   })
 }
 
-/**
- * 任务清单更新：**从事件投影**，不解析 tool_result 正文（大输出会被截断）。
- * 归属用显式 `sid`，不是当前视图的会话 —— SSE 在用户切走后仍会送达。
- */
 export function projectTodoEvent(
   sid: string,
   d: Obj,
@@ -58,7 +42,6 @@ export function projectTodoEvent(
   if (Array.isArray(todos)) applyTodo(sid, todos, d.revision ?? evt.revision)
 }
 
-/** 完成判定：只在"未完成"时插一条 warning notice（completed/none 不插行）。 */
 export function projectCompletion(
   items: ChatItem[],
   raw: string,
@@ -77,12 +60,6 @@ export function projectCompletion(
   })
 }
 
-/**
- * 从 `completion` payload 里取出"改了却没验"的目标，供渲染层逐条列出。
- *
- * 与 `completionNotice` 分开而不是让它返回对象：文案要 i18n、要截断，而这份清单
- * 要**完整**（用户会逐条去补验证）。两者混在一起，截断逻辑迟早会顺手截掉清单。
- */
 export function completionUnverified(raw: string): string[] | undefined {
   try {
     const payload = JSON.parse((raw || '').trim() || '{}') as {
@@ -99,10 +76,6 @@ export function completionUnverified(raw: string): string[] | undefined {
   }
 }
 
-/**
- * 用量：每次 LLM 调用发一条增量 `usage`，终态 `done` 是整轮累计。
- * 必须**累加进同一条** turn_stats（一次提交跨多步，逐条 push 会堆 N 行）。
- */
 export function projectUsage(
   items: ChatItem[],
   st: { streamStatsId: string },
@@ -128,13 +101,6 @@ export function projectUsage(
   )
 }
 
-/**
- * 知识库检索事件（P1-6）：只落一个**徽标**，不进正文/思考。
- *
- * 用户要回答的是三个不同的问题（检索了几个库 / 命中几条 / 哪个库报错），
- * 一句话的 notice 装不下；做成气泡又会被误读成 Assistant 说话。
- * 历史不回放：这是实时过程事件，刷新后仅剩正文（与 `todo_updated` 同款处置）。
- */
 export function projectKnowledgeRetrieval(
   items: ChatItem[],
   d: Obj,
@@ -168,12 +134,6 @@ export function projectKnowledgeRetrieval(
   })
 }
 
-/**
- * 本轮验证结论（N6）：`done.verification` 的规范化形态。
- *
- * 与 `projectVerification` 共用同一份解析：徽标（工作台）与提示行（消息流）
- * 必须对同一帧得出相同结论，否则会出现"消息流说失败、diff 说通过"。
- */
 export interface VerificationSnapshot {
   status: 'passed' | 'failed' | 'unverified' | 'not-needed'
   command: string
@@ -195,12 +155,6 @@ export function normalizeVerification(value: unknown): VerificationSnapshot | nu
   }
 }
 
-/**
- * 本轮验证结论（N6）：`done.verification` 转成一行 notice。
- *
- * 只展示三档真实状态：通过 / 失败 / 未验证。`not-needed`（没改文件也没跑验证）
- * 不插行 —— 否则每个只读问答都会多一条"无需验证"的噪音。
- */
 export function projectVerification(
   items: ChatItem[],
   verification: unknown,
@@ -221,25 +175,17 @@ export function projectVerification(
   if (!content) return
   items.push({
     kind: 'notice',
-    // 通过是中性事实（info），失败/未验证需要用户注意（warning）。
     tone: snapshot.status === 'passed' ? 'info' : 'warning',
     content,
     id: `verify:${now()}`,
   })
 }
 
-/**
- * 任务预算快照：引擎 `done` 带 `budget={轴: {used, limit}}`，`limit=0` 表示该轴不限。
- */
 export interface BudgetSnapshot {
   used?: number
   limit?: number
 }
 
-/**
- * 上下文快照：引擎 `done` 带 `context={used, limit, compact_ratio, breakdown, ...}`。
- * 阈值也由引擎给出，前端不写死常量 —— 它可被租户/模式覆盖。
- */
 export interface ContextSnapshot {
   used?: number
   limit?: number
@@ -249,10 +195,6 @@ export interface ContextSnapshot {
   estimated?: boolean
 }
 
-/**
- * 前缀缓存诊断：引擎 `done` 带 `cache={prefix_changed: ["system"|"tools"]}`。
- * 空数组 = 逐字未变。
- */
 export interface CacheSnapshot {
   prefix_changed?: string[]
   first_turn?: boolean
@@ -264,12 +206,6 @@ export interface CompactionInfo {
   savedTokens: number
 }
 
-/**
- * 自动压缩事件：把"上下文悄悄变短"变成状态栏可见的读数 + 一条 info 行。
- *
- * 与**历史投影**产出同一种 notice（`chat-history.ts` 把 `tool_name='compaction'` 映射过来）
- * ⇒ 实时与刷新后观感一致；文案复用状态栏那个键与单位（k），两处读数不会互相矛盾。
- */
 export function projectCompaction(
   items: ChatItem[],
   d: Obj,
@@ -298,7 +234,6 @@ export function projectCompaction(
   })
 }
 
-/** steer 被消费：只落一行小字（正文已作为 user 消息进历史，贴两遍就是重复）。 */
 export function projectSteerNotice(
   items: ChatItem[],
   content: unknown,
@@ -316,16 +251,6 @@ export function projectSteerNotice(
 }
 
 
-/**
- * 完成判定的实时文案。与历史留痕 `goal_incomplete` 同一套措辞，避免"实时看到的"与
- * "刷新后看到的"不一致。
- *
- * 两段内容合成**一条** notice（而不是各插一行）：
- *   1. 未完成的理由（outcome 非 completed/none 时）；
- *   2. 改了却没验证的目标 —— 这一段即便 outcome 是 completed 也要说，
- *      因为它是"不能宣称完成"的直接依据，也是用户下次点开这条消息时最想问的东西。
- * 两段都空才返回空串（不插行）。
- */
 export function completionNotice(
   raw: string,
   t: (key: string, params?: Record<string, unknown>) => string,
@@ -353,7 +278,6 @@ export function completionNotice(
       parts.push(t('chat.turn_incomplete_reasons', { reasons: head + more || outcome }))
     }
     if (unverified.length) {
-      // 只列前几条：notice 是提示不是清单，完整列表在验收卡片里。
       const shown = unverified.slice(0, 3).join('、')
       const more = unverified.length > 3
         ? t('chat.turn_unverified_more', { n: unverified.length - 3 })

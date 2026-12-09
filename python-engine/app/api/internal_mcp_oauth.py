@@ -1,18 +1,3 @@
-"""MCP OAuth 授权的内部端点（``X-Internal-Token`` 保护）。
-
-网关是**唯一**调用方：浏览器只与网关对话，网关按 ``state`` 反查归属用户后再来这里。
-
-四个动作对应 :mod:`app.mcp.oauth_flow` 的四条链路：
-
-* ``begin``    → 探测授权服务器、生成授权 URL（``state``/``code_verifier`` 落盘）；
-* ``complete`` → 浏览器回调到网关后，用 ``code`` + ``state`` 换 token；
-* ``status``   → 授权状态（**不含任何 token 字段**）；
-* ``revoke``   → 删除本地 token。
-
-回调路径 ``complete`` 的鉴权是 ``state`` 本身的一次性语义 + 内部令牌，不是用户会话：
-浏览器从第三方跳回来时带不了 Bearer。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -60,7 +45,6 @@ def begin(body: BeginRequest) -> dict[str, Any]:
             scopes=body.scopes,
         )
     except oauth_flow.OAuthFlowError as exc:
-        # 4xx：这是用户可修正的配置/网络问题，不是本服务故障。
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

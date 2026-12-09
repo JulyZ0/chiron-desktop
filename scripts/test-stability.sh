@@ -1,25 +1,4 @@
 #!/usr/bin/env bash
-# 前端测试稳定性巡检：连续跑 N 轮，统计 flaky（失败但换一轮通过）。
-#
-# 为什么需要它：全量 157 个 spec 在高负载机器上偶发「5s 超时」抖动 ——
-# 单跑必绿、全量偶红。这类失败不会在 CI 上稳定复现（runner 比本机干净），
-# 但会消耗每次提交的排查时间；判定"是环境抖动还是真回归"的唯一办法是
-# **同一份代码连跑多轮**并记录哪条用例在哪一轮红。
-#
-# 口径：
-#   * 每轮都是**完整**的 `vitest run $TARGET`（不是只跑上次失败的文件）——
-#     只跑失败文件会失去"在同一负载形态下复现"的前提；
-#   * flaky = 在某轮失败、又在**另一轮**通过（两轮都红的算真失败，两轮都绿的不计入）；
-#   * 报告落盘到 .artifacts/test-stability/（**不**提交），含每轮 JSON 与 summary.md。
-#
-# 用法：
-#   scripts/test-stability.sh                     # 3 轮全量 src
-#   ROUNDS=5 scripts/test-stability.sh            # 5 轮
-#   TARGET="src/api src/composables" scripts/test-stability.sh   # 只跑受影响子集（快）
-#   EXTRA_ARGS="--bail=1" scripts/test-stability.sh              # 追加 vitest 参数
-#
-# 退出码：0 = 全部轮次全绿；1 = 存在真失败（两轮以上都红）；2 = 仅存在 flaky
-#         （只要出现过 flaky 就算不干净，但失败可复现性不足，需要人工判断）。
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel)"
@@ -37,7 +16,6 @@ fi
 mkdir -p "$OUT"
 rm -f "$OUT"/round-*.json
 
-# vitest 的 JSON reporter 结构解析（放外部文件，避免 node -e 里的引号地狱）。
 PARSER="$OUT/parse-round.mjs"
 cat > "$PARSER" <<'EOF'
 // 读取一轮 vitest JSON，输出「失败用例全名」，每行一条。
@@ -67,7 +45,6 @@ for i in $(seq 1 "$ROUNDS"); do
   echo "round $i exit=${ROUND_EXIT[$i]}"
 done
 
-# ── 汇总 ─────────────────────────────────────────────────────────────────
 node - "$OUT" "$ROUNDS" <<'EOF'
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'

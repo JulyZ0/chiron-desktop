@@ -8,7 +8,6 @@ const isProduction = typeof window !== 'undefined' && window.location.hostname !
 
 onErrorCaptured((err) => {
   error.value = err instanceof Error ? err : new Error(String(err))
-  // 阻止错误继续向上传播
   return false
 })
 
@@ -36,8 +35,6 @@ function reload() {
       <div class="error-message">
         {{ isProduction ? 'An unexpected error occurred. Please try again.' : error.message }}
       </div>
-      <!-- 开发环境把堆栈也摊开：只给 message（比如一个 TypeError）根本定位不到是哪一行，
-           排查时还得去 DevTools 翻，很多场景下拿不到。生产环境不渲染。 -->
       <pre
         v-if="!isProduction && error.stack"
         class="error-stack"

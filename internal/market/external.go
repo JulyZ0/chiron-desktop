@@ -16,71 +16,44 @@ import (
 	"time"
 )
 
-// DocumentFetcher 抓取一个 URL 的原始字节。
-//
-// 抽成接口而不是直接调引擎：**出网口只有一处**（Python 的
-// `/v1/internal/market/fetch`，走 `fetch_url_safe` 做解析级校验）。Go 侧不自己
-// 拼 HTTP 请求 —— 否则 SSRF 策略会有两套实现，绕过只需挑更宽松的那一边。
 type DocumentFetcher interface {
-	// FetchDocument 返回文档原始字节。实现必须已做过 SSRF 校验与体积上限。
 	FetchDocument(ctx context.Context, url string, maxBytes int) ([]byte, error)
 }
 
-// 外部源的硬性约束（集中在此处便于审阅）。
 const (
-	// MaxDocumentBytes 单份文档（目录或 manifest）上限 1 MiB。
 	MaxDocumentBytes = 1 << 20
-	// MaxItemsPerSource 单源条目上限：一个坏源不能把内存/页面撑爆。
 	MaxItemsPerSource = 200
-	// maxConcurrentFetches 全局并发抓取上限，避免多源同时拖慢整个网关。
 	maxConcurrentFetches = 4
-	// sourceRateWindow / sourceRateLimit 每源限流：60 秒内最多 30 次抓取。
 	sourceRateWindow = time.Minute
 	sourceRateLimit  = 30
-	// maxCacheBytes 进程内缓存上限，按 LRU 淘汰。
 	maxCacheBytes = 8 << 20
 )
 
-// Signature 是外部条目的发布方签名（Ed25519 over sha256(manifest 原始字节)）。
-//
-// **签名可选**：不提供时条目仍可安装（依赖 HTTPS + sha256 完整性校验），
-// 但市场页标「未签名」并给出提醒 —— 用户有权知道自己装的东西有没有来源背书。
 type Signature struct {
-	// KeyID 指向 `MARKET_TRUSTED_KEYS` 里的公钥。
 	KeyID string `json:"key_id"`
-	// Value 是 base64 编码的 Ed25519 签名。
 	Value string `json:"value"`
 }
 
-// cacheEntry 是一个源上次成功抓取的快照。
 type cacheEntry struct {
 	items     []Item
 	fetchedAt time.Time
 	bytes     int
 }
 
-// RemoteFetcher 实现 Fetcher：抓取 / 解析 / 缓存 / 降级。
-//
-// 设计要点：
-//   - **单飞**：同一源并发只发一次抓取，其余等结果；
-//   - **TTL 缓存**：TTL 内直接返回，页面刷新不会打爆对方；
-//   - **失败降级**：保留上次成功快照并标 Stale，不阻塞页面；
-//   - **源隔离**：任一源失败只影响它自己（内置目录永远可用）。
 type RemoteFetcher struct {
 	docs    DocumentFetcher
 	ttl     time.Duration
 	timeout time.Duration
-	// trustedKeys 为空表示不校验签名（条目一律标未签名）。
 	trustedKeys map[string]ed25519.PublicKey
 
 	sem chan struct{}
 
 	mu      sync.Mutex
-	cache   map[string]*cacheEntry // key = source URL
-	order   []string               // 粗略 LRU（最近使用在尾部）
+	cache   map[string]*cacheEntry
+	order   []string
 	bytes   int
 	flight  map[string]*flightCall
-	recent  map[string][]time.Time // 每源抓取时间窗
+	recent  map[string][]time.Time
 	nowFunc func() time.Time
 }
 
@@ -91,11 +64,9 @@ type flightCall struct {
 	err   error
 }
 
-// RemoteOptions 是 RemoteFetcher 的构造参数。
 type RemoteOptions struct {
 	TTL     time.Duration
 	Timeout time.Duration
-	// TrustedKeys 是 key_id → base64 公钥。为空表示不校验（全体标未签名）。
 	TrustedKeys map[string]string
 }
 
@@ -106,7 +77,6 @@ const (
 	maxFetchTimeout       = time.Minute
 )
 
-// NewRemoteFetcher 构造外部源抓取器。docs 不可为 nil。
 func NewRemoteFetcher(docs DocumentFetcher, opts RemoteOptions) *RemoteFetcher {
 	ttl := opts.TTL
 	if ttl <= 0 {
@@ -135,8 +105,6 @@ func NewRemoteFetcher(docs DocumentFetcher, opts RemoteOptions) *RemoteFetcher {
 	}
 }
 
-// parseTrustedKeys 解析公钥表。**坏公钥只跳过自己**：一个写错的 key 不该让
-// 整张表失效（那会把所有已签名的源判成 bad_signature）。
 func parseTrustedKeys(in map[string]string) map[string]ed25519.PublicKey {
 	if len(in) == 0 {
 		return nil
@@ -157,8 +125,6 @@ func parseTrustedKeys(in map[string]string) map[string]ed25519.PublicKey {
 	return out
 }
 
-// Fetch 实现 Fetcher。它**永远不因单源故障而返回错误让整个目录失败**之外的
-// 副作用：错误只描述这一个源。
 func (f *RemoteFetcher) Fetch(ctx context.Context, src Source) (FetchResult, error) {
 	if strings.TrimSpace(src.URL) == "" {
 		return FetchResult{}, NewSourceError("unknown_source", "source has no url")
@@ -199,7 +165,6 @@ func (f *RemoteFetcher) singleflight(ctx context.Context, src Source) FetchResul
 
 func (f *RemoteFetcher) fetchAndParse(ctx context.Context, src Source) FetchResult {
 	if !f.allow(src.URL) {
-		// 限流算"这个源现在不可用"，不是目录失败 —— 降级到快照或空。
 		return f.degrade(src, NewSourceError("source_rate_limited", "too many fetches for this source"))
 	}
 
@@ -223,12 +188,6 @@ func (f *RemoteFetcher) fetchAndParse(ctx context.Context, src Source) FetchResu
 		return f.degrade(src, perr)
 	}
 
-	// 来源标注：这里**只标注、不验签**。
-	//
-	// 理由：条目的 signature 覆盖的是 **manifest 字节**，而列表阶段只拿到 catalog，
-	// manifest 还没下载。在列表里拿目录摘要去验 manifest 签名，只会把所有已签名
-	// 条目误判成 bad_signature。真正的密码学校验发生在安装流水线（拿到 manifest
-	// 之后）与条目详情接口（它按需抓一次 manifest）。
 	unsigned := 0
 	for i := range items {
 		items[i].Signed = items[i].Signature != nil
@@ -237,7 +196,6 @@ func (f *RemoteFetcher) fetchAndParse(ctx context.Context, src Source) FetchResu
 		}
 	}
 	if unsigned > 0 {
-		// 不强制签名，但必须**提醒**：用户有权知道自己装的东西没有来源背书。
 		warns = append(warns, Warning{
 			Source: src.ID,
 			Reason: "unsigned_items",
@@ -249,10 +207,6 @@ func (f *RemoteFetcher) fetchAndParse(ctx context.Context, src Source) FetchResu
 	return FetchResult{Items: items, Warnings: warns}
 }
 
-// degrade 在抓取失败时回退到上次成功快照。
-//
-// 关键语义：**快照可用时不算失败** —— 返回条目 + Stale 标记，页面照常渲染，
-// 只是提醒"这些内容是旧快照"。没有快照才返回错误（该源空 Tab）。
 func (f *RemoteFetcher) degrade(src Source, err error) FetchResult {
 	f.mu.Lock()
 	entry, ok := f.cache[src.URL]
@@ -296,7 +250,6 @@ func (f *RemoteFetcher) verify(sig *Signature, digest [32]byte) error {
 	return nil
 }
 
-// allow 做每源限流（滑动窗口）。
 func (f *RemoteFetcher) allow(key string) bool {
 	now := f.nowFunc()
 	f.mu.Lock()
@@ -356,7 +309,6 @@ func (f *RemoteFetcher) touchLocked(key string) {
 	f.order = append(f.order, key)
 }
 
-// evictLocked 按 LRU 淘汰，保证缓存不会无界增长。
 func (f *RemoteFetcher) evictLocked() {
 	for f.bytes > maxCacheBytes && len(f.order) > 0 {
 		victim := f.order[0]
@@ -376,10 +328,6 @@ func estimateSize(items []Item) int {
 	return total
 }
 
-// classifyFetchError 把下层错误映射成稳定原因码。
-//
-// 下层（Python 端点）已经给出原因码；这里再兜一层是为了不把任意错误串
-// 直接当 code 透给前端。
 func classifyFetchError(err error) error {
 	var se *SourceError
 	if errors.As(err, &se) {
@@ -395,12 +343,6 @@ func classifyFetchError(err error) error {
 	return NewSourceError("source_unreachable", err.Error())
 }
 
-// remoteCatalog 是外部源目录的线上形态。
-//
-// 只允许 `version` 与 `items` 两个顶层字段；条目字段见 remoteItemKeys。
-// **多做一层 map 检查**而不是直接 struct 解析：白名单的意义是"出现未知字段就
-// 丢弃该条目"，而 `DisallowUnknownFields` 会让整份文档失败 —— 一条坏条目
-// 不该干掉一个源。
 type remoteCatalog struct {
 	Version int               `json:"version"`
 	Items   []json.RawMessage `json:"items"`
@@ -412,7 +354,6 @@ var remoteCatalogKeys = map[string]bool{
 	"signature": true,
 }
 
-// remoteItemKeys 是外部条目的字段白名单。
 var remoteItemKeys = map[string]bool{
 	"kind":         true,
 	"id":           true,
@@ -430,10 +371,6 @@ var remoteItemKeys = map[string]bool{
 	"min_engine":   true,
 }
 
-// parseRemoteCatalog 解析并校验外部目录。
-//
-// 失败语义：整份文档不合法 → error（该源整体不可用）；单条不合法 → 跳过并记
-// warning。这个区分很重要：前者说明"对方给的不是市场文档"，后者只是它内部有一条坏的。
 func parseRemoteCatalog(raw []byte, sourceID, sourceURL string) ([]Item, []Warning, error) {
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &top); err != nil {
@@ -490,7 +427,6 @@ func parseRemoteItem(raw json.RawMessage, sourceID string) (Item, string) {
 		return Item{}, "invalid_item"
 	}
 	if _, err := ParseKind(string(def.Kind)); err != nil {
-		// 类型不在市场四类里：跳过而不是猜。
 		return Item{}, "unsupported_kind"
 	}
 	if msg := validateRemoteDef(def); msg != "" {
@@ -515,17 +451,11 @@ func parseRemoteItem(raw json.RawMessage, sourceID string) (Item, string) {
 		MinEngine:   def.MinEngine,
 	}
 	if item.ManifestURL == "" {
-		// 没有 manifest 就无法安装：外部条目的 payload 只是展示信息，
-		// 真正落库的内容必须来自经过校验的 manifest。
 		return Item{}, "missing_manifest_url"
 	}
 	return item, ""
 }
 
-// validateRemoteDef 校验一条外部条目，返回空串表示通过。
-//
-// 与内置条目的差异：**payload 不再是必需的**。外部条目的 payload 只是展示信息，
-// 真正落库的内容来自 manifest；反过来 manifest_url 是必需的 —— 没有它就无法安装。
 func validateRemoteDef(d itemDef) string {
 	if strings.TrimSpace(d.ID) == "" {
 		return "id is required"
@@ -540,8 +470,6 @@ func validateRemoteDef(d itemDef) string {
 	if manifest == "" {
 		return "manifest_url is required"
 	}
-	// manifest 也只能走 https：安装时网关会去抓它，明文 HTTP 让完整性校验失去意义
-	// （中间人可以直接改写内容并同时改写 sha256）。
 	if !strings.HasPrefix(strings.ToLower(manifest), "https://") {
 		return "manifest_url must use https"
 	}
@@ -567,19 +495,11 @@ func validateRemoteDef(d itemDef) string {
 	return ""
 }
 
-// SourceIDFromURL 由源 URL 生成稳定 id（前缀 + 指纹）。
-//
-// 不能用 host 当 id：同一域下可以挂多个市场（`/a` 与 `/b` 是不同源）。
-// 也不能用完整 URL：id 会出现在路由与安装记录里，过长且带特殊字符。
 func SourceIDFromURL(url string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(url)))
 	return "src_" + hex.EncodeToString(sum[:8])
 }
 
-// SourceNameFromURL 生成源的默认显示名（host + 路径尾部）。
-//
-// 只取路径最后一段而不是完整路径：Tab 上要能一眼分辨，`https://x.com/a/b/catalog.json`
-// 显示成 `x.com/catalog.json` 比整串更可读。运维配置里的自定义名字优先于它。
 func SourceNameFromURL(rawURL string) string {
 	trimmed := strings.TrimSpace(rawURL)
 	u, err := url.Parse(trimmed)

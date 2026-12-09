@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * 后台「用户管理」：团队模式的建号与生命周期操作。
- *
- * 三条硬规则：
- *   1. 初始/临时密码**只展示一次**，关闭弹窗后无法再取回（库里只有 bcrypt 摘要）；
- *   2. 新建/重置后账号进入 must_change_password，首次登录必须改密；
- *   3. 禁用/删除会同时吊销该用户所有会话（后端 revokeUserSessions）。
- */
 import { computed, onMounted, reactive, ref } from 'vue'
 import {
   Alert, Button, Empty, Input, Modal, Popconfirm, Select, Space, Tag, message,

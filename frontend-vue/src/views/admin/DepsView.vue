@@ -23,11 +23,6 @@
       :message="listError"
     />
 
-    <!--
-      依赖已变更 ⇒ 引擎必须重启才完全生效。
-      刻意做成**常驻横幅**而不是一闪而过的 message：toast 消失之后，界面看起来一切
-      正常，而实际跑的还是旧模块 —— 这正是这类页面最容易骗人的地方。
-    -->
     <Alert
       v-if="restartRequired"
       class="block restart-banner"
@@ -48,10 +43,6 @@
       </template>
     </Alert>
 
-    <!--
-      依赖冲突（引擎的 `pip check` 结论）：这段文本是用户唯一的行动依据，原样展示，
-      不做摘要/省略。上层不提供摘要，是因为"哪个包要什么版本"正是需要被复制去改的。
-    -->
     <Alert
       v-if="conflictText"
       class="block conflict-banner"
@@ -69,8 +60,6 @@
       class="engine-meta"
     >
       <span>{{ $t('admin.deps_python_version', { version: list.python }) }}</span>
-      <!-- 包管理器：桌面运行时 venv 可能没有 pip，引擎会退回 uv / 标准库元数据。
-           不显示这一项的话，"为什么装不上包"就只剩下一个 502 可看。 -->
       <span
         v-if="list.tool"
         class="engine-tool"
@@ -87,7 +76,6 @@
       :description="list.tool_reason"
     />
 
-    <!-- 安装任务进度：pip 安装在引擎里后台跑，这里只轮询它的状态 -->
     <Card
       v-if="job"
       class="block"
@@ -117,7 +105,6 @@
       >{{ job.output }}</pre>
     </Card>
 
-    <!-- 快照与回滚：装/卸包之前引擎会自动落一份，这里也能手动拍 -->
     <Card
       class="block"
       size="small"
@@ -135,7 +122,6 @@
       <p class="card-desc">
         {{ $t('admin.deps_snapshot_desc', { retention: snapshotRetention }) }}
       </p>
-      <!-- 存储后端是"这次实际用的"，不是配置：file 意味着这份历史只在本机可见 -->
       <Alert
         v-if="snapshotStorage === 'file'"
         class="block-tight"
@@ -189,7 +175,6 @@
       </Spin>
     </Card>
 
-    <!-- 已安装包 -->
     <Card
       class="block"
       size="small"
@@ -219,7 +204,6 @@
               <span class="pkg-version">{{ (record as DepPackage).version }}</span>
             </template>
             <template v-else-if="column.dataIndex === 'status'">
-              <!-- 可升级：只有在本次会话里搜过这个包、且 PyPI 版本更新时才提示 -->
               <Tag
                 v-if="latestFor((record as DepPackage).name)"
                 color="warning"
@@ -255,7 +239,6 @@
       </Spin>
     </Card>
 
-    <!-- PyPI 查询与一键安装 -->
     <Card
       class="block"
       size="small"
@@ -325,7 +308,6 @@
       </div>
     </Card>
 
-    <!-- 命令行式安装：与搜索同一条校验规则 -->
     <Card
       class="block"
       size="small"
@@ -365,7 +347,6 @@
       </p>
     </Card>
 
-    <!-- 安装二次确认：装包会改动整台机器共享的运行环境，点一下就走太轻率 -->
     <Modal
       v-model:open="installModalOpen"
       :title="$t('admin.deps_install_confirm_title')"
@@ -390,7 +371,6 @@
       </p>
     </Modal>
 
-    <!-- 手动创建快照 -->
     <Modal
       v-model:open="snapshotModalOpen"
       :title="$t('admin.deps_snapshot_create_title')"
@@ -411,7 +391,6 @@
       />
     </Modal>
 
-    <!-- 恢复前的差异确认：必须让用户看到"会卸载什么" -->
     <Modal
       v-model:open="restoreModalOpen"
       :title="$t('admin.deps_restore_title', { id: restoreTarget?.id ?? '' })"
@@ -593,10 +572,8 @@ const job = ref<DepJob | null>(null)
 let pollTimer: ReturnType<typeof setTimeout> | null = null
 let pollAttempts = 0
 
-// ── 快照 ──
 const snapshots = ref<DepSnapshot[]>([])
 const snapshotRetention = ref(20)
-/** 本次列表实际读的后端（file = PG 不可用的降级，历史只在本机可见）。 */
 const snapshotStorage = ref<'pg' | 'file'>('pg')
 const snapshotLoading = ref(false)
 const snapshotError = ref('')
@@ -604,22 +581,14 @@ const snapshotCreating = ref(false)
 const snapshotLabel = ref('')
 const snapshotModalOpen = ref(false)
 
-// ── 依赖冲突（引擎 pip check 的 409）──
 const conflictText = ref('')
 
-// ── 重启提示 ──
-//
-// 用 sessionStorage 让横幅**跨路由/刷新**存活：装完包切到别的页面再回来，
-// "需要重启"这件事不应该消失。`acknowledgeRestart` 是用户显式确认已经重启；
-// 我们没有（也不新造）"重启引擎"的 HTTP 端点 —— 那是一个能杀掉正在跑的会话的
-// 危险操作，不该藏在管理页的一个按钮后面。
 const RESTART_FLAG_KEY = 'chiron:deps:restart-required'
 
 function readRestartFlag(): boolean {
   try {
     return sessionStorage.getItem(RESTART_FLAG_KEY) === '1'
   } catch {
-    // 隐私模式 / 禁用存储：退化为"本次挂载内有效"，不因为读不到就报错。
     return false
   }
 }
@@ -631,7 +600,6 @@ function markRestartRequired() {
   try {
     sessionStorage.setItem(RESTART_FLAG_KEY, '1')
   } catch {
-    // 同上：存不下只是失去跨页持久，横幅仍然立即出现。
   }
 }
 
@@ -640,17 +608,11 @@ function acknowledgeRestart() {
   try {
     sessionStorage.removeItem(RESTART_FLAG_KEY)
   } catch {
-    // ignore
   }
   void reload()
   void loadSnapshots()
 }
 
-// ── 在跑任务的恢复 ──
-//
-// 安装/卸载是后台 job，但页面离开后组件里 `job` 引用就没了：回来时 `busy=false`，
-// 用户会再点一次（撞 409），或者以为“安装失败了”。job id 用 sessionStorage 持久，
-// 重新挂载时优先按 id 续接；id 丢了再问后端要当前活动任务。
 const ACTIVE_JOB_KEY = 'chiron:deps:active-job'
 
 function readActiveJobID(): string {
@@ -665,7 +627,6 @@ function rememberActiveJob(id: string) {
   try {
     sessionStorage.setItem(ACTIVE_JOB_KEY, id)
   } catch {
-    // 存不下只是失去跨页恢复，当前页面仍按内存状态工作。
   }
 }
 
@@ -673,14 +634,9 @@ function forgetActiveJob() {
   try {
     sessionStorage.removeItem(ACTIVE_JOB_KEY)
   } catch {
-    // ignore
   }
 }
 
-/**
- * 把 409 里的冲突文本摆到页面顶部；返回 true 表示"已就地展示"。
- * 调用方据此跳过 toast —— 同一件事说两遍，用户会以为是两个问题。
- */
 function showConflict(error: unknown): boolean {
   const conflict = depConflictOf(error)
   if (!conflict) return false
@@ -688,7 +644,6 @@ function showConflict(error: unknown): boolean {
   return true
 }
 
-// ── 恢复（两步：先 dry_run 看差异，再确认执行）──
 const restoreTarget = ref<DepSnapshot | null>(null)
 const restoreDiff = ref<DepRestoreDiff | null>(null)
 const restoreError = ref('')
@@ -696,12 +651,10 @@ const restoreModalOpen = ref(false)
 const restorePreviewing = ref(false)
 const restoring = ref(false)
 
-// ── 安装二次确认 ──
 const pendingSpec = ref('')
 const installModalOpen = ref(false)
 const installSubmitting = ref(false)
 
-/** 一次安装任务的轮询上限：5 分钟（引擎侧安装超时也是 300s）。 */
 const MAX_POLL_ATTEMPTS = 250
 const POLL_INTERVAL_MS = 1200
 
@@ -721,7 +674,6 @@ const snapshotColumns = computed(() => [
 
 const busy = computed(() => !!job.value && !isTerminalJob(job.value.status))
 
-/** 任务卡片的标题行：install/uninstall 显示命令，restore 显示回滚到哪份快照。 */
 const jobCommand = computed(() => {
   const current = job.value
   if (!current) return ''
@@ -732,7 +684,6 @@ const jobCommand = computed(() => {
 
 const specError = computed(() => validatePipSpec(manualSpec.value))
 
-/** 本地过滤：包列表可能有几百条，但过滤不该每按一个键就打一次引擎。 */
 const filteredPackages = computed<DepPackage[]>(() => {
   const all = list.value?.packages ?? []
   const needle = filter.value.trim().toLowerCase()
@@ -740,7 +691,6 @@ const filteredPackages = computed<DepPackage[]>(() => {
   return all.filter(p => p.name.toLowerCase().includes(needle))
 })
 
-/** 本次会话里查到过的"最新版本"（只有搜过的包才有，见模板里的"可升级"徽标）。 */
 const latestVersions = computed<Record<string, string>>(() => {
   const map: Record<string, string> = {}
   for (const item of searchResult.value?.results ?? []) {
@@ -779,7 +729,6 @@ function installedVersion(name: string): string | null {
   return installedVersions.value[name.toLowerCase()] ?? null
 }
 
-/** 有更新时返回 PyPI 版本，否则 null（模板据此决定徽标）。 */
 function latestFor(name: string): string | null {
   const latest = latestVersions.value[name.toLowerCase()]
   const installed = installedVersion(name)
@@ -793,7 +742,6 @@ async function reload() {
   try {
     list.value = await listDeps()
   } catch (err) {
-    // 失败时不清空 list：上一次的清单比一片空白更有用（常用于"引擎重启中"）。
     listError.value = serverErrorDetail(err, t('admin.deps_load_failed'))
   } finally {
     loading.value = false
@@ -815,7 +763,6 @@ async function loadSnapshots() {
   }
 }
 
-/** 时间戳按本地时间展示：快照 id 是 UTC，用户看的是本地。 */
 function formatSnapshotTime(seconds: number): string {
   if (!seconds) return ''
   const date = new Date(seconds * 1000)
@@ -844,7 +791,6 @@ async function submitSnapshot() {
   }
 }
 
-/** 第一步：只算差异（dry_run），把"会卸载什么"摆在用户面前。 */
 async function openRestore(snapshot: DepSnapshot) {
   restoreTarget.value = snapshot
   restoreDiff.value = null
@@ -856,8 +802,6 @@ async function openRestore(snapshot: DepSnapshot) {
     const preview = await previewDepRestore(snapshot.id)
     restoreDiff.value = preview.diff
   } catch (err) {
-    // dry_run 是只读的，正常不会因为冲突被拒；真被拒了就说明引擎/网关契约变了，
-    // 把冲突文本也摆出来，用户至少知道卡在哪。
     showConflict(err)
     restoreError.value = serverErrorDetail(err, t('admin.deps_restore_preview_failed'))
   } finally {
@@ -865,7 +809,6 @@ async function openRestore(snapshot: DepSnapshot) {
   }
 }
 
-/** 第二步：确认后真的执行（后台任务 + 轮询，与安装同一套）。 */
 async function confirmRestore() {
   const target = restoreTarget.value
   if (!target || restorePreviewing.value) return
@@ -891,7 +834,6 @@ async function confirmRestore() {
       await loadSnapshots()
     }
   } catch (err) {
-    // 冲突 409：把 pip check 原文摆在顶部（恢复同样被前置检挡住）。
     if (!showConflict(err)) {
       message.error(serverErrorDetail(err, t('admin.deps_action_failed')))
     }
@@ -915,12 +857,6 @@ async function doSearch() {
   }
 }
 
-/**
- * 安装前的二次确认。
- *
- * 装包会改动**整台机器共享**的运行环境（引擎自己的 venv），点一下就执行太轻率：
- * 用户至少该看到"装的是什么规格"，并知道"装完要重启才生效"。
- */
 function askInstall(spec: string) {
   const invalid = validatePipSpec(spec)
   if (invalid) {
@@ -938,7 +874,6 @@ function confirmInstall() {
   void startInstall(spec)
 }
 
-/** 创建安装任务并开始轮询；`spec` 必须已通过校验（两处入口都先校验）。 */
 async function startInstall(spec: string) {
   const invalid = validatePipSpec(spec)
   if (invalid) {
@@ -954,13 +889,11 @@ async function startInstall(spec: string) {
     pollAttempts = 0
     schedulePoll()
   } catch (err) {
-    // 同一个 spec 已在跑（用户切页回来又点）：直接挂到那个任务上，不显示成失败。
     const running = depRunningJobOf(err)
     if (running) {
       await attachRunningJob(running.jobId)
       return
     }
-    // 环境已有依赖冲突时仍是 409 + 冲突文本，不是"随便失败一次"。
     if (!showConflict(err)) {
       message.error(serverErrorDetail(err, t('admin.deps_action_failed')))
     }
@@ -969,7 +902,6 @@ async function startInstall(spec: string) {
   }
 }
 
-/** 把页面挂到一个已在跑的任务上（从 409 的 job_id 或恢复入口进入）。 */
 async function attachRunningJob(id: string) {
   try {
     const running = await getDepJob(id)
@@ -987,10 +919,6 @@ async function attachRunningJob(id: string) {
   }
 }
 
-/**
- * 重新挂载时恢复在跑任务：先按 sessionStorage 里的 id 续接；
- * id 丢了（换标签页/被清理）再问后端当前活动任务。
- */
 async function restoreActiveJob() {
   const remembered = readActiveJobID()
   if (remembered) {
@@ -1005,7 +933,6 @@ async function restoreActiveJob() {
       schedulePoll()
       return
     } catch {
-      // 404 = 任务已被清理/引擎重启；清掉后走活动任务查询。
       forgetActiveJob()
     }
   }
@@ -1018,12 +945,10 @@ async function restoreActiveJob() {
     pollAttempts = 0
     schedulePoll()
   } catch {
-    // 读不到活动任务不影响页面其余部分；用户手动操作时还会再试。
   }
 }
 
 function installFromSearch(item: PypiResult) {
-  // 用 `==` 钉住搜索结果里的版本：用户点的就是"这个版本"，不该被上游重新解析成别的。
   askInstall(`${item.name}==${item.version}`)
 }
 
@@ -1041,7 +966,6 @@ async function pollJob() {
   const current = job.value
   if (!current) return
   if (pollAttempts >= MAX_POLL_ATTEMPTS) {
-    // 停止轮询但保留最后状态：任务可能仍在引擎里跑，前端不该假装失败。
     message.warning(t('admin.deps_job_poll_stopped'))
     return
   }
@@ -1053,19 +977,15 @@ async function pollJob() {
       forgetActiveJob()
       if (updated.status === 'succeeded') {
         message.success(t('admin.deps_job_succeeded_msg', { target: updated.target }))
-        // 引擎说"要重启"才提示：安装/恢复成功后才会有这个字段。
         if (updated.restart_required) markRestartRequired()
       } else {
         message.error(t('admin.deps_job_failed_msg', { target: updated.target }))
       }
-      // 装/卸/恢复之后包清单必然变了；失败也可能装了一半，刷新一次更接近事实。
       await reload()
-      // 每次变更前引擎都会自动落一份快照，所以快照列表也变了。
       await loadSnapshots()
       return
     }
   } catch {
-    // 轮询失败（引擎重启 / 任务被清理）时停止：继续打只会刷日志。
     message.warning(t('admin.deps_job_poll_stopped'))
     return
   }
@@ -1087,7 +1007,6 @@ async function uninstall(name: string) {
     message.success(t('admin.deps_uninstall_done', { name }))
     if (result.restart_required) markRestartRequired()
     await reload()
-    // 卸载前也会自动拍快照
     await loadSnapshots()
   } catch (err) {
     message.error(serverErrorDetail(err, t('admin.deps_action_failed')))
@@ -1099,7 +1018,6 @@ async function uninstall(name: string) {
 onMounted(() => {
   void reload()
   void loadSnapshots()
-  // 安装中离开页面再回来：把仍在跑的任务重新挂上（否则 busy=false，用户会重试撞 409）。
   void restoreActiveJob()
 })
 onUnmounted(stopPolling)
@@ -1112,7 +1030,6 @@ onUnmounted(stopPolling)
 .block-tight { margin: 8px 0; }
 .card-desc { margin: 0 0 10px; font-size: var(--fs-sm); color: var(--text-secondary); }
 
-/* 重启横幅 / 冲突文本：都属于"必须能被读完并照着做"的内容，不能省略换行 */
 .restart-desc { margin: 0 0 8px; font-size: var(--fs-sm); }
 .conflict-log {
   margin: 0;
@@ -1144,7 +1061,6 @@ onUnmounted(stopPolling)
   font-size: var(--fs-xs);
   word-break: break-all;
 }
-/* 包管理器标签：与 python 版本同一行，但更"硬"一点（它是排查装包问题的第一线索） */
 .engine-tool {
   padding: 2px 6px;
   border-radius: var(--radius-md);
@@ -1183,7 +1099,6 @@ onUnmounted(stopPolling)
 }
 .snapshot-label { margin-top: 2px; font-size: var(--fs-sm); color: var(--text-primary); word-break: break-word; }
 
-/* Modal 内容（差异摘要）：Modal 走 Teleport 到 body，所以这些类不能依赖父级作用域变量 */
 .modal-line { margin: 0 0 6px; font-size: var(--fs-sm); color: var(--text-secondary); }
 .modal-spec {
   margin: 0 0 10px;

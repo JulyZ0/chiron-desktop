@@ -8,14 +8,6 @@ import SectionStatus from './SectionStatus.vue'
 import { useMonitorOverview } from '@/composables/useMonitorOverview'
 import { UNKNOWN, fmtMB, fmtNum, fmtPct, fmtTTL } from './format'
 
-/**
- * 「缓存」面板。
- *
- * 两个来源分开呈现，不合并成一个"总命中率"：
- *   - Redis 键空间命中率（INFO stats 的 keyspace_hits/misses）—— 这是**存储层**；
- *   - 引擎 LLM 多级缓存（/info 的 gateway.cache）—— 这是**推理层**。
- * 两者分母不同，加在一起得到的数没有解释力。任一不可用显示「—」。
- */
 const { t } = useI18n()
 const { overview, loading, history } = useMonitorOverview()
 

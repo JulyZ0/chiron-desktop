@@ -1,6 +1,3 @@
-/**
- * First-run guide (/welcome, P1-10). Keys mirror zh-CN one-to-one.
- */
 export default {
   kicker: "First start",
   title: "Four steps, then get to work",

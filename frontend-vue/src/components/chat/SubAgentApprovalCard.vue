@@ -1,33 +1,13 @@
 <script setup lang="ts">
-/**
- * 子 Agent 工具确认卡片（P3-后续）。
- *
- * 为什么需要它：子 Agent 默认 `tools_mode=auto`，而 `shell_exec` 这类工具在 auto 下
- * 就需要确认 —— 所以"子 Agent 请求批准"几乎每次调用命令类工具都会发生。此前它只以
- * 一行 notice 出现，用户**看得见却批不了**：子 Agent 空转到 300s 超时后才以
- * `approval timed out` 被拒。
- *
- * 视觉与交互刻意与主对话区的工具确认卡片（ChatView 的 `.approval-card`）保持一致：
- * 同一件事（批准/拒绝一次工具调用）在第二个地方出现时，不该让用户重新建立心智。
- *
- * 组件只负责"展示 + 抛出决定"：回传通道由父组件负责
- * （`POST /v1/agent/approval`，与主 Agent 的审批走完全同一条通道）。
- */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = withDefaults(defineProps<{
-  /** 工具名（批准前必须知道要执行什么） */
   toolName?: string
-  /** 工具参数（原始 JSON 字符串） */
   args?: string
-  /** 引擎给的说明（含风险提示） */
   content?: string
-  /** 正在提交：按钮禁用，避免同一个调用被决定两次 */
   submitting?: boolean
-  /** 本地已知结论（'approved' | 'denied'）：显示结果而不是按钮 */
   decision?: string
-  /** 提交失败原因：保留按钮让用户重试 —— 不做假成功 */
   error?: string
 }>(), {
   toolName: '',
@@ -42,11 +22,9 @@ const { t } = useI18n()
 
 const emit = defineEmits<{
   (e: 'decide', approved: boolean): void
-  /** C5：以**编辑后**的参数批准（整份替换，不是补丁）。 */
   (e: 'edit', args: string): void
 }>()
 
-/** 参数美化：解析失败就原样显示（展示不该影响可用性）。 */
 const prettyArgs = computed(() => {
   const raw = (props.args || '').trim()
   if (!raw) return ''
@@ -57,13 +35,10 @@ const prettyArgs = computed(() => {
   }
 })
 
-// ── C5：内联"编辑参数"折叠区（与主对话区审批卡片同一形态） ──────────────
-// 非法 JSON / 非对象**不允许提交** —— 否则"批准的就是执行的"会被半个字符串破坏。
 const editing = ref(false)
 const editText = ref('')
 const editError = ref('')
 
-/** 校验编辑框内容；返回错误文案（空串 = 合法）。**实时**反馈，非法时提交按钮禁用。 */
 function validateArgsText(text: string): string {
   let parsed: unknown
   try {

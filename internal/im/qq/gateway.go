@@ -54,7 +54,6 @@ var allowedGatewayHosts = []string{
 	"qq.com",
 }
 
-// gatewayPayload QQ WebSocket 消息载荷。
 type gatewayPayload struct {
 	Op int             `json:"op"`
 	D  json.RawMessage `json:"d,omitempty"`
@@ -94,10 +93,7 @@ type dispatchEvent struct {
 	ChannelID   string `json:"channel_id"`
 	GuildID     string `json:"guild_id"`
 	GroupOpenID string `json:"group_openid"`
-	// Attachments 是图片/文件等入站附件（QQ Bot v2）。图片与文件均给出
-	// 临时下载 URL；下载推迟到网关放行发送者之后。
 	Attachments []qqAttachment `json:"attachments"`
-	// Mentions 是部分事件类型携带的结构化 @ 列表（群/频道）。
 	Mentions []qqMention `json:"mentions"`
 }
 
@@ -113,7 +109,6 @@ type qqMention struct {
 	UserOpenID string `json:"user_openid"`
 }
 
-// wsClient 管理 QQ WebSocket 连接。
 type wsClient struct {
 	mu          sync.Mutex
 	conn        *websocket.Conn
@@ -131,9 +126,6 @@ func (a *adapter) gatewayLoop(ctx context.Context) {
 		if err != nil {
 			return err
 		}
-		// connectGateway blocks for the connection's lifetime, returning on
-		// disconnect or error; RunWithRetry handles the cancellation-aware
-		// backoff and reconnect.
 		_, err = connectQQGatewayWithIntentFallback(ctx, token, &selectedIntents, a.connectGateway, func() {
 			a.logger.Warn("qq private-guild intent rejected; retrying with public-guild events")
 		})
@@ -249,8 +241,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	defer conn.Close()
 	defer a.dropConn(conn)
 	if !a.trackConn(ctx, conn) {
-		// Stop already closed the tracked conn slot; entering a blocking read
-		// now would leave a connection Stop can no longer unblock.
 		return ctx.Err()
 	}
 	a.logger.Info("qq gateway connected", "sandbox", a.cfg.Sandbox)
@@ -260,7 +250,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	var msg gatewayPayload
 	decoder := json.NewDecoder(conn)
 
-	// 第一次读取必须是 Hello
 	if err := decoder.Decode(&msg); err != nil {
 		return fmt.Errorf("read hello: %w", err)
 	}
@@ -273,7 +262,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	}
 	ws.heartbeatMs = int(sanitizeHeartbeatInterval(time.Duration(hello.HeartbeatInterval) * time.Millisecond).Milliseconds())
 
-	// Identify
 	identify := identifyData{
 		Token:   fmt.Sprintf("QQBot %s", token),
 		Intents: intents,
@@ -289,7 +277,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 		return fmt.Errorf("send identify: %w", err)
 	}
 
-	// 读取 Ready
 	if err := decoder.Decode(&msg); err != nil {
 		return fmt.Errorf("read ready: %w", err)
 	}
@@ -307,7 +294,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	a.seq = msg.S
 	a.logger.Info("qq gateway ready", "sandbox", a.cfg.Sandbox, "heartbeat_ms", ws.heartbeatMs)
 
-	// 启动 heartbeat
 	heartbeatCtx, heartbeatCancel := context.WithCancel(ctx)
 	defer heartbeatCancel()
 	heartbeatDone := make(chan struct{})
@@ -335,7 +321,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 		}
 	}()
 
-	// 主循环：读取 dispatch 事件
 	for {
 		if err := decoder.Decode(&msg); err != nil {
 			a.logger.Error("decode gateway message", "err", err)
@@ -366,11 +351,6 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	}
 }
 
-// dialGateway dials the QQ gateway honoring ctx. The conn only becomes
-// trackable after the dial returns, so Stop can interrupt a stalled TCP dial
-// or WebSocket/TLS handshake only through ctx cancellation —
-// websocket.DialConfig would dial with context.Background() and leave Stop's
-// loopWG.Wait blocked with nothing to close.
 func (a *adapter) dialGateway(ctx context.Context, gatewayURL, token string) (*websocket.Conn, error) {
 	cfg, err := websocket.NewConfig(gatewayURL, gatewayURL)
 	if err != nil {
@@ -382,10 +362,6 @@ func (a *adapter) dialGateway(ctx context.Context, gatewayURL, token string) (*w
 	return cfg.DialContext(ctx)
 }
 
-// trackConn publishes the live gateway connection so Stop can close it and
-// unblock the blocking websocket reads, which do not honor ctx. Publication is
-// refused once ctx is cancelled, so a conn that finishes dialing concurrently
-// with Stop can never be left open but unreachable.
 func (a *adapter) trackConn(ctx context.Context, conn *websocket.Conn) bool {
 	a.connMu.Lock()
 	defer a.connMu.Unlock()
@@ -529,9 +505,6 @@ func (a *adapter) handleDispatch(msg gatewayPayload) {
 		MessageID: evt.ID,
 	}
 
-	// mentioned 表示这条事件是否 @ 了机器人。QQ 官方 API 在群里只推送
-	// GROUP_AT_MESSAGE_CREATE（已确认 @），但保留显式门控：其他事件类型
-	// （如群普通消息）在 RequireMention 时一律拒绝。
 	mentioned := true
 	switch msg.T {
 	case "C2C_MESSAGE_CREATE":
@@ -560,13 +533,12 @@ func (a *adapter) handleDispatch(msg gatewayPayload) {
 		if strings.TrimSpace(msg.T) != "" {
 			a.logger.Info("qq dispatch ignored", "event", msg.T)
 		}
-		return // 忽略其他事件
+		return
 	}
 	if a.cfg.RequireMention && ib.ChatType != bot.ChatDM && ib.ChatType != bot.ChatDirect && !mentioned {
 		a.logger.Info("qq message ignored", "reason", "missing_mention", "chat_type", ib.ChatType, "event", msg.T)
 		return
 	}
-	// 群/频道正文可能残留 <@!id> 形式的 @ 标记；去掉后模型不会把它当正文。
 	ib.Text = stripQQMentionTokens(ib.Text)
 	ib.Media = a.buildInboundMedia(evt.Attachments)
 	a.logger.Info("qq dispatch received", "event", msg.T, "chat_type", ib.ChatType, "media_items", len(ib.Media))
@@ -578,7 +550,6 @@ func (a *adapter) handleDispatch(msg gatewayPayload) {
 	}
 }
 
-// qqEventMentionsBot 在没有结构化 @ 列表时，用正文里的 <@!...> 标记兜底判断。
 func qqEventMentionsBot(evt dispatchEvent) bool {
 	if len(evt.Mentions) > 0 {
 		return true
@@ -592,8 +563,6 @@ func stripQQMentionTokens(text string) string {
 	return strings.TrimSpace(qqMentionTokenRe.ReplaceAllString(text, ""))
 }
 
-// buildInboundMedia 把 QQ 附件归一化为统一的 InboundMedia 通道。下载延迟到
-// 网关放行发送者之后；失败时由运行时回一条可读提示。
 func (a *adapter) buildInboundMedia(attachments []qqAttachment) []bot.InboundMedia {
 	media := make([]bot.InboundMedia, 0, len(attachments))
 	for _, att := range attachments {
@@ -632,10 +601,8 @@ func (a *adapter) buildInboundMedia(attachments []qqAttachment) []bot.InboundMed
 	return media
 }
 
-// maxQQMediaBytes 与 IM 网关/引擎的入站附件上限一致。
 const maxQQMediaBytes = 20 * 1024 * 1024
 
-// fetchQQMedia 下载 QQ 附件临时 URL。只允许 HTTPS，避免被回调注入任意明文地址。
 func fetchQQMedia(ctx context.Context, rawURL string) ([]byte, string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
@@ -676,7 +643,6 @@ func qqAuthorID(evt dispatchEvent) string {
 	return ""
 }
 
-// sendMessage 使用 QQ REST API 发送消息。
 func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot.SendResult, error) {
 	text := normalizeQQMarkdownReply(msg.Text)
 	chunks := splitQQMessage(text, qqMaxChunkBytes)

@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 改动页的 Git 操作栏：暂存 / 取消暂存 / 生成提交信息 / 提交 / 推送。
- *
- * 抽出来的目的不是“再包一层”，而是把**一组互斥的忙碌态**收敛到一个组件里：
- * indexBusy（暂存）、commitBusy（提交）、generateBusy（生成）三者不能同时点，
- * 分散在 3000 行的面板模板里很容易漏掉某个 disabled。这里集中判定。
- */
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
@@ -56,8 +49,6 @@ const { t } = useI18n()
     >{{ t('common.loading') }}</span>
   </div>
 
-  <!-- 推送入口独立一行：没有可暂存改动时上一行整体不渲染，
-       “已提交、待推送”恰恰是它最该出现的时刻。 -->
   <div
     v-if="repo"
     class="wb-index-actions"

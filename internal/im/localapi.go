@@ -13,11 +13,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 )
 
-// LocalAPI 是 Bot Runtime 访问 Chiron 业务 API 的唯一入口。
-//
-// 它**不直连数据库、不直接调用 SubmitHandler**：每个动作都走网关自己的
-// http.Handler（进程内，不经过网络），因此鉴权、限流、日费用熔断、会话 run 锁、
-// 并发闸门与普通客户端完全一致。JWT 只存在内存里，不落盘、不进日志。
 type LocalAPI struct {
 	handler http.Handler
 	auth    *auth.Authenticator
@@ -41,7 +36,6 @@ func NewLocalAPI(handler http.Handler, authenticator *auth.Authenticator, userID
 	}
 }
 
-// APIError 保留状态码与后端 code，供 Runtime 决定"重试 / 提示用户 / 停止"。
 type APIError struct {
 	Status     int
 	Code       string
@@ -180,7 +174,7 @@ func (a *LocalAPI) do(ctx context.Context, method, path string, body any, out an
 	}
 	var env apiEnvelope
 	if err := json.Unmarshal(payload, &env); err != nil {
-		return nil // 少数端点返回裸对象；调用方不需要时无需失败
+		return nil
 	}
 	if len(env.Data) == 0 || string(env.Data) == "null" {
 		return nil
@@ -226,8 +220,6 @@ func urlPath(v string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(v, "%", "%25"), "/", "%2F")
 }
 
-// 编译期确认：APIError 属于普通 error。
 var _ error = (*APIError)(nil)
 
-// 保持 time 在文件内被使用（重试提示由调用方读取 RetryAfter）。
 var _ = time.Second

@@ -1,43 +1,23 @@
-/**
- * 项目改动文件的数据面（只读 Git 视图 + N5 索引写操作）。
- *
- * **为什么由后端跑 git**：渲染层既拿不到项目根，也不该执行外部进程 —— 详见
- * `internal/api/project_git.go` 文件头。
- *
- * **写操作只开放 stage/unstage（N5 P1）**：两者都不改工作区内容，误点可以反向撤销；
- * commit/discard/分支在后续阶段，且必须带二次确认。
- */
 import { api } from './index'
 
-/** 单字母状态：M 改 / A 新增 / D 删除 / R 重命名 / C 复制 / ? 未跟踪 / U 冲突 */
 export type ProjectChangeStatus = 'M' | 'A' | 'D' | 'R' | 'C' | '?' | 'U' | string
 
 export interface ProjectChange {
   path: string
-  /** 仅重命名/复制时非空（porcelain 的 R/C 条目带原路径） */
   old_path?: string
   status: ProjectChangeStatus
-  /** 索引里有这个文件的改动 */
   staged: boolean
-  /** 工作区与索引不同 */
   unstaged: boolean
-  /**
-   * 行数统计。**缺省 ≠ 0**：二进制文件、重命名简写、未跟踪文件都没有统计，
-   * 界面必须据此"什么都不打印"，而不是显示 +0 -0。
-   */
   insertions?: number
   deletions?: number
 }
 
 export interface ProjectChanges {
-  /** false = 这里没有版本控制（正常状态，不是错误） */
   repo: boolean
-  /** true = 机器上没有装 git。与"没有改动"分开提示 */
   git_missing?: boolean
   branch?: string
   head?: string
   changes: ProjectChange[]
-  /** 条目触到后端上限被截断。界面必须说出来 */
   truncated: boolean
 }
 
@@ -55,7 +35,6 @@ function normalizeChange(raw: unknown): ProjectChange | null {
   }
 }
 
-/** 读取项目内的改动文件。没有版本控制时返回 `repo: false`，不抛错。 */
 export async function listProjectChanges(projectId: string): Promise<ProjectChanges> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/changes`,
@@ -76,7 +55,6 @@ function normalizeChanges(payload: unknown): ProjectChanges {
   }
 }
 
-/** 暂存路径（N5 P1）。`all=true` 时暂存当前全部改动。 */
 export async function stageProjectPaths(
   projectId: string,
   body: { paths?: string[]; all?: boolean },
@@ -88,7 +66,6 @@ export async function stageProjectPaths(
   return normalizeChanges(data?.data)
 }
 
-/** 取消暂存（N5 P1）。工作区内容不动。 */
 export async function unstageProjectPaths(
   projectId: string,
   body: { paths?: string[]; all?: boolean },
@@ -101,12 +78,10 @@ export async function unstageProjectPaths(
 }
 
 export interface GitCommitResult {
-  /** 短 sha（7 位）。空串 = 后端没回（按失败处理前已抛错） */
   sha: string
   changes: ProjectChanges
 }
 
-/** 提交已暂存内容（N5 P2）。不传路径：只提交 index，不做隐式 add。 */
 export async function commitProjectGit(
   projectId: string,
   message: string,
@@ -128,12 +103,6 @@ export interface GeneratedCommitMessage {
   files: string[]
 }
 
-/**
- * 根据**已暂存** diff 生成提交信息（只读，不自动提交）。
- *
- * 后端自己跑 `git diff --cached`，前端不传 diff —— 避免把未暂存内容混进来，
- * 也避免大请求体与密钥明文经过浏览器。
- */
 export async function generateCommitMessage(
   projectId: string,
   body: { model?: string } = {},
@@ -151,12 +120,6 @@ export async function generateCommitMessage(
   }
 }
 
-/**
- * 丢弃未暂存的已跟踪改动（N5 P3）。
- *
- * 后端会先 `stash push --keep-index` 留一份可找回的副本，再回退工作区；
- * 未跟踪文件不在范围内（没有基线可回退）。
- */
 export async function discardProjectPaths(
   projectId: string,
   paths: string[],
@@ -170,7 +133,6 @@ export async function discardProjectPaths(
 
 export interface GitBranches {
   branches: string[]
-  /** 空串 = detached HEAD */
   current: string
 }
 
@@ -182,7 +144,6 @@ function normalizeBranches(payload: unknown): GitBranches {
   return { branches: list, current: typeof p.current === 'string' ? p.current : '' }
 }
 
-/** 本地分支列表（N5 P3）。 */
 export async function listProjectBranches(projectId: string): Promise<GitBranches> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/branches`,
@@ -190,7 +151,6 @@ export async function listProjectBranches(projectId: string): Promise<GitBranche
   return normalizeBranches(data?.data)
 }
 
-/** 创建或切换分支（N5 P3）。切换要求工作区干净，否则后端返回 git_dirty。 */
 export async function projectBranchAction(
   projectId: string,
   body: { action: 'create' | 'switch'; name: string; from?: string },
@@ -202,22 +162,16 @@ export async function projectBranchAction(
   return normalizeBranches(data?.data)
 }
 
-/** 单个文件的统一 diff（只读）。 */
 export interface ProjectDiff {
   repo: boolean
   git_missing?: boolean
   path: string
-  /**
-   * 未跟踪文件没有可对照的基线：后端不返回 diff，界面改为打开文件预览。
-   * 不要在这里合成"+ 每一行"的假 diff —— 行号与基线都会是假的。
-   */
   untracked: boolean
   binary: boolean
   truncated: boolean
   diff: string
 }
 
-/** 读取单个文件相对 HEAD 的 diff；`path` 必须是相对项目根的 POSIX 路径。 */
 export async function readProjectDiff(projectId: string, path: string): Promise<ProjectDiff> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/diff`,
@@ -226,7 +180,6 @@ export async function readProjectDiff(projectId: string, path: string): Promise<
   return normalizeDiff(data?.data ?? {}, path)
 }
 
-/** F5：一条提交（只读展示）。 */
 export interface ProjectCommit {
   sha: string
   short: string
@@ -245,12 +198,6 @@ export interface ProjectLog {
   commits: ProjectCommit[]
 }
 
-/**
- * 单一时间线：提交与还原点按时间交错。
- *
- * 合并在网关做（两侧时间基准不同：`%aI` 带时区偏移、checkpoint 是 timestamptz，
- * 前端直接比字符串会把跨时区顺序排错）。这里只描述结果形状。
- */
 export interface TimelineCheckpointRef {
   id: string
   seq: number
@@ -269,7 +216,6 @@ export interface TimelineCheckpointRef {
 
 export interface ProjectTimelineEntry {
   kind: 'commit' | 'checkpoint'
-  /** UTC RFC3339；已由网关归一。 */
   at: string
   commit?: ProjectCommit
   checkpoint?: TimelineCheckpointRef
@@ -283,7 +229,6 @@ export interface ProjectTimeline {
   checkpoint_count: number
 }
 
-/** 读单一时间线（只读窗口：最近 100 提交 + 100 还原点）。 */
 export async function getProjectTimeline(projectId: string): Promise<ProjectTimeline> {
   const { data } = await api.get(`/v1/session-map/projects/${encodeURIComponent(projectId)}/timeline`)
   const payload = (data?.data ?? {}) as Partial<ProjectTimeline>
@@ -309,7 +254,6 @@ function normalizeDiff(payload: Record<string, unknown>, path: string): ProjectD
   }
 }
 
-/** 最近提交 + 分支领先/落后（只读）。 */
 export async function readProjectLog(projectId: string, limit = 30): Promise<ProjectLog> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/git-log`,
@@ -337,7 +281,6 @@ export async function readProjectLog(projectId: string, limit = 30): Promise<Pro
   }
 }
 
-/** 某次提交的 diff（只读）。 */
 export async function readCommitDiff(projectId: string, sha: string): Promise<ProjectDiff> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/commit`,
@@ -346,18 +289,15 @@ export async function readCommitDiff(projectId: string, sha: string): Promise<Pr
   return normalizeDiff(data?.data ?? {}, sha)
 }
 
-// ── N8：远端 / push / PR ──
 
 export interface ProjectGitRemote {
   name: string
   url: string
   host: string
   scheme: string
-  /** remote URL 里带了 userinfo（可能含密码）；push 会拒绝，需先清理 git config */
   embedded_credentials: boolean
 }
 
-/** 列出项目 remote。host/scheme 由后端从 `git remote get-url --push` 解析。 */
 export async function listProjectGitRemotes(projectId: string): Promise<ProjectGitRemote[]> {
   const { data } = await api.get(
     `/v1/session-map/projects/${encodeURIComponent(projectId)}/git/remotes`,
@@ -385,7 +325,6 @@ export interface PushResult {
   credential_id: string
 }
 
-/** 受控 push：只推当前分支，无 force；凭据只传 id。 */
 export async function pushProjectGit(
   projectId: string,
   body: { remote?: string; credential_id: string },
@@ -440,7 +379,6 @@ function normalizePullRequest(raw: unknown): PullRequestView {
   }
 }
 
-/** 读取已回填的 PR，或生成 compare URL + 草稿。 */
 export async function getProjectPullRequest(
   projectId: string,
   params: { remote?: string; branch?: string; base?: string } = {},
@@ -452,7 +390,6 @@ export async function getProjectPullRequest(
   return normalizePullRequest(data?.data)
 }
 
-/** 创建 PR（HTTPS Token）或返回 compare URL（SSH / provider 不支持）。 */
 export async function createProjectPullRequest(
   projectId: string,
   body: {
@@ -479,7 +416,6 @@ export interface PullRequestStatus {
   url: string
 }
 
-/** 刷新已回填 PR 的状态；凭据仍只传 id，状态由托管方 API 返回。 */
 export async function refreshProjectPullRequest(
   projectId: string,
   body: { credential_id: string; remote?: string },

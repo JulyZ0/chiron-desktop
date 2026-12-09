@@ -77,10 +77,8 @@ const conflicts = ref<MemoryConflict[]>([])
 const summaries = ref<MemorySummary[]>([])
 const includeArchived = ref(false)
 
-/** 浏览分区：all / 四个槽位 / 待裁决 / 摘要 */
 type BrowseTab = 'all' | MemorySlot | 'conflicts' | 'summaries'
 const activeTab = ref<BrowseTab>('all')
-/** 只有 all 与四个槽位是「条目」分区，另两个渲染各自主角 */
 const isEntryTab = computed(
   () => activeTab.value !== 'conflicts' && activeTab.value !== 'summaries',
 )
@@ -88,12 +86,9 @@ const filteredEntries = computed(() =>
   activeTab.value === 'all' ? entries.value : entries.value.filter((e) => e.slot === activeTab.value),
 )
 
-// ── 语义检索 ──
 const searchInput = ref('')
 const searching = ref(false)
 const searchingMode = ref<'semantic' | 'keyword'>('semantic')
-// L3（历史摘要）的检索方式，与上面那条**不是一回事**（M22）：两条链路各算各的。
-// `''` = 后端还没带这个字段（旧版本）/ 不该显示标签。
 const searchingSummaryMode = ref<'semantic' | 'recent' | 'keyword' | 'empty' | ''>('')
 const searchResults = ref<MemorySearchHit[] | null>(null)
 const searchSummaries = ref<MemorySearchSummary[]>([])
@@ -110,7 +105,6 @@ async function handleSearch() {
     searchingMode.value = data.mode
     searchingSummaryMode.value = data.summary_mode ?? ''
     searchResults.value = data.results ?? []
-    // L3 区做兜底：后端尚未升级到双区契约时，不该让整个检索崩在 .length 上。
     searchSummaries.value = data.summaries ?? []
     if (searchResults.value.length === 0 && searchSummaries.value.length === 0) {
       message.info(t('errors.no_similar_memory_found'))
@@ -129,8 +123,6 @@ function clearSearch() {
   searchingSummaryMode.value = ''
 }
 
-// L3 的检索方式 → 文案。**只显示有信息量的三种**：`empty`（没命中/L3 不可用）不显示 ——
-// 一个"无模式"标签只会让人以为检索出问题了。
 const summaryModeLabel = computed(() => {
   switch (searchingSummaryMode.value) {
     case 'semantic':
@@ -144,7 +136,6 @@ const summaryModeLabel = computed(() => {
   }
 })
 
-// ── 增删改 ──
 const formVisible = ref(false)
 const saving = ref(false)
 const editing = ref<MemoryEntry | null>(null)
@@ -154,7 +145,6 @@ const form = ref<{
   value: string
   confidence: number
   source: MemorySource
-  /** 写入范围：`global` = 所有项目通用；`project` = 当前项目 */
   scope: MemoryScope
 }>({
   slot: 'fact',
@@ -165,26 +155,13 @@ const form = ref<{
   scope: 'project',
 })
 
-/**
- * 条目是否为全局。
- *
- * `scope` 缺失时按 `project` 是否为空串推断 —— 但**只认空串**：
- * 两个字段都没有（旧后端）时按"项目条目"处理，宁可多给一个编辑入口，
- * 也不要把整页记忆误锁成只读。
- */
 function isGlobal(entry: MemoryEntry): boolean {
   if (entry.scope) return entry.scope === 'global'
   return entry.project === ''
 }
 
-/** 当前视图是否就是「全局」（项目名留空）。 */
 const isGlobalView = computed(() => !project.value)
 
-/**
- * 项目视图里全局条目**只读**：改它会波及所有项目，入口收在全局视图。
- *
- * 不用 computed 按条目缓存 —— 只是个布尔推导，模板里直接调用更直观。
- */
 function isReadOnly(entry: MemoryEntry): boolean {
   return !isGlobalView.value && isGlobal(entry)
 }
@@ -197,7 +174,6 @@ function openCreate(slot?: MemorySlot) {
     value: '',
     confidence: 50,
     source: 'user_confirmed',
-    // 新建默认落在当前视图：在项目里建的默认属于该项目，在全局视图建的默认全局
     scope: isGlobalView.value ? 'global' : 'project',
   }
   formVisible.value = true
@@ -225,12 +201,9 @@ async function handleSave() {
   saving.value = true
   try {
     if (editing.value) {
-      // 编辑是"就地改内容"，范围由后端按当前 `?project=` 精确匹配 —— 不在这里换范围
-      // （换范围走 moveScope，语义不同：它要跨范围动作）。
       await updateMemory({ id: editing.value.id, key, value, confidence, source })
       message.success(t('memory.memory_updated'))
     } else {
-      // 新建时范围可覆盖当前视图：在项目里也能直接建一条"全局"记忆
       const res = await upsertMemory(
         { slot, key, value, confidence, source },
         { project: scope === 'global' ? '' : project.value },
@@ -250,22 +223,12 @@ async function handleSave() {
   }
 }
 
-/**
- * 把一条**项目专属**记忆提升为全局记忆（`project` → 空）。
- *
- * 界面只给这一个方向：后端 `move_entry_scope` 要求 `from_project` 等于条目当前所属范围
- * （那是权限边界），所以项目视图只能动本项目的条目，全局视图只能动全局条目。
- * 而全局视图里没有"目标项目"的来源 —— 项目名是用户自由输入的，界面上此刻为空；
- * 替用户猜一个项目等于把一条所有项目共用的记忆悄悄绑到其中一个上。
- * 因此「全局 → 项目」不提供入口，需要时在目标项目的视图里新建即可。
- */
 async function makeGlobal(entry: MemoryEntry) {
   try {
     await moveMemoryScope(entry.id, '')
     message.success(t('memory.memory_scope_switched'))
     await loadProfile()
   } catch (e) {
-    // 409：目标范围已有同 (slot, key) 的条目，后端不会静默覆盖
     if (errorStatus(e) === 409) {
       message.error(t('memory.target_scope_already_has_a_memory_with_the_same_key'))
     } else {
@@ -308,7 +271,6 @@ async function handlePurgeExpired() {
   }
 }
 
-// ── 智能整理（异步 + 轮询） ──
 const organize = ref<OrganizeStatus>({
   running: false,
   started_at: null,
@@ -331,8 +293,6 @@ async function pollOrganize() {
     try {
       const st = await getOrganizeStatus()
       if (!st) {
-        // 空响应（接口异常 / 降级）不能写进 `organize`：模板按 `organize.running` 渲染，
-        // undefined 会直接把整页炸掉。停在"未知"即可，下次操作还会再查。
         stopPolling()
         return
       }
@@ -375,20 +335,8 @@ async function runOrganize() {
   }
 }
 
-// ── 项目（C3）──
-// 记忆按 `tenant + user + project` 隔离：**空 = 全局**（所有项目通用），具名项目互不可见。
-// 切换项目必须**重新加载**：否则界面上留着上一个项目的条目，用户会以为它们还在
-// （"隔离"看起来生效而其实串了）。
 const project = currentProject
 
-/**
- * 真实项目列表（session-map workspaces）。
- *
- * 记忆的 `project` 维现在统一用 **workspace id**（对话侧由网关按会话归属注入同一个 id），
- * 所以这里必须是选择器而不是自由输入 —— 手填的名字与 id 对不上，隔离看起来"配了却无效"。
- * 旧数据里若存的是项目名，加载时按名字匹配一次迁移到 id；匹配不上就原样保留，
- * 以免把用户的历史范围静默清空。
- */
 const projects = ref<{ id: string; name: string; root_path: string }[]>([])
 
 const projectOptions = computed(() => {
@@ -396,7 +344,6 @@ const projectOptions = computed(() => {
     value: p.id,
     label: p.name || p.root_path?.split(/[\\/]/).filter(Boolean).pop() || p.id,
   }))
-  // 旧版存的自由串：仍允许查看，但只出现在它自己的选项里
   const stored = (project.value || '').trim()
   if (stored && !opts.some((o) => o.value === stored)) {
     opts.push({ value: stored, label: stored })
@@ -414,7 +361,6 @@ async function loadProjects() {
       if (byName) setProject(byName.id)
     }
   } catch {
-    // 项目列表不可用不阻断记忆浏览：保留手头已有的范围
     projects.value = []
   }
 }
@@ -426,7 +372,6 @@ function onProjectSelect(value: unknown) {
   void loadConflicts()
 }
 
-// ── 加载 ──
 async function loadProfile() {
   loading.value = true
   error.value = false
@@ -454,7 +399,6 @@ async function loadConflicts() {
     const data = await listConflicts()
     conflicts.value = data.conflicts || []
   } catch {
-    // 冲突列表不可用不该影响记忆条目浏览
     conflicts.value = []
   }
 }
@@ -468,20 +412,14 @@ async function loadSummaries() {
   }
 }
 
-/** 裁决或忽略后从待办里移除（后端已消化，重复展示会让用户以为没生效） */
 function onConflictResolved(conflictId: string) {
   conflicts.value = conflicts.value.filter((c) => c.conflict_id !== conflictId)
 }
 
-/**
- * 带着这条记忆的分类跳到对话（`?memory=<slot>`）：对话侧据此收窄注入范围。
- * 单条记忆不单独传 id —— 注入粒度是「分类」，传 id 会让后端需要另一套白名单语义。
- */
 function useSlotInChat(slot: string) {
   void router.push({ path: '/chat', query: { memory: slot } })
 }
 
-// antd Switch 的 change 回调首个参数是 CheckedType（boolean | string | number）
 async function onArchivedChange(value: boolean | string | number) {
   includeArchived.value = Boolean(value)
   await loadProfile()
@@ -576,7 +514,6 @@ function pct(n: number): string {
       </Space>
     </div>
 
-    <!-- 整理状态 -->
     <Alert
       v-if="organize.running"
       type="info"
@@ -592,7 +529,6 @@ function pct(n: number): string {
       :message="$t('common.last_cleanup_merged_merged_backfilled_backfilled_archived_archived_evicted_evicted', { merged: organize.result.merged, backfilled: organize.result.backfilled, archived: organize.result.archived, evicted: organize.result.evicted })"
     />
 
-    <!-- 语义检索 -->
     <Card
       class="search-card"
       :bordered="true"
@@ -635,7 +571,6 @@ function pct(n: number): string {
       </Space>
     </Card>
 
-    <!-- 检索结果 -->
     <div
       v-if="searchResults !== null"
       class="results"
@@ -681,8 +616,6 @@ function pct(n: number): string {
         class="result-section-title"
       >
         {{ $t('chat.history_n', { n: searchSummaries.length }) }}
-        <!-- M22：L3 自己报的检索方式。它与上方那个（L2 的）标签各说各话：
-             同一句话可以 L2 走关键词、L3 走向量，用户需要知道"这批摘要是怎么被选出来的"。 -->
         <Tag
           v-if="summaryModeLabel"
           class="summary-mode-tag"
@@ -730,7 +663,6 @@ function pct(n: number): string {
       />
     </div>
 
-    <!-- 浏览（按槽位 Tab） -->
     <Spin
       v-else
       :spinning="loading"
@@ -761,7 +693,6 @@ function pct(n: number): string {
         </TabPane>
       </Tabs>
 
-      <!-- 条目浏览（全部 / 分类） -->
       <template v-if="isEntryTab">
         <EmptyState
           v-if="error && !loading"
@@ -827,10 +758,6 @@ function pct(n: number): string {
                         <CommentOutlined />
                       </template>
                     </Button>
-                    <!-- 换范围：只对**本项目专属**的条目开放。
-                         全局条目在项目视图里只读（后端按 `from_project` 精确匹配，
-                         从项目视图发请求会被 404 拒绝），而全局视图下又推不出"改成哪个项目"，
-                         所以两个方向里只有「项目 → 全局」有明确入口。 -->
                     <Tooltip
                       v-if="!isGlobalView && !isGlobal(item)"
                       :title="$t('memory.move_to_global')"
@@ -857,7 +784,6 @@ function pct(n: number): string {
                         <EditOutlined />
                       </template>
                     </Button>
-                    <!-- 全局条目在项目视图里只读：给出原因，而不是留一个点了没反应的按钮 -->
                     <Tooltip
                       v-else
                       :title="$t('memory.global_entries_are_read_only_in_project_view_switch_to_global_scope_to_edit')"
@@ -905,7 +831,6 @@ function pct(n: number): string {
         </List>
       </template>
 
-      <!-- 待裁决冲突 -->
       <template v-else-if="activeTab === 'conflicts'">
         <EmptyState
           v-if="conflicts.length === 0"
@@ -923,7 +848,6 @@ function pct(n: number): string {
         />
       </template>
 
-      <!-- L3 对话摘要 -->
       <template v-else>
         <EmptyState
           v-if="summaries.length === 0"
@@ -964,7 +888,6 @@ function pct(n: number): string {
       </template>
     </Spin>
 
-    <!-- 新建 / 编辑弹窗 -->
     <Modal
       v-model:open="formVisible"
       :title="editing ? $t('memory.edit_memory') : $t('memory.new_memory')"
@@ -1028,8 +951,6 @@ function pct(n: number): string {
           </Select.Option>
         </Select>
       </div>
-      <!-- 范围只对「新建」开放：编辑已有条目换范围走卡片上的切换按钮，
-           那条路径要跨范围动作、还可能撞上目标范围的同名 key（409）。 -->
       <div
         v-if="!editing"
         class="form-row"
@@ -1108,7 +1029,6 @@ function pct(n: number): string {
   color: var(--text-secondary, #888);
 }
 
-/* 移动端：检索框占满、标题区换行 */
 @media (max-width: 768px) {
   .memory-view {
     padding: 20px 16px 48px;

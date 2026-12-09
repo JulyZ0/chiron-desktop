@@ -1,5 +1,4 @@
 <script setup lang="ts">
-/** 子 Agent 用量表（按 run 粒度）。会话语义在「统计」浮层，两者不重复。 */
 import { Tag } from 'ant-design-vue'
 import type { SubagentRunView } from '../../api/subagent'
 

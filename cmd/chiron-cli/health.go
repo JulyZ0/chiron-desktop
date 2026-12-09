@@ -26,7 +26,6 @@ func init() {
 func runHealth(cmd *cobra.Command, args []string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Check main service
 	resp, err := client.Get(fmt.Sprintf("%s/health", healthAddr))
 	if err != nil {
 		fmt.Printf("Service is unhealthy: %v\n", err)
@@ -40,7 +39,6 @@ func runHealth(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Service returned status %d\n", resp.StatusCode)
 	}
 
-	// Check specific services if requested
 	if len(healthServices) > 0 {
 		for _, svc := range healthServices {
 			checkServiceHealth(client, healthAddr, svc)

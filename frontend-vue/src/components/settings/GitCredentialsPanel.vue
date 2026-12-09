@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * Git 凭据管理（N8）。
- *
- * 交互与 `UserApiKeysView` 同一条纪律：**密钥只在提交时出现一次**，保存后列表
- * 只显示元数据。编辑只能改 label / 项目绑定；换密钥必须走「轮换」。
- *
- * 这里刻意不把密钥放进任何响应式状态之外的持久位置：`form.secret` 在弹窗关闭时
- * 立刻清空，避免用户切页/切标签后还留在内存里。
- */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Button, Form, Input, Modal, Select, Spin, Tag, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'

@@ -1,24 +1,3 @@
-"""目录型技能（`SKILL.md` + frontmatter）解析器 —— 对位 deepagents 的技能载体。
-
-Chiron 既有技能载体是**扁平**的 `{name}.skill.json`（`exec`/`parameters` 等字段）；本模块
-补上 deepagents 的**目录型**载体：`{dir}/SKILL.md`（frontmatter + 正文 + 同目录附件）。
-两者由 `SkillStore` **双读**（同目录下 `.skill.json` 优先，见 store.py 的 `_iter_search`）。
-
-设计要点与「为什么」：
-
-- **`name` 必须等于目录名**：deepagents 以目录名做技能标识。若允许 frontmatter 里的
-  `name` 与目录名不同，就会出现「路径解析出来的名字」与「技能自称的名字」两个真相 ——
-  覆盖判定（用户同名覆盖内置）会因此错位，所以强制一致，不一致即视为非法并跳过。
-- **非法即跳过 + 告警（不静默）**：坏技能静默消失时，「我明明放了技能却不生效」无从排查。
-  因此解析失败一律抛 `SkillMdError`，由调用方 `SkillStore` 捕获后 `logger.warning`。
-- **上限**：`description ≤1024`、`compatibility ≤500`、**单文件 ≤10MB** —— 直接对齐
-  deepagents 的校验，避免超长字段吃上下文 / 超大附件吃磁盘。
-- **不引第三方依赖**：frontmatter 是 YAML 子集，而仓库依赖清单里没有 pyyaml，这里手写最小
-  解析器（标量 / 引号 / 列表 / 一层嵌套映射），足够覆盖 deepagents 的字段形状。
-
-执行语义：目录型技能是「文档」，没有 `exec` 段；执行时把**正文**包成一次 prompt（与「显式调用」同源），故 `load_skill_dir` 产出的 `SkillDef.exec_type="prompt"`。
-"""
-
 from __future__ import annotations
 
 import json
@@ -32,37 +11,24 @@ from app.skill.store import META_FILE, SkillDef
 
 logger = logging.getLogger(__name__)
 
-# frontmatter 字段上限（对齐 deepagents 的校验）
 MAX_DESCRIPTION_CHARS = 1024
 MAX_COMPATIBILITY_CHARS = 500
-# 单个文件（SKILL.md 或任一附件）的体积上限：10MB
 MAX_FILE_BYTES = 10 * 1024 * 1024
 
-#: frontmatter 围栏
 _FRONTMATTER_DELIM = "---"
 
-#: YAML 块标量指示符：`>` 折叠、`|` 字面，可带 chomping 修饰 `-` / `+`。
-#: Claude Skills / deepagents 生态惯用 `description: >` 折行写长描述（ponytail 即如此），
-#: 不认它就会把 ">" 当普通标量、续行逐行当新键，首个无冒号的行直接抛错。
 _BLOCK_SCALAR_RE = re.compile(r"^([|>])([+-]?)$")
 
-#: 内置技能目录的环境变量覆盖（部署时仓库根不可见 / 测试注入用）
 BUILTIN_SKILLS_ENV = "CHIRON_BUILTIN_SKILLS_PATH"
 
-#: 已告警过的缺失路径（同一路径只警一次，避免每次建 SkillStore 都刷屏）
 _MISSING_WARNED: set[str] = set()
 
 
 class SkillMdError(ValueError):
-    """SKILL.md 目录型技能非法（frontmatter 缺失 / 字段越界 / name 与目录名不符）。"""
+    pass
 
 
 def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """拆分 SKILL.md 的 frontmatter 与正文，返回 `(映射, 正文)`。
-
-    frontmatter 必须是文件开头的一对 `---` 围栏之间的 YAML 子集；结构非法抛
-    `SkillMdError`（由调用方记录告警，不静默）。
-    """
     norm = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = norm.split("\n")
     if not lines or lines[0].strip() != _FRONTMATTER_DELIM:
@@ -79,7 +45,6 @@ def parse_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 
 def _parse_block(lines: list[str]) -> dict[str, Any]:
-    """解析一层 `key: value`；值为空时收集缩进更深的续块（列表或嵌套映射）。"""
     result: dict[str, Any] = {}
     i = 0
     while i < len(lines):
@@ -103,7 +68,6 @@ def _parse_block(lines: list[str]) -> dict[str, Any]:
                 block: list[str] = []
                 while j < len(lines):
                     nxt = lines[j]
-                    # 空行属于块内（折行里的段落分隔），非空行回到本层缩进才是块结束
                     if nxt.strip() and len(nxt) - len(nxt.lstrip(" ")) <= indent:
                         break
                     block.append(nxt)
@@ -114,7 +78,6 @@ def _parse_block(lines: list[str]) -> dict[str, Any]:
             result[key] = _coerce(_strip_quotes(value))
             i += 1
             continue
-        # 空值：收集缩进更深的后续行（列表或嵌套映射）
         j = i + 1
         nested: list[str] = []
         while j < len(lines):
@@ -133,7 +96,6 @@ def _parse_block(lines: list[str]) -> dict[str, Any]:
 
 
 def _parse_nested(block: list[str]) -> Any:
-    """解析续块：全为 `- ` 前缀 → 列表；否则当嵌套映射；空块 → None。"""
     entries = [b for b in block if b.strip()]
     if not entries:
         return None
@@ -150,15 +112,6 @@ def _parse_nested(block: list[str]) -> Any:
 
 
 def _render_block_scalar(block: list[str], *, style: str) -> str:
-    """把块标量的原始续行渲染成字符串（YAML 子集：`>` 折叠 / `|` 字面）。
-
-    - 折叠（`>`）：单个换行合成空格，空行保留为段落分隔 —— 与 YAML 的 folded 语义一致，
-      这样多行写的 `description` 读出来是一段连续的句子，而不是带硬换行的碎片。
-    - 字面（`|`）：原样保留换行。
-    - 块缩进取所有非空行的**最小**缩进统一剥掉（YAML 以首个非空行决定块缩进，
-      取 min 对多写的空格更宽容）。
-    尾部换行一律 strip：`description` 用不到，长度上限按可见字符算。
-    """
     entries = [b for b in block if b.strip()]
     if not entries:
         return ""
@@ -180,14 +133,12 @@ def _render_block_scalar(block: list[str], *, style: str) -> str:
 
 
 def _strip_quotes(value: str) -> str:
-    """去掉成对的单/双引号（frontmatter 里描述常带引号）。"""
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         return value[1:-1]
     return value
 
 
 def _coerce(value: str) -> Any:
-    """把裸标量转成 bool/int/float/null，否则保留字符串。"""
     low = value.lower()
     if low in ("true", "yes"):
         return True
@@ -207,7 +158,6 @@ def _coerce(value: str) -> Any:
 
 
 def _normalize_allowed_tools(value: Any) -> list[str]:
-    """`allowed-tools` 兼容字符串（逗号分隔）与列表两种写法。"""
     if value is None:
         return []
     if isinstance(value, str):
@@ -218,12 +168,6 @@ def _normalize_allowed_tools(value: Any) -> list[str]:
 
 
 def _collect_attachments(skill_dir: Path) -> list[str]:
-    """收集目录内除 `SKILL.md` 与元数据旁挂文件之外的附件（相对路径，posix 风格）。
-
-    `META_FILE` 是**本机状态**（auto_inject / origin / version），不是技能内容：
-    把它列进 `attachments` 会让模型以为"这是技能的一部分"，`read_file` 读到的也是一份
-    JSON 开关而不是说明文档。
-    """
     attachments: list[str] = []
     for p in sorted(skill_dir.rglob("*")):
         if not p.is_file() or p.name in ("SKILL.md", META_FILE):
@@ -238,18 +182,6 @@ def _collect_attachments(skill_dir: Path) -> list[str]:
 
 
 def load_skill_dir(skill_dir: Path) -> SkillDef:
-    """解析一个目录型技能（`{dir}/SKILL.md`）为 `SkillDef`。
-
-    校验（任一不通过抛 `SkillMdError`，由调用方告警跳过）：
-
-    - frontmatter 合法且含 `name` / `description`；
-    - `name` 必须等于目录名；
-    - `description ≤1024` 字符、`compatibility ≤500`；
-    - `SKILL.md` 与各附件单文件 `≤10MB`。
-
-    正文（frontmatter 之后）作为 prompt 技能的模板源 —— 目录型技能即「文档」，执行时把
-    正文包成一次 LLM 调用。
-    """
     md_path = skill_dir / "SKILL.md"
     if not md_path.is_file():
         raise SkillMdError(f"SKILL.md not found in {skill_dir}")
@@ -292,10 +224,6 @@ def load_skill_dir(skill_dir: Path) -> SkillDef:
     if license_value is None:
         license_value = ""
 
-    # P1-2：`version` / `auto_inject` / `origin`。
-    # SKILL.md 的 frontmatter 可以自带 version；`auto_inject` / `origin` 由**同目录旁挂的
-    # `.skill.json`**（安装/开关写入，见 store.py 的 META_FILE）覆盖 —— frontmatter 是作者
-    # 写的、旁挂文件是本机状态，本机状态优先级更高。
     version_value = str(frontmatter.get("version") or "0.1.0").strip() or "0.1.0"
     auto_inject = True
     origin = ""
@@ -303,7 +231,7 @@ def load_skill_dir(skill_dir: Path) -> SkillDef:
     if sidecar.is_file():
         try:
             meta = json.loads(sidecar.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:  # 坏旁挂文件不该让技能整体消失
+        except (OSError, ValueError) as exc:
             logger.warning("skill meta sidecar invalid %s: %s", sidecar, exc)
             meta = {}
         if isinstance(meta, dict):
@@ -332,7 +260,6 @@ def load_skill_dir(skill_dir: Path) -> SkillDef:
 
 
 def iter_skill_dirs(root: Path) -> list[Path]:
-    """列出 `root` 下含 `SKILL.md` 的一级子目录（目录型技能）。"""
     if not root.is_dir():
         return []
     return [
@@ -341,17 +268,6 @@ def iter_skill_dirs(root: Path) -> list[Path]:
 
 
 def builtin_skills_root() -> Path | None:
-    """内置技能源目录（对位 deepagents 的 `built_in_skills`）。
-
-    默认从本文件反推仓库根的 `market/skills/`：本文件在 `python-engine/app/skill/` 下，
-    故 `parents[3]` 即仓库根。可用 `CHIRON_BUILTIN_SKILLS_PATH` 覆盖（部署时只发布
-    `python-engine/`，或测试注入）。
-
-    缺失时返回 `None`（**不抛异常** —— 内置源缺失不该让技能列表报错），但会**告警一次**：
-    静默返回 None 曾经掩盖了一个真实缺陷 —— 引擎镜像只 `COPY app/`（构建上下文是
-    `python-engine/`），`market/skills/` 进不了镜像，于是容器部署**一直没有内置技能**
-    且日志里什么都看不到（「失败要显式」）。
-    """
     override = os.getenv(BUILTIN_SKILLS_ENV, "").strip()
     if override:
         candidate = Path(override)
@@ -367,18 +283,12 @@ def builtin_skills_root() -> Path | None:
 
 
 def builtin_skill_roots() -> list[Path]:
-    """全部内置技能源：`market/skills` + 可加载的 ZCode 插件包 `skills/`。
-
-    `CHIRON_BUILTIN_SKILLS_PATH` 仍然表示**替换**内置源（测试隔离依赖这一点），
-    设置后不再追加 bundled 包。返回顺序即搜索优先级，同名技能先命中者生效。
-    """
     override = os.getenv(BUILTIN_SKILLS_ENV, "").strip()
     roots: list[Path] = []
     base = builtin_skills_root()
     if base is not None:
         roots.append(base)
     if not override:
-        # 延迟导入：zcode_packages 只依赖标准库，但保持 skillmd 的轻启动。
         from app.plugins.zcode_packages import enabled_skill_roots
 
         roots.extend(enabled_skill_roots())
@@ -395,7 +305,6 @@ def builtin_skill_roots() -> list[Path]:
 
 
 def _warn_missing_source(path: Path, *, explicit: bool) -> None:
-    """内置技能源缺失：必须可见，不能静默变成"没有内置技能"。"""
     key = str(path)
     if key in _MISSING_WARNED:
         return

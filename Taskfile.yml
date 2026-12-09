@@ -1,0 +1,31 @@
+# Chiron Desktop 构建入口（P1 骨架阶段只有三个任务）。
+#
+# 约定：只用 `wails3 task <name>` 调用。wails3 内嵌 go-task，仓库不额外装 task 二进制。
+# 分发、签名、打包属于 P5，不在这里写。
+version: '3'
+
+vars:
+  APP_NAME: chiron-desktop
+  DESKTOP_DIR: cmd/chiron-desktop
+  BIN_DIR: cmd/chiron-desktop/bin
+  # 必须与 cmd/chiron-desktop/build/config.yml 里 vite 的 --port 一致：
+  # wails3 dev 用这个端口同时设置 FRONTEND_DEVSERVER_URL 与 WAILS_VITE_PORT。
+  VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+
+tasks:
+  sync-assets:
+    desc: 把 frontend-vue/dist 同步到 cmd/chiron-desktop/dist（//go:embed 的源，产物不入库）
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File {{.DESKTOP_DIR}}/scripts/sync-assets.ps1
+
+  dev:
+    desc: wails3 dev 起窗口，前端由 vite dev server 提供
+    deps: [sync-assets]
+    cmds:
+      - wails3 dev -config {{.DESKTOP_DIR}}/dev.config.yml -port {{.VITE_PORT}}
+
+  build:
+    desc: 生产构建，产出 {{.BIN_DIR}}/{{.APP_NAME}}.exe（嵌入 dist）
+    deps: [sync-assets]
+    cmds:
+      - go build -trimpath -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}

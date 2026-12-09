@@ -2,14 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..') // frontend-vue/
+const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 const locales = path.join(root, 'src', 'locales')
 const langs = ['zh-CN', 'en-US', 'ar']
 
 const read = (p) => fs.readFileSync(p, 'utf8')
 const write = (p, s) => fs.writeFileSync(p, s, 'utf8')
 
-// ---- parse 'KEY': 'VAL' lines (VAL may be single- or double-quoted) ----
 const ENTRY_RE = /^\s*'((?:\\.|[^'\\])*)'\s*:\s*('(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*")\s*,?\s*$/gm
 function unquoteVal(s) {
   if (s.length >= 2 && (s[0] === "'" || s[0] === '"')) {
@@ -24,7 +23,6 @@ function parseEntries(text) {
   while ((r = ENTRY_RE.exec(text))) m.set(r[1], unquoteVal(r[2]))
   return m
 }
-// all object-key identifiers in a file (any indent) — for dedupe
 const KEYNAME_RE = /^[ \t]*([A-Za-z_$][\w$]*)\s*:/gm
 function parseKeyNames(text) {
   const s = new Set()
@@ -38,21 +36,18 @@ const zh = parseEntries(read(path.join(locales, 'zh-CN', 'legacy.ts')))
 const en = parseEntries(read(path.join(locales, 'en-US', 'legacy.ts')))
 const ar = parseEntries(read(path.join(locales, 'ar', 'legacy.ts')))
 
-// ---- existing semantic keys (for reuse-by-value + dedupe) ----
-// common block (inline in index.ts)
 function parseCommonBlock(text) {
   const m = text.match(/common:\s*\{([\s\S]*?)\n  \},/)
   if (!m) return new Map()
   return parseEntries(m[1])
 }
-const existingByValue = new Map() // zhVal -> newKey
-const usedSlugs = new Map() // domain -> Set(slug)
+const existingByValue = new Map()
+const usedSlugs = new Map()
 function domainInit(d) {
   if (!usedSlugs.has(d)) usedSlugs.set(d, new Set())
   return usedSlugs.get(d)
 }
 
-// seed common from inline block (all 3 langs share identical zh-CN values)
 for (const lang of langs) {
   const blk = parseCommonBlock(read(path.join(locales, lang, 'index.ts')))
   for (const [k, v] of blk) {
@@ -60,7 +55,6 @@ for (const lang of langs) {
     domainInit('common').add(k)
   }
 }
-// seed domain files (chat/errors/auth/admin): existing key NAMES (dedupe) + zh-CN values (reuse)
 for (const d of ['chat', 'errors', 'auth', 'admin']) {
   const txt = read(path.join(locales, 'zh-CN', d + '.ts'))
   const names = parseKeyNames(txt)
@@ -70,7 +64,6 @@ for (const d of ['chat', 'errors', 'auth', 'admin']) {
   for (const [k, v] of entries) existingByValue.set(v, `${d}.${k}`)
 }
 
-// ---- classifier ----
 const RULES = [
   ['auth', ['login', 'register', 'logout', 'password', 'verification', 'captcha', 'account', 'sign in', 'sign up', 'reset', 'username', '登录', '注册', '密码', '验证码', '账号', '用户名', '退出', '登出']],
   ['errors', ['fail', 'error', 'exception', 'invalid', 'timeout', 'exceed', 'insufficient', 'not found', 'denied', 'conflict', 'expired', 'format', 'length', 'required', 'validate', 'quota', '失败', '错误', '异常', '无效', '超时', '超出', '不足', '不存在', '未找到', '权限', '拒绝', '冲突', '过期', '格式', '长度', '必填', '校验']],
@@ -84,7 +77,7 @@ const RULES = [
   ['chat', ['chat', 'message', 'conversation', 'session', 'reply', 'thinking', 'reasoning', 'transcript', '会话', '对话', '消息', '聊天', '回复', '推理', '思考', '转写']],
   ['admin', ['user', 'role', 'permission', 'tenant', 'audit', 'monitor', 'cache', 'queue', 'database', 'redis', 'domain', 'group', 'identity', 'governance', 'policy', 'route', 'performance', 'privacy', '用户', '角色', '租户', '审计', '监控', '缓存', '队列', '数据库', '域名', '分组', '身份', '治理', '策略', '路由', '性能', '隐私']],
   ['settings', ['setting', 'preference', 'profile', 'notification', 'theme', 'appearance', '设置', '偏好', '个人', '通知', '主题', '外观', '账户']],
-  ['common', []] // catch-all
+  ['common', []]
 ]
 function classify(key, enVal) {
   const e = (enVal || '').toLowerCase()
@@ -99,11 +92,10 @@ function slugify(s) {
   if (!s) return ''
   return s
     .toLowerCase()
-    .replace(/^[^a-z0-9]+/, '') // strip leading non-alnum (e.g. "# ", "## ", "$ ")
+    .replace(/^[^a-z0-9]+/, '')
     .replace(/[^a-z0-9]+/g, '_')
     .replace(/^_+|_+$/g, '')
 }
-// JS object-literal key must be quoted if it isn't a valid identifier (e.g. starts with a digit)
 const IDENT_RE = /^[A-Za-z_$][A-Za-z0-9_$]*$/
 function keyRep(slug) {
   return IDENT_RE.test(slug) ? slug : `'${slug}'`
@@ -114,9 +106,8 @@ function hashSlug(s) {
   return 'k' + (h >>> 0).toString(36)
 }
 
-// ---- build the migration map ----
-const callMap = new Map() // chineseKey -> newKey
-const newEntries = new Map() // `${domain}|${lang}` -> Map(slug -> value)
+const callMap = new Map()
+const newEntries = new Map()
 function bucket(domain, lang) {
   const k = `${domain}|${lang}`
   if (!newEntries.has(k)) newEntries.set(k, new Map())
@@ -153,7 +144,6 @@ for (const [key] of zh) {
   }
 }
 
-// ---- 1) strip migrated keys from legacy.ts (3 langs) ----
 const migratedSet = new Set(zh.keys())
 for (const lang of langs) {
   const p = path.join(locales, lang, 'legacy.ts')
@@ -167,14 +157,12 @@ for (const lang of langs) {
   write(p, out.join('\n'))
 }
 
-// ---- 2) write new entries into domain files / common block ----
 const EXISTING_FILE_DOMAINS = new Set(['chat', 'errors', 'auth', 'admin'])
 const NEW_FILE_DOMAINS = ['workflow', 'agent', 'knowledge', 'mail', 'memory', 'media', 'billing', 'settings']
 
 function appendToFile(p, entriesMap) {
   let txt = read(p)
   let body = [...entriesMap.entries()].map(([slug, val]) => `  ${keyRep(slug)}: ${JSON.stringify(val)},`).join('\n')
-  // insert before the final closing brace of `export default {`
   const idx = txt.lastIndexOf('}')
   txt = txt.slice(0, idx) + (txt.slice(0, idx).endsWith('\n') ? '' : '\n') + body + '\n' + txt.slice(idx)
   write(p, txt)
@@ -207,18 +195,15 @@ for (const domain of domainsAll) {
   }
 }
 
-// ---- 3) index.ts: import + export-ref new domain files (3 langs) ----
 for (const lang of langs) {
   const p = path.join(locales, lang, 'index.ts')
   let txt = read(p)
-  // add import lines after admin import
   let importBlock = ''
   for (const d of NEW_FILE_DOMAINS) {
     const imp = `import ${d} from './${d}'`
     if (!txt.includes(imp)) importBlock += imp + '\n'
   }
   if (importBlock) txt = txt.replace(/(import admin from '.\/admin'\n)/, `$1${importBlock}`)
-  // add export refs after `admin,`
   let exportBlock = ''
   for (const d of NEW_FILE_DOMAINS) {
     if (!txt.includes(`  ${d},`)) exportBlock += `  ${d},\n`
@@ -227,7 +212,6 @@ for (const lang of langs) {
   write(p, txt)
 }
 
-// ---- 4) rewrite call sites ----
 const CALL_RE = /(\$t|\bte(?![A-Za-z])|\btc(?![A-Za-z])|\bt(?![A-Za-z])|hasMessage)\s*\(\s*(['"`])((?:\\.|[^'"`\\])*)\2\s*\)/g
 const srcDir = path.join(root, 'src')
 let filesTouched = 0
@@ -255,7 +239,6 @@ function walk(dir) {
 }
 walk(srcDir)
 
-// ---- report ----
 const out = {
   total: zh.size, reused, created, emptyEn,
   filesTouched, callsRewritten,

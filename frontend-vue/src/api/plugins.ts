@@ -1,4 +1,3 @@
-/** 内置 MCP 插件（随应用分发，无需用户安装/卸载）。 */
 import { api } from './index'
 
 export interface BuiltinPlugin {
@@ -8,7 +7,6 @@ export interface BuiltinPlugin {
   description: string
   version: string
   read_only: boolean
-  /** 二进制是否在 PATH/随包路径上找到；false 时展示 install_hint。 */
   available: boolean
   install_hint: string
 }

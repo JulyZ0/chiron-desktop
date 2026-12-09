@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * 后台「人格管理」。
- *
- * 原「行为塑形」在用户设置里维护"按模型前缀追加的提示词"，用户既看不见也无法切换。
- * 这里把它收敛成一份**人格库**：管理员增删改（名称/描述/系统提示词/启用/默认），
- * 普通用户在对话里显式选择。预设「猫娘」随迁移写入，可直接编辑。
- *
- * 默认人格每租户最多一条（后端口径）；它只在用户**没有**选择人格时生效。
- */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { Button, Empty, Input, Modal, Popconfirm, Space, Switch, Tag, message } from 'ant-design-vue'
 import AdminPage from '@/components/admin/AdminPage.vue'

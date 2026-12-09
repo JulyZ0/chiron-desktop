@@ -1,35 +1,4 @@
 #!/usr/bin/env python
-"""sandbox-service 并发压测 —— 「并发上限该定多少 / 该不该扩容」的实测口径。
-
-## 为什么需要它
-
-扩缩决策不能拍脑袋：sandbox-service 的单实例上限由 `SANDBOX_MAX_INFLIGHT`（每个
-worker 的并发闸门）、容器的 `pids_limit` / `mem_limit`、以及宿主 CPU 共同决定。
-本脚本用**并发阶梯**把这几条边界压出来。
-
-## 用法
-
-    # 直连单实例（本地调试）
-    python scripts/bench_sandbox.py --url http://localhost:8001 --token "$INTERNAL_TOKEN"
-
-    # 经 nginx 均衡打多副本（compose 场景）
-    python scripts/bench_sandbox.py --url http://localhost:8001 \\
-        --levels 1,2,4,8,16,32 --per-level 200
-
-    # 压 CPU 密集命令（看饱和点），而不是 sleep（看调度/排队）
-    python scripts/bench_sandbox.py --url http://localhost:8001 --command-kind cpu
-
-## 怎么读结果
-
-* **吞吐拐点**：并发继续涨但 RPS 不再涨 ⇒ 已到实例上限。
-* **`rejected_total` 增长** ⇒ 排队超过 `SANDBOX_QUEUE_TIMEOUT_SECONDS`，需要扩容
-  （或调大 `SANDBOX_MAX_INFLIGHT` / `pids_limit`）。
-* **`queued` 持续 > 0 且无 rejected** ⇒ 容量刚好，突发会表现为延迟。
-* **P99 陡增** ⇒ 同上。
-
-把「RPS 不再涨且 P99 可接受」的并发数作为**每实例安全并发数**，据此设
-`SANDBOX_SERVICE_MAX_CONCURRENCY`（引擎侧闸门）与副本数 M。
-"""
 
 from __future__ import annotations
 
@@ -47,7 +16,6 @@ import httpx
 RUN_PATH = "/v1/internal/exec/run"
 STATS_PATH = "/v1/internal/exec/stats"
 
-#: 两种负载形态：sleep 看调度/排队（不烧 CPU），cpu 看饱和点。
 COMMANDS = {
     "sleep": "python -c \"import time; time.sleep(0.2)\"",
     "cpu": "python -c \"sum(i*i for i in range(3_000_000))\"",
@@ -81,7 +49,6 @@ async def _run_level(
     command: str,
     request_timeout: float,
 ) -> dict[str, Any]:
-    """按固定并发跑 per_level 次请求，返回该级的时延与失败统计。"""
     latencies: list[float] = []
     failures = 0
     sem = asyncio.Semaphore(concurrency)

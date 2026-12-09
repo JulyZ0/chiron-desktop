@@ -1,10 +1,3 @@
-"""Redis-backed exclusive task claims and fenced attempt transitions.
-
-A claim is a lease with a unique token. Every completion, failure, or ACK checks
-both the token and PEL consumer, so a reclaimed attempt cannot mutate its successor.
-Completed keys suppress duplicate side effects for a bounded retention window.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -210,7 +203,6 @@ async def claim(
     tenant_id: int,
     lease_seconds: int = 600,
 ) -> ClaimDecision:
-    """Acquire an exclusive lease; Redis errors propagate rather than fail open."""
     lease_ms = max(1, lease_seconds) * 1000
     result = await redis.eval(
         _CLAIM_LUA,
@@ -241,7 +233,6 @@ async def claim(
 
 
 async def fail(redis: aioredis.Redis, claim: Attempt) -> bool:
-    """Release a failed current attempt so a retry can acquire the next one."""
     result = await redis.eval(
         _FAIL_LUA, 1, claim.state_key, claim.token, RETENTION_SECONDS * 1000
     )
@@ -301,7 +292,6 @@ async def renew(
     message_id: str,
     lease_seconds: int,
 ) -> bool:
-    """Renew the lease and PEL idle time only while token and consumer still match."""
     result = await redis.eval(
         _RENEW_LUA,
         2,
@@ -489,7 +479,6 @@ async def forward(
 
 
 async def purge_older_than(days: int) -> int:
-    """Clean legacy PostgreSQL rows; Redis state expires via its retention TTL."""
     if days <= 0:
         return 0
     try:

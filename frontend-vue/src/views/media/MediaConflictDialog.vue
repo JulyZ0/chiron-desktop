@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * 粘贴冲突对话框（Windows 式：替换 / 跳过 / 保留两者 + 全部应用）。
- *
- * 文案与预览名全部来自 `dialogs.buildConflictDialog()`（纯函数，有单测）——
- * 尤其是 `keep-both` 的预览名：用户必须在**确认之前**看到它会变成 `a (2).txt`，
- * 否则只能赌自己选完会得到什么。
- *
- * 为什么默认是"跳过"而不是"替换"：默认替换意味着用户只要点得快一点，
- * 目标处已有文件就被覆盖了，而且**不可撤销**。宁可少做一个动作。
- */
 import { computed, ref, watch } from 'vue'
 import { Checkbox, Modal, Select } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -19,27 +9,20 @@ import { buildConflictDialog } from './dialogs'
 const props = defineProps<{
   open: boolean
   conflicts: readonly { id: string; name: string }[]
-  /** 目标目录已有的名字（用于算 keep-both 预览名） */
   existingNames: ReadonlySet<string>
-  /** 正在执行粘贴 */
   loading?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'update:open', value: boolean): void
-  /** 逐项处置结果；调用方据此生成粘贴计划 */
   (e: 'confirm', choices: Map<string, ConflictChoice>): void
 }>()
 
 const { t } = useI18n()
 
-/** 每个冲突项的当前选择。 */
 const choices = ref<Map<string, ConflictChoice>>(new Map())
-/** "对全部冲突应用此选择"：当它为真时，改一行会同步到所有行。 */
 const applyAll = ref(false)
 
-// 每次打开都重置：上次的处置不该延续到下一次粘贴 ——
-// 否则用户会以为自己在逐项确认，实际是被上一次的"全部替换"直接套用了。
 watch(
   () => props.open,
   (open) => {
@@ -65,8 +48,6 @@ const choiceOptions = computed(() => [
 function setChoice(id: string, value: ConflictChoice): void {
   const next = new Map(choices.value)
   if (applyAll.value) {
-    // 全部应用：一次改到所有行。这是 Windows 的关键设计 ——
-    // 一次粘贴 50 个冲突项时，不提供它就要点 50 次。
     for (const key of next.keys()) next.set(key, value)
   } else {
     next.set(id, value)
@@ -111,10 +92,6 @@ function confirm(): void {
           class="conflict-name"
           :title="row.name"
         >{{ row.name }}</span>
-        <!--
-          keep-both 时显示将要用的名字：用户必须在确认前看到结果，
-          否则只能赌自己选完会变成什么。
-        -->
         <span
           v-if="row.choice === 'keep-both'"
           class="conflict-preview"

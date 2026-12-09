@@ -10,7 +10,6 @@ const open = ref(false)
 
 const presets = computed(() => themeStore.getAvailableThemes())
 
-/** 每个预设的真实色板（不随当前主题变化），让选择器里的圆点真正能预览主题。 */
 const PRESET_SWATCH: Record<ThemeId, { bg: string; fg: string; accent: string }> = {
   notion: { bg: '#ffffff', fg: '#0f172a', accent: '#0ea5e9' },
   paper: { bg: '#fcfcfb', fg: '#151515', accent: '#d97757' },

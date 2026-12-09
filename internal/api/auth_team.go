@@ -1,11 +1,5 @@
 package api
 
-// auth_team.go —— 团队模式账号闭环：管理员建号/重置/禁用、用户自助改密、
-// 首位 owner 引导。
-//
-// 为什么单独成文件：auth.go 的主线是"登录/注册/会话"，AdminHandler 的主线是
-// 平台运维。团队账号的规则（谁能管谁、哪些动作要吊销会话）集中在这里，改动时
-// 只需要看一处，不必在三个 handler 之间来回比对口径。
 
 import (
 	"context"
@@ -37,10 +31,6 @@ func currentPasswordError(storedHash, oldPassword, newPassword string, passwordS
 	return ""
 }
 
-// ChangePassword POST /v1/auth/password —— 已登录用户自助改密。
-//
-// 首登（`must_change_password=true`）也走这里：AuthMiddleware 只放行本端点、
-// 登出、profile 与会话刷新，改密成功后才解除限制。
 func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -95,8 +85,6 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, msg)
 		return
 	}
-	// password_set=false 是本地 owner 的"首次设置密码"：它此前的 hash 是随机值，
-	// 没人知道，要求旧密码等于把账号锁死。
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(body.NewPassword), auth.BcryptCost)
 	if err != nil {
@@ -116,13 +104,10 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 改密是标准止血动作：让此前签发的所有 token/API key 立即失效。
 	if err := revokeUserSessions(r.Context(), claims.UserID); err != nil {
 		slog.Warn("password changed but session revoke failed", "user_id", claims.UserID, "error", err)
 	}
 
-	// 当前会话重签一枚 must_change_password=false 的 token，避免用户刚改完
-	// 就被踢回登录页；旧 token 已被上面的纪元作废。
 	newToken, err := h.auth.GenerateTokenWithState(claims.UserID, email, role, tenantID,
 		resolveUserPermsDefault(r.Context(), claims.UserID, role), false)
 	if err != nil {
@@ -147,10 +132,7 @@ func (h *AuthHandler) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ── 管理员账号管理 ─────────────────────────────────────────────────────
 
-// usernameRe 约束登录用户名：字母数字与 . _ -，3-64 位。
-// 不允许 @ 是为了让"邮箱或用户名"的判定不会互相歧义。
 var usernameRe = regexp.MustCompile(`^[a-zA-Z0-9._-]{3,64}$`)
 
 type managedUser struct {
@@ -176,12 +158,6 @@ func loadManagedUser(ctx context.Context, tenantID int16, id string) (*managedUs
 	return &u, nil
 }
 
-// ensureCanManage 是"谁能管谁"的单一判定点。
-//
-// 口径：
-//   - 只有 owner 能对 owner 施加管理动作；
-//   - 任何人都不能禁用/删除/重置自己（改自己的密码走自助改密）；
-//   - 不能把最后一个 owner 禁用/删除/降级（否则系统失去管理入口）。
 func ensureCanManage(ctx context.Context, actor *auth.Claims, target *managedUser, action string) error {
 	if actor == nil {
 		return errors.New("not authenticated")
@@ -195,8 +171,6 @@ func ensureCanManage(ctx context.Context, actor *auth.Claims, target *managedUse
 	if target.Role == "owner" && actor.Role != "owner" {
 		return errors.New("only the platform owner can manage an owner")
 	}
-	// 管理员之间不互相管理：否则任一 admin 都能把另一个 admin 禁用/重置，
-	// 横向越权比"管普通成员"严重得多。
 	if target.Role == "admin" && actor.Role != "owner" && target.ID != actor.UserID {
 		return errors.New("only the platform owner can manage an admin")
 	}
@@ -227,7 +201,6 @@ func (h *AdminHandler) adminTenant(r *http.Request) int16 {
 	return DefaultTenantID
 }
 
-// CreateUser POST /v1/admin/users —— 后台建号（团队模式的主要入口）。
 func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -238,7 +211,7 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		Email           string `json:"email"`
 		Username        string `json:"username"`
 		Nickname        string `json:"nickname"`
-		Name            string `json:"name"` // 兼容旧调用方：nickname 为空时用它
+		Name            string `json:"name"`
 		Role            string `json:"role"`
 		InitialPassword string `json:"initial_password"`
 	}
@@ -278,7 +251,6 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "invalid role: must be user, admin, or owner")
 		return
 	}
-	// 只有 owner 能造管理员；admin 只能建普通成员。
 	if role != "user" && claims.Role != "owner" {
 		Forbidden(w, "only the platform owner can create admin or owner accounts")
 		return
@@ -330,12 +302,10 @@ func (h *AdminHandler) CreateUser(w http.ResponseWriter, r *http.Request) {
 			ID: userID, Email: email, Username: username, Name: nickname, Nickname: nickname,
 			Role: role, PasswordSet: true, MustChangePassword: true,
 		},
-		// 只返回这一次；不落日志、不写库（库里只有 bcrypt 摘要）。
 		"initial_password": password,
 	})
 }
 
-// ResetUserPassword POST /v1/admin/users/{id}/password/reset
 func (h *AdminHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -380,7 +350,6 @@ func (h *AdminHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request)
 	OK(w, map[string]interface{}{"temporary_password": password})
 }
 
-// SetUserStatus POST /v1/admin/users/{id}/disable | /enable
 func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request, disable bool) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -410,7 +379,6 @@ func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request, dis
 		return
 	}
 	if disable {
-		// 禁用必须立刻踢下线：只改状态的话，已签发的 token 还能继续用。
 		if err := revokeUserSessions(r.Context(), target.ID); err != nil {
 			slog.Warn("user disabled but session revoke failed", "user_id", target.ID, "error", err)
 		}
@@ -420,7 +388,6 @@ func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request, dis
 	OK(w, map[string]string{"status": next})
 }
 
-// ForceLogout POST /v1/admin/users/{id}/force-logout
 func (h *AdminHandler) ForceLogout(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {

@@ -1,13 +1,5 @@
-/**
- * Resource market (/market). Mirrors `zh-CN/market.ts` key for key.
- *
- * Same three rules drive the wording: the source is a first-class concept, an
- * unsigned item is a notice (not a blocker), and an item installed from an
- * external source starts disabled — the user must be told where to enable it.
- */
 export default {
   title: 'Resource market',
-  // Short label for the nav menu: `title` would be truncated in a one-line item
   nav: 'Market',
   subtitle: 'Browse agents / skills / knowledge / mcp by source and install locally',
   search_placeholder: 'Search name, description or ID',

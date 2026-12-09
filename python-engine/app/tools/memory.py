@@ -1,18 +1,3 @@
-"""Memory tools (remember / recall / forget / memory_search) 注册到本地工具注册表。
-
-行为（记忆四层架构）：
-- 使用 MemoryService（L2 长期记忆条目 + L3 摘要召回）
-- 支持四类槽位：identity/preference/decision/fact
-- 支持冲突检测与处理
-- memory_search 走 L3 语义检索
-
-**读写口径与记忆页一致**：``remember`` 写 ``user_memory_entries``（记忆页管理的同一张表），
-``forget`` 也从那张表删。此前工具写的是 ``user_memory_profile``（个性化档案卡），
-于是 Agent 明确「记住」的东西永远不出现在记忆页，用户也无从核对或删除。
-
-用户身份取自工具执行上下文（app.tools.context，AgentRuntime.run 内设置）。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -26,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 def _get_memory_service() -> Any:
-    """获取 MemoryService 实例（从应用上下文中）。"""
     try:
         from app.memory.service import get_memory_service
 
@@ -36,7 +20,6 @@ def _get_memory_service() -> Any:
 
 
 def _resolve_slot(slot: str | None) -> SlotType:
-    """把工具入参转成槽位枚举，非法值退回 FACT（工具层不抛错，避免打断 Agent）。"""
     if not slot:
         return SlotType.FACT
     try:
@@ -46,16 +29,6 @@ def _resolve_slot(slot: str | None) -> SlotType:
 
 
 async def remember(key: str, value: str, slot: str = "fact") -> dict[str, Any]:
-    """记忆工具：保存用户长期记忆条目。
-
-    Args:
-        key: 记忆键。
-        value: 记忆值。
-        slot: 槽位类型。
-
-    Returns:
-        操作结果（``output`` 供 Agent 读取；``slot`` 便于调用方核对落库分类）。
-    """
     if not key or not value:
         return {"error": "key and value are required"}
 
@@ -82,13 +55,11 @@ async def remember(key: str, value: str, slot: str = "fact") -> dict[str, Any]:
             value=value,
             confidence=60,
             source="tool_written",
-            # C3：写入当前工作台选的**项目**（空 = 未分组）
             project=get_project(),
         )
 
         conflict = result.get("conflict")
         if conflict:
-            # 冲突：已确认的值将被本次写入覆盖 —— 交给用户裁决，不静默覆盖。
             return {
                 "output": (
                     f"⚠️ Conflict detected for [{slot_type.value}] {key}: "
@@ -121,15 +92,6 @@ async def remember(key: str, value: str, slot: str = "fact") -> dict[str, Any]:
 
 
 async def recall(query: str = "", slot: str | None = None) -> dict[str, Any]:
-    """回忆工具：召回用户记忆。
-
-    Args:
-        query: 查询文本（为空时只返回 L2 记忆清单）。
-        slot: 可选，限制槽位。
-
-    Returns:
-        操作结果，包含 L2 记忆 + L3 摘要；``count`` 是当前用户的记忆条数。
-    """
     svc = _get_memory_service()
     if svc is None:
         return {
@@ -148,12 +110,10 @@ async def recall(query: str = "", slot: str | None = None) -> dict[str, Any]:
 
         parts = []
 
-        # L2 长期记忆
         if result.profile_block:
             parts.append("📋 **用户记忆 (L2)**:")
             parts.append(result.profile_block)
 
-        # L3 摘要
         if result.summary_items:
             parts.append("\n📚 **相关历史摘要 (L3)**:")
             for item in result.summary_items[:5]:
@@ -161,8 +121,6 @@ async def recall(query: str = "", slot: str | None = None) -> dict[str, Any]:
                     f"- [{item.session_id}] {item.content[:100]}... (score: {item.score:.2f})"
                 )
 
-        # count 以「用户有多少条记忆」为准，而不是本次命中的摘要数 ——
-        # 无 query 时后者恒为 0，会让调用方以为用户没有任何记忆。
         count = 0
         try:
             data = await svc.list_entries(tenant_id, user_id, project=get_project())
@@ -181,15 +139,6 @@ async def recall(query: str = "", slot: str | None = None) -> dict[str, Any]:
 
 
 async def forget(key: str, slot: str | None = None) -> dict[str, Any]:
-    """遗忘工具：删除用户记忆条目（与记忆页同一张表）。
-
-    Args:
-        key: 记忆键。
-        slot: 可选，限制槽位。
-
-    Returns:
-        操作结果。
-    """
     if not key:
         return {"error": "key is required"}
 
@@ -224,23 +173,11 @@ async def forget(key: str, slot: str | None = None) -> dict[str, Any]:
         return {"error": f"Failed to forget: {str(e)}"}
 
 
-# memory_search token 预算硬上限（字符数）
 _MEMORY_SEARCH_MAX_CHARS = 6000
-# 单次 query 最大字符数，防止超长 query 导致嵌入失败
 _MEMORY_SEARCH_MAX_QUERY = 500
 
 
 async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
-    """记忆搜索工具：语义搜索记忆（L3 摘要）。
-
-    Args:
-        query: 查询文本。
-        limit: 返回数量限制（1–20，默认 10）。
-
-    Returns:
-        操作结果，包含 output / results / count。
-    """
-    # 输入校验
     if not query:
         return {"error": "query is required", "results": []}
 
@@ -250,7 +187,6 @@ async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
             "results": [],
         }
 
-    # 规范化 limit 范围
     try:
         limit = int(limit)
     except (TypeError, ValueError):
@@ -275,7 +211,6 @@ async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
             tenant_id, user_id, query, top_k=limit, project=get_project()
         )
 
-        # 从 summary_items 中提取 L3 结果
         l3_results = (
             result.summary_items[:limit] if hasattr(result, "summary_items") else []
         )
@@ -287,12 +222,10 @@ async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
                 "count": 0,
             }
 
-        # 格式化结果，严格执行 token 字符预算
         formatted: list[dict[str, Any]] = []
         total_chars = 0
         for item in l3_results:
             content = item.content or ""
-            # 单条截断，避免超长单条（含省略号总长度 ≤ 600）
             if len(content) > 597:
                 content = content[:597] + "…"
             entry = {
@@ -304,7 +237,6 @@ async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
                 "created_at": item.created_at,
             }
             entry_chars = len(content)
-            # 保留至少 1 条结果，后续条目若超出预算则停止
             if formatted and total_chars + entry_chars > _MEMORY_SEARCH_MAX_CHARS:
                 break
             formatted.append(entry)
@@ -322,7 +254,6 @@ async def memory_search(query: str, limit: int = 10) -> dict[str, Any]:
         return {"error": f"Search failed: {str(e)}", "results": []}
 
 
-# ── 注册工具 ──────────────────────────────────────────────────────────
 
 registry.register(
     name="remember",
@@ -371,7 +302,6 @@ registry.register(
         },
     },
     handler=recall,
-    # G15：只读记忆检索（remember/forget 才写库）⇒ 可并发。
     concurrency_safe=True,
 )
 
@@ -415,6 +345,5 @@ registry.register(
         "required": ["query"],
     },
     handler=memory_search,
-    # G15：只读记忆检索 ⇒ 可并发。
     concurrency_safe=True,
 )

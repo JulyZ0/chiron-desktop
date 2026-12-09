@@ -1,33 +1,4 @@
 #!/usr/bin/env node
-/**
- * 译文使用检查（i18n 的第三道棘轮）：**代码里 `t('x')` 引用的 key 必须真的存在**。
- *
- * ## 为什么需要它
- *
- * 现有两道门禁都看不见这个问题：
- *
- *   - `check-i18n.mjs` 只禁止源码里写死中文，不关心 key 是否存在；
- *   - `check-i18n-keys.mjs` 只比对**三份译文之间**的键集一致性。
- *
- * 于是"模板里引用了 `chat.workbench_commit_action_n`、三份 locale 都没有"这种改动
- * **全绿通过**，界面上的表现是 vue-i18n 原样吐出 key（`chat.workbench_commit_action_n`），
- * 而含 `{n}` 的文案还会跳过插值。它不会抛错、不会红、只会显示一串英文点号。
- *
- * ## 口径
- *
- * 扫描 `src/**` 里的 `.vue` / `.ts`（跳过 `locales/` 自身与 `__tests__`），抓
- * `t('…')` / `tr('…')` / `te('…')` / `$t('…')` 的**字符串字面量**参数：
- *
- *   - 只认字面量。`t(\`a.${x}\`)`、`t(someVar)` 这类动态 key 静态看不出来，跳过；
- *   - 不做"这个 key 是否被用到"的反向检查 —— 未使用的译文是允许的（预留/灰化功能）；
- *   - 缺失数走棘轮基线（`scripts/i18n-usage-baseline.json`）：存量先落基线，
- *     只允许下降，不允许上升。
- *
- * 用法：
- *   node scripts/check-i18n-usage.mjs                  # 校验（CI / check:ui）
- *   node scripts/check-i18n-usage.mjs --list           # 打印每条缺失的 文件:行 key
- *   node scripts/check-i18n-usage.mjs --write-baseline # 下调基线
- */
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
@@ -40,15 +11,12 @@ const LOCALES_DIR = join(SRC_DIR, 'locales')
 const BASELINE_PATH = join(ROOT, 'scripts', 'i18n-usage-baseline.json')
 const SOURCE = 'zh-CN'
 
-/** 参与扫描的源码扩展名。 */
 const SOURCE_EXTS = ['.vue', '.ts']
-/** 这些目录里的 `t()` 调用不算"用户可见文案"（测试替身、译文定义自身）。 */
 const SKIP_DIRS = new Set(['locales', '__tests__', 'node_modules'])
 
 const WRITE = process.argv.includes('--write-baseline')
 const LIST = process.argv.includes('--list')
 
-/** 展平成 `a.b.c` → 译文 */
 function flatten(obj, prefix = '', out = new Map()) {
   for (const [k, v] of Object.entries(obj)) {
     const key = prefix ? `${prefix}.${k}` : k
@@ -74,7 +42,6 @@ async function loadLocale(lang) {
   return flatten(mod.default)
 }
 
-/** 递归收集待扫描文件（跳过译文目录与测试目录）。 */
 function collectFiles(dir, out = []) {
   for (const name of readdirSync(dir)) {
     const full = join(dir, name)
@@ -89,14 +56,7 @@ function collectFiles(dir, out = []) {
   return out
 }
 
-/**
- * 抓 `t('x')` / `tr('x')` / `te('x')` / `$t('x')` 的字符串字面量参数。
- *
- * 前后加边界是必要的：`split(` / `format(` / `.test(` 都能被 `t(` 误命中，
- * 而 `set(`、`get(` 会被 `(?<![\w$.])` 排掉。
- */
 const CALL_RE = /(?<![\w$.])(\$?t|\$?tr|\$?te)\(\s*(['"])((?:(?!\2).)+)\2/g
-/** 模板字面量形态的 t(`x`)：只取没有 `${}` 插值的。 */
 const TEMPLATE_RE = /(?<![\w$.])(\$?t|\$?tr|\$?te)\(\s*`([^`$]*)`/g
 
 function lineOf(text, index) {
@@ -123,7 +83,6 @@ for (const file of files) {
 }
 
 const missing = hits.filter(h => !source.has(h.key))
-/** 去重：同一个 key 在多个文件里出现只算一条（但 --list 会给出全部位置）。 */
 const missingKeys = [...new Set(missing.map(h => h.key))]
 
 if (LIST) {

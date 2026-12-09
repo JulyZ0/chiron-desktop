@@ -1,9 +1,3 @@
-/**
- * chat 域文案（ar，RTL）。键必须与 zh-CN/chat.ts 一一对应。
- *
- * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：阿拉伯语的语序与中文不同
- * （`{n} 分钟前` / `قبل {n} دقيقة`），拼接必然出错。
- */
 export default {
   subagent_events_dropped: "تم إسقاط {n} من أحداث التقدّم (تقييد المعاينة؛ النتائج والموافقات لا تُسقط)",
 
@@ -52,9 +46,6 @@ export default {
     codeLines: 'سطور برمجية',
   },
   sessionmap: {
-    /** 与 zh-CN 同名注释一致：这是**协议前缀**而不是文案，刻意不随界面语言变化
-        （三套 locale 该键值完全相同）。历史会话里已存着这种形状的用户消息，
-        改它会让老会话里的追问退化成普通消息。渲染侧不再解析它。 */
     followup: '【请简短回答问题】:({text})',
     newSession: 'محادثة جديدة',
     serviceFailed: 'فشل استدعاء خدمة الجلسات',
@@ -240,10 +231,6 @@ export default {
   no_questions_in_this_session_yet: "لا توجد أسئلة في هذه الجلسة بعد",
   current_browser_does_not_support_speech_to_text: "المتصفح الحالي لا يدعم تحويل الكلام إلى نص",
   current_browser_does_not_support_speech_to_text_please_use_chrome_edge_safari: "المتصفح الحالي لا يدعم تحويل الكلام إلى نص؛ يرجى استخدام Chrome / Edge / Safari",
-  // إدخال صوتي (MediaRecorder ← faster-whisper محلي على هذا الجهاز).
-  // التطبيق القديم استخدم Web Speech API، وخلفية التعرّف فيه خدمة Google عبر
-  // الإنترنت — تفشل دائمًا داخل نسخة سطح المكتب، لذا لم يعد النص يدّعي
-  // "التعرّف محليًا في المتصفح".
   voice_input: "إدخال صوتي (التعرّف على الكلام في Windows)",
   voice_input_is_unavailable_on_this_machine: "تحويل الصوت إلى نص غير متاح على هذا الجهاز",
   this_environment_has_no_microphone_recording_support: "هذه البيئة لا تدعم التسجيل من الميكروفون",
@@ -424,7 +411,6 @@ export default {
   tour_provider_auth_title: "فشل التحقق من مزوّد النموذج",
   tour_provider_auth_desc: "مفتاح API لهذا المزوّد غير صالح أو منتهٍ — حدّثه من إدارة النماذج / مفاتيح API ثم أعد إرسال الرسالة.",
   tour_go_configure: "اذهب للإعداد",
-  // ── إرشاد المستخدم الجديد (P0-3): ثلاث خطوات بعد التسجيل
   onboarding_title: "ثلاث خطوات للبدء",
   onboarding_desc: "حسابك يملك رصيدًا تجريبيًا بالفعل. أكمل هذه الخطوات الثلاث لإرسال رسالتك الأولى.",
   onboarding_step_trial_title: "تعرّف على رصيدك التجريبي",
@@ -440,7 +426,6 @@ export default {
   onboarding_go_pick_model: "اختر نموذجًا",
   onboarding_go_send: "أرسل رسالة",
   onboarding_skip_all: "تخطٍ الآن",
-  // ── Gap B: output controls (style / language) + prompt refine ──
   output_style: "نمط الرد",
   language_preference: "لغة الرد",
   style_default: "افتراضي المنصة",
@@ -491,13 +476,11 @@ export default {
   workbench_changes_truncated: "التغييرات كثيرة، ويُعرض بعضها فقط",
   workbench_changes_head: "مقارنةً بـ {head}",
   workbench_agent_touched: "غيّر الوكيل هذا الملف في هذه الجلسة",
-  // ── فرق الملف الواحد (يُفتح من تبويب التغييرات) ──
   workbench_diff_open_file: "فتح الملف",
   workbench_diff_empty: "لا يوجد فرق ظاهر مقارنةً بـ HEAD",
   workbench_diff_untracked: "هذا الملف الجديد غير متتبَّع في git بعد، لذا لا توجد مرجعية؛ افتحه لمعاينة محتواه",
   workbench_diff_binary: "لا يوجد فرق نصي لعرضه في الملفات الثنائية",
   workbench_diff_truncated: "الفرق كبير جدًا، ويُعرض جزء منه فقط",
-  // ── نقاط الاستعادة (الجدول الزمني + الاسترجاع) ──
   workbench_tab_checkpoints: "نقاط الاستعادة",
   workbench_tab_timeline: "الخط الزمني",
   workbench_timeline_all: "الكل",
@@ -620,7 +603,6 @@ export default {
   checkpoint_delete_new_confirm: "سيُحذف {n} ملفًا من مساحة العمل. أُنشئت بعد نقطة الاستعادة هذه، ولا تحتوي اللقطة على محتواها، لذا لا يمكن استرجاعها منها بعد الحذف.",
   checkpoint_delete_new_ok: "حذف",
   checkpoint_deleted_new: "حُذفت {n} ملفات",
-  // ── P1-3: معاينة الفروق / المؤشرات / استعادة الذاكرة المؤقتة ──
   checkpoint_preview: "معاينة الفروق",
   checkpoint_preview_running: "جارٍ المعاينة…",
   checkpoint_preview_title: "الرجوع إلى #{seq} ({kind}) سيغيّر:",
@@ -646,45 +628,36 @@ export default {
   checkpoint_gc_done: "تم استعادة {n} جزءًا وتحرير {size}",
   checkpoint_gc_result: "تم استعادة {n} جزءًا وتحرير {size}؛ ما يزال {kept} مرجعًا",
   checkpoint_gc_dry: " (معاينة، لم يُحذف شيء)",
-  // خطة المعاينة لا تطابق هدف التنفيذ (PRD H73)
   checkpoint_gc_target_changed: "تم تغيير المشروع، لذا لم يعد تأكيد الاستعادة هذا صالحًا. أعد المعاينة ثم أكِّد.",
   checkpoint_gc_plan_mismatch: "خطة الاستعادة لا تطابق الهدف الحالي؛ أُلغي التنفيذ (لم يُحذف شيء)",
   checkpoint_gc_not_executed: "لم ينفّذ البوابة الاستعادة (لا يزال نتيجة معاينة)؛ لم يُحذف شيء",
   workbench_agent_only: "غيّر الوكيل هذا الملف، لكن git لا يسجّله (قد يكون متجاهَلًا)",
   workbench_change_deleted: "حُذف هذا الملف، لذا لا يوجد محتوى للمعاينة",
   refine_prompt_tooltip: "أعد صياغة المُدخل الحالي إلى طلب أوضح (لن يُرسَل تلقائيًا)",
-  // ── P0-3: تعليمة إضافية أثناء التشغيل (steer) ──
-  // منفصلة عمدًا عن «المقاطعة والإرسال»: لا تُنهي الجولة.
   steer_tooltip: "حقن تعليمة إضافية في الجولة الجارية (دون مقاطعة؛ تُطبَّق بعد الخطوة الحالية)",
   steer_sent: "تم تسليم التعليمة، والجولة مستمرّة",
   steer_failed: "تعذّر تسليم التعليمة: {error}",
-  // ── Gap C: execution graph (timeline / graph toggle) ──
   trace_view_graph: "مخطط التنفيذ",
   trace_view_timeline: "الخط الزمني",
   trace_view_toggle_tooltip: "التبديل بين الخط الزمني ومخطط التنفيذ (يعرض المخطط العقدة الأصلية لكل خطوة)",
   trace_graph_empty: "لا تتوفّر بيانات مخطط التنفيذ بعد (قد يكون هذا التتبّع أقدم من هذه الميزة، أو لم تُخزَّن المقاطع)",
-  // ── G10/G12: طيّ الجولات وتحميل الصفوف الأقدم ووسم السجلات الجارية في لوحة التتبّع ──
   trace_capped_recent_turns: "يُعرض آخر {n} من {total} جولة فقط (الجولات الأقدم مطويّة)",
   trace_show_all_turns: "عرض كل الجولات ({total})",
   trace_collapse_to_recent: "عرض آخر {n} جولات فقط",
   trace_load_earlier: "تحميل {n} صفوف أقدم",
   trace_row_in_progress: "بدأ",
   trace_timeline_empty: "لا توجد سجلات تتبّع بعد",
-  // ── D2: لغة التفكير (منفصلة عن لغة الرد) ──
   reasoning_language: "لغة التفكير",
   think_lang_auto: "افتراضي النموذج",
   think_lang_zh: "简体中文",
   think_lang_en: "English",
   think_lang_ar: "العربية",
-  // ── ختام 1: إظهار حكم الإكمال (نفس الصياغة للحدث المباشر والأثر المخزَّن) ──
   turn_incomplete_reasons: "لم تكتمل هذه الجولة (وفق أدلة المضيف): {reasons}",
   turn_incomplete_more: "{n} أخرى",
   turn_unverified_targets: "تغييرات لم يتبعها تحقّق ناجح: {targets}",
   turn_unverified_more: "{n} أخرى",
-  // ── s23: نتيجة الوكيل الفرعي ← لوحة المقارنة ──
   view_subagent_in_dock: "اعرض هذا الوكيل الفرعي في لوحة المقارنة",
   open_subagent_in_dock: "افتح لوحة المقارنة وانتقل إلى {run}",
-  // ── شخصية المحادثة ──
   persona: "الشخصية",
   persona_default: "الشخصية الافتراضية",
   persona_title: "بدّل شخصية هذه المحادثة (تُدار من لوحة الإدارة)",
@@ -730,7 +703,6 @@ export default {
   rewind_done: 'تمت العودة إلى هنا، وحُذفت {n} رسالة',
   rewind_already_at_end: 'هذه الرسالة في نهاية المحادثة بالفعل، لا يوجد ما يُحذف',
   rewind_workspace_degraded: 'تمت إعادة المحادثة، لكن تعذّر إرجاع مساحة العمل: {reason}',
-  // ── #5 P3: موافقة الخطة ──
   plan_awaiting_tag: 'خطة بانتظار الموافقة',
   plan_revision: 'الإصدار {n}',
   plan_diff_label: 'تغييرات هذا الإصدار',

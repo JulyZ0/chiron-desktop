@@ -1,5 +1,4 @@
 <script setup lang="ts">
-/** 直接委派子 Agent 的表单（与模型自己调 subagent 同一条后台路径）。 */
 import { Checkbox, Input, Modal } from 'ant-design-vue'
 
 const open = defineModel<boolean>('open', { default: false })

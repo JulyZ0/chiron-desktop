@@ -1,37 +1,3 @@
-"""argv 层面的"内联代码"判定（纯标准库，不 import 任何 app 内模块）。
-
-**为什么需要它**
-
-``run_code`` / ``execute_python`` 提交的代码会被 :mod:`app.tools.code_guard` 的静态
-AST 守卫拦住，但 ``shell_exec("python -c 'import os; os.system(...)'")`` 把同一段程序
-藏进了 **argv**：命令文本层的逃逸正则（``sandbox._ESCAPE_PATTERNS``）只看路径与元字符，
-可执行名白名单只看 ``python`` 这个名字 —— 三层防护全部通过，真正要执行的代码一次都
-没被看过。判据必须收敛到**一个**函数，否则权限层与执行层各写一份、迟早漂移
-（Reasonix 的 ``internal/safety/shellsafe.ArgvCarriesInlineCode`` 就是因为两份漂移才抽出来的）。
-
-**判定口径**
-
-* :func:`argv_carries_inline_code` 返回 :class:`InlineCodeVerdict`，**三态**：
-  ``True`` 携带 / ``False`` 不携带 / ``None`` 判不出来。``None`` **不是**放行：
-  消费方应当用 :attr:`InlineCodeVerdict.treated_as_inline`（或 :func:`carries_inline_code`）
-  按"携带"处理 —— 这就是 fail-closed。只有 ``False`` 才允许跳过代码检查。
-* ``carries`` 只回答"**argv 里**有没有代码"。程序从别处来的情形（``python -`` /
-  ``python -m 模块`` / ``python 脚本.py``）由 ``program_source`` 表达，
-  对应 Reasonix 的 ``ArgvTakesProgramFromStdin``。``stdin`` 与 ``module`` 两种来源
-  同样意味着"宿主读不到源码"，调用方切不可当成"没有代码"。
-
-**边界**
-
-* 纯静态：不做变量展开、不读文件、不起进程、不连网络。
-* 不解析命令文本 —— argv 由调用方给（通常来自
-  ``app.tools.sandbox.parse_shell_program``）；文件系统可见性、可执行名白名单是沙箱层的事。
-* 嵌套只对"把**命令串**交给解释器"的形态展开（``sh -c`` / ``cmd /c`` /
-  ``pwsh -Command``），最多 :data:`MAX_NESTING_DEPTH` 层。``python -c`` 内部再拼出来的
-  命令**看不到**（那是代码层的活，交给 ``code_guard``）。
-* 只认**标志**，不认"代码藏在数据里"的形态：``python <<EOF`` 这类由
-  ``program_source == "stdin"`` 表达，不在这里判。
-"""
-
 from __future__ import annotations
 
 import re
@@ -56,37 +22,22 @@ __all__ = [
     "is_inline_code_interpreter",
 ]
 
-#: 嵌套解析层数上限。``sh -c 'sh -c "sh -c ..."'`` 可以无限套下去，
-#: 超过上限按"不确定"收口（继续当携带处理），不递归到栈溢出。
 MAX_NESTING_DEPTH = 4
 
-#: ``program_source`` 取值：代码就在 argv 里（``python -c`` / ``sh -c``）。
 SOURCE_INLINE = "inline"
-#: 程序是已安装模块（``python -m pytest``），源码不在 argv 也不在工作区。
 SOURCE_MODULE = "module"
-#: 程序从标准输入读（``python -`` / 裸 ``python`` 配 here-doc），源码不可见。
 SOURCE_STDIN = "stdin"
-#: 程序是脚本文件（``python x.py`` / ``node index.js``），文件宿主可读。
 SOURCE_SCRIPT = "script"
-#: 判不出来。
 SOURCE_UNKNOWN = "unknown"
 
-#: Windows 可执行后缀（与 ``sandbox._normalize_exe`` 同一张表，避免两处口径不一）。
 _WINDOWS_EXE_SUFFIXES: tuple[str, ...] = (".exe", ".cmd", ".bat", ".com")
 
-#: POSIX shell 家族：只有一个 ``-c`` 形态，且短开关可组合（``-lc`` / ``-ec``）。
 _POSIX_SHELLS = frozenset({"bash", "dash", "fish", "ksh", "mksh", "sh", "zsh"})
 
-#: PowerShell：参数大小写不敏感，``-Command`` 有 ``-c`` 等等价拼写。
 _POWERSHELLS = frozenset({"powershell", "pwsh"})
 
-#: awk 家族：程序是**位置参数**，只有 ``-f`` / ``--file`` 才让它来自文件。
 _AWK_FAMILY = frozenset({"awk", "gawk", "mawk", "nawk"})
 
-#: 单标志解释器 → 该解释器接受的内联标志拼写。
-#:
-#: ``deno`` 的 ``eval`` 在 :func:`_deno_verdict` 里单独处理，这里的条目只用来
-#: 让 :func:`is_inline_code_interpreter` 认得它（成员与拼写同表，见模块 docstring）。
 _SIMPLE_INLINE_FLAGS: dict[str, tuple[str, ...]] = {
     "node": ("-e", "--eval", "-p", "--print"),
     "bun": ("-e", "--eval", "-p", "--print"),
@@ -103,10 +54,6 @@ _SIMPLE_INLINE_FLAGS: dict[str, tuple[str, ...]] = {
     "pypy": ("-c",),
 }
 
-#: 程序名别名：拼写不同但规则相同。
-#:
-#: ``py`` / ``pyw`` 是 Windows 启动器，``pythonw`` 是无控制台解释器，``nodejs``
-#: 是老名字 —— 不归一会让 ``pythonw -c ...`` 整条漏过去。
 _ALIASES: dict[str, str] = {
     "py": "python",
     "pyw": "python",
@@ -114,24 +61,12 @@ _ALIASES: dict[str, str] = {
     "nodejs": "node",
 }
 
-#: 版本后缀归一：``python3.12`` / ``python3`` / ``pypy3`` / ``perl5.36`` 与基名同规则。
-#: 不归一的话 ``python3.12 -c ...`` 会整条漏过去 —— 而它比 ``python3`` 更常见。
 _VERSION_SUFFIX = re.compile(r"^(python|pypy|perl|php|ruby|lua|node)(\d+(?:\.\d+)*)$")
 
-#: 组合短开关：``-pe`` ≡ ``-p -e``（node / bun 常见写法）。
-#: 只对**纯 ASCII 字母、2~3 位**的簇做组合展开，避免 ``-Werror`` 这类值被当成 ``-e``。
 _FLAG_CLUSTER = re.compile(r"^-[A-Za-z]{2,3}$")
 
-#: 无法静态确定的片段：变量展开 / 命令替换 / cmd 的 ``%VAR%`` 与延迟展开 ``!VAR!``。
-#: 命中时**不能**判成"不携带"，只能报不确定。
 _UNRESOLVED = re.compile(r"\$\{|\$\(|\$[A-Za-z_(]|`|%[A-Za-z_][A-Za-z0-9_]*%|![A-Za-z_][A-Za-z0-9_]*!")
 
-#: 未知程序上出现这些标志时，足以说明"它可能在接受内联代码" ⇒ 不能判成不携带。
-#:
-#: **刻意不含单字母短标志**（``-c`` / ``-e`` / ``-r``）：在 ``grep -e`` /
-#: ``tar -c`` / ``sort -r`` 里它们与代码毫无关系，拿它当证据只会把大量无害命令
-#: 抬成"不确定"，进而让调用方误杀。长标志（``--eval`` / ``--source`` /
-#: ``-command`` …）足够长、足够专指，才构成证据。
 _STRONG_INLINE_HINTS: tuple[str, ...] = (
     "--eval",
     "--source",
@@ -143,26 +78,18 @@ _STRONG_INLINE_HINTS: tuple[str, ...] = (
     "eval",
 )
 
-#: 拆分嵌套命令串时认作"命令分隔符"的 token（``shlex`` 已保证引号内的不被拆开）。
 _COMMAND_SEPARATORS = frozenset({";", ";;", "&", "&&", "|", "||"})
 
-#: 把参数**原样当作另一条命令**执行的程序/内建：只看到它们自己，永远判不出内层
-#: 程序是什么，因此一律按"携带"处理（fail-closed），而不是当成"没有代码"。
 _INDIRECT_EXEC_BASES = frozenset({"eval", "source", ".", "xargs"})
 
-#: 包装器：只是替下一个程序做前置动作（改环境、提权、忽略挂断），
-#: 真正的程序在它们之后 —— 必须剥掉再判，否则 ``nohup python -c ...`` 整条漏过。
 _WRAPPER_BASES = frozenset({"command", "builtin", "exec", "nohup", "sudo", "env"})
 
-#: 包装器里"后面还要跟一个值"的开关（``sudo -u root`` / ``env -u NAME``）。
 _WRAPPER_VALUE_FLAGS: dict[str, frozenset[str]] = {
     "sudo": frozenset({"-u", "-g", "-p", "-C", "-h", "-r", "-t", "-T", "-U"}),
     "env": frozenset({"-u", "--unset", "-C", "--chdir", "-P"}),
     "exec": frozenset({"-a"}),
 }
 
-#: 包装器里"不带值"的开关。不在表里的短开关一律按"无法判定"处理：
-#: 猜错一个开关的语义，就等于放行一条没被看过的命令。
 _WRAPPER_FLAGS: dict[str, frozenset[str]] = {
     "sudo": frozenset(
         {"-E", "-H", "-n", "-S", "-b", "-i", "-s", "-k", "-K", "-A", "-B", "-P", "-N", "-M"}
@@ -174,34 +101,15 @@ _WRAPPER_FLAGS: dict[str, frozenset[str]] = {
     "builtin": frozenset(),
 }
 
-#: ``env`` 的环境赋值前缀（``A=1`` / ``PATH=/x``）。
 _ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
-#: ``find`` 里"把 argv 交给另一个程序执行"的原语。``-ok`` / ``-okdir`` 会先问人，
-#: 但问完照样执行 —— 对静态判定而言与 ``-exec`` 等价。
 _FIND_EXEC_PRIMARIES = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 
-#: CPython 里"开关 + 独立的值 token"形态：漏判会把它的值误认成脚本名
-#: （与 ``sandbox._PYTHON_VALUE_OPTS`` 同口径）。
 _PY_VALUE_OPTS = frozenset({"-X", "-W", "--check-hash-based-pycs"})
 
 
 @dataclass(frozen=True)
 class InlineCodeVerdict:
-    """一次 argv 判定的结果。
-
-    Attributes:
-        carries: ``True`` 携带内联代码 / ``False`` 不携带 / ``None`` 判不出来。
-            ``None`` 必须由调用方按携带处理（fail-closed），见 :attr:`treated_as_inline`。
-        interpreter: 归一化后的解释器名（``argv[0]`` 的 basename，小写、去版本后缀）。
-        flag: 命中的标志**原样拼写**（``-c`` / ``--eval`` / ``/c`` / ``eval`` …），
-            判成不携带时为 ``None``。
-        code: 该标志携带的代码字符串。缺操作数时为 ``None`` —— 那仍然是"携带"，
-            只是内容不可得，不能因此当成没问题。
-        program_source: 程序来源，见 :data:`SOURCE_INLINE` 等常量。
-        evidence: 中文判定依据，用于审计与报错文案。
-        nested: 嵌套判定（``sh -c '...'`` / ``cmd /c ...`` 里的内层 argv）。
-    """
 
     carries: bool | None
     interpreter: str | None = None
@@ -213,31 +121,14 @@ class InlineCodeVerdict:
 
     @property
     def certain(self) -> bool:
-        """判定是否确定（``None`` 表示不确定）。"""
         return self.carries is not None
 
     @property
     def treated_as_inline(self) -> bool:
-        """**消费口径**：只有确定不携带时才为 ``False``。
-
-        权限层、证据层、代码检查层都应读这个属性而不是 ``carries`` —— 否则
-        "判不出来"会被当成"没问题"，正是要堵的那个缺口。
-        """
         return self.carries is not False
 
 
 def executable_base(command: str) -> str:
-    """程序名归一：去引号、取 basename、去 Windows 后缀、小写。
-
-    路径与裸名必须归一到同一个名字，否则 ``C:\\Program Files\\Python\\python.exe``
-    与 ``python`` 会分成两类，攻击者换一种写法就换一类。
-
-    Args:
-        command: 原始程序名（可能是带引号的绝对路径）。
-
-    Returns:
-        小写 basename；``command`` 为空时返回 ``""``。
-    """
     name = (command or "").strip()
     if len(name) >= 2 and name[0] == name[-1] and name[0] in "\"'":
         name = name[1:-1].strip()
@@ -252,7 +143,6 @@ def executable_base(command: str) -> str:
 
 
 def _canonical_base(base: str) -> str:
-    """把别名与版本后缀归一到表里的基名。"""
     alias = _ALIASES.get(base)
     if alias is not None:
         return alias
@@ -263,7 +153,6 @@ def _canonical_base(base: str) -> str:
 
 
 def _is_known_interpreter(base: str) -> bool:
-    """``base`` 是否是登记在案的内联解释器（含 ``awk`` / ``cmd`` 等特殊形态）。"""
     canonical = _canonical_base(base)
     return (
         canonical in _AWK_FAMILY
@@ -275,25 +164,10 @@ def _is_known_interpreter(base: str) -> bool:
 
 
 def is_inline_code_interpreter(program: str) -> bool:
-    """``program`` 是否"运行交给它的源码"而不是"执行某个固定操作"。
-
-    与 :func:`argv_carries_inline_code` 用同一张表：成员与拼写同源，一个程序不会
-    对某个调用方是解释器、对另一个调用方是不认识的程序。
-    """
     return _is_known_interpreter(executable_base(program))
 
 
 def argv_carries_inline_code(argv: Sequence[str], *, _depth: int = 0) -> InlineCodeVerdict:
-    """判断 ``argv`` 是否"在调用里携带了一段程序"。
-
-    Args:
-        argv: 已经 token 化的一条命令（不含 shell 操作符）；``argv[0]`` 是程序。
-        _depth: 内部递归层数，调用方不要传。
-
-    Returns:
-        :class:`InlineCodeVerdict`。``carries is None`` 表示判不出来，
-        调用方**必须**按携带处理（见 :attr:`InlineCodeVerdict.treated_as_inline`）。
-    """
     args = [str(item) for item in argv]
     if not args:
         return InlineCodeVerdict(carries=False, evidence="argv 为空，没有可执行的程序")
@@ -306,9 +180,6 @@ def argv_carries_inline_code(argv: Sequence[str], *, _depth: int = 0) -> InlineC
     if not base:
         return InlineCodeVerdict(carries=None, evidence="程序名为空，无法判定")
 
-    # 单元素且本身就是一条命令行（Windows 上 `cmd /c` 的实参常长这样）：
-    # 先摊平成 argv 再判。真可执行路径含空格（`C:\Program Files\...`）不会误拆 ——
-    # 只有「首个 token 是登记在案的解释器」时才采纳拆分结果。
     if len(args) == 1:
         flattened, problem = _flatten_command_string(args[0])
         if problem is not None:
@@ -320,15 +191,6 @@ def argv_carries_inline_code(argv: Sequence[str], *, _depth: int = 0) -> InlineC
 
 
 def _flatten_command_string(text: str) -> tuple[list[str] | None, InlineCodeVerdict | None]:
-    """把"一整条命令行"摊平成 argv。
-
-    只处理 ``argv`` 只有一个元素、而那个元素本身像一条完整命令行的情形（Windows 上
-    ``cmd /c`` 的实参、或者把已经拼好的命令串直接丢进来的调用方）。
-
-    Returns:
-        ``(tokens, None)`` = 拆分成立；``(None, verdict)`` = 应该直接返回该 verdict；
-        ``(None, None)`` = 不是这种形态，交给常规分派。
-    """
     if " " not in text and "\t" not in text:
         return None, None
     looks_like_interpreter = _is_known_interpreter(executable_base(text))
@@ -344,9 +206,6 @@ def _flatten_command_string(text: str) -> tuple[list[str] | None, InlineCodeVerd
     if len(tokens) >= 2 and _is_known_interpreter(executable_base(tokens[0])):
         return tokens, None
     if looks_like_interpreter and any(token.startswith("-") for token in tokens[1:]):
-        # 整串的 basename 是解释器、但拆开来的首 token 不是 —— 典型是
-        # 「带空格的绝对路径 + 开关」，而开关的语义取决于路径边界到底在哪。
-        # 这种形状无法可靠还原 ⇒ 报不确定，不能当成"没有代码"。
         return None, InlineCodeVerdict(
             carries=None,
             evidence=(
@@ -358,14 +217,8 @@ def _flatten_command_string(text: str) -> tuple[list[str] | None, InlineCodeVerd
 
 
 def _wrapper_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
-    """剥掉 ``sudo`` / ``env`` / ``command`` / ``nohup`` … 再判它们真正运行的程序。
-
-    ``nohup python -c '…'`` 里的代码在**第二个** token 之后，只看 ``nohup`` 一个名字
-    永远判成"不携带"。剥掉包装器与其开关后递归判定，才能看到真正的解释器。
-    """
     canonical = _canonical_base(base)
 
-    # `command -v` / `-V` 只报告名字如何解析，不执行任何程序（与 Reasonix 同口径）。
     if canonical == "command":
         for arg in args:
             if arg == "--" or not arg.startswith("-"):
@@ -395,7 +248,6 @@ def _wrapper_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVer
         if flag in _WRAPPER_FLAGS.get(canonical, frozenset()):
             index += 1
             continue
-        # 认不出的开关：不知道它是否吃掉了真正的程序名 ⇒ 不能判成"不携带"。
         return InlineCodeVerdict(
             carries=None,
             interpreter=base,
@@ -428,12 +280,6 @@ def _wrapper_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVer
 
 
 def _find_exec_end(args: Sequence[str], start: int) -> int:
-    """``-exec`` argv 的终止符下标；找不到返回 ``-1``。
-
-    ``find`` 在第一个 ``;`` 处收尾，在 ``+`` 处收尾的前提是它前面紧挨着 ``{}``；
-    其他 ``+`` 只是普通参数。``;`` 在 shell 解析阶段会被切成命令分隔符，因此
-    argv 层通常看不到它 —— 那种情形按"无法判定"处理，而不是当成没有 ``-exec``。
-    """
     for index in range(start, len(args)):
         if args[index] == ";":
             return index
@@ -443,7 +289,6 @@ def _find_exec_end(args: Sequence[str], start: int) -> int:
 
 
 def _find_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
-    """``find -exec`` / ``-execdir`` / ``-ok`` / ``-okdir`` 会把 argv 交给别的程序执行。"""
     for index, arg in enumerate(args):
         if arg not in _FIND_EXEC_PRIMARIES:
             continue
@@ -483,7 +328,6 @@ def _find_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdic
 
 
 def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict:
-    """按解释器分派判定；末尾统一做"不确定"收口。"""
     canonical = _canonical_base(base)
     args = list(tail)
 
@@ -514,12 +358,6 @@ def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict
     else:
         verdict = _unknown_program_verdict(base, args)
 
-    # 统一收口：只要不是**确定携带**，就得再看"程序来源本身能不能静态确定"。
-    #
-    # 只对"会执行参数里那个程序"的命令收口（解释器 / 包装器 / find / 间接执行）。
-    # 早先无条件收口，于是 `echo %CD%`（Windows 上极常见的取当前目录写法）里的
-    # `%CD%` 被当成"程序来源不确定"直接拦下 —— `echo` 只是把参数当数据打印，
-    # 它后面永远不会藏着要执行的程序，收口在这里是误伤。
     if verdict.carries is not True and _takes_program_from_args(canonical):
         unresolved = _unresolved_head(args)
         if unresolved is not None:
@@ -535,11 +373,6 @@ def _analyse(base: str, tail: Sequence[str], *, depth: int) -> InlineCodeVerdict
 
 
 def _takes_program_from_args(canonical: str) -> bool:
-    """该程序是否会执行**参数里给出**的程序/代码。
-
-    只有这些程序才需要"程序来源可静态确定"的收口；``echo`` / ``grep`` / ``git``
-    这类把参数当数据或固定子命令的命令，参数里的变量不构成执行风险。
-    """
     return (
         canonical in _INDIRECT_EXEC_BASES
         or canonical in _WRAPPER_BASES
@@ -549,13 +382,6 @@ def _takes_program_from_args(canonical: str) -> bool:
 
 
 def _unresolved_head(args: Sequence[str]) -> str | None:
-    """找"可能决定程序来源"的不可展开片段，命中返回该 token。
-
-    只看 ``--`` 之前、**第一个非选项操作数为止**的区间：这个区间里的每个 token
-    要么是开关、要么是程序名本身。``python $SCRIPT`` 里的 ``$SCRIPT`` 展开后可能正是
-    ``-c 'import os'``，所以它必须让判定变成"不确定"；而
-    ``python x.py "$DATA"`` 里的变量只是脚本的输入数据，查它只会制造噪音。
-    """
     for arg in args:
         if arg == "--":
             return None
@@ -574,7 +400,6 @@ def _inline_verdict(
     evidence: str,
     nested: tuple[InlineCodeVerdict, ...] = (),
 ) -> InlineCodeVerdict:
-    """构造一个"确定携带"的判定。``code is None`` 表示标志在但操作数缺失。"""
     note = evidence if code is not None else f"{evidence}，但缺少代码操作数"
     return InlineCodeVerdict(
         carries=True,
@@ -588,22 +413,14 @@ def _inline_verdict(
 
 
 def _next_value(args: Sequence[str], index: int) -> str | None:
-    """取紧跟在 ``args[index]`` 之后的那个 token（没有则 ``None``）。"""
     if 0 <= index + 1 < len(args):
         return args[index + 1]
     return None
 
 
-# ── POSIX shell：-c（含 -lc / -ec 等组合）与 --command ────────────────────
 
 
 def _posix_shell_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
-    """``sh`` / ``bash`` / ``zsh`` … 的 ``-c``；``--`` 之后不再有选项。
-
-    遇到第一个非选项操作数就停：POSIX shell 里它是**脚本文件**，其后的一切都是
-    那个脚本的参数 —— ``sh script.sh -c foo`` 里那个 ``-c`` 传给的是脚本，
-    不是要 shell 执行的内联代码。
-    """
     for index, arg in enumerate(args):
         lower = arg.lower()
         if lower == "--":
@@ -613,9 +430,8 @@ def _posix_shell_verdict(base: str, args: list[str], *, depth: int) -> InlineCod
             code = attached or _next_value(args, index)
             return _shell_carries(base, "--command", code, depth=depth)
         if not arg.startswith("-"):
-            break  # 脚本操作数，见 docstring
+            break
         if arg == "-" or arg.startswith("--"):
-            # 裸 `-` 是"从 stdin 读脚本"，不是开关簇；其余长选项与 -c 无关。
             continue
         position = lower.find("c", 1)
         if position < 0:
@@ -624,7 +440,6 @@ def _posix_shell_verdict(base: str, args: list[str], *, depth: int) -> InlineCod
         code = attached or _next_value(args, index)
         return _shell_carries(base, arg[: position + 1], code, depth=depth)
 
-    # 没有 -c：程序要么是脚本文件，要么从 stdin 读。
     if _takes_program_from_stdin(args):
         return InlineCodeVerdict(
             carries=False,
@@ -652,7 +467,6 @@ def _shell_carries(base: str, flag: str, code: str | None, *, depth: int) -> Inl
 
 
 def _takes_program_from_stdin(args: Sequence[str]) -> bool:
-    """解释器的参数里有没有"给出程序来源"的操作数（对应 Reasonix 的同名判据）。"""
     for arg in args:
         if arg == "-" or arg.startswith("-"):
             continue
@@ -660,11 +474,8 @@ def _takes_program_from_stdin(args: Sequence[str]) -> bool:
     return True
 
 
-# ── PowerShell / pwsh：-Command / -EncodedCommand（大小写不敏感）─────────
 
 
-#: PowerShell 的内联标志及其别名。``-c`` 是 ``-Command`` 的官方别名；
-#: ``-enc`` / ``-ec`` / ``-e`` 指向 ``-EncodedCommand``（值是一段 base64）。
 _PS_EXACT_FLAGS: dict[str, tuple[str, bool]] = {
     "-command": ("-Command", False),
     "-c": ("-c", False),
@@ -674,8 +485,6 @@ _PS_EXACT_FLAGS: dict[str, tuple[str, bool]] = {
     "-e": ("-EncodedCommand", True),
 }
 
-#: PowerShell 的其它开关。列出来只为做**唯一前缀**判定 —— 否则 ``-ExecutionPolicy``
-#: 会被 ``-e`` 前缀匹配吃掉，把 ``Bypass`` 当成一段 base64 命令。
 _PS_OTHER_SWITCHES: tuple[str, ...] = (
     "-executionpolicy",
     "-encoding",
@@ -699,12 +508,6 @@ _PS_OTHER_SWITCHES: tuple[str, ...] = (
 
 
 def _powershell_flag(arg: str) -> tuple[str, bool] | None:
-    """匹配 PowerShell 的内联标志，返回 ``(拼写, 值是否为 base64 命令)``。
-
-    先精确匹配别名表，再按 PowerShell 的**唯一前缀**语义收口（``-comm`` 即
-    ``-Command``）。前缀不唯一时返回 ``None`` —— 那本来也是 PowerShell 会拒绝的写法，
-    而按唯一前缀判能避免把 ``-ExecutionPolicy`` 误认成 ``-EncodedCommand``。
-    """
     lowered = arg.lower()
     if not lowered.startswith("-"):
         return None
@@ -737,7 +540,6 @@ def _powershell_verdict(base: str, args: list[str], *, depth: int) -> InlineCode
                 code,
                 evidence=f"{base} 的 {spelling} 携带 base64 编码的命令（未解码，按携带处理）",
             )
-        # `-Command` 之后到行尾**全部**是脚本，不是单个实操数。
         code = " ".join(rest) if rest else None
         nested = _nested_verdicts_for_tokens(rest, "posix", depth + 1) if rest else ()
         return _inline_verdict(
@@ -755,7 +557,6 @@ def _powershell_verdict(base: str, args: list[str], *, depth: int) -> InlineCode
     )
 
 
-# ── cmd.exe：/c 与 /k 之后是一条命令串 ───────────────────────────────────
 
 
 def _cmd_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
@@ -780,7 +581,6 @@ def _cmd_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict
     )
 
 
-# ── deno：eval 子命令 ───────────────────────────────────────────────────
 
 
 def _deno_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
@@ -804,20 +604,9 @@ def _deno_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdic
     )
 
 
-# ── CPython / PyPy：-c / -m / - / 脚本 四种来源 ─────────────────────────
 
 
 def _python_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerdict:
-    """按 CPython 的参数形态判断"要执行的代码从哪来"。
-
-    三条口径与 ``sandbox._python_code_operand`` 一致（本包不得 import 那个模块，
-    故此处自包含复刻）：
-
-    * 紧贴与组合开关**等价** —— ``-cimport os``、``-Bc "import os"`` 都能跑；
-    * 只有**第一个**非选项参数才是脚本，``-c`` / ``-m`` 之后的一切是 ``sys.argv``
-      （所以 ``python parse.py -c x`` 里那个 ``-c`` 是脚本自己的参数）；
-    * 带值开关（``-X`` / ``-W`` / ``--check-hash-based-pycs``）要连值一起跳过。
-    """
     index = 0
     while index < len(args):
         arg = args[index]
@@ -853,7 +642,7 @@ def _python_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerd
                 evidence=f"{base} 的脚本操作数是文件 {arg!r}",
             )
         if arg in _PY_VALUE_OPTS:
-            index += 1  # 跳过它的值，别把 `importtime` 当成脚本名
+            index += 1
             continue
         if arg.startswith("--"):
             continue
@@ -893,7 +682,6 @@ def _python_verdict(base: str, args: list[str], *, depth: int) -> InlineCodeVerd
     )
 
 
-# ── 单标志解释器（node / perl / ruby / php …）───────────────────────────
 
 
 def _simple_flag_verdict(
@@ -926,14 +714,9 @@ def _simple_flag_verdict(
 
 
 def _match_flag(arg: str, candidate: str) -> str | None:
-    """``arg`` 是否命中 ``candidate``；命中返回紧贴的值（无紧贴值返回 ``""``）。
-
-    返回值用 ``None`` 区别于 ``""``：``None`` = 没命中，``""`` = 命中但没有紧贴值。
-    """
     if arg == candidate:
         return ""
     if candidate.startswith("--"):
-        # 长标志只认 `--opt=value` / `--opt:value`
         for sep in ("=", ":"):
             prefix = candidate + sep
             if arg.startswith(prefix):
@@ -946,7 +729,6 @@ def _match_flag(arg: str, candidate: str) -> str | None:
     if len(candidate) == 2:
         if arg.startswith(candidate):
             return arg[2:]
-        # 组合短簇：`-pe` ≡ `-p -e`。只对纯字母 2~3 位生效，避免 `-Werror` 被当成 `-e`。
         if _FLAG_CLUSTER.match(arg):
             position = arg.find(candidate[1], 1)
             if position > 0:
@@ -957,19 +739,9 @@ def _match_flag(arg: str, candidate: str) -> str | None:
     return None
 
 
-# ── awk 家族：程序是位置参数 ────────────────────────────────────────────
 
 
 def _awk_verdict(base: str, args: list[str]) -> InlineCodeVerdict:
-    """awk 把程序当第一个操作数，只有 ``-f`` / ``--file`` 才让它来自文件。
-
-    这里**大小写敏感**：``-F`` 是字段分隔符、``-f`` 才是程序文件，小写化会把
-    ``-F:`` 误判成"程序来自文件"从而放行。
-
-    带值的开关（``-F`` / ``-v`` / ``--field-separator`` / ``--assign``）要连值一起
-    跳过，否则 ``awk -v x=1 'BEGIN{print x}'`` 会把 ``x=1`` 当成程序 —— 判定结论
-    仍是对的（确实携带），但 ``code`` 取错会让代码层去检查一段赋值而不是真正的程序。
-    """
     index = 0
     while index < len(args):
         arg = args[index]
@@ -1007,7 +779,7 @@ def _awk_verdict(base: str, args: list[str]) -> InlineCodeVerdict:
                 evidence=f"{base} 的程序来自 -f / --file 指定的文件",
             )
         if _awk_is_value_flag(arg):
-            index += 1  # 跳过它的值（字段分隔符 / 变量赋值），别把它当成程序
+            index += 1
             continue
         if not arg.startswith("-"):
             return _inline_verdict(
@@ -1024,24 +796,16 @@ def _awk_verdict(base: str, args: list[str]) -> InlineCodeVerdict:
     )
 
 
-#: awk 家族里"开关 + 独立的值"形态。``-F:`` 这种紧贴写法不在此列（值已经贴在开关上）。
 _AWK_VALUE_FLAGS = frozenset({"-F", "-v", "--field-separator", "--assign", "--include", "-i", "-l"})
 
 
 def _awk_is_value_flag(arg: str) -> bool:
-    """``arg`` 是否是 awk 的"值在下一个 token"形态的开关（紧贴值不算）。"""
     return arg in _AWK_VALUE_FLAGS
 
 
-# ── 未登记的程序 ────────────────────────────────────────────────────────
 
 
 def _unknown_program_verdict(base: str, args: list[str]) -> InlineCodeVerdict:
-    """没登记的程序：只有**确定没有**内联标志时才报"不携带"。
-
-    这是相对 Reasonix ``ArgvCarriesInlineCode``（未知程序一律 ``false``）的收口：
-    "不认识这个程序"与"这个程序不携带代码"是两件事，前者不能当放行依据。
-    """
     hint = _inline_hint(args)
     if hint is not None:
         return InlineCodeVerdict(
@@ -1061,7 +825,6 @@ def _unknown_program_verdict(base: str, args: list[str]) -> InlineCodeVerdict:
 
 
 def _inline_hint(args: Sequence[str]) -> str | None:
-    """在未知程序的参数里找"强内联标志"。``--`` 之后是数据，不算。"""
     for arg in args:
         if arg == "--":
             return None
@@ -1074,11 +837,9 @@ def _inline_hint(args: Sequence[str]) -> str | None:
     return None
 
 
-# ── 嵌套：把命令串再拆成 argv 继续判 ────────────────────────────────────
 
 
 def _nested_verdicts(text: str, dialect: str, depth: int) -> tuple[InlineCodeVerdict, ...]:
-    """把一段**命令串**拆成若干条命令，逐条判定。拆不开就返回空（外层已判成携带）。"""
     if depth > MAX_NESTING_DEPTH or not text.strip():
         return ()
     try:
@@ -1095,12 +856,6 @@ def _nested_verdicts(text: str, dialect: str, depth: int) -> tuple[InlineCodeVer
 def _nested_verdicts_for_tokens(
     tokens: Sequence[str], dialect: str, depth: int
 ) -> tuple[InlineCodeVerdict, ...]:
-    """``/c`` / ``-Command`` 之后的实参。
-
-    单个元素才可能是一条**尚未 token 化**的完整命令行（Windows 上最常见）；多元素
-    说明调用方已经切好 argv 了，**不能再拼回字符串重新拆** —— 那样会把
-    ``"import os"`` 这类带空格的代码体拆成两个 token，代码内容跟着失真。
-    """
     if not tokens or depth > MAX_NESTING_DEPTH:
         return ()
     if len(tokens) == 1:
@@ -1109,10 +864,8 @@ def _nested_verdicts_for_tokens(
 
 
 def _split_command_text(text: str, dialect: str) -> list[str]:
-    """把命令串拆成 token。不做任何展开；拆不开抛 :class:`ValueError`。"""
     try:
         if dialect == "cmd":
-            # cmd 的引号规则不同：posix=False 保留引号，再剥掉配对的那一对。
             return [_strip_pair_quotes(token) for token in shlex.split(text, posix=False)]
         return shlex.split(text, posix=True)
     except ValueError as exc:
@@ -1126,7 +879,6 @@ def _strip_pair_quotes(token: str) -> str:
 
 
 def _split_commands(tokens: Sequence[str]) -> list[list[str]]:
-    """按命令分隔符切段；引号内的分隔符已被 ``shlex`` 保护。"""
     groups: list[list[str]] = []
     current: list[str] = []
     for token in tokens:
@@ -1141,26 +893,18 @@ def _split_commands(tokens: Sequence[str]) -> list[list[str]]:
     return groups
 
 
-# ── 便捷包装 ────────────────────────────────────────────────────────────
 
 
 def carries_inline_code(argv: Sequence[str]) -> bool:
-    """fail-closed 布尔版：只有**确定不携带**时才返回 ``False``。"""
     return argv_carries_inline_code(argv).treated_as_inline
 
 
 def argv_takes_program_from_stdin(argv: Sequence[str]) -> bool:
-    """解释器是否从标准输入读程序（``python -`` / 裸 ``python`` 配 here-doc）。
-
-    与 ``carries`` 是**两个问题**：here-doc 的代码不在 argv 里，但仍是一段
-    宿主读不到的程序 —— 交给 ``code_guard`` 无从检查，必须另行处置。
-    """
     verdict = argv_carries_inline_code(argv)
     return verdict.interpreter is not None and verdict.program_source == SOURCE_STDIN
 
 
 def flatten_verdicts(verdicts: Iterable[InlineCodeVerdict]) -> tuple[InlineCodeVerdict, ...]:
-    """展开嵌套判定（先序深度优先），便于逐条取 ``code`` 交给代码层检查。"""
     flattened: list[InlineCodeVerdict] = []
     for verdict in verdicts:
         flattened.append(verdict)
@@ -1169,6 +913,5 @@ def flatten_verdicts(verdicts: Iterable[InlineCodeVerdict]) -> tuple[InlineCodeV
 
 
 def inline_code_bodies(argv: Sequence[str]) -> tuple[str, ...]:
-    """``argv``（含嵌套）里所有取得到的代码字符串，按出现顺序。"""
     verdicts = flatten_verdicts((argv_carries_inline_code(argv),))
     return tuple(verdict.code for verdict in verdicts if verdict.code)

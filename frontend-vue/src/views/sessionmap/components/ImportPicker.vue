@@ -1,22 +1,11 @@
 <script setup lang="ts">
-/**
- * 导入选择器：把已有会话摆到画布上。
- *
- * 旧实现（`app.js` 的导入区）是一次性把**全部**会话塞进画布，用户随后得逐个删掉
- * 不要的卡片。这里改成显式勾选：默认什么都不选，选完点确认才落地。
- *
- * 已经在这张画布上的会话默认不出现在候选里 —— 允许重复导入会在画布上产生两张
- * 指向同一会话的卡片，而删除时只删掉其中一张，另一张变成"看起来还有内容"的孤儿。
- */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 import type { ChatSession } from '../../../components/chat/chat-types'
 
 const props = defineProps<{
-  /** 全部会话（宿主已加载好的列表，避免这里再发一次请求） */
   sessions: readonly ChatSession[]
-  /** 已经在地图上的会话 id */
   existing: readonly string[]
   busy?: boolean
 }>()
@@ -31,7 +20,6 @@ const { t } = useI18n()
 const query = ref('')
 const picked = ref<string[]>([])
 
-/** 候选：排除已在地图上的，再按标题/别名过滤。 */
 const candidates = computed(() => {
   const used = new Set(props.existing.filter(Boolean))
   const q = query.value.trim().toLowerCase()
@@ -197,7 +185,6 @@ function confirm() {
   color: var(--text-tertiary);
 }
 
-/* 候选列表自己滚动：会话多的账号会把面板撑到屏幕之外 */
 .map-import-list {
   display: flex;
   flex-direction: column;

@@ -1,33 +1,3 @@
-"""混沌工程的**真实**注入通道（Python 引擎侧）。
-
-## 分工
-
-* **权威状态**：PostgreSQL 的 ``ent_chaos_experiments``（迁移 ``0002_ent_chaos_experiments``）
-  —— 实验的创建/回滚/审计轨迹；
-* **热路径**：**不查库**。Redis 的 ``chaos:active:{tenant_id}`` 承载活跃实验，
-  TTL 很短且写入侧主动失效，跨副本一致（见 :func:`invalidate`）；
-* **施加点**：本模块的 ASGI 中间件 —— 命中活跃故障就施加，否则原样放行。
-  网关请求路径由 Go 侧的同类中间件负责（target=``gateway``）。
-
-## 能力边界（诚实优先）
-
-只实现两个作用面：
-
-* ``engine``：本中间件施加（latency / error）；
-* ``gateway``：由 Go 网关的中间件施加。
-
-``llm`` / ``db`` / ``redis`` 需要在**各自的调用链**上插桩（LLM 网关、连接池），
-目前**明确不支持** —— 创建这类实验会被拒绝，而不是"接受后什么都不做"。
-``resource``（CPU/内存耗尽）同样不在中间件层面施加：那会影响整个进程，属专门工具，
-不属请求路径注入。这正是本功能此前"501 + 假注入"的老问题，不能用新的假实现替代。
-
-## 安全
-
-* **默认关闭**：``CHAOS_ENABLED=false``（默认）时中间件直接放行、连 Redis 都不读；
-* 注入生效时响应带 ``X-Chaos-Injected`` 头，便于把"注入的故障"与真故障区分开；
-* 鉴权/授权由网关把关（``RequireEntPerm("chaos:manage")``），本模块不判权。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -41,19 +11,15 @@ from app.redis_keys import rkey
 
 logger = logging.getLogger(__name__)
 
-#: 中间件层面支持的作用面与故障类型。
 SUPPORTED_TARGETS = frozenset({"engine", "gateway"})
 MIDDLEWARE_FAULT_TYPES = frozenset({"latency", "error", "timeout"})
 
-#: 单次注入的时长上限（毫秒）—— 防止一个实验把请求挂死到连接超时。
 MAX_INJECT_MS = 10_000
 
-#: 活跃实验缓存的 TTL（秒）。短 TTL + 写入侧主动失效 = 跨副本一致且热路径不查库。
 ACTIVE_TTL_SECONDS = 5
 
 
 def unsupported_reason(fault_type: str, target: str) -> str | None:
-    """返回"该实验无法被施加"的原因；可为空表示支持。"""
     if target not in SUPPORTED_TARGETS:
         return (
             f"target {target!r} is not wired for injection (supported: "
@@ -74,11 +40,6 @@ def _active_key(tenant_id: int) -> str:
 
 
 async def load_active_faults(tenant_id: int) -> list[dict[str, Any]]:
-    """读取该租户的活跃故障：Redis 优先，未命中则查库并回填（TTL 很短）。
-
-    任何一步失败都**退回空列表**（即不注入）—— 混沌工程自身故障时绝不能反过来
-    把正常请求打挂。
-    """
     if not settings.chaos_enabled or not tenant_id:
         return []
 
@@ -133,7 +94,6 @@ async def load_active_faults(tenant_id: int) -> list[dict[str, Any]]:
 
 
 async def invalidate(tenant_id: int) -> None:
-    """写入侧主动失效缓存（Go / Python 任何一方改了实验状态都应调用）。"""
     if not tenant_id:
         return
     try:
@@ -146,7 +106,6 @@ async def invalidate(tenant_id: int) -> None:
 
 
 def pick_fault(faults: list[dict[str, Any]], target: str) -> dict[str, Any] | None:
-    """挑一个作用于 ``target`` 的故障（多个命中时取第一个）。"""
     for f in faults:
         if f.get("target") == target and unsupported_reason(
             str(f.get("fault_type", "")), target
@@ -156,11 +115,6 @@ def pick_fault(faults: list[dict[str, Any]], target: str) -> dict[str, Any] | No
 
 
 def _tenant_id_from_scope(scope: dict[str, Any]) -> int:
-    """从 ASGI scope 的 query string 取 tenant_id（引擎的身份约定，由网关注入）。
-
-    query string 里是字符串，而 tenant_id 在库里是 smallint —— 在这里就规约到
-    int 域，免得下游每处再各自转换（见 app.tools.context.to_tenant_int 的约定）。
-    """
     from urllib.parse import parse_qs
 
     raw = scope.get("query_string", b"")
@@ -180,12 +134,6 @@ def _tenant_id_from_scope(scope: dict[str, Any]) -> int:
 
 
 class ChaosInjectionMiddleware:
-    """ASGI 中间件：命中活跃故障就施加 latency / error，否则原样放行。
-
-    刻意用**纯 ASGI** 而不是 ``BaseHTTPMiddleware``：后者会包装 ``send``，
-    对 SSE 流式响应可能引入缓冲 —— 引擎的对话与事件流不能因此变慢或被截断。
-    注入 error 时**直接回响应、不调下游**，也不做任何 body 缓冲。
-    """
 
     def __init__(self, app: Any) -> None:
         self.app = app
@@ -219,7 +167,6 @@ class ChaosInjectionMiddleware:
             await self._send_error(scope, send, fault)
             return
 
-        # latency / timeout：先延迟再交给下游（timeout 按同一预算封顶，避免挂死连接）
         delay = budget_ms / 1000 * (intensity if fault_type == "latency" else 1.0)
         if delay > 0:
             logger.info(
@@ -233,8 +180,6 @@ class ChaosInjectionMiddleware:
     @staticmethod
     async def _send_error(scope: Any, send: Any, fault: dict[str, Any]) -> None:
         code = int(fault.get("config", {}).get("error_code", 503))
-        # 与 Go 侧 chaosErrorCode 对齐：非 4xx/5xx 的取值一律回退 503。
-        # 否则实验配置里一个笔误（如 999）就会让 ASGI 发出发不出去的状态码。
         if not 400 <= code <= 599:
             code = 503
         logger.info(
@@ -262,5 +207,4 @@ class ChaosInjectionMiddleware:
 
 
 def now_ms() -> float:
-    """单调时钟毫秒（供测试断言延迟量级）。"""
     return time.monotonic() * 1000

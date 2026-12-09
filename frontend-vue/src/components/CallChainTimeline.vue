@@ -29,7 +29,6 @@
           </svg>
           {{ $t('agent.tool_call_chain_n_tools_ms_ms_total', { n: spanCount, ms: totalDurationMs }) }}
         </span>
-        <!-- 差距C：时间线 / 执行图切换（同一份 trace 的两种视图） -->
         <button
           class="view-toggle"
           :title="$t('chat.trace_view_toggle_tooltip')"
@@ -48,7 +47,6 @@
         :data-follow="stickToTail ? 'true' : 'false'"
         @scroll.passive="onScroll"
       >
-        <!-- 差距C：执行图（父子连通）。时间线回答"有哪些步骤"，执行图回答"从哪来"。 -->
         <div
           v-if="viewMode === 'graph'"
           class="graph-body"
@@ -70,9 +68,7 @@
             {{ $t('chat.trace_graph_empty') }}
           </div>
         </div>
-        <!-- 时间线渲染（G10 轮次折叠 + G12 尾部窗口） -->
         <template v-else>
-          <!-- G10：轮数超上限时的折叠提示。修前：整份 trace 一次渲染，没有上限也没有提示。 -->
           <div
             v-if="hiddenTurnCount > 0"
             class="cap-notice"
@@ -102,7 +98,6 @@
             </button>
           </div>
 
-          <!-- G12：向前翻页入口。修前：没有分页，历史越长渲染越多。 -->
           <button
             v-if="hasEarlierRows"
             type="button"
@@ -128,14 +123,12 @@
               <div class="node-content">
                 <div class="node-header">
                   <span class="node-name">{{ getSpanDisplayName(span) }}</span>
-                  <!-- 进行中的 span 只标"已开始"：修前照抄后端 0 值渲染成 "0ms"，那是虚构耗时 -->
                   <span
                     class="node-duration"
                     data-testid="trace-duration"
                   >{{ durationLabel(span) }}</span>
                 </div>
 
-                <!-- 展开详情 -->
                 <div
                   v-if="span.showDetails"
                   class="node-details"
@@ -161,7 +154,6 @@
             {{ $t('chat.trace_timeline_empty') }}
           </div>
 
-          <!-- 完成事件 -->
           <div
             v-if="windowedRows.length"
             class="timeline-node complete"
@@ -170,7 +162,6 @@
             <span>{{ $t('chat.inference_complete_total_ms_ms', { ms: totalDurationMs }) }}</span>
           </div>
 
-          <!-- 跟随尾部哨兵：流式新增行时滚到这里（不直接写 scrollTop，滚动写入归 transcriptViewport） -->
           <div
             ref="tailRef"
             class="tail-sentinel"
@@ -203,32 +194,26 @@ const { t } = useI18n()
 interface TraceSpan {
   trace_id: string
   span_name: string
-  /** 进行中的 span 没有时长（后端可能给 null，也可能整字段缺席） */
   duration_ms?: number | null
   timestamp: string
   tenant_id: number
   metadata?: Record<string, unknown>
   showDetails?: boolean
-  // 差距C（执行图）：稳定的节点 id / 父指针 / 类别。
   span_id?: string
   parent_span_id?: string
   kind?: string
-  // G10/G12：轮次归属与状态（老数据可能没有）
   turn_id?: string
   turn_index?: number
   status?: string
 }
 
-/** 执行图节点（含子节点，递归）。 */
 interface TraceGraphNode extends TraceSpan {
   children?: TraceGraphNode[]
 }
 
 const props = defineProps<{
-  /** 兼容旧用法：直接传入 spans */
   visible?: boolean
   spans?: TraceSpan[]
-  /** 新用法：传 traceId 由组件自行拉取 GET /v1/traces/{trace_id} */
   traceId?: string
   tenantId?: string | number
 }>()
@@ -240,7 +225,6 @@ const emit = defineEmits<{
 const fetchedSpans = ref<TraceSpan[]>([])
 const fetching = ref(false)
 
-// traceId 模式：拉取该 trace 的全部 span
 watch(() => props.traceId, async (id) => {
   if (!id) {
     fetchedSpans.value = []
@@ -258,7 +242,6 @@ watch(() => props.traceId, async (id) => {
   }
 }, { immediate: true })
 
-// 展示用的 spans：traceId 模式用拉取结果，否则用传入的 spans
 const displaySpans = computed<TraceSpan[]>(() =>
   props.traceId ? fetchedSpans.value : (props.spans || [])
 )
@@ -273,10 +256,6 @@ function toggle() {
   isExpanded.value = !isExpanded.value
 }
 
-// ── 差距C：执行图视图 ──
-//
-// 时间线回答"这次有哪些步骤"（扁平），执行图回答"某一步是从哪来的"（父子连通）。
-// 两者是同一次 trace 的两种视图，因此放在同一组件里切换，而不是两个入口。
 const viewMode = ref<'timeline' | 'graph'>('timeline')
 const graphRoots = ref<TraceGraphNode[]>([])
 
@@ -293,7 +272,6 @@ watch([() => props.traceId, viewMode], async ([id, mode]) => {
 
 interface GraphRow { node: TraceGraphNode; depth: number }
 
-/** 把树压成"带缩进的行" —— 避免为 v-for 引入递归组件（渲染更稳、更易测）。 */
 function flatten(nodes: TraceGraphNode[], depth = 0, out: GraphRow[] = []): GraphRow[] {
   for (const n of nodes) {
     out.push({ node: n, depth })
@@ -306,16 +284,8 @@ const graphRows = computed<GraphRow[]>(() => flatten(graphRoots.value))
 
 const spanCount = computed(() => displaySpans.value.filter(s => s.span_name.startsWith('tool:')).length)
 
-/**
- * 总耗时：只累加顶层 span。
- * 修前：`reduce((sum, s) => sum + s.duration_ms, 0)` —— 父 span 已含子 span，父子重复计入。
- */
 const totalDurationMs = computed(() => sumTopLevelDurationMs(displaySpans.value))
 
-// ── G10：按轮折叠 ──
-//
-// 修前：整份 trace 一次性 `v-for` 渲染，40 轮任务要渲染上千行。
-// 现在默认只展开最近 DEFAULT_VISIBLE_TURNS 轮，并给出"只看最近 N 轮"的提示 + 展开全部。
 const showAllTurns = ref(false)
 
 const turnGroups = computed(() => groupSpansByTurn(displaySpans.value))
@@ -328,10 +298,6 @@ const cappedTurns = computed(() =>
 
 const hiddenTurnCount = computed(() => cappedTurns.value.hiddenTurns)
 
-// ── G12：尾部窗口 + 向前翻页 ──
-//
-// 单轮也可能有上百次工具调用：窗口只挂载尾部 N 页，翻页时向前追加一页。
-// 挂载行数因此与"加载了几页"成正比，不随历史线性增长。
 const pages = ref(1)
 
 const scopedSpans = computed<TraceSpan[]>(() => cappedTurns.value.groups.flatMap(g => g.spans))
@@ -348,33 +314,24 @@ function loadEarlier() {
   pages.value += 1
 }
 
-// 换 trace（或 spans 换成另一份）时回到"最近 N 轮 + 第一页"，避免沿用上一条 trace 的翻页深度
 watch(() => props.traceId, () => {
   pages.value = 1
   showAllTurns.value = false
   stickToTail.value = true
 })
 
-// ── G12：流式跟随尾部（用户上滑即停止） ──
 const bodyRef = ref<HTMLElement | null>(null)
 const tailRef = ref<HTMLElement | null>(null)
 const stickToTail = ref(true)
-/** 距底多少像素内仍算"在尾部"：给亚像素与滚动惯性留余量。 */
 const FOLLOW_THRESHOLD_PX = 24
 
 function onScroll() {
   const el = bodyRef.value
   if (!el) return
   const distance = el.scrollHeight - el.clientHeight - el.scrollTop
-  // 修前：没有"跟随"概念，流式新增行只能用户自己往下滚
   stickToTail.value = distance <= FOLLOW_THRESHOLD_PX
 }
 
-/**
- * 跟随尾部：滚到哨兵处，而不是直接写 `scrollTop`。
- * 滚动位置的单一写者是 `transcriptViewport`（见 scripts/check-transcript-scroll.mjs），
- * 这里的目标容器是轨迹窗格自己的滚动框，用 scrollIntoView 表达"停在末尾"这个意图。
- */
 async function followTail() {
   if (!stickToTail.value) return
   await nextTick()
@@ -442,7 +399,6 @@ function capitalize(str: string): string {
 </script>
 
 <style scoped>
-/* 差距C：时间线 / 执行图 切换与执行图渲染 */
 .view-toggle {
   margin-inline-start: 8px;
   padding: 1px 8px;
@@ -476,7 +432,6 @@ function capitalize(str: string): string {
   padding: 8px;
   font-size: var(--fs-sm);
 }
-/* G10/G12：折叠提示与向前翻页入口 */
 .cap-notice {
   display: flex;
   align-items: center;
@@ -652,8 +607,6 @@ function capitalize(str: string): string {
   max-height: 200px;
   overflow-y: auto;
   color: var(--text-secondary);
-  /* 这里的内容是工具入参（模型 ID / 无空格路径 / JSON），用 anywhere —— break-all
-     会把正常英文单词也拦腰截断（见 style.css 的 .wrap-anywhere 注） */
   overflow-wrap: anywhere;
   word-break: normal;
 }
@@ -683,7 +636,6 @@ function capitalize(str: string): string {
   outline-offset: var(--focus-ring-offset);
 }
 
-/* 移动端：行内元素压缩，详情按钮触控目标放大 */
 @media (max-width: 768px) {
   .timeline-body { padding: 10px; }
   .node-line { gap: 8px; padding: 8px 10px; }

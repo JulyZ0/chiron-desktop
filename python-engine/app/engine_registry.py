@@ -1,15 +1,3 @@
-"""EngineRegistry — 引擎实例 Redis 自注册（批 E1）。
-
-多实例部署下，网关通过 Redis 注册表动态发现引擎副本，替代静态 PYTHON_ENGINE_ADDRESS
-的人工同步。引擎启动后周期性写 {REDIS_KEY_PREFIX}engine:instance:{instance_id} =
-{"url","version","last_seen"}，TTL 60s；网关侧每 15s 扫描存活实例并动态更新地址表。
-
-- advertise_url 由环境变量 ENGINE_ADVERTISE_URL 提供（引擎所在网络可达地址，
-  如 http://engine-0:8000；K8s 按 pod/statefulset 注入）。
-- 同一 compose 服务名（--scale）下各副本广播同一 URL：网关去重后等价现有 DNS 轮询。
-- 未配置 advertise_url 或 Redis 不可用时跳过注册（网关回退静态 PYTHON_ENGINE_ADDRESS）。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -20,12 +8,11 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-REG_TTL_SECONDS = 60  # 注册 key 存活期；网关 15s 扫描，留 4 倍余量
-REG_INTERVAL_SECONDS = 20  # 心跳写间隔（< TTL，保证网关始终可见）
+REG_TTL_SECONDS = 60
+REG_INTERVAL_SECONDS = 20
 
 
 class EngineRegistry:
-    """引擎实例心跳注册器（每进程一个，随 lifespan 启停）。"""
 
     def __init__(
         self,
@@ -75,7 +62,6 @@ class EngineRegistry:
                 await self._publish(key)
                 await asyncio.sleep(REG_INTERVAL_SECONDS)
         except asyncio.CancelledError:
-            # 优雅退出：主动注销，避免残留到 TTL 过期
             try:
                 await self._redis.delete(key)
             except Exception as exc:  # noqa: BLE001
@@ -102,11 +88,6 @@ class EngineRegistry:
             logger.debug("engine registry heartbeat failed: %s", exc)
 
     def _runtime_stats(self) -> dict[str, Any]:
-        """心跳里带逐引擎负载/资源，供管理端做池观测（R6）。
-
-        懒加载 observability：避免主模块与注册器之间的循环导入；psutil 不可用
-        时只少这几个字段，不影响注册与发现。
-        """
         try:
             from app.observability.metrics import get_active_requests, get_process_resources
 

@@ -1,20 +1,4 @@
 <script setup lang="ts">
-/**
- * 后台「服务」页：这台机器对谁可见。
- *
- * 两件事在本页合流，但**生效时机相同，理由不同**，页面必须讲清楚：
- *
- *   1. 监听地址（`bind_host`）—— 只绑 `127.0.0.1` 时局域网里的手机连 TCP 都连不上。
- *      它绑在套接字上，进程内换不掉。
- *   2. 对外地址（`public_base_url`）—— 决定 Cookie 的 Secure 推导（https ⇒ Secure），
- *      也就是"局域网里能不能保持登录"。它在启动时读入，改完同样要重启才一致。
- *
- * 两者都不是保存即生效，所以保存后必须明确说「需要重启」，而不是让页面看起来
- * 生效了、实际仍是旧值。
- *
- * 端口只读：它和反向代理、桌面壳绑在一起，改错一次整站打不开，而这一页并不掌握
- * 那些信息。
- */
 import { computed, onMounted, ref } from 'vue'
 import { Alert, Button, Card, Empty, Input, Radio, Spin, Switch, Tag, message } from 'ant-design-vue'
 import { CopyOutlined, ReloadOutlined } from '@ant-design/icons-vue'
@@ -30,20 +14,11 @@ const loading = ref(false)
 const saving = ref(false)
 const info = ref<AdminServiceInfo | null>(null)
 
-/** 表单草稿：与「当前生效值」分开，才能显示「改了但还没保存」。 */
 const draft = ref({ bind_host: '', public_base_url: '', service_mode: false })
 
-/** 后端归一后的全网卡取值（见 internal/api/admin_service.go）。 */
 const BIND_ALL = '0.0.0.0'
 const BIND_LOOPBACK = '127.0.0.1'
 
-/**
- * 访问范围的两个语义档位。
- *
- * 不用"自定义"第三个档位：表单下方的监听地址输入框本身就能填任意 IP，
- * 而多一个档位只会让人问"自定义和局域网有什么区别"。填了别的 IP 时
- * 两个 radio 都不选中 —— 这比硬归到某一档诚实。
- */
 const scope = computed<'loopback' | 'lan' | null>(() => {
   const h = draft.value.bind_host.trim()
   if (h === BIND_LOOPBACK) return 'loopback'
@@ -58,16 +33,8 @@ const dirty = computed(() => {
     || draft.value.service_mode !== info.value.service_mode
 })
 
-/** 保存后仍未生效：已保存值与进程实际持有值不一致。 */
 const needsRestart = computed(() => info.value?.restart_required === true)
 
-/**
- * 对外地址是明文 http（非回环）时，提示管理员：客户端连接页必须显式勾选
- * 「允许不安全连接」，否则桌面客户端的传输安全策略会拒绝保存。
- *
- * 这是**客户端**的开关，服务端没有可写的同位配置 —— 提示写在这里，是为了让
- * 看到"客户端连不上"的人不必去别处猜。
- */
 const publicUrlIsInsecure = computed(() => {
   const raw = draft.value.public_base_url.trim().toLowerCase()
   if (!raw.startsWith('http://')) return false
@@ -79,8 +46,6 @@ function pickScope(next: 'loopback' | 'lan') {
 }
 
 function adopt(next: AdminServiceInfo) {
-  // 老后端没有这个字段时按"关闭"处理，避免 draft=false 与 undefined 比较时
-  // 页面一打开就显示成"有未保存改动"。
   next.service_mode = next.service_mode === true
   info.value = next
   draft.value = {
@@ -104,8 +69,6 @@ async function load() {
 async function save() {
   saving.value = true
   try {
-    // 只提交用户真正改动过的字段：后端把"字段缺席"与"显式清空"区别对待，
-    // 全量提交会把另一侧未改的值也当成一次写入。
     const payload: { bind_host?: string; public_base_url?: string; service_mode?: boolean } = {}
     if (!info.value || draft.value.bind_host.trim() !== info.value.saved_bind_host) {
       payload.bind_host = draft.value.bind_host.trim()
@@ -116,12 +79,9 @@ async function save() {
     if (!info.value || draft.value.service_mode !== info.value.service_mode) {
       payload.service_mode = draft.value.service_mode
     }
-    // 没有改动就不发请求：按钮此时是禁用的，这里只是兜住回车/程序化调用。
     if (Object.keys(payload).length === 0) return
     const next = await saveServiceInfo(payload)
     adopt(next)
-    // 说什么取决于"能不能立刻用"：监听地址要重启才算数，含糊其辞正是这类页面
-    // 最坑人的地方。
     if (next.restart_required) message.warning(t('admin.service.saved_need_restart'))
     else message.success(t('admin.service.saved'))
   } catch (err) {
@@ -180,7 +140,6 @@ onMounted(load)
         :message="info.warning"
       />
 
-      <!-- 已保存 ≠ 已生效。这条提示必须在页面主位，而不是藏在某个 tooltip 里。 -->
       <Alert
         v-if="needsRestart"
         class="service-alert"

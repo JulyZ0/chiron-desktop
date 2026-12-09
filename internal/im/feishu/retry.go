@@ -16,11 +16,6 @@ import (
 	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 )
 
-// newIdempotencyKey returns a random key for the Feishu create/reply `uuid`
-// dedup field. It is generated once per logical send and reused across
-// transient retries, so a retry after the request already reached the server
-// (response read failed) does not post a duplicate visible message. An empty
-// return (rand failure) simply omits the key — retries then behave as before.
 func newIdempotencyKey() string {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -35,10 +30,6 @@ const (
 	transientRetryMaxDelay  = 5 * time.Second
 )
 
-// withTransientRetry retries fn on transport-level failures (connection reset,
-// timeout, broken pipe) with exponential backoff and jitter. Feishu API-level
-// errors (rate limit, size limit, permission) are returned as-is — retrying
-// those blindly would only make things worse.
 func withTransientRetry(ctx context.Context, logger *slog.Logger, op string, fn func(context.Context) error) error {
 	delay := transientRetryBaseDelay
 	for attempt := 1; ; attempt++ {

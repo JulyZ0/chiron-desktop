@@ -1,20 +1,4 @@
 <script setup lang="ts">
-/**
- * 可折叠的任务清单面板。
- *
- * 定位：**长任务的锚点**。长任务最典型的失败是"做着做着跑偏"，用户需要一个始终
- * 挂在屏幕上、一眼能看到"还剩几项、卡在哪"的东西。所以它不塞进消息流里随内容滚走，
- * 而是固定在输入区上方。
- *
- * 三个刻意的实现选择：
- *
- * 1. **纯展示组件**：状态由 `useTodoPanel` 按 session 持有，这里只接收投影后的
- *    `board`。组件自身无状态，才能在流式输出期间被频繁重渲染而不丢数据。
- * 2. **按编号渲染**：编号来自 host 赋予的 `id`（`t1`/`t2`…）。模型和用户都靠它
- *    指代"第几项"，所以编号必须稳定显示出来，不能只用视觉顺序。
- * 3. **依赖阻塞显式可见**：多 agent 共享看板时，"这项在等 t2"是用户最需要的信息 ——
- *    否则面板看起来像卡住了，而实际上是在等前序完成。
- */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -39,7 +23,6 @@ const marks: Record<string, string> = {
 
 const summary = computed(() => props.board.summary)
 
-/** 有多个认领者时才展示归属 —— 单人场景下每行都标 `main` 只是噪音。 */
 const showOwners = computed(() => props.board.owners.length > 1)
 
 function mark(row: TodoRow): string {
@@ -50,7 +33,6 @@ function statusLabel(row: TodoRow): string {
   return t(`common.todo_${row.status}`)
 }
 
-/** 折叠时也显示"正在做什么"，否则折叠等于失明。 */
 const activeContent = computed(() => {
   const active = props.board.rows.find((r) => r.status === 'in_progress')
   return active?.content ?? ''
@@ -78,7 +60,6 @@ const activeContent = computed(() => {
       <span class="todo-panel-count">
         {{ summary.completed }}/{{ summary.total }}
       </span>
-      <!-- 进度条常驻：折叠状态下它就是唯一的进度提示 -->
       <span
         class="todo-panel-track"
         :aria-hidden="true"
@@ -193,7 +174,6 @@ const activeContent = computed(() => {
   display: block;
   height: 100%;
   background: var(--success);
-  /* 进度推进是持续发生的（每完成一项就动一次），过渡让它不像闪跳 */
   transition: width var(--dur-normal) var(--ease-out);
 }
 
@@ -281,7 +261,6 @@ const activeContent = computed(() => {
   white-space: nowrap;
 }
 
-/* 被阻塞项整体压暗：让"能开工的"在一屏里更跳出来 */
 .todo-panel-item[data-blocked='1'] .todo-panel-text {
   color: var(--text-secondary);
 }

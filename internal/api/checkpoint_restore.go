@@ -15,7 +15,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-// currentGitRef 返回当前分支与 HEAD；detached HEAD 的 branch 为空。
 func currentGitRef(ctx context.Context, root string) (string, string) {
 	branch := ""
 	if out, err := runProjectGit(ctx, root, "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
@@ -61,11 +60,6 @@ func gitSwitchTo(ctx context.Context, root, branch, head string) error {
 	return err
 }
 
-// projectGitOperationInProgress 返回正在进行的 Git 操作名（merge/rebase/...）。
-//
-// 回滚会直接改写工作区；在 merge/rebase/cherry-pick 进行中回滚会把用户未完成的
-// 操作搅乱（索引与冲突标记都还在），且之后 `git status` 的解释完全失真。
-// 这类状态宁可拒绝，也不要"帮用户做一个他不知道的决定"。
 func projectGitOperationInProgress(ctx context.Context, root string) string {
 	for _, name := range []string{
 		"MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD",
@@ -79,8 +73,6 @@ func projectGitOperationInProgress(ctx context.Context, root string) string {
 			continue
 		}
 		if !filepath.IsAbs(path) {
-			// `--git-path` 可能输出相对 cwd 的路径；这里必须相对项目根解析，
-			// 否则 os.Stat 会在网关工作目录里找一个不存在的文件。
 			path = filepath.Join(root, path)
 		}
 		if st, statErr := os.Stat(path); statErr == nil && st != nil {
@@ -90,17 +82,6 @@ func projectGitOperationInProgress(ctx context.Context, root string) string {
 	return ""
 }
 
-// 还原点的**回滚**入口（POST /v1/checkpoints/{cid}/restore）。
-//
-// 为什么不在网关里自己动手恢复文件：回滚要读引擎的 CAS blob、复用
-// `git_checkpoint.restore()` 的两阶段落地逻辑。网关另写一份必然与它行为不一致，
-// 而"两份实现里有一份是错的"在回滚这种写用户磁盘的操作上代价最高。
-// 所以网关只做两件事：**校验归属**，然后转发。
-//
-// 为什么归属必须在这里查：引擎侧的回滚端点只认内部令牌，它拿到 `checkpoint_id`
-// 就直接开工 —— 那个端点无法区分"这个 id 是调用者自己的"还是别人的。少了这道
-// 校验，任何登录用户（或任何一个账号泄露）都能凭一个猜到的 id 覆写他人工作区。
-// 所以这里先用 claims 把 `(id, tenant, user)` 一起查一遍，查不到就当不存在。
 func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if python == nil {
@@ -127,13 +108,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 
-		// 归属校验与"存在性"合成一次查询：查不到与无权限返回同一个 404，
-		// 不泄露"这个 id 存在但不是你的"。
-		//
-		// `COALESCE(user_id,'')`：`project_checkpoints.user_id` 可空（写入侧是
-		// `NULLIF($3,'')`），而 `user_id = ''` 永远不匹配 NULL。少这层包裹时，
-		// 任何"创建时没有 user_id"的检查点都会被判成不存在 —— 用户看到的是
-		// "还原点列得出来，但点了回滚报 not found"。
 		owned, err := db.GlobalDBManager.FetchOne(r.Context(),
 			`SELECT c.id, c.state, COALESCE(c.session_id,'') AS session_id,
 			        COALESCE(c.branch_name,'') AS branch_name,
@@ -158,8 +132,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 		if st := stringOf(owned["state"]); st != "" && st != "ok" {
-			// 状态不是 ok 的快照本身就没完整写出来。让引擎也拒一次是多余的，
-			// 但在这里拦住能给出更清楚的原因。
 			JSON(w, http.StatusConflict, APIResponse{
 				Success: false,
 				Error:   "checkpoint state is " + st + ", not ok",
@@ -180,9 +152,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 
-		// 回滚是写工作区的动作，必须与 Git 写操作同级：
-		//   - 有活跃 agent run 时拒绝（等这一轮结束即可重试）；
-		//   - 抢项目级写锁，避免两个回滚 / 回滚与 commit・stash・切分支互相踩。
 		active, err := projectHasActiveRuns(r.Context(), loc.ID)
 		if err != nil {
 			logAndRespond(w, err, http.StatusServiceUnavailable, ErrDBUnavailable)
@@ -214,10 +183,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			}
 		}
 
-		// 跨分支回滚：同 lane 直接回滚；跨 lane 必须走 switch（或高级 force）。
-		//
-		// 回滚只写文件、不切 HEAD。跨分支直接覆盖会得到"当前分支 B + A 的文件内容"
-		// 的混合体；因此默认返回 409，由前端引导用户 stash → switch/detach → 再回滚。
 		force, _ := body["force"].(bool)
 		mode, _ := body["mode"].(string)
 		mode = strings.ToLower(strings.TrimSpace(mode))
@@ -279,8 +244,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			}
 		}
 
-		// 只转发白名单字段：调用方不该能用请求体改 checkpoint_id 以外的任何身份信息。
-		// client 项目的 root 只能由网关按归属查询结果解析为服务端镜像。
 		forward := map[string]interface{}{"checkpoint_id": cid}
 		if loc.Provider == smProviderClient {
 			forward["root"] = root
@@ -293,16 +256,10 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 		}
 
 		var result map[string]interface{}
-		// 回滚可能写很多文件：默认 5 分钟超时会把仍在写入的请求判成失败，
-		// 用户重试时第一次还在跑。显式放宽到 30 分钟，并禁用自动重试
-		// （写用户磁盘的操作不应因 5xx 被客户端悄悄重放）。
 		restoreOpts := []engine.RequestOption{
 			engine.WithRequestTimeout(30 * time.Minute),
 			engine.WithoutRetry(),
 		}
-		// 回滚不能因为浏览器断线就被取消：引擎侧是同步写磁盘，请求 ctx 取消后
-		// 它会继续写，而网关会提前释放项目锁 —— 下一次写操作就会与它并发。
-		// 因此用"脱离取消"的上下文等它真正结束（仍保留 30 分钟上限）。
 		restoreCtx, restoreCancel := context.WithTimeout(
 			context.WithoutCancel(r.Context()), 30*time.Minute,
 		)
@@ -312,8 +269,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "checkpoint.restore.failed",
 				"project_checkpoints:"+cid, "", remoteIP(r),
 				map[string]any{"checkpoint_id": cid, "error": "restore failed"})
-			// 引擎的 4xx/5xx 被 PostJSON 压成 error 文本。回滚失败的原因
-			// （CAS blob 缺失、文件被占用）对用户有意义，原样带出去。
 			JSON(w, http.StatusConflict, APIResponse{
 				Success: false,
 				Error:   err.Error(),
@@ -321,18 +276,11 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			})
 			return
 		}
-		// client 项目：引擎回滚写的是服务端镜像；成功后按既有 ExpectedHash 语义
-		// 立刻回写。冲突必须显式返回，不能把"镜像已恢复、设备未改"报成完整成功。
 		if loc.Provider == smProviderClient {
 			if ok, _ := result["ok"].(bool); ok {
-				// 回写用**独立**上下文：用户点完回滚就切走页面时请求 ctx 会被取消，
-				// 那会让镜像已经恢复、设备却停在半路（下一次回合还会以旧为基线）。
 				sctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 				defer cancel()
 				if err := syncProjectMirrorBack(sctx, smTenant(claims), claims.UserID, loc); err != nil {
-					// 回写失败：镜像已经变了，若不撤回，下一次成功的 sync 会把这次
-					// "失败的回滚"写到设备上。用回滚前自动创建的 pre_restore 点把
-					// 镜像恢复回去；同时清掉 applied_at（时间线不能标成已回滚）。
 					_, _ = db.GlobalDBManager.Execute(context.Background(),
 						`UPDATE project_checkpoints SET applied_at = NULL WHERE id = $1`, cid)
 					rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -367,10 +315,6 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 	}
 }
 
-// CheckpointPreflightHandler 是 POST /v1/checkpoints/{cid}/preflight。
-//
-// 只读：告诉前端"这个点属于哪个分支、当前在哪、工作区是否干净、能否直接切换"。
-// 跨分支回滚的引导 UI 依赖这份结果，避免用户点下去才看到 409。
 func CheckpointPreflightHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
@@ -446,11 +390,6 @@ func CheckpointPreflightHandler() http.HandlerFunc {
 	}
 }
 
-// rollbackClientMirror 用 pre_restore 还原点把服务端镜像恢复到回滚前。
-//
-// 只在客户端项目的设备回写失败时调用：否则镜像里已经生效的回滚会在下一次
-// 成功 sync 时静默写到设备上 —— 用户看到的是一次失败，设备却在之后某轮
-// 对话结束时突然被改。
 func rollbackClientMirror(ctx context.Context, python *engine.PythonClient, result map[string]interface{}, root string) error {
 	pre, _ := result["pre_restore"].(map[string]interface{})
 	if pre == nil {

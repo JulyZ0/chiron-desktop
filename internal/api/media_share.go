@@ -10,13 +10,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
-// ── Download ──
 
-// Download 返回资产的下载响应。
-//
-// 旧实现把库里存的 `file_url` 直接 302 出去：一旦库里出现任意 URL（历史写入
-// 信任过客户端、迁移事故、注入），这里就成了开放式代理。现在改为**从资产行
-// 重新推导对象键并校验归属**，再按下载策略（attachment/nosniff/private）出流。
 func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -59,9 +53,7 @@ func (h *MediaHandler) Download(w http.ResponseWriter, r *http.Request) {
 	h.serveMediaFile(w, r, relKey, policy)
 }
 
-// ── Share ──
 
-// Share returns a time-limited presigned download URL (S3 backend only).
 func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil || claims.TenantID == 0 {
@@ -97,9 +89,6 @@ func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 		NotFound(w, "media asset not found")
 		return
 	}
-	// 分享链接必须指向**这条资产自己的**对象：旧实现用
-	// `media/u_<user>/<id[:8]>_<name>` 现拼键（名字还来自请求行），等于可以拿一张
-	// 分享票去签同目录下任意文件名。现在只接受资产行推导出的、通过归属校验的键。
 	relKey, keyErr := mediaOwnedObjectKey(claims.TenantID, id, claims.UserID, filePath, fileURL, h.store)
 	if keyErr != nil {
 		slog.Warn("media share rejected: object key outside tenant scope",
@@ -108,7 +97,6 @@ func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 类型断言取 S3 后端（与 PresignUpload 相同模式）
 	inner := h.store
 	if atomic, ok := h.store.(*storage.AtomicStore); ok {
 		inner = atomic.LoadRaw()

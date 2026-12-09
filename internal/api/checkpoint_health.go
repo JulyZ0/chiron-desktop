@@ -1,10 +1,5 @@
 package api
 
-// 检查点健康状态：已跟踪文件是否命中内置黑名单。
-//
-// 产品决策：黑名单不作用于已跟踪文件的快照（排除会让 tree 不完整、allow_delete
-// 时还可能误删），但命中时**阻止建点**，并在前端显示不可关闭的项目级警告。
-// 警告自动消除的条件是这些路径不再出现在 `git ls-files`。
 
 import (
 	"context"
@@ -49,8 +44,6 @@ func matchesCheckpointBlacklist(rel string) bool {
 	return false
 }
 
-// checkpointHealth 现算项目里命中黑名单的已跟踪文件。读不到 git（普通目录/
-// client 镜像）时返回空健康状态——那类项目没有“已跟踪”概念。
 func checkpointHealth(ctx context.Context, root string) map[string]interface{} {
 	out := map[string]interface{}{
 		"tracked_blacklisted": []string{},
@@ -80,7 +73,6 @@ func checkpointHealth(ctx context.Context, root string) map[string]interface{} {
 	return out
 }
 
-// CheckpointHealthHandler 是 GET /v1/session-map/projects/{id}/checkpoint-health。
 func (h *SessionMapHandler) CheckpointHealthHandler(w http.ResponseWriter, r *http.Request) {
 	loc, ok := h.requireProject(w, r)
 	if !ok {

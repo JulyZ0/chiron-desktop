@@ -1,17 +1,3 @@
-// project_pr.go —— 准备 PR / 创建 PR（N8）。
-//
-// ## 两条路
-//
-//  1. **准备 PR**：不联网，只根据当前分支与远端生成 compare URL、标题与正文草稿。
-//     这是所有凭据类型都能用的保底路径。
-//  2. **创建 PR**：仅 HTTPS Token 且 host 是 github.com / gitlab.com 时，调 Python
-//     内网的 `/v1/internal/git/pr`（Go 不发外部 HTTP）。SSH 凭据只做 push 与
-//     compare URL，不参与 PR API。
-//
-// ## 为什么不信任请求里的 URL/分支
-//
-// 分支永远是服务端当前分支；远端名必须是仓库里真实存在的 remote；API 的 owner/repo
-// 由服务端从 remote URL 解析后传给 Python，调用方无法指定任意目标。
 package api
 
 import (
@@ -162,7 +148,6 @@ func (h *ProjectGitDeliveryHandler) CreatePullRequest(w http.ResponseWriter, r *
 	}
 	view.CompareURL = compareURLFor(target, base, branch)
 
-	// 没有凭据 = 只准备草稿；这是合法用法（用户自己打开 compare URL）。
 	if strings.TrimSpace(body.CredentialID) == "" {
 		view.Reason = "no credential selected; use the compare URL"
 		OK(w, view)
@@ -200,7 +185,6 @@ func (h *ProjectGitDeliveryHandler) CreatePullRequest(w http.ResponseWriter, r *
 		State  string `json:"state"`
 	}
 	if err := h.python.PostJSON(r.Context(), "/v1/internal/git/pr", req, &resp); err != nil {
-		// 建 PR 失败不回 500：compare URL 仍然可用，界面应让用户复制它。
 		view.Reason = redactGitOutput(err.Error(), secret)
 		OK(w, view)
 		return
@@ -228,8 +212,6 @@ type projectPRStatusView struct {
 	URL         string `json:"url"`
 }
 
-// RefreshPullRequest 刷新已回填 PR 的状态。凭据仍然只从请求里拿 id，服务端解密后
-// 交给 Python 内网端点；状态只更新本地行，不改变 PR 内容。
 func (h *ProjectGitDeliveryHandler) RefreshPullRequest(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -376,8 +358,6 @@ func (h *ProjectGitDeliveryHandler) remoteTarget(ctx context.Context, root, remo
 	return parseGitRemoteURL(raw)
 }
 
-// authorizePullRequest 与 push 的授权同源，但不把 scheme 与凭据类型绑死：
-// PR 可以从 SSH remote 上准备，只是创建 PR 需要 HTTPS Token。
 func (h *ProjectGitDeliveryHandler) authorizePullRequest(
 	ctx context.Context, claims *auth.Claims, projectID, credID string, target gitRemoteTarget,
 ) (gitCredentialRow, gitCredentialSecret, error) {
@@ -419,7 +399,6 @@ func (h *ProjectGitDeliveryHandler) storePullRequest(
 		view.Head, view.Base, view.Title, view.State)
 }
 
-// ── 纯函数 ──
 
 func gitProviderForHost(host string) string {
 	h := strings.ToLower(strings.TrimSpace(host))
@@ -437,7 +416,6 @@ func gitProviderForHost(host string) string {
 }
 
 func compareURLFor(target gitRemoteTarget, base, head string) string {
-	// web compare URL 用标准端口；ssh 的 :2222 只对 git 传输有意义。
 	host := hostOnly(target.Host)
 	if gitProviderForHost(target.Host) == "gitlab" {
 		return fmt.Sprintf("https://%s/%s/-/merge_requests/new?merge_request[source_branch]=%s&merge_request[target_branch]=%s",
@@ -447,7 +425,6 @@ func compareURLFor(target gitRemoteTarget, base, head string) string {
 		host, target.Path, escapeCompareRef(base), escapeCompareRef(head))
 }
 
-// escapeCompareRef 只处理会破坏路径的字符；分支里的 `/` 是合法且常见的，必须保留。
 func escapeCompareRef(ref string) string {
 	ref = strings.TrimSpace(ref)
 	replacer := strings.NewReplacer(

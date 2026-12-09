@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   used_in_email_templates_as_ph: "Used in email templates as {ph}",
   send_test_email: "Send test email",

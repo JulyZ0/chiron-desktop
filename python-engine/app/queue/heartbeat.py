@@ -1,44 +1,3 @@
-"""任务级心跳（G16）—— 让"卡住"与"在跑"可区分。
-
-## 修前会怎样
-
-worker 只在 claim 时写一次 ``lease_until``，之后由 ``_heartbeat_lease`` 续租；而续租
-失败只记 debug 日志，任务**内部**的停顿（卡在一个永不返回的 await 上）没有任何痕迹。
-上层于是只有两种判断：
-
-* "PEL 里还有它" —— 在跑？（也可能早就卡住了）
-* "PEL 里没了" —— 结束了？（也可能是别的原因）
-
-第三种状态"还占着但不动了"看不见，只能等 lease 超时（默认 10 分钟）被别的实例重领，
-而且重领之后也没有任何证据说明上一次是卡住的。
-
-## 修后
-
-处理任务期间周期性写 ``queue:job:heartbeat:{job_id}``（hash）：
-
-=============  ==========================================================
-``heartbeat_at`` 最后一次心跳的墙钟秒（跨实例比较用，不要求单调）
-``started_at``  本次尝试开始的时间
-``beats``       心跳次数 —— "在动"的直接证据，也让测试不必依赖时间精度
-``task_type``   指标标签
-``consumer``    哪个 worker 实例在跑（多实例排查用）
-=============  ==========================================================
-
-**为什么用墙钟而不是 Redis TIME**：这是一个**只读**查询面（上层随时来问"卡住了吗"），
-比较对象是"现在"。多读一次 Redis 时钟换来的严格性在这里不值得：代价只是 NTP 回拨时
-某个任务显得"更新"，多等一轮扫描而已。
-
-## 完成即删除
-
-正常收口（成功/失败/丢弃/延迟重投）时删掉这条记录。留着它，下一次扫描就会把它算成
-"卡住"，于是这个信号会被历史噪声淹没 —— 一个永远在响的告警等于没有告警。
-TTL 只是兜底（进程被杀、没人来 detach）。
-
-## 旁路
-
-与 G13 事件同款：写心跳失败只记日志，任务照跑。心跳是观测，不是流程的一部分。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -52,23 +11,17 @@ from app.redis_keys import rkey
 
 logger = logging.getLogger(__name__)
 
-#: 心跳周期（秒）。比 lease 续租（``HEARTBEAT_SECS``）短得多：续租的频率只影响
-#: "多久能被别的实例接管"，而心跳决定"多久能看出卡住"。
 DEFAULT_INTERVAL_SECONDS = max(0.05, float(os.getenv("QUEUE_JOB_HEARTBEAT_SECS", "30")))
-#: 判定阈值 = interval × 该倍数。默认 3 ⇒ 至少漏两拍才判 stale，
-#: 单拍抖动（GC、一次 Redis 抖动）不至于把正常任务报成卡住。
 DEFAULT_STALE_MULTIPLIER = max(1.0, float(os.getenv("QUEUE_JOB_STALE_MULTIPLIER", "3")))
 
 HEARTBEAT_KEY_PREFIX = "queue:job:heartbeat:"
 
 
 def heartbeat_key(job_id: str) -> str:
-    """某条作业的心跳键。"""
     return rkey(f"{HEARTBEAT_KEY_PREFIX}{job_id}")
 
 
 def heartbeat_pattern() -> str:
-    """扫描用的匹配串（只读查询用）。"""
     return rkey(f"{HEARTBEAT_KEY_PREFIX}*")
 
 
@@ -77,7 +30,6 @@ def stale_threshold(
     interval: float | None = None,
     multiplier: float | None = None,
 ) -> float:
-    """多久没心跳算"卡住"（秒）。"""
     step = DEFAULT_INTERVAL_SECONDS if interval is None else float(interval)
     factor = DEFAULT_STALE_MULTIPLIER if multiplier is None else float(multiplier)
     return step * factor
@@ -85,7 +37,6 @@ def stale_threshold(
 
 @dataclass(frozen=True)
 class HeartbeatInfo:
-    """一条心跳记录的只读视图。"""
 
     job_id: str
     task_type: str
@@ -96,7 +47,6 @@ class HeartbeatInfo:
     key: str = ""
 
     def age(self, now: float | None = None) -> float:
-        """距最后一次心跳过了多少秒（负数说明时钟被回拨过）。"""
         return (time.time() if now is None else float(now)) - self.heartbeat_at
 
     def is_stale(
@@ -106,11 +56,6 @@ class HeartbeatInfo:
         interval: float | None = None,
         multiplier: float | None = None,
     ) -> bool:
-        """超过 N 倍心跳间隔没更新 = 卡住。
-
-        ``beats`` 不参与判定：卡住的任务本来就不该有心跳，而"心跳很多次但最后一条很旧"
-        与"只跳过一次然后停了"对上层是同一件事 —— 都该告警。
-        """
         return self.age(now) > stale_threshold(interval=interval, multiplier=multiplier)
 
 
@@ -132,11 +77,6 @@ def _number(raw: dict[Any, Any], name: str, default: float = 0.0) -> float:
 
 
 def parse_heartbeat(key: str, raw: dict[Any, Any]) -> HeartbeatInfo | None:
-    """把 hash 解析成 ``HeartbeatInfo``；读不到 ``heartbeat_at`` 时返回 ``None``。
-
-    没有 ``heartbeat_at`` 的记录无法判定年龄 —— 宁可当作"没有记录"（上层不看），
-    也不要拿 ``0`` 当时间戳把它算成"落后了几十年"。
-    """
     if not raw or not _text(raw, "heartbeat_at"):
         return None
     job_id = _text(raw, "job_id") or key.rsplit(":", 1)[-1]
@@ -152,7 +92,6 @@ def parse_heartbeat(key: str, raw: dict[Any, Any]) -> HeartbeatInfo | None:
 
 
 class JobHeartbeat:
-    """一条在途任务的心跳（旁路：任何失败只记日志）。"""
 
     def __init__(
         self,
@@ -171,8 +110,6 @@ class JobHeartbeat:
         )
         self._clock = clock
         self._consumer = consumer
-        # TTL 必须**明显大于**判定阈值：否则记录会先过期，"卡住"就退化成
-        # "记录不存在"，与"正常完成"（同样是没记录）再也分不开。
         default_ttl = max(self._interval * DEFAULT_STALE_MULTIPLIER * 4, 60.0)
         self._ttl_ms = int((default_ttl if ttl_seconds is None else float(ttl_seconds)) * 1000)
         self._started_at = 0.0
@@ -190,7 +127,6 @@ class JobHeartbeat:
         return heartbeat_key(self._job_id)
 
     async def attach(self, *, task_type: str = "") -> None:
-        """写第一条心跳并开始周期刷新。``job_id`` 为空时什么都不做。"""
         if not self._job_id:
             return
         self._task_type = task_type or ""
@@ -200,15 +136,9 @@ class JobHeartbeat:
         self._task = asyncio.create_task(self._loop())
 
     async def beat(self) -> None:
-        """手动补一拍（测试与"长任务的分段边界"都用它）。"""
         await self._write()
 
     async def detach(self) -> None:
-        """停止刷新并**删掉**记录：正常收口的任务不该在扫描里留下痕迹。
-
-        没 attach 过（任务没跑就丢弃/转发走了）就什么都不做 —— 那种路径本来没有记录，
-        去 DELETE 一个从未写过的键只会给"没跑"的任务也加一次 Redis 往返。
-        """
         if self._task is not None:
             self._task.cancel()
             try:
@@ -241,8 +171,6 @@ class JobHeartbeat:
                 mapping={
                     "job_id": self._job_id,
                     "task_type": self._task_type,
-                    # 保留 3 位小数：扫描与断言都要"秒"级精度，而 float 全量会
-                    # 让 fakeredis 的往返出现肉眼可见的尾数差异。
                     "heartbeat_at": f"{float(self._clock()):.3f}",
                     "started_at": f"{self._started_at:.3f}",
                     "beats": str(self._beats + 1),
@@ -258,11 +186,9 @@ class JobHeartbeat:
         self._beats += 1
 
 
-# ── 只读查询（上层判断"卡住"的入口）────────────────────────────────────────
 
 
 async def read_heartbeat(redis: Any, job_id: str) -> HeartbeatInfo | None:
-    """读一条心跳；读不到（或 Redis 不可用）返回 ``None``。"""
     if not job_id:
         return None
     key = heartbeat_key(job_id)
@@ -275,7 +201,6 @@ async def read_heartbeat(redis: Any, job_id: str) -> HeartbeatInfo | None:
 
 
 async def scan_heartbeats(redis: Any, *, limit: int = 500) -> list[HeartbeatInfo]:
-    """列出当前所有心跳记录（只读；Redis 读不到时返回已读到的部分）。"""
     pattern = heartbeat_pattern()
     found: list[HeartbeatInfo] = []
     try:
@@ -298,7 +223,6 @@ async def scan_heartbeats(redis: Any, *, limit: int = 500) -> list[HeartbeatInfo
 
 
 def _count_stale(task_type: str) -> None:
-    """stale 计数。指标模块不可用时静默跳过。"""
     try:
         from app.observability.metrics import QUEUE_JOB_STALE
 
@@ -316,12 +240,6 @@ async def scan_stale_heartbeats(
     limit: int = 500,
     count_metric: bool = True,
 ) -> list[HeartbeatInfo]:
-    """"哪些任务卡住了" —— 只读判断入口。
-
-    每次发现一条 stale 记录就给 ``queue_job_stale_total`` 记一次（多实例各记各的），
-    并留一条 warning 日志。**不改任何队列状态**：卡住之后怎么处置（放弃、重投、
-    叫人来看）是上层的决定，这一层只负责把事实说出来。
-    """
     stale: list[HeartbeatInfo] = []
     for info in await scan_heartbeats(redis, limit=limit):
         if not info.is_stale(now=now, interval=interval, multiplier=multiplier):

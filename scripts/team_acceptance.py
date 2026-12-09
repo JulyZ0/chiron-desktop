@@ -1,37 +1,4 @@
 #!/usr/bin/env python
-"""团队主机验收统一入口：环境 → R2 基准 → Web E2E/SSE → R6 说明/结果摄入。
-
-一次跑完 PRD §8 的可自动部分，并输出**机器可读 JSON + 人类摘要**。没有真实主机
-或缺少挂载点时，相关阶段明确记 SKIP（附原因），绝不拿 SKIP 冒充 PASS。
-
-    # 只做预检（没有主机也能跑，结论是 SKIP + 退出码 77）
-    python scripts/team_acceptance.py
-
-    # 团队主机全量：域名 + 挂载点 + 模型可用（SSE）
-    set CHIRON_OWNER_PASSWORD=owner 密码
-    python scripts/team_acceptance.py ^
-        --base-url https://chiron.example.com --email owner@company.com ^
-        --r2-root R:\\project --sse --strict-web --json-out .artifacts/team-acceptance.json
-
-    # 已有 R6 压测结果时摄入并过门禁
-    python scripts/team_acceptance.py --base-url ... --email ... --r6-report r6.json
-
-退出码：0 = 无 FAIL 且至少一项 PASS；1 = 有 FAIL；77 = 全部 SKIP（缺主机/缺挂载点/
-缺凭据，属于“环境不具备”而不是通过；与 scripts/integration/run.sh 同口径）。
-
-门禁（gates）是稳定 id，可直接贴进验收记录：
-* env.tls / env.health / env.ready / env.owner_credentials / env.owner_identity
-* r2.mount / r2.read_p95 / r2.write_p95 / r2.git / r2.io_errors / r2.rename_delete
-* web.login / web.must_change_password / web.first_login_password_change /
-  web.invite / web.force_logout / web.share_create / web.share_anonymous /
-  web.share_page_html / web.share_revoked / web.sse_first_token / web.sse_turn_done
-* r6.report_schema / r6.pool_coverage / r6.metrics_present / r6.idle_reclaimed /
-  r6.metrics_endpoint / r6.first_token_p95
-
-仍只能人工/联调确认的项（脚本会列在 pending_real_host）：
-R2 的 fs/git/run_code 全链路、rename/delete 业务侧生效、10 分钟稳定性；R6 的
-P=2/4 压测与 /metrics 引擎池核对；真实域名/TLS 与反代不缓冲 SSE。
-"""
 
 from __future__ import annotations
 
@@ -53,7 +20,6 @@ EXIT_OK = 0
 EXIT_FAIL = 1
 EXIT_ENV_MISSING = 77
 
-# 步骤名 → 稳定门禁 id。多个步骤可映射到同一个门禁（任一 FAIL 即 FAIL）。
 WEB_GATE_MAP = {
     "owner 登录": "web.login",
     "读取用户列表": "web.admin_read",
@@ -115,7 +81,6 @@ def make_stage(name: str, status: str, detail: str, gates: list[dict], data: dic
 
 
 def mask_email(email: str) -> str:
-    """报告里不留完整身份：owner@company.com → o***@company.com。"""
     email = (email or "").strip()
     if not email:
         return ""
@@ -133,7 +98,6 @@ def _owner_email(opts) -> str:
 
 
 def stage_env(opts, log=print) -> dict:
-    """环境检查：TLS、/health、/ready、凭据是否齐备（缺凭据只 SKIP 不 FAIL）。"""
     gates: list[dict] = []
     base = _base_url(opts)
     if not base:
@@ -186,7 +150,6 @@ def stage_env(opts, log=print) -> dict:
 
 
 def stage_r2(opts, log=print) -> dict:
-    """R2 基准：读/写 P95 门限 + git 可用性 + rename/delete 实际生效。"""
     gates: list[dict] = []
     root = (opts.r2_root or os.environ.get("CHIRON_R2_ROOT", "") or "").strip()
     if not root:
@@ -274,7 +237,6 @@ def stage_r2(opts, log=print) -> dict:
 
 
 def _merge_web_gates(steps: list[dict]) -> list[dict]:
-    """把 suite 步骤折成稳定门禁；同 id 合并，FAIL 优先于 PASS，SKIP 最低。"""
     merged: dict[str, dict] = {}
     order: list[str] = []
     rank = {"FAIL": 2, "PASS": 1, "SKIP": 0}
@@ -294,7 +256,6 @@ def _merge_web_gates(steps: list[dict]) -> list[dict]:
 
 
 def stage_web(opts, log=print) -> dict:
-    """Web E2E：登录、首登改密、邀请、强制下线、匿名分享页（+ 可选 SSE）。"""
     base = _base_url(opts)
     if not base:
         return make_stage("web", "SKIP", "未提供 --base-url", [make_check("web.e2e", "SKIP", "缺少目标主机")])
@@ -318,7 +279,7 @@ def stage_web(opts, log=print) -> dict:
         sse_timeout=opts.sse_timeout,
         share=not opts.no_share,
         strict_web=opts.strict_web,
-        log=lambda _msg: None,  # 摘要统一由本脚本输出，避免两套日志交错
+        log=lambda _msg: None,
     )
     gates = _merge_web_gates(report["steps"])
     seen = {g["name"] for g in gates}
@@ -359,7 +320,6 @@ def _load_r6_report(path: str) -> tuple[dict | None, str]:
 
 
 def stage_r6(opts, log=print) -> dict:
-    """R6 压测：没有结果就 SKIP 并给清单；有结果则按 P=2/4、指标与空闲回收过门禁。"""
     checklist = [
         "P=2 与 P=4 各跑一轮真实回合，记录 P95 首 token",
         "记录逐引擎 RSS（/metrics 的引擎池指标）",
@@ -471,7 +431,6 @@ DEFAULT_STAGES = {"env": stage_env, "r2": stage_r2, "web": stage_web, "r6": stag
 
 
 def run_acceptance(opts, stage_runners: dict | None = None, log=print) -> dict:
-    """执行各阶段并汇总。stage_runners 可注入，便于离线测试编排语义。"""
     runners = dict(DEFAULT_STAGES)
     if stage_runners:
         runners.update(stage_runners)

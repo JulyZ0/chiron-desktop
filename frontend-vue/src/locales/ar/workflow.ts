@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   task: "## مهمة",
   dag_orchestration: "تنسيق DAG",

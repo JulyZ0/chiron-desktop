@@ -1,9 +1,5 @@
 package api
 
-// 从界面直接发起子 Agent 委派（F3）。
-//
-// 与"父模型自己调 subagent 工具"走同一条引擎后台路径；网关只做两件事：
-// 证明会话属于调用者、把身份原样转给引擎（引擎按 body 身份重新校验）。
 
 import (
 	"encoding/json"
@@ -17,7 +13,6 @@ import (
 
 const subagentDispatchPath = "/v1/internal/subagent/dispatch"
 
-// DispatchSubagent 在当前会话下启动一个后台子 Agent（不阻塞任何父 turn）。
 func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Request) {
 	claims := authClaims(r)
 	if claims == nil {
@@ -45,7 +40,6 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !h.sessionOwnedByCaller(r.Context(), sessionID, claims.UserID, claims.TenantID) {
-		// 会话不可见与不存在同一口径：不泄露别人的会话是否存在。
 		NotFound(w, "session not found")
 		return
 	}
@@ -105,5 +99,4 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 	OK(w, map[string]any{"run_id": parsed.RunID, "status": "running"})
 }
 
-// authClaims 避免在多个 handler 里重复 auth.GetClaims 的 nil 处理。
 func authClaims(r *http.Request) *auth.Claims { return auth.GetClaims(r.Context()) }

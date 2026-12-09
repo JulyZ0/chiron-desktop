@@ -13,14 +13,11 @@ export interface QuickCommandRunResult {
   title: string
 }
 
-/** 可选模型路由：调用方已知模型时直接传入；不传则取 `/v1/models` 的第一个可用模型。
- *  不传模型是曾经的默认路径，会落到服务端写死的兜底模型（套餐里不存在时表现为空响应）。 */
 export interface QuickCommandModel {
   model: string
   provider?: string
 }
 
-/** 模型目录的第一项：undefined=未加载，null=加载过但没有可用模型 */
 let quickModelCache: QuickCommandModel | null | undefined
 let quickModelInFlight: Promise<QuickCommandModel | null> | null = null
 
@@ -47,10 +44,6 @@ async function resolveQuickModel(provided?: QuickCommandModel | null): Promise<Q
   return quickModelCache
 }
 
-/**
- * quick-execute 是**同步**完成一次模型编排的，耗时远超普通 CRUD：
- * 全局 30s 超时会让稍长的任务在前端先断，用户只看到"请求失败"。
- */
 const QUICK_EXECUTE_TIMEOUT_MS = 120_000
 
 interface QuickTaskStatus {
@@ -64,15 +57,6 @@ interface QuickExecutePayload {
   metadata?: { subtasks?: QuickTaskStatus[] }
 }
 
-/**
- * 一次 quick-execute 是否**真的**成功。
- *
- * 外层 `success` 只表示 HTTP 链路结束了：聚合层在"子任务全部失败"时仍可能返回
- * `success=true` + 一段 `subtasks_failed` 的 JSON（老服务端行为）。只看成功标志
- * 会把失败当回答展示 —— 首页指挥台表现为"跳过去只有一坨 JSON / 像没反应"。
- *
- * 判定口径：有子任务、且一个都没完成、却有失败 ⇒ 失败；有部分成功则保留结果。
- */
 function jobFailure(payload: QuickExecutePayload | undefined): string {
   if (!payload) return 'invalid response'
   if (payload.success === false) return payload.error || 'execution failed'
@@ -82,7 +66,6 @@ function jobFailure(payload: QuickExecutePayload | undefined): string {
     try {
       output = JSON.parse(output)
     } catch {
-      /* 非 JSON 输出按原样交给聊天页展示 */
     }
   }
   let firstError = ''
@@ -106,8 +89,6 @@ function jobFailure(payload: QuickExecutePayload | undefined): string {
   return ''
 }
 
-/** 快速命令统一执行逻辑（WorkstationNav 与停靠坞弹层共用）：
- *  创建 uni 会话 → 调用 /v1/quick-execute → 跳转聊天页展示结果，可继续追问 */
 export async function executeQuickCommand(
   command: string,
   model?: QuickCommandModel | null,
@@ -134,8 +115,6 @@ export async function executeQuickCommand(
     await router.push({ path: '/chat', query: { task: '', error: 'request failed' } })
     throw error instanceof Error ? error : new Error('request failed')
   }
-  // 网关统一包 `{success:true,data:{...}}`：外层 success 恒为 true，
-  // 引擎自己的失败在 data 里 —— 只读外层会把失败当成功（见 jobFailure）。
   const payload = response.data?.data as QuickExecutePayload | undefined
   const failure = jobFailure(payload)
   if (failure) {
@@ -148,7 +127,6 @@ export async function executeQuickCommand(
 </script>
 
 <script setup lang="ts">
-// 空的 setup 块，确保组件有默认导出
 </script>
 
 

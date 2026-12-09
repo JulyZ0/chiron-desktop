@@ -15,16 +15,11 @@ import (
 	"unicode"
 )
 
-// BcryptCost 是 bcrypt 哈希的成本因子。默认 12 在安全性与性能之间取得平衡
-// （约 250ms/次，2025 年硬件基准）。可通过环境变量 BCRYPT_COST 覆盖。
 var BcryptCost = func() int {
 	const defaultCost = 12
 	return defaultCost
 }()
 
-// ValidatePasswordComplexity 校验密码复杂度。
-// 要求：长度 8-128 字符，至少包含大写字母、小写字母、数字、特殊字符各一个。
-// 返回 (true, "") 表示通过；否则返回 (false, 中文错误描述)。
 func ValidatePasswordComplexity(password string) (bool, string) {
 	if len(password) < 8 {
 		return false, "密码长度不能少于 8 个字符"
@@ -66,34 +61,12 @@ func ValidatePasswordComplexity(password string) (bool, string) {
 	return true, ""
 }
 
-// EnvOIDCSecretKey 是「凭据加密」专用密钥的环境变量名（SSO / 短信 / 验证码 / 邮件共用）。
-// 原始值必须 ≥ 8 字节；内部经 SHA-256 归一化为 32 字节 AES-256 密钥。
-// 未配置时回退到 APP_SECRET 派生（见 LoadOIDCEncryptionKey）。
 const EnvOIDCSecretKey = "ENT_OIDC_SECRET_KEY"
 
-// appSecretEncryptionDomain 是回退派生时的域分隔前缀。
-// 与 JWT（chiron-jwt）、settings（chiron-settings:）等用途隔离，
-// 避免同一个主密钥在不同用途下派生出相同子密钥。
 const appSecretEncryptionDomain = "chiron-encrypt:"
 
-// keySourceOnce 保证「密钥来源」只提示一次：LoadOIDCEncryptionKey 会在启动时
-// 被每个凭据类 handler（SSO / 短信 / 验证码 / 邮件）各调用一次，重复日志只是噪声。
 var keySourceOnce sync.Once
 
-// LoadOIDCEncryptionKey 加载「凭据加密」密钥（SSO / 短信 / 验证码 / 邮件共用）。
-//
-// 取值顺序：
-//  1. ENT_OIDC_SECRET_KEY —— 专用密钥（≥ 8 字符，SHA-256 归一化为 32 字节 AES-256）；
-//  2. 回退到部署主密钥 APP_SECRET 派生 —— APP_SECRET 由 config.Load 强制存在且 ≥ 32 字符，
-//     因此系统开箱即可保存凭据，不必额外引入一个环境变量
-//     （internal/settings 与企业 Webhook 的密钥派生同样是 APP_SECRET 派生）。
-//
-// 两者都不可用时返回 nil（调用方据此返回 503 并提示配置缺失）。
-//
-// ⚠️ 切换代价：密文与派生来源强绑定，一旦在「专用密钥」与「回退」之间切换，
-// **既有密文将无法解密**，需要在对应后台页面重新填写凭据。
-// 因此库中已有密文时不要随意变更派生来源（历史上本函数在未配置专用密钥时直接返回 nil，
-// 导致邮件/短信/SSO 的凭据根本无法保存）。
 func LoadOIDCEncryptionKey() []byte {
 	raw := os.Getenv(EnvOIDCSecretKey)
 	if len(raw) >= 8 {
@@ -121,7 +94,6 @@ func LoadOIDCEncryptionKey() []byte {
 	return nil
 }
 
-// EncryptAESGCM 使用 AES-256-GCM 加密明文，返回 base64(nonce || ciphertext || tag)。
 func EncryptAESGCM(key []byte, plaintext string) (string, error) {
 	gcm, err := newGCM(key)
 	if err != nil {
@@ -131,12 +103,10 @@ func EncryptAESGCM(key []byte, plaintext string) (string, error) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		return "", fmt.Errorf("aes-gcm nonce: %w", err)
 	}
-	// Seal(nonce, ...) 将 nonce 作为前缀拼接送出，解密时按前缀切分
 	sealed := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
 	return base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-// DecryptAESGCM 解密 EncryptAESGCM 的输出。密文被篡改或密钥错误时返回错误。
 func DecryptAESGCM(key []byte, encoded string) (string, error) {
 	gcm, err := newGCM(key)
 	if err != nil {

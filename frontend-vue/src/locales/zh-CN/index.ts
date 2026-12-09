@@ -16,18 +16,6 @@ import market from './market'
 import welcome from './welcome'
 import health from './health'
 
-/**
- * zh-CN —— **源语言（source of truth）**。
- *
- * 约定：
- *   1) 新增文案先写这里，再补 en-US / ar（缺失时 vue-i18n 会回退到本文件）；
- *   2) 域（domain）按业务划分，与迁移批次对应：common / errors / chat / legacy /
- *      settings / admin / auth …；域文件变多时拆分为 locales/zh-CN/<domain>.ts；
- *   3) key 用 `<域>.<语义>`（如 `common.save`、`errors.quota_exceeded`），
- *      禁止把整句话当 key，也禁止在模板里拼接语义片段。
- *   4) `legacy` 是**存量自动抽取**域（原文即 key，gettext 风格）：新文案不要往里加；
- *      它的语义化改造是独立任务（只改 key，不动文案）。
- */
 export default {
   common: {
 
@@ -57,21 +45,13 @@ export default {
     copy: '复制',
     copied: '已复制',
     language: '语言',
-    // 浏览器标签页标题：由 `src/i18n/index.ts` 的 `applyDocumentLocale()` 写到 `document.title`。
-    // 此前只有 `index.html` 里写死的中文标题 ⇒ 切到 en-US/ar 后标签页仍是中文。
     appTitle: 'Chiron AI Agent 工作平台',
-    // 自绘标题栏的窗口按钮（见 components/shell/TitleBar.vue）。
-    // 独立的 key 而不是复用 common.close：关闭**窗口**与关闭**面板**是不同的动作，
-    // 屏幕阅读器上要能听出区别。
     windowMinimize: '最小化',
     windowMaximize: '最大化',
     windowRestore: '向下还原',
     windowClose: '关闭窗口',
-    // 中断留痕（notice 行）：断线 / 会话取消 / 超时这三种中断此前在界面上**毫无痕迹**，
-    // 用户主动停止才有 `stopped` 标记（且那个标记不入库、刷新即消失）。
     turnInterrupted: '本回合被中断（连接断开或会话被取消）—— 已生成的内容保留在上方',
     turnTimeout: '本回合超时中断 —— 已生成的内容保留在上方',
-    // 本机路径只做展示脱敏（`output_redacted`），不是终态；提示后继续收流。
     output_redacted: '已隐藏本机路径（仅影响显示，不影响对话）',
     unknownError: '未知错误',
     tcp_connection: "# TCP 连接",
@@ -1187,10 +1167,5 @@ export default {
   market,
   welcome,
   health,
-  // legacy 域**展平**到顶层：它的键就是 zh-CN 原文（gettext 风格），
-  // 迁移代码写的是 t('原文') 而不是 t('legacy.原文')。此前它被嵌套成 legacy 域，
-  // 导致**裸键永远命不中** —— 无插值的文案会看起来正常（回退时用键当消息，而键即原文），
-  // 带插值的文案却渲染出 {n} 字面量，且 en-US/ar 的译文永远不会生效。
-  // 展平不会与上面的域冲突：其它域的键是英文/点分键，legacy 的键是中文原文。
   ...legacy,
 }

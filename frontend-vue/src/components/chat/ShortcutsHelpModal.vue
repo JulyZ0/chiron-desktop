@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * 快捷键速查表（`?` 打开）。
- *
- * 与设置页共用同一份目录与同一份改键状态，所以这里显示的**就是**当前生效的键位 ——
- * 用户改过键之后，速查表不会还停留在默认值上。
- *
- * 只读：改键在设置页做。速查表是"我忘了键是什么"时按 `?` 看一眼的地方。
- */
 import { computed } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { comboLabel, useShortcutPreferences } from '../../composables/useKeyboardShortcuts'

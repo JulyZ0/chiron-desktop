@@ -1,18 +1,3 @@
-"""H36：预算改为**原子预占 + 释放/提交**（消除 check→deduct 之间的竞态）。
-
-缺陷形态（`app/gateway/budget.py`）：
-  `check()` 读一次 `used`，判断够不够；真正扣减发生在 LLM 调用**之后**的 `deduct()`。
-  中间这段时间里，同一租户的 N 个并发请求都读到"还有额度"，于是全部放行 ——
-  月末超支额度可以是 N 倍预估值。这不是"统计不准"，是**判据本身有窗口**。
-
-修法：把"判断 + 占位"放进同一个 Lua（Redis 单线程执行，天然互斥）：
-  · `reserve()`：`used + reserved + est <= limit` 才 `HINCRBY reserved est`，否则拒绝；
-  · `commit()`：`reserved -= est`、`used += actual`（实际用量与预估的差额在此结算）；
-  · `release()`：失败路径把占位退回（否则一次上游故障会永久吃掉额度）。
-
-`check()`/`deduct()` 保留（对外行为不变，其它调用方不受影响）。
-"""
-
 from __future__ import annotations
 
 import uuid
@@ -56,7 +41,6 @@ return 1
 
 
 class Reservation:
-    """一次预占的凭据：`release()`/`commit()` 都要带上它。"""
 
     __slots__ = ("tenant_id", "estimated", "token", "unlimited")
 
@@ -76,9 +60,7 @@ class Reservation:
 async def reserve(
     budget: TokenBudget, tenant_id: int, estimated_tokens: int, *, ttl_seconds: int = 86400
 ) -> Reservation | None:
-    """原子预占。返回 None 表示**额度不足**（调用方应拒绝本次请求）。"""
     if not tenant_id or estimated_tokens <= 0:
-        # 没有租户 / 没有预估值：不做预占（与 `check` 的既有语义一致）。
         return Reservation(tenant_id, 0, "", unlimited=True)
 
     token = uuid.uuid4().hex
@@ -97,7 +79,6 @@ async def reserve(
 
 
 async def release(budget: TokenBudget, reservation: Reservation | None) -> None:
-    """失败路径：退回占位（不增加 used）。"""
     if reservation is None or reservation.unlimited or not reservation.token:
         return
     await budget._redis.eval(  # noqa: SLF001
@@ -108,7 +89,6 @@ async def release(budget: TokenBudget, reservation: Reservation | None) -> None:
 async def commit(
     budget: TokenBudget, reservation: Reservation | None, actual_tokens: int
 ) -> None:
-    """成功路径：把占位换成实际用量（差额在此结算）。"""
     if reservation is None:
         return
     if reservation.unlimited or not reservation.token:
@@ -125,7 +105,6 @@ async def commit(
 
 
 async def reserved_total(budget: TokenBudget, tenant_id: int) -> int:
-    """当前未结算的占位总量（可观测性 / 测试断言用）。"""
     raw = await budget._redis.hget(budget._key(tenant_id), "reserved")  # noqa: SLF001
     return int(raw or 0)
 

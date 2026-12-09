@@ -72,12 +72,6 @@ import {
 import { createKeyedGuard } from '../utils/staleGuard'
 import { parsePdfSummary, type PdfSummary } from '../utils/pdfWorker'
 const { t: tr } = useI18n()
-// API_URL 必须取 `src/api/index.ts` 的那一份：它合并了**桌面壳注入的
-// `chironDesktop.apiUrl`** 与构建期 `VITE_API_URL`。这里原先自己算
-// `import.meta.env.VITE_API_URL || ''`，桌面构建时该变量为空 ⇒ API_URL=''，
-// 于是签名 URL `/media/s/xxx.pdf?...` 保持相对路径；而桌面端用
-// `loadFile(dist/index.html)` 加载，页面是 `file://`，PDF.js 按文档 baseURI
-// 解析它就变成了 `file:///C:/media/s/xxx.pdf` —— 预览必然失败。
 
 interface MediaItem {
   id: string
@@ -97,26 +91,15 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(50)
 const searchQuery = ref('')
-const fetchSeq = ref(0)  // S 修复：列表请求序号，丢弃过期响应
+const fetchSeq = ref(0)
 const typeFilter = ref('')
 const viewMode = ref<'grid' | 'list'>(localStorage.getItem('media-view') === 'list' ? 'list' : 'grid')
 const breadcrumbs = ref<{ id: string; name: string }[]>([{ id: '', name: tr('media.all_files') }])
 const selectedIds = ref<Set<string>>(new Set())
 
-/**
- * 选择状态机（anchor / Ctrl / Shift / 框选）。
- *
- * `selectedIds` 保留原名字与形态（`Set<string>`）是有意的：它已被模板与批量操作
- * 引用了三十余处，全部改写既无收益又会引入风险。这里让两者**同源**：
- * `selection` 是真相，`selectedIds` 只是它 `selected` 部分的视图。
- *
- * 唯一额外的东西是 `anchorId` —— 它无法塞进一个 Set 里，而 Shift 连选必须依赖它。
- * 旧实现没有锚点概念，所以 Shift 连选根本不可能正确。
- */
 const selection = ref<SelectionState>(EMPTY_SELECTION)
 
 
-// 详情侧栏 / 上传（T9/T10 填充 UI，此处声明状态）
 const detailItem = ref<MediaItem | null>(null)
 const showUpload = ref(false)
 
@@ -148,8 +131,6 @@ function formatSize(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i]
 }
 
-/** 卡片名的「中间截断」拆分，按 id 缓存（列表滚动时避免重复计算）。
- *  规格见 utils/fileName.ts：尾部含扩展名且固定不缩，头部先缩。 */
 const namePartsCache = new Map<string, SplitName>()
 function nameParts(id: string, name: string): SplitName {
   let p = namePartsCache.get(id)
@@ -169,26 +150,16 @@ function absUrl(url: string): string {
   return `${API_URL}${url.startsWith('/') ? '' : '/'}${url}`
 }
 
-// ── 签名 URL 解析（安全改造：/media/ 公开路径 → 短时效签名 URL；非 /media/ 前缀原样）──
 const resolvedUrls = ref<Record<string, string>>({})
 const resolvingIds = new Set<string>()
-// H70：失败账本从**永久黑名单**改成有界状态机：
-//   `gone`（404/410）→ 永久不可用（不再请求，界面给"文件已不存在"）
-//   `expired`/`unauthorized` → 重签，最多 MEDIA_RESIGN_LIMIT 次
-//   `transient` → 按 1s/2s/4s 退避重试，**永不**变成永久失败
 const mediaRetryStates = ref<Record<string, MediaRetryState>>({})
 const mediaUnavailable = ref<Record<string, MediaFailureKind>>({})
-/** H70：失败原因用 i18n key 渲染（工具模块只给 key，不给字面量）。 */
 function mediaUnavailableLabel(kind: MediaFailureKind | undefined): string {
   const key = mediaUnavailableKey(kind)
   return key ? t(key) : ''
 }
-// H70：退避重试定时器（按资源 id 去重）。声明必须在 `handleMediaFailure` 之前 ——
-// 否则 `const` 的暂时性死区会让首次失败抛 ReferenceError，而那个异常会被
-// 图片的 onerror 吞掉，表现为"点了没反应"。
 const retryTimers = new Map<string, Set<number>>()
 
-/** resolveMediaUrl 结果归一化：相对路径补 API_URL 前缀；失败回退原 file_url */
 function normalizeResolved(url: string, item: MediaItem): string {
   if (!url) return absUrl(item.file_url)
   if (url.startsWith('/') && !url.startsWith('//')) {
@@ -197,9 +168,6 @@ function normalizeResolved(url: string, item: MediaItem): string {
   return url
 }
 
-// H60：签名 URL 是**按条目**解析的。用户在解析途中切了列表/目录，旧响应回来会把
-// 一个过期或属于旧上下文的地址写进 `resolvedUrls` —— 缩略图串条目、或点了就 403。
-// 守卫键带上条目 id：不同条目的票天然互不干扰；同一条目被重新解析时旧票失效。
 const urlGuard = createKeyedGuard(() => 'media')
 
 async function resolveItemUrl(item: MediaItem, force = false) {
@@ -208,7 +176,6 @@ async function resolveItemUrl(item: MediaItem, force = false) {
   const ticket = urlGuard.ticket(String(item.id))
   try {
     const url = await resolveMediaUrl({ id: item.id, file_url: item.file_url }, force)
-    // 组件已卸载/作用域已重置 ⇒ 不写缓存（否则下次进来先用错地址）
     if (!urlGuard.isValid(ticket)) return
     const needsSignature = (item.file_url || '').startsWith('/media/')
     if (url && (!needsSignature || url.includes('/media/s/'))) {
@@ -221,14 +188,12 @@ async function resolveItemUrl(item: MediaItem, force = false) {
   }
 }
 
-/** 列表加载后批量解析（缩略图/详情/灯箱共用 resolvedUrl map） */
 function resolveAllUrls() {
   for (const i of items.value) {
     if (!isFolder(i) && (i.file_url || '').startsWith('/media/')) void resolveItemUrl(i)
   }
 }
 
-/** 渲染用 URL：签名 URL 就绪前不请求已移除的 /media/ 公开路径。 */
 function itemUrl(item: MediaItem): string {
   const resolved = resolvedUrls.value[item.id]
   if (resolved) return resolved
@@ -239,20 +204,6 @@ function itemUrl(item: MediaItem): string {
   return absUrl(item.file_url)
 }
 
-/**
- * H70：失败 → 分类 → 决定下一步。
- *
- * 旧实现的问题：
- *   - `failedSignedUrls` 是**永久黑名单**，一次失败后本会话内永不重试
- *     （切网络/休眠唤醒这种一次性失败，就足以让图片永远不显示）；
- *   - 404 与 403 走同一分支：前者被反复重签白费请求，后者用尽次数后掉进黑洞；
- *   - 界面上没有任何"为什么"。
- *
- * 现在：先按 HTTP 语义分类，再问 `nextMediaAction` 拿结论 ——
- * `gone` 永久不可用且**不再请求**；`expired`/`unauthorized` 重签（有上限）；
- * `transient` 退避重试（永不永久失败）。三种结局都会写进 `mediaUnavailable`，
- * 模板据此给出可见说明，而不是留下一块空白。
- */
 async function handleMediaFailure(item: MediaItem, failedUrl: string, status = 0, body = '') {
   const now = Date.now()
   const kind = classifyMediaFailure({ status, body, url: failedUrl, now })
@@ -268,7 +219,6 @@ async function handleMediaFailure(item: MediaItem, failedUrl: string, status = 0
   if (decision.action === 'wait') {
     mediaRetryStates.value[item.id] = recordMediaFailure(mediaRetryStates.value[item.id], kind, now)
     mediaUnavailable.value[item.id] = kind
-    // 退避到点后自动重试一次（不累积定时器：每次都覆盖同一个 id 的旧定时器）。
     const delay = Math.max(0, decision.until - now)
     const timers = retryTimers.get(item.id) ?? new Set<number>()
     const handle = window.setTimeout(() => {
@@ -281,7 +231,6 @@ async function handleMediaFailure(item: MediaItem, failedUrl: string, status = 0
     return false
   }
 
-  // decision.action === 'resign'
   mediaRetryStates.value[item.id] = recordMediaFailure(mediaRetryStates.value[item.id], kind, now)
   invalidateMediaUrl(item.id)
   resolvedUrls.value[item.id] = ''
@@ -290,7 +239,6 @@ async function handleMediaFailure(item: MediaItem, failedUrl: string, status = 0
   return !!resolvedUrls.value[item.id]
 }
 
-/** 重试一个资源：清预算外的状态后重新解析（供退避定时器与模板按钮调用）。 */
 async function retryItem(item: MediaItem) {
   if (mediaUnavailable.value[item.id] === 'gone') return
   delete mediaUnavailable.value[item.id]
@@ -299,15 +247,12 @@ async function retryItem(item: MediaItem) {
   await resolveItemUrl(item, true)
 }
 
-/** 过期的签名 URL 立即重签；其它失败按状态机分类处理。 */
 async function reSignExpiredUrl(item: MediaItem, failedUrl: string): Promise<boolean> {
-  // 先看 URL 自身的 exp：过期的 URL 不必再发一次探测请求。
   const kind = classifyMediaFailure({ status: 0, url: failedUrl })
   if (kind === 'expired') return handleMediaFailure(item, failedUrl, 403, 'link expired')
   return false
 }
 
-/** 图片/视频加载失败：区分"过期/鉴权/真的没了/暂时不行"，不再一次性拉黑。 */
 async function onImgError(e: Event, item: MediaItem) {
   const el = e.target as HTMLImageElement
   const failedUrl = resolvedUrls.value[item.id] || ''
@@ -323,7 +268,6 @@ async function onImgError(e: Event, item: MediaItem) {
       status = response.status
       body = status === 403 || status === 404 || status === 410 ? await response.text() : ''
     } catch {
-      // 网络层失败：按 transient 处理（等一会儿再试），不是永久失败。
       status = 0
     }
   } else if (failedUrl) {
@@ -346,7 +290,6 @@ onBeforeUnmount(() => {
 })
 
 async function fetchItems() {
-  // S 修复：请求序号守卫 — 快速翻页/搜索时丢弃过期响应，避免旧结果覆盖新列表
   const mySeq = ++fetchSeq.value
   loading.value = true
   error.value = false
@@ -360,12 +303,10 @@ async function fetchItems() {
     if (typeFilter.value) params.type = typeFilter.value
     if (tagFilter.value.length > 0) params.tags = tagFilter.value.join(',')
     const res = await api.get('/v1/media', { params })
-    if (mySeq !== fetchSeq.value) return  // 已被更新的请求取代
+    if (mySeq !== fetchSeq.value) return
     const data = res.data?.data || { items: [], total: 0 }
     items.value = data.items || []
     total.value = data.total || 0
-    // 刷新/翻页后旧选择里的 id 可能已不存在：先清空再交给状态机，
-    // 避免"幽灵选中项"被批量删除带出去（后端会静默忽略，用户看到数目对不上）
     applySelection(clearSelection())
     resolveAllUrls()
   } catch {
@@ -396,22 +337,16 @@ function toggleView(mode: 'grid' | 'list') {
   localStorage.setItem('media-view', mode)
 }
 
-// ── 文件网格的漫游焦点（CDS v1 §6.6）──
-// 此前每张卡都是 tabindex="0"：100 个文件就要按 100 次 Tab 才能穿过去。
-// 现在整组只占一个停靠点，方向键在卡片间移动，Home/End 跳首尾。
 const gridRef = ref<HTMLElement | null>(null)
 const cardActiveIndex = ref(0)
 
 function onCardKeydown(e: KeyboardEvent, i: number, item: MediaItem) {
-  // 激活键必须收口到这里：同一元素上同时写 `@keydown` 与 `@keydown.enter` 时，
-  // Vue 把两者合并成同一个 onKeydown prop —— 后声明的会覆盖先声明的，回车就失效了。
   if (e.key === 'Enter' || e.key === ' ') {
     e.preventDefault()
-    // 键盘激活不带修饰键语义（Ctrl/Alt 已在上面被拦掉），按普通单击处理
     onCardClick(item, e)
     return
   }
-  if (e.key === 'Tab') return                        // 必须能逃逸，否则是键盘陷阱（WCAG 2.1.2）
+  if (e.key === 'Tab') return
   if (e.metaKey || e.ctrlKey || e.altKey) return
   const intent = resolveRovingIntent(e.key, documentDir())
   if (!intent) return
@@ -423,13 +358,10 @@ function onCardKeydown(e: KeyboardEvent, i: number, item: MediaItem) {
   cards[next]?.focus({ preventScroll: true })
 }
 
-// 筛选 / 翻页 / 删除后数量可能变少：停靠点越界会让整组 tabindex 全为 -1，
-// 键盘用户会彻底进不来 —— 所以夹回最后一项。
 watch(() => items.value.length, (n) => {
   if (cardActiveIndex.value >= n) cardActiveIndex.value = Math.max(0, n - 1)
 })
 
-// ── 详情侧栏操作 ──
 const showPreview = ref(false)
 const previewItem = ref<MediaItem | null>(null)
 const showRename = ref(false)
@@ -444,14 +376,8 @@ const shareLoading = ref(false)
 const previewUrl = ref('')
 const previewFailed = ref(false)
 
-// ── G21：PDF 预解析走 Worker ──
-// 页数 / 逐页尺寸是纯字节计算：修前这类活只能落在主线程上，大 PDF 打开时滚动掉帧、
-// 输入延迟。现在主线程只 `await`，算不动或环境不支持 Worker 时 `parsePdfSummary`
-// 返回 null，预览照旧交给 FileViewer —— 用户侧行为不变。
 const previewPdfSummary = ref<PdfSummary | null>(null)
-/** 若一次的预览请求过期，丢弃已经算完的旧结果（用户可能已经翻到另一个文件）。 */
 let previewSummarySeq = 0
-/** 超过这个体量就不再为了"页数"整份下载一遍：预览本身由 FileViewer 按需流式取。 */
 const PREVIEW_PDF_PARSE_MAX_BYTES = 32 * 1024 * 1024
 
 function isPdfItem(item: MediaItem): boolean {
@@ -459,10 +385,6 @@ function isPdfItem(item: MediaItem): boolean {
   return /\.pdf$/i.test(item.name || '')
 }
 
-/**
- * 取字节 → 交给 Worker 解析。任何一步失败都返回 null（不抛）：
- * 调用方据此把页数标记留空，预览仍按原路径进行。
- */
 async function loadPdfSummary(item: MediaItem, url: string): Promise<PdfSummary | null> {
   if (!isPdfItem(item) || !url) return null
   if (item.size > PREVIEW_PDF_PARSE_MAX_BYTES) return null
@@ -470,7 +392,6 @@ async function loadPdfSummary(item: MediaItem, url: string): Promise<PdfSummary 
     const response = await fetch(url)
     if (!response.ok) return null
     const bytes = await response.arrayBuffer()
-    // bytes 的所有权转移给 Worker（parsePdfSummary 内部 transfer），这里不再复用
     return await parsePdfSummary(bytes)
   } catch {
     return null
@@ -481,18 +402,11 @@ async function openPreview(item: MediaItem) {
   previewItem.value = item
   showPreview.value = true
   previewFailed.value = false
-  // 同步阶段只重置状态：取字节与解析都放到第一个 await 之后（主线程不当场算）
   previewPdfSummary.value = null
   const summarySeq = ++previewSummarySeq
-  // 预览**必须等签名 URL 就绪**再渲染。
-  // `/media/` 公开路径在后端已被移除（见 routes_media.go：只剩 /media/s/{assetID} 签名路径），
-  // 而 `itemUrl()` 在未解析时回退到原 file_url = `/media/...` ⇒ FileViewer 拿到死链，
-  // 表现为 "Failed to fetch"。这里先清空、拿到可用 URL 再交给它。
   previewUrl.value = ''
   const url = await resolveMediaUrl({ id: item.id, file_url: item.file_url })
   const resolved = normalizeResolved(url, item)
-  // 以 /media/ 开头的资源必须拿到签名 URL（形如 /media/s/...）才算成功；
-  // 否则说明签名失败、resolved 仍是已被移除的公开路径 —— 不喂给 FileViewer。
   const needsSignature = (item.file_url || '').startsWith('/media/')
   if (!resolved || (needsSignature && !resolved.includes('/media/s/'))) {
     previewFailed.value = true
@@ -500,8 +414,6 @@ async function openPreview(item: MediaItem) {
   }
   previewUrl.value = resolved
 
-  // G21：签名 URL 已经就绪、预览可以照常渲染，这里再补一次"页数/尺寸"的异步预解析。
-  // 顺序是有意的 —— 先让 FileViewer 拿到 URL，不让 Worker 这条路拖慢打开。
   const summary = await loadPdfSummary(item, resolved)
   if (summarySeq === previewSummarySeq) previewPdfSummary.value = summary
 }
@@ -569,8 +481,6 @@ async function openMove() {
   showMove.value = true
 }
 
-// 文件夹层级树（移动对话框）
-/** Tree 节点（与 antd 的 fieldNames 默认 key/title/children 对齐） */
 interface MoveTreeNode {
   key: string
   title: string
@@ -593,7 +503,6 @@ function buildMoveTree(folders: { id: string; name: string; parent_id: string }[
   return roots
 }
 
-// ── 新建文件夹 ──
 const newFolderOpen = ref(false)
 const newFolderName = ref('')
 const folderCreating = ref(false)
@@ -615,7 +524,6 @@ async function createFolder() {
   }
 }
 
-// ── 图片灯箱 ──
 const lightboxOpen = ref(false)
 const lightboxList = ref<MediaItem[]>([])
 const lightboxIndex = ref(0)
@@ -643,7 +551,6 @@ function onLightboxKey(e: KeyboardEvent) {
   else if (e.key === 'ArrowRight') lbNext()
 }
 
-// ── 标签 ──
 const tagFilter = ref<string[]>([])
 const tagInput = ref('')
 
@@ -713,7 +620,6 @@ async function copyShareUrl() {
   }
 }
 
-// ── 批量上传（拖拽 + 多文件）：逻辑见 `composables/useMediaUpload.ts` ──
 const {
   uploadFileList,
   uploadingFiles,
@@ -724,43 +630,21 @@ const {
   clearCompletedUploads,
 } = useMediaUpload({ parentId: currentParentId, onUploaded: fetchItems })
 
-// ── 批量选择（状态机驱动） ──
-//
-// `selection` 是真相，`selectedIds` 是它 `selected` 部分的视图。每次状态变更都走
-// `applySelection` 同步两者 —— 只在一处写回，避免"状态机改了但界面没变"或反过来。
 function applySelection(next: SelectionState) {
   selection.value = next
-  // 必须换一个新 Set：模板里读的是 `selectedIds.has(...)`，
-  // 复用同一实例时 Vue 不会把变化传下去。
   selectedIds.value = new Set(next.selected)
 }
 
-/** 复选框点击 = 切换（Ctrl 语义），不影响锚点之外的连选状态。 */
 function toggleSelect(item: MediaItem, e: Event) {
   e.stopPropagation()
   applySelection(clickSelect(items.value, selection.value, item.id, 'ctrl'))
 }
 
-/**
- * 卡片/行点击：**只做选择**（Windows 语义）。
- *
- * `modifier` 由调用方从事件里取（`modifierOf`）—— 这样 Ctrl 追加、Shift 连选、
- * Shift+Ctrl 区间追加三种语义全都走同一个纯函数，而不是在模板里写 if-else。
- *
- * 与旧行为的差异：原先单击文件就打开详情、单击文件夹就进入。改成"单击选中、
- * 双击打开"之后才能支持多选 —— 否则用户永远选不中第二个文件（点一下详情就开了）。
- */
 function onCardClick(item: MediaItem, e?: Event) {
   const modifier = e ? modifierOf(e as MouseEvent) : 'none'
   applySelection(clickSelect(items.value, selection.value, item.id, modifier))
 }
 
-/**
- * 双击 / 回车：打开。
- *
- * 文件夹进入下一层，文件打开详情。带修饰键时不打开 —— 用户正在多选，
- * 此时弹出抽屉会打断选择。
- */
 function onCardOpen(item: MediaItem, e?: Event) {
   if (e && modifierOf(e as MouseEvent) !== 'none') return
   if (isFolder(item)) {
@@ -782,7 +666,6 @@ function invertSelection() {
   applySelection(invertSel(items.value, selection.value))
 }
 
-// ── 批量删除 ──
 const batchDeleting = ref(false)
 
 async function batchDelete() {
@@ -800,7 +683,6 @@ async function batchDelete() {
   }
 }
 
-// ── 批量移动 ──
 const showBatchMove = ref(false)
 const batchMoveParentId = ref('')
 const batchMoving = ref(false)
@@ -846,7 +728,6 @@ async function submitBatchMove() {
   fetchItems()
 }
 
-// ── 批量重命名 ──
 const showBatchRename = ref(false)
 const renamePrefix = ref('')
 const renameSuffix = ref('')
@@ -875,11 +756,9 @@ async function submitBatchRename() {
     if (!item) continue
     
     let newName = item.name
-    // 应用查找替换
     if (renameFindText.value) {
       newName = newName.replace(new RegExp(renameFindText.value, 'g'), renameReplaceText.value)
     }
-    // 应用前缀和后缀
     newName = `${renamePrefix.value}${newName}${renameSuffix.value}`
     
     try {
@@ -902,7 +781,6 @@ async function submitBatchRename() {
   fetchItems()
 }
 
-// ── 批量标签管理 ──
 const showBatchTags = ref(false)
 const batchTagInput = ref('')
 const batchTagging = ref(false)
@@ -926,7 +804,7 @@ async function submitBatchTags() {
     if (!item) continue
     
     const currentTags = item.tags || []
-    if (currentTags.includes(tagToAdd)) continue // 已有该标签，跳过
+    if (currentTags.includes(tagToAdd)) continue
     
     const newTags = [...currentTags, tagToAdd]
     try {
@@ -949,7 +827,6 @@ async function submitBatchTags() {
   fetchItems()
 }
 
-// ── 批量下载 ──
 async function batchDownload() {
   const ids = Array.from(selectedIds.value)
   if (ids.length === 0) return
@@ -971,7 +848,6 @@ async function batchDownload() {
       link.download = file.name
       link.click()
       successCount++
-      // 添加小延迟避免浏览器阻止多个下载
       await new Promise(resolve => setTimeout(resolve, 200))
     } catch {
       failCount++
@@ -986,38 +862,20 @@ async function batchDownload() {
   }
 }
 
-// ── 剪贴板 ──
 const authStore = useAuthStore()
 const clipboard = useMediaClipboard()
-// 账号切换后重新绑定键：不同账号必须读到不同的剪贴板（否则会看到别人的资产 id）
 watch(
   () => [String(authStore.user?.tenant_id ?? ''), authStore.user?.id ?? ''] as const,
   ([tenantId, userId]) => clipboard.syncKey(tenantId, userId),
   { immediate: true },
 )
 
-/**
- * 复制 / 剪切。
- *
- * 只写剪贴板，**不动任何数据** —— 真正的动作发生在粘贴时。这与资源管理器一致：
- * 剪切之后源文件仍在原位（图标变虚），直到粘贴成功才移走。
- */
 function copySelection(mode: 'copy' | 'cut') {
   const ids = Array.from(selectedIds.value)
   if (ids.length === 0) return
   clipboard.write({ mode, ids, fromParentId: currentParentId.value })
 }
 
-/**
- * 粘贴。
- *
- * 落地动作分两种：
- *  - `cut` → 逐个 `PUT /v1/media/{id}` 改 `parent_id`（移动），复用已有接口；
- *  - `copy` → 需要后端复制接口，尚未实现（菜单里已按 `copySupported` 置灰）。
- *
- * 执行前先剔除已不存在的源项：剪贴板里的 id 可能在复制之后被删掉，
- * 拿幽灵 id 去请求后端只会得到一个与当前操作无关的错误。
- */
 const pasting = ref(false)
 
 async function pasteSelection() {
@@ -1031,8 +889,6 @@ async function pasteSelection() {
   let fail = 0
 
   if (payload.mode === 'copy') {
-    // 复制走一次批量接口：文件夹整棵子树由后端在一个事务里建好，前端不必逐层递归。
-    // 同名冲突由后端按 Windows 规则改名（`a (2).pdf`），所以这里不会收到"冲突"错误。
     try {
       const res = await api.post('/v1/media/copy', {
         ids: payload.ids,
@@ -1054,9 +910,6 @@ async function pasteSelection() {
   }
   pasting.value = false
 
-  // 剪切粘贴成功后剪贴板应清空（与资源管理器一致）：否则用户会重复粘贴同一个"剪切"，
-  // 第二次必然失败，还以为是 bug。
-  // 复制则**保留**剪贴板 —— 资源的语义是"可连续粘贴多份"，这与 Windows 一致。
   if (payload.mode === 'cut' && ok > 0) clipboard.clear()
   if (ok > 0) {
     message.success(tr(payload.mode === 'copy' ? 'media.copied_n_files' : 'media.moved_n_files', { n: ok }))
@@ -1069,20 +922,8 @@ async function pasteSelection() {
   fetchItems()
 }
 
-// ── 右键菜单 ──
-/** 最近一次右键的落点（决定"粘贴到哪个目录"）。 */
 const menuTargetParent = ref('')
 
-/**
- * 菜单模型。
- *
- * `copySupported` 与 `moveSupported` 分离，是因为它们落到**两个不同接口**：
- *  - 复制 → `POST /v1/media/copy`（后端一个事务复制整棵子树并流式搬字节）；
- *  - 剪切 → `PUT /v1/media/{id}` 改 `parent_id`（移动不搬字节，只改引用）。
- *
- * 合并成一个开关的后果是：任一接口缺失就把两个功能一起置灰 —— 那是把一个缺失
- * 放大成两个。现在两者都已就绪，都传 true，但开关仍保持独立。
- */
 const menuModel = computed(() =>
   buildMenuModel({
     selectedCount: selectedIds.value.size,
@@ -1097,7 +938,6 @@ const menuModel = computed(() =>
   }),
 )
 
-/** 右键时的选择修正：Windows 语义 —— 右键未选中项先选中它，右键已选中项保留整组。 */
 function onContextMenu(item?: MediaItem) {
   if (item && !selectedIds.value.has(item.id)) {
     applySelection(clickSelect(items.value, selection.value, item.id, 'none'))
@@ -1105,7 +945,6 @@ function onContextMenu(item?: MediaItem) {
   menuTargetParent.value = currentParentId.value
 }
 
-/** 菜单动作派发。可用性已由模型判定，这里只执行。 */
 async function onMenuAction(action: MenuAction) {
   switch (action) {
     case 'open': {
@@ -1153,19 +992,11 @@ async function onMenuAction(action: MenuAction) {
   }
 }
 
-// ── 删除确认 ──
 const showDeleteConfirm = ref(false)
 
-// ── 属性弹窗 ──
 const showProperties = ref(false)
 const propertyItem = ref<MediaItem | null>(null)
 
-/**
- * 属性面板的输入。
- *
- * `parentPath` 从面包屑拼出（跳过第一项"全部文件"）：用户最常问的是
- * "这个文件在哪"，而列表只显示当前层，路径必须显式给出。
- */
 const propertySource = computed<PropertySource | null>(() => {
   const item = propertyItem.value
   if (!item) return null
@@ -1182,13 +1013,11 @@ const propertySource = computed<PropertySource | null>(() => {
   }
 })
 
-/** 属性面板里的动作（与其右键菜单共用同一份 menuModel）。 */
 function onPropertyAction(action: MenuAction) {
   showProperties.value = false
   void onMenuAction(action)
 }
 
-/** 当前选中项的删除范围（用于确认文案与危险分级）。 */
 const deleteScope = computed<DeleteScopeDetail>(() => {
   const picked = selectedItemsOf(items.value, selection.value)
   const folders = picked.filter((i) => isFolder(i)).length
@@ -1196,13 +1025,10 @@ const deleteScope = computed<DeleteScopeDetail>(() => {
     selectedCount: picked.length,
     folderCount: folders,
     fileCount: picked.length - folders,
-    // 递归子孙数需要后端查询；此处未知 ⇒ 文案走"含全部子项"，
-    // **不编造数字**（低报代价比不报更糟：用户以为删 2 项，实际删掉 47 个）
     descendantCount: null,
   }
 })
 
-/** 删除入口：先确认再执行（危险操作不能一步到位）。 */
 function askDelete() {
   if (selectedIds.value.size === 0) return
   showDeleteConfirm.value = true
@@ -1213,11 +1039,6 @@ async function confirmDelete() {
   showDeleteConfirm.value = false
 }
 
-// ── 键盘快捷键（复用纯函数层） ──
-//
-// 旧实现用 if-else 直接判断按键，问题有三：没排除"焦点在输入框"（在重命名框里按
-// Delete 会删掉一整批文件）、没排除"模态框打开"（在确认框里按 Delete 会再触发一次）、
-// 且 F5 之类不拦截会让浏览器重载整页。这些都收口到 `media/shortcuts.ts` 并有单测。
 function handleKeyboardShortcut(e: KeyboardEvent) {
   const result = resolveShortcut(
     {
@@ -1228,9 +1049,7 @@ function handleKeyboardShortcut(e: KeyboardEvent) {
       altKey: e.altKey,
     },
     {
-      // 焦点在输入框时不响应（否则重命名时按 Delete 会删掉选中的文件）
       inEditable: isEditableTarget(document.activeElement as HTMLElement | null),
-      // 任一对话框打开时快捷键不接管（对话框自己的按键优先）
       modalOpen:
         showDeleteConfirm.value ||
         showRename.value ||
@@ -1258,7 +1077,6 @@ function handleKeyboardShortcut(e: KeyboardEvent) {
       void onMenuAction(result.action)
       break
     case 'blocked':
-      // 命中但不可执行：已 preventDefault（否则 F5 会重载整页），给出可读原因
       message.info(tr('media.shortcut_unavailable'))
       break
     case 'none':
@@ -1266,7 +1084,6 @@ function handleKeyboardShortcut(e: KeyboardEvent) {
   }
 }
 
-// ── 添加到知识库（保留既有流程） ──
 const showKbModal = ref(false)
 const selectedKbId = ref<string | undefined>(undefined)
 const knowledgeBases = ref<{ id: string; name: string; type: string }[]>([])
@@ -1296,7 +1113,6 @@ async function uploadToKnowledgeBase() {
       const resp = await fetch(normalizeResolved(url, file))
       const blob = await resp.blob()
       const mediaFile = new File([blob], file.name, { type: file.mime_type || '' })
-      // 全局分片上传到知识库（kb_doc purpose → complete 落 knowledge_documents）
       const handle = await createChunkUpload(mediaFile, { purpose: 'kb_doc', parentId: selectedKbId.value })
       await handle.done
       ok++
@@ -1310,18 +1126,11 @@ async function uploadToKnowledgeBase() {
   if (fail > 0) message.error(tr('errors.n_files_failed_to_upload', { n: fail }))
 }
 
-// ── 拖拽上传（文件 + 文件夹） ──
-//
-// 三件事必须一起做对，否则用户看到的是"拖进去没反应"或"文件夹传了一半"：
-//   1. dragover 必须 preventDefault，否则浏览器把文件当链接打开（整页跳走）；
-//   2. 文件夹要递归展开（`collectDroppedEntries`），一次最多读 100 条的限制在那边处理；
-//   3. 目录结构要在媒体库里**建出来**（`ensureDropFolders`），否则文件全糊在当层。
 const dropActive = ref(false)
 const dropping = ref(false)
 const dropTotal = ref(0)
 const dropDone = ref(0)
 
-/** 拖拽计数：子元素上的 dragleave 会冒泡上来，不用计数器时遮罩会疯狂闪烁。 */
 let dragDepth = 0
 
 function onPageDragEnter(e: DragEvent) {
@@ -1332,39 +1141,21 @@ function onPageDragEnter(e: DragEvent) {
 
 function onPageDragOver(e: DragEvent) {
   if (!dragHasFiles(e.dataTransfer)) return
-  // 不 preventDefault 浏览器就会"打开"这个文件：整个页面被替换成一张图片，
-  // 媒体页连同未保存的选择一起消失。这是拖拽上传最常见的实现事故。
   e.preventDefault()
   if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
 }
 
-/**
- * dragleave **不能**用 `dragHasFiles` 早退。
- *
- * 离开窗口时浏览器给的 `dataTransfer` 常常是 null（或 types 已被清空），一旦在这里
- * 直接 return，计数器就停在大于 0 的位置，遮罩再也不会消失 —— 用户看到的是
- * "拖走之后整页一直蒙着一层". 只要计数还没归零，任何 dragleave 都应该递减。
- */
 function onPageDragLeave() {
   if (dragDepth === 0) return
   dragDepth = Math.max(0, dragDepth - 1)
   if (dragDepth === 0) dropActive.value = false
 }
 
-/** 清空拖拽状态：计数归零、遮罩收起。 */
 function resetDropState() {
   dragDepth = 0
   dropActive.value = false
 }
 
-/**
- * 拖出窗口后松手不会触发页面上的 `drop`，遮罩会一直挂着挡满视口。
- *
- * 这里挂在 window 上兜底，而不是给元素加 `@dragend`：从**页面外**拖文件进来时，
- * 拖拽源根本不在本页，`dragend` 永远不会送到这棵组件树上。判断依据是
- * `relatedTarget === null` —— 指针真正离开窗口时浏览器才会给 null，
- * 在元素之间移动时它指向新的目标，不能据此清状态（否则遮罩一路闪）。
- */
 function onWindowDragLeave(e: DragEvent) {
   if (e.relatedTarget) return
   resetDropState()
@@ -1375,14 +1166,10 @@ async function onPageDrop(e: DragEvent) {
   e.preventDefault()
   resetDropState()
   if (!e.dataTransfer) return
-  // 正在上传时再拖入不能静默丢弃：用户会以为"这次也传了"，而实际什么都没发生，
-  // 等上一批结束才发现少了一批文件。Batch 不排队（会让进度条语义混乱：
-  // 分母在跑的过程中变大），只明确告诉他等这批结束再拖。
   if (dropping.value) {
     message.warning(tr('media.drop_busy_please_wait'))
     return
   }
-  // ⚠ 必须在任何 await 之前把 DataTransfer 读掉：见 dropUpload.ts 的注释第 2 条。
   const entries = await collectDroppedEntries(e.dataTransfer)
   await uploadDroppedEntries(entries)
 }
@@ -1395,9 +1182,6 @@ async function uploadDroppedEntries(entries: DroppedEntry[]) {
     return
   }
 
-  // 落点在**开始时**就锁定：上传是长任务，用户完全可能在进度条走的过程中点进
-  // 另一个目录去看别的文件。中途再读 `currentParentId` / `breadcrumbs` 会让同一
-  // 批文件被劈成两半投到两个目录，而提示仍然是一条"已上传 N 个文件"。
   const baseParentId = currentParentId.value
   const baseDepth = breadcrumbs.value.length - 1
 
@@ -1408,7 +1192,6 @@ async function uploadDroppedEntries(entries: DroppedEntry[]) {
   try {
     const { entries: kept, folders, droppedDeep } = planDrop(entries, baseDepth)
     if (droppedDeep > 0) {
-      // 超深度的文件一个都传不了，必须**说出来**：静默丢弃会让人以为拖漏了。
       message.warning(tr('media.drop_too_deep', { n: droppedDeep, max: MAX_DROP_DEPTH }))
     }
     if (kept.length === 0) return
@@ -1424,8 +1207,6 @@ async function uploadDroppedEntries(entries: DroppedEntry[]) {
           .post('/v1/media/folders', { name, parent_id: parentId })
           .catch(() => null)
         const d = res?.data?.data
-        // 并发重名（另一个窗口刚建了同名目录）时后端返回 400，这里当作"已存在"
-        // 重新查一次，而不是直接判失败 —— 目录确实在那儿，文件照样能进去。
         if (!d?.id) {
           const fresh = await api.get('/v1/media/folders').catch(() => null)
           const list: ExistingFolder[] = fresh?.data?.data || []
@@ -1448,15 +1229,12 @@ async function uploadDroppedEntries(entries: DroppedEntry[]) {
       )
     }
 
-    // 目录失败的文件不再尝试：传上去也只会落在当层，比不传更让人困惑。
     const uploadable = kept.filter(
       (entry) => entry.dirs.length === 0 || created.ids.has(dirKey(entry.dirs)),
     )
     const skipped = kept.length - uploadable.length
 
     const results = await runWithConcurrency(uploadable, DROP_CONCURRENCY, async (entry) => {
-      // 不用 `|| baseParentId` 兜底：目录失败的文件已在上面被 `uploadable` 过滤掉，
-      // 这里拿不到 id 说明规划与执行不一致 —— 与其静默投到当层，不如让这次失败可见。
       const parentId = entry.dirs.length === 0
         ? baseParentId
         : (created.ids.get(dirKey(entry.dirs)) as string)
@@ -1477,12 +1255,10 @@ async function uploadDroppedEntries(entries: DroppedEntry[]) {
     dropping.value = false
     dropTotal.value = 0
     dropDone.value = 0
-    // 批量上传期间关掉了逐个刷新：最后统一拉一次，避免 N 次列表请求互相覆盖。
     await fetchItems()
   }
 }
 
-// S 修复：搜索/筛选变化时重置到第 1 页并防抖(300ms)，避免逐击键请求；分页变化单独触发
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 watch([searchQuery, typeFilter, tagFilter], () => {
   page.value = 1
@@ -1495,8 +1271,6 @@ onMounted(() => {
   fetchItems()
   window.addEventListener('keydown', onLightboxKey)
   window.addEventListener('keydown', handleKeyboardShortcut)
-  // dragleave 冒泡到 window 才算真正离开文档；元素级的 dragleave 在子节点之间
-  // 移动时也会触发，单靠它无法区分"离开窗口"与"换个元素"。
   window.addEventListener('dragleave', onWindowDragLeave)
 })
 
@@ -1515,9 +1289,6 @@ onUnmounted(() => {
     @dragleave="onPageDragLeave"
     @drop="onPageDrop"
   >
-    <!-- 拖拽遮罩：整页可落，而不是只在那个 720px 的弹窗里能拖。
-         使用 pointer-events: none 让遮罩本身不吃掉 drop 事件（否则拖到遮罩上松手
-         会落空，表现为"拖了半天没反应"）。 -->
     <div
       v-if="dropActive || dropping"
       class="drop-overlay"
@@ -1541,8 +1312,6 @@ onUnmounted(() => {
           v-for="(cr, i) in breadcrumbs"
           :key="cr.id || 'root'"
         >
-          <!-- 末项是「当前所在目录」：它不该是按钮（点它只是导航到原地，还会给键盘用户
-               多一个无意义的 Tab 停留点），改用 aria-current="page" 表达。 -->
           <span
             class="crumb"
             :class="{ active: i === breadcrumbs.length - 1 }"
@@ -1552,8 +1321,6 @@ onUnmounted(() => {
             @click="i < breadcrumbs.length - 1 && goBreadcrumb(i)"
             @keydown.enter.prevent="i < breadcrumbs.length - 1 && goBreadcrumb(i)"
           >{{ cr.name }}</span>
-          <!-- 分隔符移出 crumb：此前它嵌在按钮内部，点分隔符也会触发导航；
-               aria-hidden 则让屏幕阅读器不会把「/」念出来。 -->
           <span
             v-if="i < breadcrumbs.length - 1"
             class="crumb-sep"
@@ -1684,7 +1451,6 @@ onUnmounted(() => {
       </Button>
     </div>
 
-    <!-- 加载骨架（替代 Spin 空白） -->
     <PageSkeleton
       v-if="loading"
       :variant="viewMode === 'grid' ? 'cards' : 'table'"
@@ -1693,7 +1459,6 @@ onUnmounted(() => {
       :header="false"
     />
 
-    <!-- 错误态 -->
     <EmptyState
       v-else-if="error"
       size="page"
@@ -1709,7 +1474,6 @@ onUnmounted(() => {
       </Button>
     </EmptyState>
 
-    <!-- 空状态 -->
     <EmptyState
       v-else-if="items.length === 0"
       size="page"
@@ -1728,12 +1492,6 @@ onUnmounted(() => {
       </Button>
     </EmptyState>
 
-    <!-- 数据视图 -->
-    <!--
-      右键菜单包裹整个数据区：菜单的可见性/禁用全部来自 `menuModel`（纯函数），
-      这里只负责"在哪个位置弹"。卡片的 `@contextmenu` 负责先把被右键的项选中，
-      两者不冲突（`.prevent` 只挡默认菜单，不挡冒泡）。
-    -->
     <template v-else>
       <MediaContextMenu
         :model="menuModel"
@@ -1778,8 +1536,6 @@ onUnmounted(() => {
                 v-else
                 class="thumb-icon"
               />
-              <!-- H70：失败要**看得见**。以前图片消失后什么都不留，
-                   用户无法区分"还在加载""文件没了""没权限"。 -->
               <span
                 v-if="mediaUnavailable[item.id]"
                 class="thumb-error"
@@ -1825,7 +1581,6 @@ onUnmounted(() => {
       </MediaContextMenu>
     </template>
 
-    <!-- 删除确认：中/危操作必须确认。文案与危险分级由 dialogs.buildDeleteConfirm 生成 -->
     <MediaDeleteConfirm
       v-model:open="showDeleteConfirm"
       :scope="deleteScope"
@@ -1833,7 +1588,6 @@ onUnmounted(() => {
       @confirm="confirmDelete"
     />
 
-    <!-- 属性弹窗（Alt+Enter / 右键"属性"）：与右键菜单共用同一份 menuModel 求值 -->
     <Modal
       v-model:open="showProperties"
       :title="$t('media.menu_properties')"
@@ -1861,7 +1615,6 @@ onUnmounted(() => {
       />
     </div>
 
-    <!-- 详情侧栏 -->
     <Drawer
       :open="!!detailItem"
       :width="360"
@@ -1886,7 +1639,6 @@ onUnmounted(() => {
           />
         </div>
         <div class="detail-info">
-          <!-- H70：详情页同样说明"为什么看不到"。 -->
           <div
             v-if="detailItem && mediaUnavailable[detailItem.id]"
             class="detail-row detail-error"
@@ -1919,7 +1671,6 @@ onUnmounted(() => {
           <div class="detail-row">
             <span class="label">URL</span><span class="url-text">{{ itemUrl(detailItem) }}</span>
           </div>
-          <!-- 标签编辑 -->
           <div class="detail-row">
             <span class="label"><TagOutlined /> {{ $t('common.tag') }}</span>
             <div class="tag-list">
@@ -1946,7 +1697,6 @@ onUnmounted(() => {
               />
             </div>
           </div>
-          <!-- 分享展示 -->
           <div
             v-if="shareUrl"
             class="detail-row"
@@ -2025,7 +1775,6 @@ onUnmounted(() => {
       </template>
     </Drawer>
 
-    <!-- 重命名 -->
     <Modal
       v-model:open="showRename"
       :title="$t('common.rename')"
@@ -2038,7 +1787,6 @@ onUnmounted(() => {
       />
     </Modal>
 
-    <!-- 移动 -->
     <Modal
       v-model:open="showMove"
       :title="$t('common.move_to')"
@@ -2055,7 +1803,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 新建文件夹 -->
     <Modal
       v-model:open="newFolderOpen"
       :title="$t('media.new_folder')"
@@ -2073,7 +1820,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 图片灯箱 -->
     <Modal
       v-model:open="lightboxOpen"
       :footer="null"
@@ -2124,7 +1870,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 分享 -->
     <Modal
       v-model:open="showShare"
       :title="$t('common.share_link')"
@@ -2148,7 +1893,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 预览 -->
     <Modal
       v-model:open="showPreview"
       :title="previewItem?.name"
@@ -2157,15 +1901,11 @@ onUnmounted(() => {
       :footer="null"
       @cancel="showPreview = false"
     >
-      <!-- G21：`data-pdf-pages` 是 Worker 预解析结果的**非视觉**标记（页数/尺寸不进 UI
-           文案，所以视觉行为与修前一致）；Worker 不可用或解析失败时该属性不出现。 -->
       <div
         v-if="previewItem"
         class="preview-shell"
         :data-pdf-pages="previewPdfSummary?.pages"
       >
-        <!-- 只有拿到签名 URL 才渲染查看器；否则给可读提示，
-             而不是让 FileViewer 去 fetch 已被移除的 /media/ 公开路径（表现为 Failed to fetch） -->
         <file-viewer
           v-if="previewUrl && !previewFailed"
           :url="previewUrl"
@@ -2183,7 +1923,6 @@ onUnmounted(() => {
         </div>
       </div>
     </Modal>
-    <!-- 上传（拖拽 + 多文件 + 进度） -->
     <Modal
       v-model:open="showUpload"
       :title="$t('media.upload_file')"
@@ -2210,7 +1949,6 @@ onUnmounted(() => {
           </p>
         </Upload>
         
-        <!-- 上传进度列表 -->
         <div
           v-if="uploadingFiles.size > 0"
           class="upload-progress-list"
@@ -2224,8 +1962,6 @@ onUnmounted(() => {
             class="upload-item"
           >
             <div class="upload-item-header">
-              <!-- 名字从 state.name 取：key 现在编码了母目录/size/lastModified，
-                   再按分隔符反推会把整段前缀显示成文件名。 -->
               <span class="upload-filename">{{ state.name || fileId }}</span>
               <span 
                 class="upload-status" 
@@ -2250,7 +1986,6 @@ onUnmounted(() => {
             </div>
           </div>
           
-          <!-- 批量操作按钮 -->
           <div
             class="upload-actions"
             style="margin-top: 12px; display: flex; gap: 8px; justify-content: flex-end;"
@@ -2273,7 +2008,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 添加到知识库 -->
     <Modal
       v-model:open="showKbModal"
       :title="$t('knowledge.add_to_knowledge_base')"
@@ -2303,7 +2037,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 批量移动 -->
     <Modal
       v-model:open="showBatchMove"
       :title="$t('common.batch_move_to')"
@@ -2322,7 +2055,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 批量重命名 -->
     <Modal
       v-model:open="showBatchRename"
       :title="$t('common.batch_rename')"
@@ -2366,7 +2098,6 @@ onUnmounted(() => {
       </div>
     </Modal>
 
-    <!-- 批量标签 -->
     <Modal
       v-model:open="showBatchTags"
       :title="$t('common.batch_add_tags')"
@@ -2390,7 +2121,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* H70：加载失败的可见状态（不是一块空白）。 */
 .thumb-error {
   position: absolute;
   inset: auto 4px 4px 4px;
@@ -2438,17 +2168,12 @@ onUnmounted(() => {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }
-/* 选中态用 2px 内环表达：环宽变化不再挤动盒模型（border 会），
-   这正是把状态边框换成 inset 环的收益所在。 */
 .file-card.selected { box-shadow: inset 0 0 0 2px var(--primary); background: var(--primary-bg); }
 .card-thumb { height: 84px; display: flex; align-items: center; justify-content: center; border-radius: var(--radius-md); background: var(--bg-secondary); overflow: hidden; }
 .card-thumb img { max-width: 100%; max-height: 100%; object-fit: cover; }
 .thumb-icon { font-size: var(--fs-5xl); color: var(--text-tertiary); }
 .thumb-icon.folder { color: var(--primary); }
 .card-name { font-size: var(--fs-sm); color: var(--text-primary); display: flex; min-width: 0; }
-/* 中间截断：卡片只有 140px 宽，尾部截断会把扩展名整个吃掉（`report-2024-final.pdf`
-   → `report-202…`），一眼看不出是什么文件。让尾部（含扩展名）固定不缩、头部先缩，
-   于是显示成 `report-2…pdf`。头部的省略号由自己承担，不再用父级的 text-overflow。 */
 .card-name-head { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-name-tail { flex: none; }
 .card-meta { font-size: var(--fs-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -2468,7 +2193,6 @@ onUnmounted(() => {
 .share-row { display: flex; gap: 8px; }
 .share-expires { margin-top: 8px; font-size: var(--fs-sm); color: var(--text-muted); }
 .preview-shell { height: 75vh; min-height: 400px; border-radius: var(--radius-sm); overflow: hidden; }
-/* 新功能样式：总数/标签/移动树/灯箱/新建文件夹 */
 .media-total { margin-inline-start: auto; font-size: var(--fs-sm); color: var(--text-tertiary); white-space: nowrap; }
 .tag-list { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .no-tags { font-size: var(--fs-sm); color: var(--text-muted); }
@@ -2497,7 +2221,6 @@ onUnmounted(() => {
   .file-grid { grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; overflow: visible; padding-bottom: 16px; }
   :deep(.ant-drawer-content-wrapper) { width: 100vw !important; }
   .toolbar-actions { margin-inline-start: 0; width: 100%; }
-  /* 筛选/搜索控件占满整行，便于触控 */
   .toolbar-actions :deep(.ant-input-affix-wrapper) { width: 100% !important; }
   .toolbar-actions :deep(.ant-select) { width: 100% !important; min-width: 0; }
   .toolbar-actions :deep(.ant-segmented) { width: 100%; }
@@ -2508,12 +2231,6 @@ onUnmounted(() => {
 }
 .modal-footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 
-/* 整页拖拽遮罩。
-   关键是 `pointer-events: none`：遮罩浮在整页之上，若它自己接收事件，
-   dragover/drop 就会落在遮罩而不是 .media-page 上，松手时事件冒泡到遮罩
-   内部却拿不到 DataTransfer，表现为"拖到遮罩上就没反应"。
-   `inset: 0` 配合 `position: fixed` 覆盖整个视口 —— 用户拖到工具栏或空白处
-   都算落点，而不是只有内容区那一小块。 */
 .drop-overlay {
   position: fixed;
   inset: 0;
@@ -2541,7 +2258,6 @@ onUnmounted(() => {
 .drop-overlay-title { font-size: var(--fs-lg); font-weight: var(--fw-semibold); color: var(--text-primary); }
 .drop-overlay-hint { font-size: var(--fs-sm); color: var(--text-tertiary); }
 
-/* 上传进度列表样式 */
 .upload-container { display: flex; flex-direction: column; gap: 12px; }
 .upload-progress-list { max-height: 400px; overflow-y: auto; }
 .upload-item { 

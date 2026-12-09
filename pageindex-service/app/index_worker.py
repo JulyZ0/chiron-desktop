@@ -1,21 +1,3 @@
-"""pageindex-worker —— 消费 ``engine:tasks:kb`` 的索引执行者（S4）。
-
-与引擎 worker 的关系：**同一条 Redis Stream 协议、不同消费组**。kb 任务单独走
-``engine:tasks:kb`` 是因为 Redis Stream 单消费组语义下"引擎 worker 别碰 kb_index"
-不能靠过滤（消息一旦被取走就在它手里了），只能换队列（见引擎侧 app/queue/streams.py）。
-
-它做四件事，每件都只做一次、且必须幂等（重投/崩溃重启都会再跑）：
-
-1. 读 KB 行与用户设置（Cloud key 由 ``APP_SECRET`` 解密；**不起用引擎的代码**，见 runtime.py）；
-2. 准备索引位置（Cloud 建 folder / local 用共享卷目录）并回写 ``index_ref``；
-3. 逐文档读原文 → ``submit_document`` → 回写 ``pageindex_doc_id``/``page_count``；
-4. 全部成功才把库置 ``ready`` 并记录 ``index_engine``（SDK 版本，升级后据此判断重建）。
-
-**库级互斥**：多副本部署时同一库可能被两个 worker 同时取到。这里用 Redis ``SET NX``
-做库级锁（带 TTL），拿不到锁就把消息留在 PEL（不 ACK），由后续认领重试 —— 与引擎
-worker 的 reclaim 语义一致，不需要额外的调度器。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -35,14 +17,12 @@ from app.store import Store
 logger = logging.getLogger(__name__)
 
 MAX_RETRIES = 3
-KB_LOCK_TTL = 3600  # 索引长任务的上限（单库串行；到期自动释放，避免崩溃后永久占锁）
+KB_LOCK_TTL = 3600
 
 
-# ── 单库索引（可单独测试，不依赖 Redis）────────────────────────────────────
 
 
 def _kb_model_overrides(kb: Any) -> dict[str, str]:
-    """从库行里取显式模型覆盖（``config`` 可能是 dict 或 JSON 字符串，随驱动而异）。"""
     raw = kb["config"] if "config" in kb.keys() else None
     if isinstance(raw, str) and raw.strip():
         try:
@@ -72,8 +52,6 @@ async def handle_kb_index(
     if kb is None:
         raise RuntimeError(f"知识库不存在: {kb_id}")
     if str(kb["status"] or "") == "ready" and not force:
-        # 幂等：任务重投/重复投递时库已就绪 → 不再重复索引（也不重复花 LLM 钱）。
-        # force=True 是"重建"入口（升级 pageindex 后换掉旧索引必须走它）。
         return {"status": "skipped", "reason": "already ready"}
 
     owner_id = user_id or str(kb["user_id"] or "")
@@ -95,15 +73,9 @@ async def handle_kb_index(
             await store.set_kb_status(kb_id, "error", detail)
             return {"status": "error", "detail": detail}
 
-    # 模型解析（env → 网关 /models）：桌面单机的模型只在网关 PG 里配过，
-    # 只看 env 会让 worker 拿着空模型名去提交文档，报错点埋在 SDK 深处。
     from app import models as models_mod
 
     resolved = await models_mod.resolve(cfg)
-    # 逐库模型覆盖（P1-6）：索引模型存在 `knowledge_bases.config` 里（引擎侧
-    # `settings_store.save_kb_models` 写入）。**必须在这里应用**：worker 与 search
-    # 服务是两套进程，只在 search 侧覆盖会让"问答用新模型、索引还是旧模型"，
-    # 表现为查得到但与新索引对不上。
     resolved = models_mod.apply_overrides(resolved, _kb_model_overrides(kb))
     if mode == "selfhosted" and not resolved.ready():
         detail = models_mod.unavailable_detail(resolved)
@@ -117,8 +89,6 @@ async def handle_kb_index(
         index_ref=str(kb["index_ref"] or ""),
         user_folder_id=cloud_folder,
         api_key=api_key,
-        # LLM 连接与模型同源（resolved 是 env → 网关 /models 的结果）：
-        # 只取 cfg.llm_backend() 会漏掉"端点/key 只在网关里配过"的那份配置。
         llm=(
             resolved.llm_backend(session_id=f"chiron-kb-{kb_id}")
             if mode == "selfhosted"
@@ -128,7 +98,6 @@ async def handle_kb_index(
     adapter = Adapter(mode=mode, cfg=cfg, models=resolved)
     await store.set_kb_status(kb_id, "indexing")
 
-    # 1) 位置（Cloud 的两层 folder / local 的租户-库目录）
     try:
         if mode == "cloud":
             kb_folder, user_folder = adapter.ensure_kb_folder(ctx)
@@ -145,7 +114,6 @@ async def handle_kb_index(
         await store.set_kb_status(kb_id, "error", detail)
         return {"status": "error", "detail": detail}
 
-    # 2) 逐文档索引
     docs = await store.pending_docs(kb_id, force=force)
     errors: list[str] = []
     indexed = 0
@@ -157,9 +125,6 @@ async def handle_kb_index(
                 raise PageIndexError("文档缺少原文对象（storage_key 为空）")
             data = await asyncio.to_thread(reader.get, storage_key)
             await store.set_doc_indexing(doc_id)
-            # 单篇超时：PageIndex 的 LLM 工具循环是同步阻塞的，挂死时 worker 心跳仍正常，
-            # 外部只能看到库永久 indexing。到点按单篇失败处理（to_thread 无法真正取消，
-            # 但至少让库收口成 error 并可重试，而不是无限等待）。
             result = await asyncio.wait_for(
                 asyncio.to_thread(
                     adapter.submit_bytes,
@@ -173,8 +138,6 @@ async def handle_kb_index(
             await store.set_doc_ready(doc_id, result.doc_id, result.page_count)
             indexed += 1
             if keepalive is not None:
-                # 大库（几千页、optimize=full）可能跑过锁 TTL：每完成一个文档续一次期，
-                # 否则锁过期后第二个 worker 会并发索引同一库（双倍 LLM 费用）。
                 await keepalive()
         except Exception as exc:  # noqa: BLE001 — 单文档失败不拖垮整库
             message = (str(exc) or f"{type(exc).__name__}（单篇索引超时或异常）")[:500]
@@ -190,7 +153,6 @@ async def handle_kb_index(
     return {"status": final, "indexed": indexed, "failed": len(errors)}
 
 
-# ── 队列消费 ─────────────────────────────────────────────────────────────
 
 _LOCK_RENEW_LUA = """
 if redis.call('get', KEYS[1]) == ARGV[1] then
@@ -224,7 +186,6 @@ async def _try_lock(redis: Any, kb_id: str, token: str) -> bool:
 
 
 async def _renew_lock(redis: Any, kb_id: str, token: str) -> None:
-    """续期库级锁（只在 token 仍是自己时）。失败只告警：最坏是锁过期，不是数据损坏。"""
     try:
         await redis.eval(_LOCK_RENEW_LUA, 1, _lock_key(kb_id), token, KB_LOCK_TTL)
     except Exception as exc:  # noqa: BLE001
@@ -247,7 +208,6 @@ async def process_one(
     stream_id: str,
     fields: dict[Any, Any],
 ) -> None:
-    """处理一条 kb 消息：库级锁 → 索引 → ACK / 重投 / 进 DLQ。"""
     raw = _field(fields, "payload", b"{}")
     try:
         payload = json.loads(raw.decode("utf-8", "replace") or "{}")
@@ -264,7 +224,6 @@ async def process_one(
 
     token = f"{socket.gethostname()}:{os.getpid()}:{stream_id}"
     if not await _try_lock(redis, kb_id, token):
-        # 同一库已有 worker 在跑：不 ACK，留在 PEL 由认领逻辑稍后重试（库级串行）
         logger.info("kb_index deferred (locked) kb=%s", kb_id)
         return
 
@@ -283,8 +242,6 @@ async def process_one(
         logger.info("kb_index acked kb=%s result=%s", kb_id, result)
     except Exception as exc:  # noqa: BLE001
         if retry + 1 >= MAX_RETRIES:
-            # 重试耗尽 = 这次索引**确定失败**：必须把库从 indexing 收口成 error，
-            # 否则 progress 聚合永远 active，界面停在「索引中」且没有任何原因可看。
             try:
                 await store.set_kb_status(kb_id, "error", str(exc)[:500])
             except Exception:  # noqa: BLE001 — 写状态失败不掩盖真正的失败原因
@@ -309,7 +266,6 @@ async def _to_dlq(redis: Any, cfg: Config, fields: dict[Any, Any], error: str) -
 
 
 async def _bump(redis: Any, name: str) -> None:
-    """累计处理结果（供 /metrics 读取；统计失败不影响主流程）。"""
     try:
         await redis.hincrby(rkey("engine:kb:stats"), name, 1)
     except Exception:  # noqa: BLE001
@@ -317,7 +273,6 @@ async def _bump(redis: Any, name: str) -> None:
 
 
 async def _heartbeat(redis: Any) -> None:
-    """worker 存活心跳（60s TTL）。/metrics 据此判断"有没有 worker 在跑"。"""
     try:
         await redis.set(
             rkey(f"engine:kb:worker:hb:{socket.gethostname()}:{os.getpid()}"), "1", ex=60
@@ -338,7 +293,6 @@ async def _ensure_group(redis: Any, cfg: Config) -> None:
 async def _reclaim_loop(
     redis: Any, cfg: Config, consumer: str, *, store: Store, reader: BlobReader
 ) -> None:
-    """周期性认领 idle 超阈值的 pending 消息（崩溃/被锁延后的任务由此复活）。"""
     while True:
         try:
             await asyncio.sleep(120)
@@ -350,8 +304,6 @@ async def _reclaim_loop(
                 stream_id, fields = item[0], item[1]
                 retry = int(_field(fields, "retry_count", b"0") or 0)
                 if retry >= MAX_RETRIES:
-                    # 认领路径也必须能走到 DLQ：否则永远失败的消息会在 PEL 里被反复
-                    # 认领、既不 ACK 也不进死信（引擎侧 worker 有同样的上限）。
                     await _to_dlq(redis, cfg, fields, "reclaim exceeded max retries")
                     await redis.xack(cfg.kb_stream, cfg.kb_group, stream_id)
                     await _bump(redis, "failed")
@@ -374,13 +326,6 @@ async def _reclaim_loop(
 
 
 def _redis_client(cfg: Any) -> Any:
-    """构造 worker 的 Redis 客户端。
-
-    `socket_timeout` 必须 **大于** XREADGROUP 的 block（5s）：redis-py 的阻塞读也受
-    客户端 socket 超时约束，二者相等时每次都会抛 "Timeout reading from ..."，被外层
-    `except` 当成瞬时错误吞掉 —— 表现为 worker 活着、心跳不写、队列永远没人消费，
-    界面就是「索引一直中」。
-    """
     import redis.asyncio as aioredis
 
     return aioredis.from_url(
@@ -393,12 +338,6 @@ def _redis_client(cfg: Any) -> Any:
 
 
 async def _recover_stuck(redis: Any, cfg: Any, store: Store) -> None:
-    """启动自愈：把「库在 indexing、文档却一直 pending」的库重新投递一次。
-
-    根因见 `_redis_client` 的说明：旧客户端的 socket 超时会让 worker 永远取不到消息，
-    但库状态已经在更早的 build 里写成 indexing。没有这一步，修复连接超时也救不回
-    已经卡住的库（消息早已不在 stream 里）。
-    """
     import json
     import time
 
@@ -431,7 +370,6 @@ async def _recover_stuck(redis: Any, cfg: Any, store: Store) -> None:
 
 
 async def run() -> None:
-    """入口：``python -m app.index_worker``。"""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     cfg = Config.from_env()
     if not cfg.redis_url or not cfg.postgres_dsn:
@@ -441,10 +379,6 @@ async def run() -> None:
     await store.connect()
     reader = BlobReader(cfg)
 
-    # `socket_timeout` 必须 **大于** XREADGROUP 的 block（5s）：redis-py 的阻塞读
-    # 也受客户端 socket 超时约束，二者相等时每次都会抛 "Timeout reading from ..."，
-    # 被外层 `except` 当成瞬时错误吞掉 —— 表现为 worker 活着、心跳不写、队列永远没人消费，
-    # 界面就是「索引一直中」。这里给 30s，并把 block 之外的等待也留在可控范围。
     redis = _redis_client(cfg)
     await _ensure_group(redis, cfg)
     await _recover_stuck(redis, cfg, store)
@@ -456,13 +390,12 @@ async def run() -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         try:
             loop.add_signal_handler(sig, stop.set)
-        except NotImplementedError:  # Windows
+        except NotImplementedError:
             pass
 
     reclaim = asyncio.create_task(
         _reclaim_loop(redis, cfg, consumer, store=store, reader=reader)
     )
-    # 不同库可并发（同库由库级锁串行）—— 这里兑现 PAGEINDEX_WORKER_CONCURRENCY。
     sem = asyncio.Semaphore(max(1, cfg.worker_concurrency))
     inflight: set[asyncio.Task[Any]] = set()
     try:

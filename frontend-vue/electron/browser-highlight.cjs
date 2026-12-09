@@ -1,42 +1,9 @@
 'use strict'
-/**
- * 每步操作的高亮注入（P4）。
- *
- * ## 为什么要由主进程注入，而不是引擎侧的 Playwright
- *
- * 引擎和主进程是两个进程，但连在**同一个 CDP 浏览器**上。理论上引擎可以自己
- * `page.evaluate()` 注入样式，问题不在"能不能"，而在**生命周期归属**：引擎断开
- * （用户关掉对话、引擎重启、CDP 重连）时，它注入的 DOM 节点与 `<style>` 会留在页面里
- * 变成残留。主进程持有视图，由它注入就能保证"视图没了高亮也没了"。
- *
- * ## 为什么高亮失败不能影响操作
- *
- * 高亮是给人看的，操作是给 agent 用的。定位不到元素（selector 是 Playwright 语义，
- * 页面里可能压根没有对应 CSS）、页面还没加载完、CSP 极严 —— 这些都不该让
- * `browser_click` 失败。所以注入脚本自己 try/catch，调用方也只记 debug 日志。
- *
- * ## 为什么用 overlay 而不是给元素本身加样式
- *
- * 直接改元素 `style` 有三个坑：会被站点自己的样式覆盖；改完要还原，还原逻辑一漏
- * 就把用户的页面改花了；`position: fixed` 的固定定位框（cookie 横幅等）会把描边
- * 位置算错。覆盖层 + `getBoundingClientRect()` 是纯读操作，不改页面任何状态。
- */
 
-/** 高亮保留时长（毫秒）。太短看不清，太长会在连续操作时叠成一团。 */
 const HIGHLIGHT_TTL_MS = 1600
 
-/** 覆盖层容器的固定 id：重复注入时靠它复用，避免每步都往页面里塞 DOM。 */
 const OVERLAY_ID = '__chiron_action_overlay__'
 
-/**
- * 生成注入脚本文本。
- *
- * 参数全部 JSON 化后拼进脚本：这些都是来自 agent 的字符串（selector / 说明），
- * 直接模板拼接会被引号或 `</script>` 破坏，也会构成注入面。`JSON.stringify`
- * 之后仍然是"数据"，但脚本本身只做查询与绘制，不 eval 参数。
- *
- * @param {{selector?: string, label?: string, action?: string, seq?: number}} input
- */
 function buildHighlightScript(input = {}) {
   const payload = {
     selector: String(input.selector ?? ''),
@@ -47,7 +14,6 @@ function buildHighlightScript(input = {}) {
     overlayId: OVERLAY_ID,
   }
 
-  // 返回立即执行的函数表达式：executeJavaScript 会把它当表达式执行并取回返回值。
   return `(() => {
   const P = ${JSON.stringify(payload)};
   try {
@@ -138,7 +104,6 @@ function buildHighlightScript(input = {}) {
 })()`
 }
 
-/** 清理覆盖层。视图销毁 / 面板关闭时调用，避免残留 DOM。 */
 function buildClearScript() {
   return `(() => {
   try {
@@ -151,21 +116,12 @@ function buildClearScript() {
 })()`
 }
 
-/**
- * 校验高亮请求。
- *
- * 这个端点是**本地 HTTP 服务**：任何本机进程都能往它发请求。真正的防线是 token
- * （引擎启动时由主进程写进 env），但在此之前先把明显无效的请求挡掉 —— 少一次
- * `executeJavaScript` 就少一次在页面里执行字符串的机会。
- */
 function validateHighlightRequest(body, expectedToken) {
   if (!body || typeof body !== 'object') return { ok: false, reason: 'bad-body' }
   const token = String(body.token ?? '')
   if (!expectedToken || token !== expectedToken) return { ok: false, reason: 'bad-token' }
   const action = String(body.action ?? '').trim()
   if (!action) return { ok: false, reason: 'no-action' }
-  // selector 可以为空（比如 navigate 没有目标元素），超长则截断而不是拒绝：
-  // 拒绝会让整条高亮静默消失，而这本来就是"尽力而为"的功能。
   const selector = String(body.selector ?? '').slice(0, 2000)
   const label = String(body.label ?? '').slice(0, 200)
   const seq = Number(body.seq)

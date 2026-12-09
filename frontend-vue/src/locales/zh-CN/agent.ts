@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   tool_calls: "## 工具调用记录",
   agent_is_running_llm_reasoning_tool_calls: "Agent 正在执行…（LLM 推理 + 工具调用）",
@@ -204,16 +203,13 @@ export default {
   skill_mcp_tool: "skill 技能 mcp 工具",
   system_prompt_auto_filled_overridable: "System Prompt（自动填入，可覆盖）",
   tools_is_not_a_valid_json_array: "tools 不是合法的 JSON 数组",
-  // ── M7c：人工介入待办收件箱（跨进程的 awaiting_input 票） ──
   pending_interactions_title: "待你处理",
   interaction_answered_waiting: "已答复，下一次发送即从暂停处继续",
   interaction_continue_message: "（已处理待确认项，请继续）",
-  // ── M15c：任务线预算耗尽的提额待办 ──
   budget_exhausted_summary: "这条任务线已花 {spent} token，上限 {cap}",
   budget_new_cap_label: "新上限（token）",
   budget_submit: "提额并继续",
   budget_invalid_cap: "请输入大于 0 的整数",
-  // ── Super-agent 接管配置（/agents 的配置 TabPane）──
   superagent_title: "Super-agent 接管",
   superagent_sub: "在指定会话上周期性地让 Agent 自主巡检并推进任务",
   superagent_disabled_hint: "默认关闭。开启后 Agent 会按节拍持续运行，产生实际调用费用。",
@@ -260,7 +256,6 @@ export default {
   superagent_overlay_unlimited: "不限",
   superagent_budget_exhausted_notice: "接管已按预算上限自动停止（token_cap 已用尽）",
 
-  // ── Super-agent 接管面板（TakeoverPanel.vue）──
   superagent_load_failed: "读取接管配置失败。",
   superagent_settings_saved: "接管总开关与全局参数已保存。",
   superagent_settings_save_failed: "保存接管总开关失败。",
@@ -327,7 +322,6 @@ export default {
   superagent_verdict_disabled: "已关闭",
   superagent_interrupt_disabled: "已打断接管，这条一次性任务随之关闭。",
 
-  // ── 双栏工作台（Agents / Skills 重构）──
   group_all: "全部",
   group_mine: "我的",
   group_team: "团队共享",
@@ -358,7 +352,6 @@ export default {
   list_count_n: "{n} 个",
   skill_usage: "被引用",
 
-  // ── 子 Agent 时间线卡片 ──
   subagent_card_task: "任务摘要",
   subagent_card_last_output: "最近输出",
   subagent_card_view: "查看",
@@ -367,13 +360,11 @@ export default {
   subagent_card_budget: "↑{input} · ↓{output} · {steps} 步",
   subagent_card_children_n: "{n} 个子任务",
   subagent_card_depth: "第 {n} 层",
-  // 输出区的层级面包屑：根是主会话，祖先可点
   subagent_breadcrumb_root: "主会话",
   subagent_breadcrumb_aria: "会话层级",
   subagent_card_retry_hint: "按原任务直接重跑；后端拒绝时把任务放回输入框由你决定",
   subagent_card_retry_default: "{name} 的子任务失败了，请重新执行。",
   subagent_card_empty_summary: "（还没有摘要，点开看事件流）",
-  // ── P0-2：真实重跑 / 失败率 / 预算超限 ──
   subagent_rerun_started: "已按原任务重新派发：{run}",
   subagent_steer_placeholder: "给这个子 Agent 追加一条指令（下一轮生效）",
   subagent_dispatch: "委派",
@@ -400,8 +391,6 @@ export default {
   subagent_failure_rate_hint: "近 24 小时：{failed}/{total} 条子 Agent 失败或失联",
   subagent_budget_exceeded: "预算超限",
   subagent_budget_exceeded_hint: "这条子 Agent 撞上了预算上限（tokens / 时长 / 费用），有产出但不完整；可提额后重跑",
-  // ── 两栏工作台（Agents / Skills 重构）──
-  // 左栏列表、右栏详情，窄屏回退单栏。文案集中在这里，模板不写死中文。
   list_pane_title: "Agent 列表",
   group_filter_label: "按分组筛选",
   filter_all: "全部",
@@ -417,7 +406,6 @@ export default {
   skill_md_preview: "SKILL.md 正文",
   skill_no_preview: "该技能没有可预览的正文",
   source_shared: "公共共享",
-  // ── P1-2：来源分组 / 触发策略 / 升级 ──
   origin_label: "来源",
   origin_market: "市场安装",
   origin_local: "本地",

@@ -1,9 +1,3 @@
-/**
- * admin 域文案（管理后台页面）。
- *
- * 含 {占位符} 的文案**必须**登记在域文件里：vue-i18n 在 key 不存在时
- * 会原样返回 key 并跳过插值，界面上就会显示成 `{name}（已配置 Key）`。
- */
 export default {
   table_label: '数据表格',
   providers: {
@@ -15,7 +9,6 @@ export default {
     base_url: 'Base URL',
     empty: '暂无服务商密钥',
     empty_hint: '添加服务商密钥后，可在此管理状态、端点与流量权重。',
-    /** {name} = provider 名称 */
     configuredName: '{name}（已配置 Key）',
   },
   keyCategories: {
@@ -262,7 +255,6 @@ export default {
   redis_latency: "Redis 延迟",
   userinfo_endpoint_override: "Userinfo 端点覆盖",
   user_3: "🧑 用户",
-  // ── D1：系统自诊断 ──
   diagnostics: "系统诊断",
   diagnostics_desc: "检查配置与依赖，回答“配了但不生效”这类问题。",
   diagnostics_empty: "没有可展示的诊断项。",
@@ -275,7 +267,6 @@ export default {
   diag_category_config: "配置卫生",
   diag_category_capability: "能力可用性",
   diag_category_other: "其它",
-  // ── P0-1：聚合清单（schema / 必需表 / 知识库 / 检查点 / 依赖）──
   diag_summary_title: "生效清单",
   diag_summary_desc: "一眼看清哪几件事「配了但没生效」；每一项都给出修复指引。",
   diag_summary_unavailable: "诊断清单加载失败",
@@ -283,14 +274,12 @@ export default {
   diag_sum_status_ok: "正常",
   diag_sum_status_warn: "可疑",
   diag_sum_status_error: "异常",
-  // unknown ≠ 有问题：它是"看不见"（引擎/数据库没起来），处置正好相反。
   diag_sum_status_unknown: "未知",
   diag_sum_key_schema: "Schema 版本",
   diag_sum_key_tables: "必需数据表",
   diag_sum_key_knowledge: "知识库服务",
   diag_sum_key_checkpoints: "检查点保护",
   diag_sum_key_deps: "Python 依赖通道",
-  // ── LLM 熔断：读数与手动恢复 ──
   breaker_title: "LLM 熔断",
   breaker_desc: "每个服务商各自的熔断状态；聊天与向量化是两张独立的表。",
   breaker_col_provider: "服务商",
@@ -309,7 +298,6 @@ export default {
   breaker_state_half_open: "半开",
   breaker_state_open: "熔断",
   breaker_state_unknown: "未知",
-  // ── D3：用量目录 ──
   usage_catalog: "用量目录",
   usage_catalog_desc: "按天 / 模型 / 用户看 token 与成本的构成 —— 配额用量回答“还剩多少”，这里回答“花在哪”。",
   usage_total: "合计",
@@ -321,7 +309,6 @@ export default {
   usage_group_day: "日期",
   usage_group_model: "模型",
   usage_group_user: "用户",
-  // ── 发票审核（P1-2 管理端） ──
   invoice_review: "发票审核",
   invoice_review_desc: "用户提交的开票申请。默认只看待审，审核后不可撤销 —— 通过即视为已线下开票。",
   invoice_review_filter_pending: "待审核",
@@ -347,7 +334,6 @@ export default {
   invoice_status_pending: "待审核",
   invoice_status_approved: "已通过",
   invoice_status_rejected: "已驳回",
-  // ── 新用户引导漏斗（P0-3 验收「完成率可查」） ──
   onboarding_funnel_title: "新用户引导完成率",
   onboarding_funnel_entered: "进入引导",
   onboarding_funnel_finished: "走完流程",
@@ -356,7 +342,6 @@ export default {
   onboarding_funnel_skipped: "跳过",
   onboarding_funnel_pending: "待办",
   onboarding_funnel_empty: "还没有用户进入引导 —— 该统计只覆盖本功能上线后注册的新账号。",
-  // ── 套餐目录管理（P2-2c） ──
   packages_admin_title: "套餐目录",
   packages_admin_desc: "这里配置的套餐会直接出现在用户的「套餐包」页并影响真实收款。改价不影响已售出的权益 —— 购买时已做快照。",
   packages_admin_new: "新建套餐",
@@ -393,9 +378,6 @@ export default {
   packages_admin_restored_msg: "套餐已重新上架",
   packages_admin_required_hint: "请填写名称与有效天数，并确认标识、价格、Credits 均合法",
   packages_admin_disable_hint: "下架后用户侧不再展示，已售出的权益不受影响。",
-  // ── 资源市场「外部源」配置（后台） ──
-  // 文案里的两个"必须说清"：① 初装默认关闭、开启后本机将访问第三方 URL；
-  // ② allow_user_sources 等于把 SSRF 面变成自助入口，所以默认不开放。
   market: {
     page_title: "资源市场 · 外部源",
     page_desc: "外部源决定资源市场除内置目录外还能从哪里取内容。默认全部关闭：开启后本机才开始访问第三方 URL。",
@@ -438,7 +420,6 @@ export default {
   share_untitled: "（无标题会话）",
   share_load_failed: "读取分享列表失败",
   share_revoke_failed: "撤销分享失败",
-  // ── P1-8 分享运营：访问统计 / 批量撤销 ──
   share_col_views_24h: "24 小时访问",
   share_col_views_total: "累计访问",
   share_col_last_viewed: "最近访问",
@@ -455,8 +436,6 @@ export default {
   share_bulk_done: "已撤销 {n} 条分享",
   share_bulk_partial: "有 {n} 条未能撤销（已撤销或不在本租户）",
   share_bulk_failed: "批量撤销失败",
-  // ── 「服务」页：这台机器对谁可见 ──
-  // 两句必须说清的话：① 监听地址改了要重启网关；② 只绑回环时其它设备连不上。
   userAdmin: {
     page_title: "用户管理",
     page_desc: "团队成员的账号在这里统一创建与管理；初始密码只展示一次，首次登录必须改密。",
@@ -558,8 +537,6 @@ export default {
     save_failed: "保存服务配置失败",
     refresh: "刷新",
   },
-  // ── 「知识库」页：索引服务用本地模式还是外部 pageindex 服务 ──
-  // 两句必须说清的话：① 保存了不等于引擎已采纳；② 本地模式的地址不由页面决定。
   knowledge: {
     page_title: "知识库",
     page_desc: "决定知识库的索引与检索由谁执行：本机内置服务，还是你指定的 pageindex 服务。",
@@ -594,7 +571,6 @@ export default {
     saved_mode: "模式",
     saved_url: "服务地址",
   },
-  // ── Python 依赖管理（pip 包） ──
   deps_title: "Python 依赖管理",
   deps_desc: "查看、搜索、安装与卸载引擎解释器里的 pip 包。安装会改变整台机器共享的运行环境，请确认后再执行。",
   deps_python_version: "Python {version}",
@@ -638,14 +614,12 @@ export default {
   deps_load_failed: "读取已安装包失败",
   deps_action_failed: "操作失败，请稍后重试",
 
-  // ── 安装二次确认 ──
   deps_install_confirm_title: "确认安装依赖",
   deps_install_confirm_ok: "确认安装",
   deps_install_confirm_spec: "将以以下规格执行 pip install：",
   deps_install_confirm_warning: "这会修改引擎自身的运行环境（整台机器共享），装上或升级的包可能影响其它功能，完成后需要重启引擎才完全生效。",
   deps_install_confirm_snapshot: "执行前会自动创建一份快照，出问题可以从快照恢复。",
 
-  // ── 快照与回滚 ──
   deps_snapshot_title: "快照与回滚",
   deps_snapshot_desc: "安装 / 卸载 / 恢复之前都会自动拍一份快照，也可以手动创建；只保留最近 {retention} 份（更旧的会被清理）。",
   deps_snapshot_create: "创建快照",
@@ -671,14 +645,11 @@ export default {
   deps_restore_missing: "将安装（现在缺失，{count} 个）",
   deps_restore_changed: "将改版本（{count} 个）",
 
-  // ── 变更后的重启提示与冲突前置检 ──
   deps_restart_banner: "依赖已变更，需重启引擎生效",
   deps_restart_banner_desc: "安装 / 卸载 / 恢复只改了磁盘上的 site-packages，引擎进程里已加载的模块仍是旧版本。请重启 Python 引擎（桌面版：退出并重新打开应用；服务端：重启引擎进程）后再使用。",
   deps_restart_banner_ack: "已完成重启并刷新",
   deps_conflict_title: "检测到依赖冲突，操作已被拒绝",
   deps_snapshot_storage_file: "数据库不可用：快照已退化为本机文件存储，换一个引擎副本可能看不到这份历史。",
-  // ── 运行时监控（性能 / 队列 / 缓存）──
-  // 口径：未知一律显示「—」，不用 0 顶替（见 components/admin/monitor/format.ts）。
   monitor_status_ok: "数据完整",
   monitor_status_partial: "部分数据不可用",
   monitor_status_unavailable: "数据不可用",
@@ -790,7 +761,6 @@ export default {
   monitor_redis_hit_trend: "Redis 命中率趋势",
   monitor_llm_hit_trend: "LLM 命中率趋势",
 
-  // 人格管理（原「行为塑形」的后台落点）
   persona_title: "人格管理",
   persona_hint: "维护对话里可切换的人格；未选择时使用默认人格（没有默认则不注入）",
   persona_add: "新增人格",

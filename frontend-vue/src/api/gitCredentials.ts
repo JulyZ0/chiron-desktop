@@ -1,9 +1,3 @@
-/**
- * 用户 Git 凭据（N8）。
- *
- * **响应里永远没有密钥**：列表/详情的类型刻意不包含 token/password/private_key。
- * 密钥只出现在 create / rotate 的**入参**里，提交后不再回传。
- */
 import { api } from './index'
 
 export type GitCredentialKind = 'https_token' | 'https_basic' | 'ssh_key'
@@ -28,7 +22,6 @@ export interface GitCredentialInput {
   kind: GitCredentialKind
   host: string
   username?: string
-  /** 三者按 kind 选一个；提交后不再回传 */
   token?: string
   password?: string
   private_key?: string

@@ -1,10 +1,3 @@
-/**
- * health 域：系统自检面板（P1-9）。
- *
- * 面板在三个入口复用（首页抽屉 / 设置顶部 / 欢迎引导第一步之后），因此文案
- * 不放在任何单个页面里。域前缀 `health.` 已登记在 scripts/check-i18n-keys.mjs
- * 的 DOMAIN_PREFIXES 中 —— 三语必须一一对应，缺键会直接失败。
- */
 export default {
   title: '系统自检',
   entry: '系统自检',

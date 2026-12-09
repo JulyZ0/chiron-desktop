@@ -1,20 +1,4 @@
 <script setup lang="ts">
-/**
- * 用户级 API Key 自助管理（P1-3 / T2）。
- *
- * 与 `views/admin/ProvidersView.vue` **不是同一个东西**：那个页面管的是 LLM 供应商
- * 密钥池（`/v1/admin/api-keys`，带 provider / base_url / weight），属于平台运营配置，
- * 普通用户不该看到。本页打的是 `/v1/api-keys`，管的是「我自己的账号能用来调网关的
- * 凭证」，越权由后端 SQL 里的 `user_id = $1` 挡住。
- *
- * 两条硬约束决定了这个页面的形态：
- *
- * 1. **明文只出现一次**。后端只在 POST 响应里给 `key`，之后列表永远不含它，库里
- *    只有 sha256。所以创建成功后必须停在弹窗里让用户复制，关掉就等于永久丢失 ——
- *    这是页面最重要的一条交互，不能被「创建成功」的 toast 一笔带过。
- * 2. **已吊销的 key 保留展示**。用户需要看到「这把是我上周停掉的」，否则会以为
- *    自己从没创建过，进而重复创建。
- */
 import { copyTextOrThrow } from '../utils/clipboard'
 import { ref, computed, onMounted } from 'vue'
 import { Table, Button, Input, Modal, Tag, message, Popconfirm, Alert, Spin } from 'ant-design-vue'
@@ -33,28 +17,11 @@ import { API_URL } from '../api'
 
 const { t } = useI18n()
 
-/**
- * 示例里的基地址。
- *
- * 取 `API_URL`（桌面壳注入的本地网关地址 / 部署时的 VITE_API_URL），而不是写死
- * `http://localhost:8080`：本地网关的端口是**每次启动现挑的**（实测 38078 → 58539），
- * 写死一个数字必然过期，用户照抄只会得到"连不上"，反而更像"这个功能坏了"。
- *
- * 取不到时退回占位符，让示例仍然可读（而不是拼出 `/v1/models` 这种半截 URL）。
- */
 const usageBaseUrl = computed(() => {
   const base = String(API_URL || '').trim().replace(/\/+$/, '')
   return base || 'http://127.0.0.1:<port>'
 })
 
-/**
- * 两段示例命令。
- *
- * 放在 computed 里而不是直接写在模板的 `<pre>` 里：模板里的续行会被
- * `vue/html-indent` 判成缩进错误（要求与 `<pre>` 对齐），而这些反斜杠续行**必须**
- * 顶格 —— 多两个空格就是一条语法错误的 shell 命令。让模板只做插值，命令的空白
- * 就完全由这里掌控。
- */
 const usageModelsCmd = computed(
   () => `curl -H "X-API-Key: <your key>" \\\n  ${usageBaseUrl.value}/v1/models`,
 )
@@ -70,11 +37,9 @@ const usageChatCmd = computed(
 const keys = ref<UserAPIKey[]>([])
 const loading = ref(false)
 
-// ── 创建 ──
 const createOpen = ref(false)
 const createName = ref('')
 const creating = ref(false)
-/** 创建成功后拿到的明文。非空时弹窗切换成「请立刻复制」形态，不再可提交。 */
 const createdPlain = ref('')
 const copied = ref(false)
 
@@ -87,12 +52,6 @@ function openCreate() {
   createOpen.value = true
 }
 
-/**
- * 关闭创建弹窗。
- *
- * 明文还没被复制就关闭要二次确认 —— 关掉之后后端再也给不出这把 key 的明文，
- * 用户只能吊销重建。这个拦截的成本很低，但能避免一次真正的麻烦。
- */
 function closeCreate() {
   if (createdPlain.value && !copied.value) {
     Modal.confirm({
@@ -115,7 +74,6 @@ async function submitCreate() {
     createdPlain.value = created.key
     copied.value = false
     message.success(t('settings.user_api_key_created'))
-    // 不在这里关弹窗：明文要留在屏幕上等用户复制
     await loadKeys()
   } catch (e) {
     message.error(errorMessageText(e, t('settings.user_api_key_create_failed')))
@@ -130,12 +88,10 @@ async function copyPlain() {
     copied.value = true
     message.success(t('settings.user_api_key_copied'))
   } catch {
-    // 剪贴板不可用（非 https / 无权限）时不要假装成功：让用户自己选中复制
     message.warning(t('settings.user_api_key_copy_failed'))
   }
 }
 
-// ── 列表 ──
 
 async function loadKeys() {
   loading.value = true
@@ -162,7 +118,6 @@ function formatTime(v?: string): string {
   return v ? dayjs(v).format('YYYY-MM-DD HH:mm') : ''
 }
 
-// 列标题要在 computed 里取 t()：直接写在 const 里会固化首次渲染的语言。
 const columns = computed(() => [
   { title: t('settings.user_api_key_col_name'), dataIndex: 'name', key: 'name' },
   { title: t('settings.user_api_key_col_created'), dataIndex: 'created_at', key: 'created_at', width: 180 },
@@ -188,13 +143,6 @@ onMounted(loadKeys)
       style="margin-bottom: 16px"
     />
 
-    <!-- 如何调用：实测链路可用（创建 → 带 key 调业务端点 → 吊销后立即 401），
-         但此前页面上没有任何示例，用户拿到 key 也不知道怎么用 —— 这条提示补的就是
-         那一步。示例里的 key 用占位符，不复制任何真实凭据。
-
-         两个示例缺一不可：`/v1/models` 只证明"key 是通的"，而用户真正想做的事是
-         **跑一次推理**，那走的是 `/v1/chat/completions`（OpenAI 兼容形状）。只给
-         前者，用户会以为这个 key 只能查清单。 -->
     <div class="usage-block">
       <div class="usage-title">
         {{ $t('settings.user_api_key_usage_title') }}
@@ -254,8 +202,6 @@ onMounted(loadKeys)
           <span class="key-time">{{ formatTime(record.created_at) || '—' }}</span>
         </template>
         <template v-else-if="column.key === 'last_used_at'">
-          <!-- 后端目前从不回写这一列，如实显示「从未使用」而不是留空 ——
-               空单元格会被读成「加载失败」 -->
           <span class="key-time">
             {{ formatTime(record.last_used_at) || $t('settings.user_api_key_never_used') }}
           </span>
@@ -303,7 +249,6 @@ onMounted(loadKeys)
       :mask-closable="false"
       @cancel="closeCreate"
     >
-      <!-- 阶段一：填名字 -->
       <template v-if="!createdPlain">
         <div class="create-field">
           <label class="create-label">{{ $t('settings.user_api_key_name') }}</label>
@@ -331,7 +276,6 @@ onMounted(loadKeys)
         </div>
       </template>
 
-      <!-- 阶段二：明文只此一次 -->
       <template v-else>
         <Alert
           type="warning"
@@ -393,8 +337,6 @@ onMounted(loadKeys)
   margin-bottom: 12px;
 }
 
-/* 「如何调用」示例：整块用次级底色，和上方 Alert 拉开层次，
-   避免示例代码被当成又一条提示语扫过去。 */
 .usage-block {
   margin-bottom: 16px;
   padding: 12px 14px;
@@ -418,8 +360,6 @@ onMounted(loadKeys)
   line-height: 1.6;
 }
 
-/* 两个示例各有一个小标题：没有它，两段 pre 会连成一块，读者分不清哪段是
-   "查清单"、哪段是"真跑一次推理"。 */
 .usage-subtitle {
   margin: 10px 0 6px;
   font-size: var(--fs-sm);

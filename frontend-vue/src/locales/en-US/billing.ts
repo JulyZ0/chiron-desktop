@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   budget_scope_user: "Personal",
   budget_scope_tenant: "Team",

@@ -7,8 +7,6 @@ import (
 	"strings"
 )
 
-// dingtalkWebhookHosts is the sessionWebhook hostname allowlist. DingTalk
-// supplies this callback URL, and replies must never be redirected elsewhere.
 var dingtalkWebhookHosts = []string{"api.dingtalk.com", "oapi.dingtalk.com"}
 
 func (a *adapter) validDingtalkWebhook(raw string) bool {
@@ -27,8 +25,6 @@ func (a *adapter) validDingtalkWebhook(raw string) bool {
 	return false
 }
 
-// webhookClient clones the shared client so redirect policy is scoped to
-// webhook sends. Every hop is revalidated and retains net/http's 10-hop limit.
 func (a *adapter) webhookClient() *http.Client {
 	client := *a.httpClient
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {

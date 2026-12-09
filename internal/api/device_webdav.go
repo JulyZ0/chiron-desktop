@@ -1,14 +1,5 @@
 package api
 
-// ── 设备项目 WebDAV facade（R2 spike）──
-//
-// 目标：让服务端把 client 项目挂成普通目录（rclone mount / WinFsp），Python 工具零改动。
-// 这里用标准库之外的 `golang.org/x/net/webdav` 实现 FileSystem，所有操作经设备桥：
-//
-//	WebDAV 客户端 (rclone) ──► /v1/device-webdav/<projectID>/ ──► deviceHub ──► 用户设备
-//
-// 仅内部令牌可访问（与 engine-config 同口径），且只接受 provider=client 的项目。
-// 写入采用整文件缓冲后回写；spike 上限 32MiB/文件，超限显式报错（避免打爆网关内存）。
 
 import (
 	"bytes"
@@ -34,18 +25,12 @@ import (
 
 const webdavMaxWriteBytes = 32 << 20
 
-// H55 失败语义：
-//   - 设备端列表被截断时**不能**把半份列表当成完整目录返回 —— 上层会据此认为
-//     "文件不存在"并可能删除/覆盖真实内容，所以直接让遍历失败。
-//   - 写入必须带 ExpectedHash（OpenFile 时看到的版本），设备端原子校验；
-//     冲突返回 412，而不是静默 last-write-wins。
 var (
 	errDeviceListTruncated   = errors.New("device directory listing is truncated by the device bridge; refusing to serve a partial listing")
 	errDeviceWriteConflict   = errors.New("device write conflict: file changed since this upload started")
 	errDeviceHashUnsupported = errors.New("device bridge does not support the hash op")
 )
 
-// deviceWebDAVWriteConflicts 统计 hash 冲突次数（诊断与回归测试用）。
 var deviceWebDAVWriteConflicts atomic.Int64
 
 func deviceWebDAVWriteConflictCount() int64 {
@@ -101,8 +86,6 @@ func (fs *deviceWebDAVFS) abs(name string) (string, bool) {
 	return joinClientPath(fs.root, rel)
 }
 
-// hash 读取设备端文件的 sha256（用作 ETag 与 ExpectedHash）。
-// exists=false 表示设备上没有这个文件；这两种情况都不算错误。
 func (fs *deviceWebDAVFS) hash(ctx context.Context, abs string) (hash string, exists bool, err error) {
 	resp, err := fs.call(ctx, deviceOpRequest{Op: "hash", Path: abs})
 	if err != nil {
@@ -118,23 +101,14 @@ func (fs *deviceWebDAVFS) hash(ctx context.Context, abs string) (hash string, ex
 	return hash, hash != "", nil
 }
 
-// ── 单次 PUT 的共享上下文 ──
-//
-// webdav.Handler 把 status 映射写死在源码里（OpenFile 失败 → 404、Close 失败 → 405），
-// 而 H55 要求 hash 冲突必须是 412。这里不改 handler：FS 检出冲突后把原因记进 state，
-// 由 deviceWebDAVStatusWriter 在写 header 时改写状态码。这样 LOCK/UNLOCK、PROPFIND、
-// MOVE 等既有语义都不受影响。
 type deviceWebDAVWriteStateKey struct{}
 
 type deviceWebDAVWriteState struct {
 	mu          sync.Mutex
 	ifMatch     string
 	ifNoneMatch string
-	// newHash 是写入成功后设备返回的新 hash，用作响应 ETag。
 	newHash string
-	// conflict 非空表示本次写入应返回 412。
 	conflict string
-	// replayed 表示命中"内容已一致"的重试，未真正写入。
 	replayed bool
 }
 
@@ -184,9 +158,6 @@ func (s *deviceWebDAVWriteState) snapshot() (conflict, newHash string, replayed 
 	return s.conflict, s.newHash, s.replayed
 }
 
-// deviceWebDAVStatusWriter 把 FS 检出的 hash 冲突改写成 412，并在成功时用
-// 内容 hash 覆盖 handler 的启发式 ETag（handler 用 ModTime+Size 算，设备侧拿不到
-// 稳定的 mtime，那个 ETag 每次都不一样，客户端无法拿来做 If-Match）。
 type deviceWebDAVStatusWriter struct {
 	http.ResponseWriter
 	state       *deviceWebDAVWriteState
@@ -201,12 +172,10 @@ func (w *deviceWebDAVStatusWriter) WriteHeader(code int) {
 	conflict, newHash, replayed := w.state.snapshot()
 	switch {
 	case conflict != "":
-		// 冲突时 handler 可能已经写过 ETag，必须清掉，避免客户端缓存一个假版本。
 		w.Header().Del("ETag")
 		w.Header().Set("X-Chiron-Device-Conflict", conflict)
 		code = http.StatusPreconditionFailed
 	case replayed:
-		// 幂等重放：告诉客户端"内容已经是你要的"，便于区分真实写入与重试。
 		w.Header().Set("X-Chiron-Device-Write", "replayed")
 	case newHash != "":
 		w.Header().Set("X-Chiron-Device-Write", "written")
@@ -220,7 +189,6 @@ func (w *deviceWebDAVStatusWriter) Write(p []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	if conflict, _, _ := w.state.snapshot(); conflict != "" {
-		// 错误体已经无意义（状态被改写成 412），丢弃以免污染响应。
 		return len(p), nil
 	}
 	return w.ResponseWriter.Write(p)
@@ -236,12 +204,6 @@ func (w *deviceWebDAVStatusWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-// ── 读侧：目录遍历必须整体失败 ──
-//
-// PROPFIND 的响应是**边遍历边写**：handler 先写 multistatus 头，再逐目录写 entry。
-// 列表被截断要等到 Readdir 才知道，那时 header 已经发出，改成 500 也追不回来
-// （客户端只看到"207 + 空目录"，比报错更危险）。所以 PROPFIND 先缓冲，handler
-// 结束后再决定是回放还是整体 500。
 const deviceWebDAVDebufferedResponseLimit = 16 << 20
 
 type deviceWebDAVReadStateKey struct{}
@@ -343,7 +305,6 @@ func (w *deviceWebDAVDeferredWriter) startStream() {
 	}
 }
 
-// commit 在 handler 返回后落盘：截断 ⇒ 500（丢弃半份列表），否则原样回放。
 func (w *deviceWebDAVDeferredWriter) commit(truncatedPath string) {
 	if w.streamed {
 		return
@@ -433,7 +394,6 @@ func (fs *deviceWebDAVFS) OpenFile(ctx context.Context, name string, flag int, p
 		f.dirty = true
 	}
 	if writable {
-		// 先固定"我要覆盖的版本"：Close 时作为 ExpectedHash 交给设备端原子校验。
 		if err := f.loadBaseVersion(ctx); err != nil {
 			return nil, err
 		}
@@ -451,11 +411,6 @@ func (fs *deviceWebDAVFS) OpenFile(ctx context.Context, name string, flag int, p
 	return f, nil
 }
 
-// loadBaseVersion 读取设备端当前内容 hash，作为本次写入的并发基线。
-//
-// 读不到就不写：写侧唯一的保护就是这个基线，拿不到基线时放行等于回到
-// "并发编辑静默覆盖"。仅当设备端明确不支持 hash op（老版本桌面端）时降级，
-// 并留一条告警，避免整条写入通路直接不可用。
 func (f *deviceWebDAVFile) loadBaseVersion(ctx context.Context) error {
 	hash, exists, err := f.fs.hash(ctx, f.abs)
 	if errors.Is(err, errDeviceHashUnsupported) {
@@ -482,7 +437,6 @@ type deviceWebDAVFile struct {
 	info     os.FileInfo
 	dirs     []os.FileInfo
 	dirPos   int
-	// baseHash/baseExists 是 OpenFile 时设备上的版本，写入时作为 ExpectedHash。
 	baseHash   string
 	baseExists bool
 }
@@ -509,9 +463,6 @@ func (f *deviceWebDAVFile) Readdir(count int) ([]os.FileInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 设备端超过列举上限时会置 truncated。此时 Entries 只是**前 N 项**：
-		// 把它当完整目录返回，会让客户端以为其余文件不存在（并可能据此删除/覆盖），
-		// 所以宁可直接失败，让 rclone/PROPFIND 显式报错。
 		if resp.Truncated {
 			slog.Warn("device webdav: directory listing truncated by device bridge, refusing partial listing",
 				"path", abs, "entries", len(resp.Entries))
@@ -609,15 +560,12 @@ func (f *deviceWebDAVFile) Close() error {
 		return err
 	}
 	if !f.dirty {
-		// 命中幂等重放：内容已经与本次上传一致，不再写一次。
 		return nil
 	}
 	req := deviceOpRequest{
 		Op:      "write",
 		Path:    f.abs,
 		DataB64: base64.StdEncoding.EncodeToString(f.buf),
-		// 即使客户端没带 If-Match，也按"打开时看到的版本"做条件写：
-		// 设备端在真正落盘前原子比对 expected_hash，冲突即拒绝。
 		ExpectedHash: f.baseHash,
 	}
 	resp, err := f.fs.call(f.ctx, req)
@@ -638,14 +586,6 @@ func (f *deviceWebDAVFile) Close() error {
 	return nil
 }
 
-// checkWritePreconditions 处理客户端带来的条件头（If-Match / If-None-Match: *）。
-//
-// 判定口径：
-//   - 冲突且内容已经与本次上传一致 ⇒ 视为幂等重放，直接成功，不重复写；
-//   - 冲突且内容不同 ⇒ 412（由 status writer 改写），绝不静默覆盖；
-//   - 客户端用别的 ETag 形式（非 64 位 hex，例如其它 WebDAV 实现的启发式 ETag）
-//     ⇒ 不据此拒绝：那种 ETag 在本 facade 里无法验证，强行比较会把正常写全拒掉。
-//     无条件头时仍由 ExpectedHash 兜住真正的并发覆盖。
 func (f *deviceWebDAVFile) checkWritePreconditions() error {
 	state := deviceWebDAVWriteStateFrom(f.ctx)
 	if state == nil {
@@ -689,7 +629,6 @@ func (f *deviceWebDAVFile) checkWritePreconditions() error {
 		return nil
 	}
 	if f.baseExists && f.bufferHash() == f.baseHash {
-		// 同一份内容重试：第一次其实已经写成功（或别处已写入同样内容），幂等返回成功。
 		f.dirty = false
 		state.markReplayed()
 		return nil
@@ -706,8 +645,6 @@ func (f *deviceWebDAVFile) conflict(reason string) error {
 	return errDeviceWriteConflict
 }
 
-// markConflictOnDeviceChanged 是设备端拒绝写入（expected_hash 已过期）时的标记：
-// 计数已由调用方 +1，这里只把 412 的原因交给 status writer。
 func (f *deviceWebDAVFile) markConflictOnDeviceChanged() {
 	if state := deviceWebDAVWriteStateFrom(f.ctx); state != nil {
 		state.markConflict("expected_hash mismatch on device")
@@ -722,7 +659,6 @@ func (f *deviceWebDAVFile) bufferHash() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// isDeviceConflict 识别设备端返回的 hash 冲突（device-fs.cjs: expected_hash 不匹配）。
 func isDeviceConflict(err error) bool {
 	if err == nil {
 		return false
@@ -730,7 +666,6 @@ func isDeviceConflict(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "conflict")
 }
 
-// deviceWebDAVETagHash 是"内容 hash 形式"的 ETag：64 位小写 hex，可带双引号或 W/ 前缀。
 func isContentHashToken(token string) bool {
 	if len(token) != 64 {
 		return false
@@ -752,7 +687,6 @@ func matchNoneStar(header string) bool {
 	return false
 }
 
-// parseETagList 把 If-Match/If-None-Match 拆成小写 token，去掉 W/ 与引号。
 func parseETagList(header string) []string {
 	header = strings.TrimSpace(header)
 	if header == "" {
@@ -801,10 +735,8 @@ func isDeviceNotFound(err error) bool {
 		strings.Contains(msg, "enoent")
 }
 
-// 共享锁表：rclone 对同一项目会并发读写；锁路径里已带 projectID，不会跨项目串。
 var deviceWebDAVLockSystem = webdav.NewMemLS()
 
-// DeviceWebDAVHandler 暴露 `/v1/device-webdav/{projectID}/...`，由 internalTokenMW 包裹。
 func DeviceWebDAVHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rest := strings.TrimPrefix(r.URL.Path, "/v1/device-webdav/")
@@ -828,9 +760,6 @@ func DeviceWebDAVHandler() http.HandlerFunc {
 	}
 }
 
-// serveDeviceWebDAV 是 facade 的实际装配点（拆出来便于测试直接注入 fs）。
-//
-// PUT 额外挂一层 state：FS 检出 hash 冲突后要把状态码改写成 412。
 func serveDeviceWebDAV(w http.ResponseWriter, r *http.Request, prefix string, fs *deviceWebDAVFS) {
 	h := &webdav.Handler{
 		Prefix:     prefix,

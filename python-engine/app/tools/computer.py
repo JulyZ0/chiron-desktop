@@ -1,18 +1,3 @@
-"""Windows desktop control tools backed by UIAutomation.
-
-替代 ZCode 的 ``computer-use`` MCP：ZCode 那套依赖 ``node-repl-host`` + 签名原生
-addon + 权限 broker，无法在 Chiron 内直接复用。这里用 Windows UIAutomation
-（``uiautomation``）提供 accessibility-first 的等价工具面：
-
-- ``computer_list_windows`` / ``computer_get_app_state``：观察
-- ``computer_click`` / ``computer_type`` / ``computer_set_value`` / ``computer_key`` /
-  ``computer_scroll``：操作
-- ``computer_screenshot``：像素兜底
-
-所有动作都是 ``external`` 级（需要人工确认 + 二次校验）；``credential=isolated``
-下整体禁用 —— 屏幕与桌面应用里能看到用户的凭据。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -30,7 +15,7 @@ _MAX_ELEMENTS = 300
 
 
 class ComputerUnavailableError(RuntimeError):
-    """非 Windows / uiautomation 未安装 / 目标窗口不存在。"""
+    pass
 
 
 def _auto() -> Any:
@@ -257,7 +242,6 @@ async def _run(fn: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
     return await asyncio.to_thread(fn, *args, **kwargs)
 
 
-# ── 工具实现 ──────────────────────────────────────────────────
 
 
 async def computer_list_windows() -> dict[str, Any]:
@@ -320,7 +304,6 @@ async def computer_screenshot() -> dict[str, Any]:
     return await _run(_screenshot_sync)
 
 
-# ── 注册 ──────────────────────────────────────────────────────
 
 _TOOL_DEFS: list[tuple[str, str, dict[str, Any], list[str], Any]] = [
     ("computer_list_windows", "List visible desktop windows", {}, [], computer_list_windows),

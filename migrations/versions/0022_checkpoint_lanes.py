@@ -1,22 +1,3 @@
-"""检查点 v2：分支车道、段、转移边、D+ raw 与文件系统元数据。
-
-实现与不变量见 `internal/api/checkpoint_restore.go` 与 `python-engine/app/agent/git_checkpoint.py`。
-本迁移只做结构与回填，不改变现有读写路径：
-
-- `checkpoint_lanes`：按 `(workspace, repo_key, branch, detached_sha)` 分支车道；
-- `checkpoint_transitions`：lane 之间的切换边；
-- `project_checkpoints` 扩列：lane/segment/trigger/parent/branch/head；
-- `checkpoint_raw_files`：D+ 敏感文件原始字节；
-- `checkpoint_fs_metadata`：空目录/mtime/ACL/ADS/硬链接；
-- `project_checkpoint_settings`：暂存区偏好、filter 信任、额外黑名单、元数据层级。
-
-老数据回填：
-- lane 由 `repo_key + branch_name` 派生；
-- `segment_id=0`、`trigger=kind`、`head_before/head_after=head_sha`；
-- `parent_node_id` 按同 lane 内 `created_at, seq` 的前一个节点；
-- 不同 lane 的相邻节点补一条 `detected_switch` 边。
-"""
-
 from __future__ import annotations
 
 from alembic import op
@@ -174,7 +155,6 @@ def upgrade() -> None:
         """
     )
 
-    # ── 回填 ─────────────────────────────────────────────────────────────
     op.execute(
         """
         INSERT INTO checkpoint_lanes
@@ -219,7 +199,6 @@ def upgrade() -> None:
         """
     )
 
-    # 同 lane 的父节点
     op.execute(
         """
         WITH ordered AS (
@@ -240,7 +219,6 @@ def upgrade() -> None:
         """
     )
 
-    # 不同 lane 的相邻节点补一条 detected_switch 边
     op.execute(
         """
         WITH ordered AS (

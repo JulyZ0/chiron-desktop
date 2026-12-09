@@ -12,9 +12,6 @@ import AdminTable from '@/components/admin/AdminTable.vue'
 
 import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
-// ── 实例状态 ──
-// GET /v1/admin/redis → { status, mode, pool: { hits, misses, timeouts, total_conns, idle_conns, stale_conns } }
-/** 连接池统计（GET /v1/admin/redis 的 pool） */
 interface RedisPoolStats {
   hits?: number
   misses?: number
@@ -23,7 +20,6 @@ interface RedisPoolStats {
   idle_conns?: number
   stale_conns?: number
 }
-/** GET /v1/admin/redis → { status, mode, pool } */
 interface RedisStatus {
   status?: string
   mode?: string
@@ -63,8 +59,6 @@ const poolStats = computed(() => [
   { title: t('common.hit_rate'), value: hitRate.value, precision: 2, suffix: '%' },
 ])
 
-// ── 慢日志 ──
-// GET /v1/admin/redis/slow-log → { slow_log: [...], error? }
 const slowLog = ref<Array<Record<string, unknown>>>([])
 const slowError = ref<string | null>(null)
 const slowLoading = ref(false)
@@ -117,8 +111,6 @@ function slowCellText(v: unknown): string {
   return String(v)
 }
 
-// ── FLUSH ALL ──
-// POST /v1/admin/redis/flush-all { confirm: true }
 const flushVisible = ref(false)
 const flushConfirm = ref('')
 const flushing = ref(false)
@@ -142,7 +134,6 @@ async function flushAll() {
   }
 }
 
-// ── 工具函数 ──
 function statusColor(status: string): string {
   const s = String(status || '').toLowerCase()
   if (['up', 'ok', 'running', 'connected', 'active'].includes(s)) return 'green'
@@ -190,7 +181,6 @@ onMounted(() => {
     </div>
 
     <Spin :spinning="loading && !redisData">
-      <!-- 状态卡 -->
       <Card
         :title="$t('common.instance_status')"
         style="margin-bottom: 16px"
@@ -215,7 +205,6 @@ onMounted(() => {
         />
       </Card>
 
-      <!-- 连接池统计 -->
       <Card
         :title="$t('common.connection_pool_stats')"
         style="margin-bottom: 16px"
@@ -243,7 +232,6 @@ onMounted(() => {
         </Row>
       </Card>
 
-      <!-- 慢日志 -->
       <Card :title="$t('common.slow_query_log')">
         <Alert
           v-if="slowError"
@@ -275,7 +263,6 @@ onMounted(() => {
       </Card>
     </Spin>
 
-    <!-- FLUSH ALL 确认 -->
     <Modal
       v-model:open="flushVisible"
       :title="$t('common.flush_all_confirmation')"

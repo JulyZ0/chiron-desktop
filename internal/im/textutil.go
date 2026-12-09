@@ -6,9 +6,6 @@ import (
 	"github.com/rivo/uniseg"
 )
 
-// FitGraphemeBytes returns the longest prefix that fits maxBytes without
-// splitting a grapheme cluster. If a single cluster is larger than maxBytes, it
-// returns that whole cluster so callers never emit malformed user-visible text.
 func FitGraphemeBytes(text string, maxBytes int) string {
 	if maxBytes <= 0 {
 		return ""
@@ -37,8 +34,6 @@ func FitGraphemeBytes(text string, maxBytes int) string {
 	return graphemes.Str()
 }
 
-// ClipGraphemes truncates s to at most max grapheme clusters, counting suffix
-// inside the budget when suffix is used.
 func ClipGraphemes(s string, max int, suffix string) string {
 	if max < 1 {
 		max = 1
@@ -59,9 +54,6 @@ func ClipGraphemes(s string, max int, suffix string) string {
 	return strings.Join(clusters[:keep], "") + suffix
 }
 
-// TruncateGraphemes truncates s to at most max grapheme clusters, then appends
-// suffix outside that budget. This preserves legacy preview behavior where the
-// suffix is an extra truncation marker rather than part of the display width.
 func TruncateGraphemes(s string, max int, suffix string) string {
 	if max < 0 {
 		max = 0

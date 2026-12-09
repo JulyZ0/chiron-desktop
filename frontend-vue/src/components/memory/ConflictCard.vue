@@ -67,7 +67,6 @@
       </button>
     </div>
 
-    <!-- 手动修改对话框 -->
     <div
       v-if="showManual"
       class="manual-dialog"
@@ -147,7 +146,6 @@ async function resolve(resolution: 'keep_old' | 'use_new' | 'manual', manualValu
     await resolveConflict(props.conflict.conflict_id, resolution, manualValue)
     emit('resolved', props.conflict.conflict_id)
   } catch {
-    // 静默失败，UI 保持当前状态
   } finally {
     resolving.value = false
     showManual.value = false
@@ -161,7 +159,6 @@ async function dismiss() {
     await deleteConflict(props.conflict.conflict_id)
     emit('dismissed', props.conflict.conflict_id)
   } catch {
-    // 静默失败，UI 保持当前状态
   } finally {
     resolving.value = false
   }

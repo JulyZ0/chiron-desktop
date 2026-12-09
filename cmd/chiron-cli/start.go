@@ -29,7 +29,6 @@ func init() {
 func runStart(cmd *cobra.Command, args []string) error {
 	fmt.Printf("Starting Chiron in %s mode...\n", startMode)
 
-	// Determine executable path
 	exePath, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("failed to get executable path: %w", err)
@@ -41,7 +40,6 @@ func runStart(cmd *cobra.Command, args []string) error {
 
 	switch startMode {
 	case "monolith":
-		// Start single gateway service in background
 		gatewayPath := filepath.Join(filepath.Dir(exePath), "chiron")
 		serviceCmd := exec.Command(gatewayPath)
 		serviceCmd.Env = env
@@ -51,7 +49,6 @@ func runStart(cmd *cobra.Command, args []string) error {
 		}
 
 	case "microservices":
-		// Start multiple services
 		return startMicroservices(exePath, env)
 
 	default:

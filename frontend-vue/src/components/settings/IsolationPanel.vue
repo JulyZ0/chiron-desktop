@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * 工作区隔离设置。
- *
- * 四个独立属性，而不是旧的四挡"执行隔离"：
- *   · 工作区：无 / 影子（设备级；影子按项目自动创建）；
- *   · 网络：默认 / 禁外网；
- *   · git 网络命令：允许 / 禁止（**独立于网络**，默认允许）；
- *   · 凭证：标准 / 隔离（项目密钥脱敏，需要影子）。
- *
- * 说明必须写清"挡得住什么、挡不住什么"：影子保护项目文件，不是整机沙箱。
- */
 import { computed, onMounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -37,23 +26,18 @@ const saving = ref(false)
 const loadError = ref('')
 const workspaceMode = ref<WorkspaceMode>('none')
 const networkPolicy = ref<NetworkPolicy>('default')
-// git 的网络子命令是独立一挡：默认允许。它与 networkPolicy 互不牵连 ——
-// 两者混在一起会让"禁外网"顺带把 clone/fetch 也关掉（历史缺陷）。
 const gitNetwork = ref<GitNetworkPolicy>('allow')
 const credentialPolicy = ref<CredentialPolicy>('standard')
-// D3：影子根目录。空 = 引擎侧默认（沙箱根/环境变量），所以留空是合法配置。
 const shadowRoot = ref('')
 const checking = ref(false)
 const volume = ref<ShadowVolumeInfo | null>(null)
 const configError = ref('')
-// 影子管理（事前可见）：配额/TTL 是"事后清理"，用户还需要知道"现在占了什么"。
 const usage = ref<ShadowUsageList | null>(null)
 const usageLoading = ref(false)
 const sweeping = ref(false)
 
 const credentialDisabled = computed(() => workspaceMode.value !== 'shadow')
 
-// 列定义放在脚本里：`a-table` 的列要跨语言，写死在模板里就得复制三份文案。
 const usageColumns = computed(() => [
   { key: 'project', title: t('settings.shadow_usage_col_project'), dataIndex: 'project_id' },
   { key: 'size', title: t('settings.shadow_usage_col_size'), width: 110 },
@@ -89,7 +73,6 @@ async function loadUsage() {
   try {
     usage.value = await withLocalAuth(() => listShadows())
   } catch {
-    // 影子管理是"附加可见性"：读不到不该让整个设置页报错。
     usage.value = null
   } finally {
     usageLoading.value = false
@@ -133,13 +116,11 @@ function apply(data: {
 }) {
   workspaceMode.value = data.workspace_mode
   networkPolicy.value = data.network_policy
-  // 老网关没有这个字段：缺省按 allow 显示（与引擎默认值同口径，不谎报成 deny）。
   gitNetwork.value = data.git_network ?? 'allow'
   credentialPolicy.value = data.credential_policy
   shadowRoot.value = data.shadow_root || ''
 }
 
-/** 问引擎这块盘行不行（卷类型/剩余空间/可写性只有它看得见）。 */
 async function checkRoot() {
   if (checking.value) return
   checking.value = true
@@ -203,7 +184,6 @@ async function save() {
     )
     apply(next)
     message.success(t('settings.workspace_saved'))
-    // 换根后旧目录里的影子不会被迁移也不会自动删：不提示就会静默占盘。
     if (next.previous_shadow_root) {
       message.warning(
         t('settings.shadow_root_orphan', { path: next.previous_shadow_root }),

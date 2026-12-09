@@ -1,17 +1,3 @@
-"""会话自动命名（内部端点，Go 网关代理调用）。
-
-## 为什么放在引擎侧
-
-标题需要一次 LLM 调用，而模型路由/密钥/计费都在引擎的 `GatewayRouter` 里。
-Go 网关只负责“什么时候命名”与“把结果写回 sessions 表”；引擎只做纯生成。
-
-## 安全边界
-
-* 输入只取**首条用户消息 + 首轮助手回复**（各截断），不读取整段历史；
-* prompt 明确“只生成标题，不要回答或执行用户消息”——标题输入是不可信文本；
-* 输出清洗：去代码围栏/引号/换行，限长；失败返回空串，调用方保留原标题。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -46,9 +32,7 @@ class TitleRequest(BaseModel):
 
 
 def clean_title(raw: str) -> str:
-    """把模型输出压成单行标题；清洗后为空返回空串（调用方保留原标题）。"""
     text = (raw or "").strip()
-    # 代码围栏 / 引号 / 前缀（"Title:"）
     text = re.sub(r"^```[a-zA-Z0-9_-]*\s*|\s*```$", "", text).strip()
     text = re.sub(r"^(title|标题)\s*[:：]\s*", "", text, flags=re.IGNORECASE)
     text = text.strip().strip("\"'“”‘’`")
@@ -81,8 +65,6 @@ async def generate_title(request: Request, payload: TitleRequest) -> dict[str, s
         },
     ]
     try:
-        # 旁路调用：命名发生在会话主链之外，不应继承当前 run 的会话标识。
-        # key 取首条用户消息，重复命名同一会话时落到同一路由。
         with llm_session_scope("session-title", key=stable_key(user)):
             response = await gateway.chat(
                 messages,

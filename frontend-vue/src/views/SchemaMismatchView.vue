@@ -1,24 +1,4 @@
 <script setup lang="ts">
-/**
- * schema 漂移页（`/schema-mismatch`）。
- *
- * ## 它替代的是什么
- *
- * 迁移没跑时，旧行为是网关于启动期 `FATAL` 退出：端口上没有监听者 → Electron 壳的
- * `/health` 探测失败 → 用户看到白屏/转圈，日志里那句 "expected X actual Y" 永远到不了
- * 用户面前。现在网关漂移时仍起一个最小服务（`/healthz` 200 + 业务路径 503），这个页面
- * 就是"把那段日志翻译成一页可操作的东西"：
- *
- *   - 期望/实际的迁移版本（用户能判断是"没升级"还是"超前"）；
- *   - 能照抄的修复命令 + 一键复制；
- *   - 重试：迁移跑完后点一下，页面自己探一次——恢复就回首页，仍是漂移就原地更新。
- *
- * ## 数据来源
- *
- * 首屏数据来自**查询参数**（路由跳转器带上，见 src/router/schemaMismatch.ts），
- * 因此不依赖任何业务接口——业务接口此刻全是 503。页面挂载后再探一次 `/healthz` 校正
- * （用户可能是直接输入地址进来的，没有查询参数）。
- */
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Button, message } from 'ant-design-vue'
@@ -29,7 +9,6 @@ import { t } from '../i18n'
 const route = useRoute()
 const router = useRouter()
 
-/** 从查询参数恢复首屏状态：没有参数时给空串，界面据空值隐藏对应行。 */
 function fromQuery(): SchemaMismatchInfo {
   const raw = route.query
   const expected = typeof raw.expected === 'string' ? raw.expected : ''
@@ -48,10 +27,8 @@ function fromQuery(): SchemaMismatchInfo {
 
 const info = ref<SchemaMismatchInfo>(fromQuery())
 const checking = ref(false)
-/** 重试后仍是漂移 / 网关没响应的一句话说明（空 = 没有额外信息） */
 const statusNote = ref('')
 
-/** 首屏校正：直接进页面（无查询参数）时也能拿到 expected/actual。 */
 onMounted(async () => {
   if (info.value.expected || info.value.actual) return
   const probed = await probeSchemaMismatch()
@@ -64,13 +41,6 @@ async function copyFix(): Promise<void> {
   else message.error(t('errors.schema_mismatch_copy_failed'))
 }
 
-/**
- * 重试：迁移跑完后由用户触发。
- *
- * 三种结果都要可区分——这正是本页存在的意义（旧行为只有"白屏"一种表现）：
- *   恢复（null 之外的正常态）→ 回首页；仍是漂移 → 原地更新版本号；探不到 → 说明网关
- *   没在听（可能正在重启），不要谎称"已修复"。
- */
 async function retry(): Promise<void> {
   if (checking.value) return
   checking.value = true
@@ -82,8 +52,6 @@ async function retry(): Promise<void> {
       statusNote.value = t('errors.schema_mismatch_still_mismatched')
       return
     }
-    // 探测返回 null：要么已恢复（正常网关的 /healthz 不是 200 schema_mismatch），
-    // 要么网关没在听。用一次业务健康探测区分这两者。
     const alive = await probeGatewayAlive()
     if (alive) {
       await router.replace('/')
@@ -95,7 +63,6 @@ async function retry(): Promise<void> {
   }
 }
 
-/** 网关是否已经恢复成"业务可用"状态。只读一次 `/ready`，失败即视为未恢复。 */
 async function probeGatewayAlive(): Promise<boolean> {
   try {
     const res = await fetch(`${gatewayOrigin()}/ready`, { method: 'GET' })
@@ -105,7 +72,6 @@ async function probeGatewayAlive(): Promise<boolean> {
   }
 }
 
-/** `/ready` 的 origin：与 axios 的 baseURL 同源（见 src/api/index.ts 的 API_URL）。 */
 function gatewayOrigin(): string {
   const raw = String((import.meta.env.VITE_API_URL as string | undefined) || '')
   if (!raw) return ''
@@ -116,7 +82,6 @@ function gatewayOrigin(): string {
   }
 }
 
-/** 整页重载：迁移已修好但路由状态没刷新时的最省事做法（壳层重启后也是同一条路）。 */
 function reloadApp(): void {
   window.location.reload()
 }

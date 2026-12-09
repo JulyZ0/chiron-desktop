@@ -3,7 +3,6 @@ import { Modal } from 'ant-design-vue'
 import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 
-/** Protect a settings-style editor without blocking same-page query updates (for example Tabs). */
 export function useUnsavedChangesGuard(isDirty: MaybeRefOrGetter<boolean>): void {
   useRouter()
   const { t } = useI18n()

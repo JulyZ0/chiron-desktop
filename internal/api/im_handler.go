@@ -16,23 +16,15 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/im/weixin"
 )
 
-// IMHandler 管理个人 IM 机器人连接（N15，单用户）。
-//
-// 连接只属于创建者：tenant_id/user_id 全部来自登录态，列表与删除都按二者过滤。
-// 凭据写入即单向 —— 列表只回 has_secret，任何接口都不回传明文。
 type IMHandler struct {
 	store   *im.Store
 	rt      *im.Runtime
 	dataDir string
-	// python 用于校验 Profile 绑定的工具/技能目录（与前端列表同一注册表）。
 	python *engine.PythonClient
-	// profileCatalogLoader 仅测试注入；nil 时走真实目录加载。
 	profileCatalogLoader func(context.Context, *auth.Claims, *im.Profile) (*imProfileCatalog, error)
 
 	mu       sync.Mutex
 	weixinQR map[string]*weixinLogin
-	// feishuReg 是飞书扫码创建应用的会话表（见 im_feishu_registration.go）。
-	// 与 weixinQR 同锁：两者都是短期扫码状态，量小、无争用热点。
 	feishuReg map[string]*feishuRegistrationState
 }
 
@@ -48,7 +40,6 @@ type weixinLogin struct {
 func NewIMHandler(store *im.Store, rt *im.Runtime, dataDir string) *IMHandler {
 	return &IMHandler{
 		store: store, rt: rt, dataDir: dataDir,
-		// 网关在注册 IM 路由前已 SetShadowPythonClient，与模型/工具代理共用同一实例。
 		python:    shadowPythonClient,
 		weixinQR:  make(map[string]*weixinLogin),
 		feishuReg: make(map[string]*feishuRegistrationState),
@@ -68,7 +59,6 @@ func (h *IMHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMiddlew
 	h.profileRoutes(mux, authMW, rlMW)
 	mux.Handle("POST /v1/im/weixin/login/start", authMW(rlMW(http.HandlerFunc(h.WeixinLoginStart))))
 	mux.Handle("POST /v1/im/weixin/login/poll", authMW(rlMW(http.HandlerFunc(h.WeixinLoginPoll))))
-	// 飞书/Lark 扫码一键创建应用：start 拿二维码，poll 查授权结果。
 	mux.Handle("POST /v1/im/feishu/registration/start", authMW(rlMW(http.HandlerFunc(h.FeishuRegisterStart))))
 	mux.Handle("POST /v1/im/feishu/registration/poll", authMW(rlMW(http.HandlerFunc(h.FeishuRegisterPoll))))
 }
@@ -155,8 +145,6 @@ func (h *IMHandler) Create(w http.ResponseWriter, r *http.Request) {
 			mode = "stream"
 		}
 		if mode == "webhook" {
-			// 钉钉自定义机器人：只需要 webhook 地址（+ 可选加签密钥），
-			// 没有 AppKey/AppSecret，也没有入站消息。
 			if strings.TrimSpace(body.Secret.WebhookURL) == "" {
 				BadRequest(w, "secret.webhook_url is required")
 				return

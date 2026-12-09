@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   tool_calls: "## Tool calls",
   agent_is_running_llm_reasoning_tool_calls: "Agent is running… (LLM reasoning + tool calls)",
@@ -204,16 +203,13 @@ export default {
   skill_mcp_tool: "skill mcp tool",
   system_prompt_auto_filled_overridable: "System Prompt (auto-filled, overridable)",
   tools_is_not_a_valid_json_array: "tools is not a valid JSON array",
-  // ── M7c: pending human-interaction inbox (cross-process awaiting_input tickets) ──
   pending_interactions_title: "Needs your action",
   interaction_answered_waiting: "Answered — the next send resumes it from where it paused",
   interaction_continue_message: "(pending items handled, please continue)",
-  // ── M15c: raise-the-cap ticket for an exhausted run line ──
   budget_exhausted_summary: "This run line has spent {spent} tokens of a {cap} cap",
   budget_new_cap_label: "New cap (tokens)",
   budget_submit: "Raise and continue",
   budget_invalid_cap: "Enter a whole number greater than 0",
-  // ── Super-agent takeover settings (/agents settings TabPane) ──
   superagent_title: "Super-agent takeover",
   superagent_sub: "Let the agent inspect and advance the selected sessions on a fixed cadence",
   superagent_disabled_hint: "Off by default. Once enabled the agent keeps running on a cadence and incurs real usage costs.",
@@ -260,7 +256,6 @@ export default {
   superagent_overlay_unlimited: "Unlimited",
   superagent_budget_exhausted_notice: "Takeover stopped automatically: the token budget was used up",
 
-  // ── Super-agent takeover panel (TakeoverPanel.vue) ──
   superagent_load_failed: "Could not load takeover settings.",
   superagent_settings_saved: "Master switch and global settings saved.",
   superagent_settings_save_failed: "Could not save the master switch.",
@@ -327,7 +322,6 @@ export default {
   superagent_verdict_disabled: "Disabled",
   superagent_interrupt_disabled: "Takeover interrupted; this one-off task is now switched off.",
 
-  // ── Dual-pane workbench (Agents / Skills redesign) ──
   group_all: "All",
   group_mine: "Mine",
   group_team: "Team shared",
@@ -358,7 +352,6 @@ export default {
   list_count_n: "{n}",
   skill_usage: "Referenced by",
 
-  // ── Sub-agent timeline cards ──
   subagent_card_task: "Task summary",
   subagent_card_last_output: "Latest output",
   subagent_card_view: "View",
@@ -367,13 +360,11 @@ export default {
   subagent_card_budget: "↑{input} · ↓{output} · {steps} steps",
   subagent_card_children_n: "{n} subtasks",
   subagent_card_depth: "Depth {n}",
-  // Breadcrumb above the output pane: root is the main session, ancestors are clickable.
   subagent_breadcrumb_root: "Main session",
   subagent_breadcrumb_aria: "Session hierarchy",
   subagent_card_retry_hint: "Re-run from the stored task; if the backend refuses, the task goes back to the composer",
   subagent_card_retry_default: "{name}'s subtask failed. Please run it again.",
   subagent_card_empty_summary: "(no summary yet — open it to see the event stream)",
-  // ── P0-2: real rerun / failure rate / budget overrun ──
   subagent_rerun_started: "Re-dispatched from the original task: {run}",
   subagent_steer_placeholder: "Send an instruction to this sub-agent (applies next turn)",
   subagent_dispatch: "Delegate",
@@ -400,7 +391,6 @@ export default {
   subagent_failure_rate_hint: "Last 24h: {failed}/{total} subagent runs failed or were lost",
   subagent_budget_exceeded: "Budget exceeded",
   subagent_budget_exceeded_hint: "This subagent hit a budget ceiling (tokens / wall clock / cost); output is partial — raise the limit and rerun",
-  // ── Two-pane workspace (Agents / Skills) ──
   list_pane_title: "Agent list",
   group_filter_label: "Filter by group",
   filter_all: "All",
@@ -416,7 +406,6 @@ export default {
   skill_md_preview: "SKILL.md body",
   skill_no_preview: "This skill has no body to preview",
   source_shared: "Public shared",
-  // ── P1-2: origin groups / trigger policy / upgrade ──
   origin_label: "Origin",
   origin_market: "From market",
   origin_local: "Local",

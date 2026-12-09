@@ -1,12 +1,3 @@
-"""read_subagent_result 工具 —— 按 run_id 取子 Agent 的 L1 摘要与 L0 完整过程。
-
-为什么需要它：L2 回传给父上下文的是**限长摘要**（防止子 Agent 的长输出淹没父上下文），
-细节必须"按需取用"。本工具就是这个按需入口，让"大产物走外部存储 + 轻量引用"的模式闭环。
-
-安全：只允许读**同租户**的 run；内容在入库前已脱敏（``app.subagent.redact``），
-因此读取时不重复脱敏，但仍会限制单次返回体积。
-"""
-
 from __future__ import annotations
 
 import json
@@ -19,8 +10,7 @@ from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
-STEP_READ_MAX_CHARS = 8000  # 单步返回上限（防止一次拉回整份过程）
-#: 访问谓词与 `rerun_subagent` / `resume_subagent` **共用一份**（`app/subagent/access.py`）。
+STEP_READ_MAX_CHARS = 8000
 RUN_SQL = f"""
 SELECT id, status, profile_name, summary, artifacts, input_tokens, output_tokens,
        steps, redacted_count, error, created_at
@@ -39,10 +29,6 @@ SELECT seq, kind, role, tool_name, tool_call_id, content, truncated
 async def read_subagent_result(
     run_id: str, max_steps: int = 50, include_steps: bool = True
 ) -> dict[str, Any]:
-    """读取指定子 Agent run 的摘要与（可选的）逐 step 过程。
-
-    run_id 来自 ``subagent``/``fleet`` 返回的 ``result_ref``。
-    """
     run_id = (run_id or "").strip()
     if not run_id:
         return {"error": "run_id is required"}
@@ -79,8 +65,6 @@ async def read_subagent_result(
         },
         "redacted_count": int(row["redacted_count"] or 0),
     }
-    # 产物路径：SQL 本来就查了 artifacts，之前却漏在 payload 之外 ——
-    # 父模型因此只看得到摘要，拿不到「改了哪些文件」。
     if row["artifacts"]:
         artifacts = row["artifacts"]
         if isinstance(artifacts, str):
@@ -141,6 +125,5 @@ registry.register(
         "required": ["run_id"],
     },
     handler=read_subagent_result,
-    # G15：只读取回子 Agent 结果 ⇒ 可并发。
     concurrency_safe=True,
 )

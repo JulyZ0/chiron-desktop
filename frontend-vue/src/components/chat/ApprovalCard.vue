@@ -1,21 +1,9 @@
 <script setup lang="ts">
-/**
- * 工具审批卡（单张）。
- *
- * 只负责展示与转发：审批队列、提交状态、编辑态归 ChatView / `useApprovalEdit`，
- * 组件不自己发请求，也不判断"能不能放行" —— 放行语义只能有一处实现。
- *
- * 三档状态：
- * - 等待：允许 / 拒绝 / 编辑参数；
- * - 编辑中：可"编辑后批准"，非法 JSON 禁用提交；
- * - 失败：票不摘，错误留在卡片上，按钮可重试。
- */
 import { computed } from 'vue'
 import type { ApprovalEditState, PendingApproval } from '../../composables/useApprovalEdit'
 
 const props = defineProps<{
   approval: PendingApproval & { busy?: boolean; error?: string }
-  /** 剩余秒数；0 = 已过期/未知，不展示倒计时 */
   remaining: number
   edit?: ApprovalEditState
 }>()

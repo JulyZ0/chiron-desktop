@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   memory: "# ذاكرة",
   ssl_renewal_complete_status_note: "اكتمل تجديد SSL ({status}): {note}",

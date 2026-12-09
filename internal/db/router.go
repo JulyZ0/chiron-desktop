@@ -11,12 +11,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// redactDSN 脱敏 DSN 中的密码，避免日志泄露。
-// postgres://user:password@host:port/db → postgres://user:***@host:port/db
-// redactDSN 隐藏 DSN 中的密码（scheme://user:pwd@host/db → scheme://user:***@host/db）。
-//
-// 必须按「最后一个 @」定位 host：密码可能含 @ 与 :（如 p@ssw0rd!），
-// 若按第一个 @ 切分，密码后半段会被当成 host 打进日志（凭据泄露）。
 func redactDSN(dsn string) string {
 	schemeEnd := strings.Index(dsn, "://")
 	if schemeEnd < 0 {
@@ -30,12 +24,11 @@ func redactDSN(dsn string) string {
 	userinfo, host := rest[:at], rest[at+1:]
 	colon := strings.Index(userinfo, ":")
 	if colon < 0 {
-		return dsn // 无密码，原样返回
+		return dsn
 	}
 	return dsn[:schemeEnd+3] + userinfo[:colon] + ":***@" + host
 }
 
-// PoolConfig holds connection pool tuning parameters.
 type PoolConfig struct {
 	MaxConns          int
 	MinConns          int
@@ -44,7 +37,6 @@ type PoolConfig struct {
 	HealthCheckPeriod time.Duration
 }
 
-// DefaultPoolConfig returns sensible defaults matching ConnectPostgres behavior.
 func DefaultPoolConfig() PoolConfig {
 	return PoolConfig{
 		MaxConns:          20,
@@ -55,17 +47,14 @@ func DefaultPoolConfig() PoolConfig {
 	}
 }
 
-// DatabaseRouter routes database operations to primary (write) or replica (read) pools.
 type DatabaseRouter struct {
-	writePool *pgxpool.Pool   // Primary database (read-write)
-	readPools []*pgxpool.Pool // Replica databases (read-only)
-	next      atomic.Uint64   // Round-robin counter for load balancing
+	writePool *pgxpool.Pool
+	readPools []*pgxpool.Pool
+	next      atomic.Uint64
 }
 
-// Router is the global database router, set when read replicas are configured.
 var Router *DatabaseRouter
 
-// newPool creates a pgxpool with the given DSN and pool config.
 func newPool(ctx context.Context, dsn string, cfg PoolConfig) (*pgxpool.Pool, error) {
 	poolCfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
@@ -76,10 +65,7 @@ func newPool(ctx context.Context, dsn string, cfg PoolConfig) (*pgxpool.Pool, er
 	poolCfg.MaxConnLifetime = cfg.MaxConnLifetime
 	poolCfg.MaxConnIdleTime = cfg.MaxConnIdleTime
 	poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
-	// 客户端侧超时（建连 + 探测）：管「还没连上」。
 	applyClientTimeouts(poolCfg)
-	// PG 侧会话超时：管「连上之后跑太久」。写入 startup packet，
-	// 因为经 PgBouncer transaction 池时 `SET` 出来的会话状态不会被保留。
 	applySessionTimeouts(poolCfg)
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
@@ -89,11 +75,7 @@ func newPool(ctx context.Context, dsn string, cfg PoolConfig) (*pgxpool.Pool, er
 	return pool, nil
 }
 
-// NewDatabaseRouter creates a new database router with pool configuration.
-// writeDSN is the primary database connection string.
-// readDSNs is a list of replica database connection strings (can be empty).
 func NewDatabaseRouter(ctx context.Context, writeDSN string, readDSNs []string, cfg PoolConfig) (*DatabaseRouter, error) {
-	// Create write pool
 	writePool, err := newPool(ctx, writeDSN, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("write pool: %w", err)
@@ -106,7 +88,6 @@ func NewDatabaseRouter(ctx context.Context, writeDSN string, readDSNs []string, 
 		return nil, fmt.Errorf("ping write pool: %w", err)
 	}
 
-	// Create read pools
 	readPools := make([]*pgxpool.Pool, 0, len(readDSNs))
 	for _, dsn := range readDSNs {
 		if dsn == "" {
@@ -143,13 +124,10 @@ func NewDatabaseRouter(ctx context.Context, writeDSN string, readDSNs []string, 
 	}, nil
 }
 
-// Write returns the primary (write) pool.
 func (r *DatabaseRouter) Write() *pgxpool.Pool {
 	return r.writePool
 }
 
-// Read returns a replica (read) pool using round-robin load balancing.
-// Falls back to primary if no replicas are available.
 func (r *DatabaseRouter) Read() *pgxpool.Pool {
 	if len(r.readPools) == 0 {
 		return r.writePool
@@ -159,7 +137,6 @@ func (r *DatabaseRouter) Read() *pgxpool.Pool {
 	return r.readPools[idx]
 }
 
-// Close closes all database pools.
 func (r *DatabaseRouter) Close() {
 	if r.writePool != nil {
 		r.writePool.Close()
@@ -171,7 +148,6 @@ func (r *DatabaseRouter) Close() {
 	}
 }
 
-// Stats returns statistics for all pools.
 func (r *DatabaseRouter) Stats() map[string]interface{} {
 	stats := map[string]interface{}{
 		"write_pool": r.writePool.Stat(),
@@ -185,7 +161,6 @@ func (r *DatabaseRouter) Stats() map[string]interface{} {
 	return stats
 }
 
-// IsHealthy checks if the database router is healthy.
 func (r *DatabaseRouter) IsHealthy() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

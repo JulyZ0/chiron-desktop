@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 把对话沉淀成知识库文档。
- *
- * 不新增接口：内容包成 Markdown 的 `File`，复用知识库既有的分片上传链路
- * （`createChunkUpload`，与知识库页上传完全同一条路），因此大对话也不会被单次请求限制卡住。
- */
 import { computed, ref, watch } from 'vue'
 import { Input, Modal, Select, message } from 'ant-design-vue'
 import { listKnowledgeBases, type WorkbenchResource } from '../../api'
@@ -14,9 +8,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const props = defineProps<{
   open: boolean
-  /** 要沉淀的内容（Markdown 文本） */
   content: string
-  /** 默认标题（一般用会话标题） */
   defaultTitle?: string
 }>()
 const emit = defineEmits<{
@@ -49,7 +41,6 @@ watch(() => props.open, async (open) => {
 const options = computed(() => bases.value.map(b => ({ value: b.id, label: b.name })))
 const canSave = computed(() => !!kbId.value && props.content.trim().length > 0 && !saving.value)
 
-/** 文件名里不能出现的字符统一替换掉（否则部分后端会拒收） */
 function safeFileName(): string {
   const base = (title.value || t('chat.conversation')).replace(/[\\/:*?"<>|]/g, '_').trim().slice(0, 80)
   return `${base || t('chat.conversation')}.md`

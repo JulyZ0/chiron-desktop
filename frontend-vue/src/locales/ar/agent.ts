@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   tool_calls: "## استدعاءات الأدوات",
   agent_is_running_llm_reasoning_tool_calls: "الوكيل قيد التنفيذ… (استنتاج LLM + استدعاء أدوات)",
@@ -204,16 +203,13 @@ export default {
   skill_mcp_tool: "skill مهارة mcp أداة",
   system_prompt_auto_filled_overridable: "System Prompt (يُملأ تلقائيًا، قابل للتجاوز)",
   tools_is_not_a_valid_json_array: "tools ليست مصفوفة JSON صالحة",
-  // ── M7c: صندوق تدخلات المستخدم المعلّقة (تذاكر awaiting_input عبر العمليات) ──
   pending_interactions_title: "بانتظار إجرائك",
   interaction_answered_waiting: "تمت الإجابة، والرسالة التالية تُستأنف من نقطة التوقف",
   interaction_continue_message: "(تمت معالجة العناصر المعلّقة، يُرجى المتابعة)",
-  // ── M15c: تذكرة رفع الحدّ عند استنفاد سلسلة التشغيل ──
   budget_exhausted_summary: "استهلكت سلسلة التشغيل هذه {spent} رمزًا من أصل حدّ {cap}",
   budget_new_cap_label: "الحدّ الجديد (رموز)",
   budget_submit: "ارفع الحدّ وتابع",
   budget_invalid_cap: "أدخل عددًا صحيحًا أكبر من صفر",
-  // ── إعدادات تولّي Super-agent (/agents) ──
   superagent_title: "تولّي Super-agent",
   superagent_sub: "دع الوكيل يتفقّد الجلسات المحددة ويتقدّم بها على إيقاع منتظم",
   superagent_disabled_hint: "معطّل افتراضيًا. بعد التفعيل يستمر الوكيل بالعمل على إيقاع منتظم مع تكاليف استخدام فعلية.",
@@ -260,7 +256,6 @@ export default {
   superagent_overlay_unlimited: "بلا حدّ",
   superagent_budget_exhausted_notice: "توقّف التولّي تلقائيًا: استُهلك حدّ الرموز المخصّص",
 
-  // ── لوحة تولّي Super-agent (TakeoverPanel.vue) ──
   superagent_load_failed: "تعذّر تحميل إعدادات التولّي.",
   superagent_settings_saved: "تم حفظ المفتاح الرئيسي والإعدادات العامة.",
   superagent_settings_save_failed: "تعذّر حفظ المفتاح الرئيسي.",
@@ -327,7 +322,6 @@ export default {
   superagent_verdict_disabled: "مُعطّل",
   superagent_interrupt_disabled: "تم مقاطعة التولّي؛ أُوقفت مهمّة المرّة الواحدة هذه.",
 
-  // ── لوحة العمل بعمودين (إعادة تصميم Agents / Skills) ──
   group_all: "الكل",
   group_mine: "الخاصة بي",
   group_team: "مشتركة مع الفريق",
@@ -358,7 +352,6 @@ export default {
   list_count_n: "{n}",
   skill_usage: "مُستخدَمة في",
 
-  // ── بطاقات الخط الزمني للوكلاء الفرعيين ──
   subagent_card_task: "ملخّص المهمة",
   subagent_card_last_output: "أحدث إخراج",
   subagent_card_view: "عرض",
@@ -372,7 +365,6 @@ export default {
   subagent_card_retry_hint: "أعِد التشغيل من المهمة المخزنة؛ وإذا رفض الخادم، تعود المهمة إلى حقل الإدخال",
   subagent_card_retry_default: "فشلت المهمة الفرعية لـ {name}. يُرجى إعادة تشغيلها.",
   subagent_card_empty_summary: "(لا يوجد ملخّص بعد — افتحه لعرض تدفّق الأحداث)",
-  // ── P0-2: إعادة تشغيل حقيقية / معدل الفشل / تجاوز الميزانية ──
   subagent_rerun_started: "أُعيد الإرسال من المهمة الأصلية: {run}",
   subagent_steer_placeholder: "أرسل تعليمات إلى هذا الوكيل الفرعي (تُطبَّق في الجولة التالية)",
   subagent_dispatch: "تفويض",
@@ -399,7 +391,6 @@ export default {
   subagent_failure_rate_hint: "آخر 24 ساعة: فشل أو فُقد {failed}/{total} من عمليات الوكيل الفرعي",
   subagent_budget_exceeded: "تجاوز الميزانية",
   subagent_budget_exceeded_hint: "وصل هذا الوكيل الفرعي إلى حد الميزانية (الرموز / الزمن / التكلفة)؛ الناتج جزئي — ارفع الحد ثم أعد التشغيل",
-  // ── مساحة عمل بعمودين (Agents / Skills) ──
   list_pane_title: "قائمة الوكلاء",
   group_filter_label: "التصفية حسب المجموعة",
   filter_all: "الكل",
@@ -415,7 +406,6 @@ export default {
   skill_md_preview: "نصّ SKILL.md",
   skill_no_preview: "لا يوجد نصّ للمعاينة في هذه المهارة",
   source_shared: "مشترك عام",
-  // ── P1-2: تصنيف المصدر / سياسة الحقن / الترقية ──
   origin_label: "المصدر",
   origin_market: "من السوق",
   origin_local: "محلي",

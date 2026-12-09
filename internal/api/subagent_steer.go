@@ -1,11 +1,5 @@
 package api
 
-// 父 → 子 steer 的网关入口（功能 F1）。
-//
-// 为什么不在客户端直接打引擎：子 Agent 的 run 注册表是**进程内**的，必须先按
-// `subagent:run:{run_id}` 找到持有它的实例；同时归属校验（tenant+user+run）在网关侧
-// 才有 DB 权威行。缺任一层，别人就能往你的子 Agent 里塞指令（内容注入），或把请求
-// 随机打到不持有该 run 的副本上得到"假失败"。
 
 import (
 	"encoding/json"
@@ -21,7 +15,6 @@ import (
 
 const subagentSteerPath = "/v1/internal/subagent/runs/%s/steer"
 
-// SteerRun 给一个**运行中**的子 Agent 追加指令（不打断当前 run）。
 func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -46,7 +39,6 @@ func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 归属：别人的 run 一律 404（不泄露存在性），与取消/重跑同一套判定。
 	status, _, visible := h.runAccessForCaller(
 		r.Context(), subagentTenant(claims), claims.UserID, runID,
 	)
@@ -71,7 +63,6 @@ func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 
 	ownerURL, owner, ok := engine.SubagentRunOwnerURL(r.Context(), runID)
 	if !ok || ownerURL == "" {
-		// 没有归属 = 没有实例持有它（已退出/TTL 过期/Redis 抖动）。不是"已受理"。
 		JSON(w, http.StatusConflict, APIResponse{
 			Success: false,
 			Error:   "subagent run is not active on any instance",
@@ -103,7 +94,6 @@ func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 
-	// 引擎状态码是权威：如实透传，不把"没送到"粉饰成成功。
 	switch resp.StatusCode {
 	case http.StatusNotFound:
 		JSON(w, http.StatusConflict, APIResponse{
@@ -156,7 +146,6 @@ func (h *SubagentHandler) SteerRun(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// fmtSteerPath 只做一次转义，避免调用点各自拼字符串时漏掉。
 func fmtSteerPath(runID string) string {
 	return "/v1/internal/subagent/runs/" + url.PathEscape(runID) + "/steer"
 }

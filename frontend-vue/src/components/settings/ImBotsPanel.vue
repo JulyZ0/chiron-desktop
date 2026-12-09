@@ -1,14 +1,4 @@
 <script setup lang="ts">
-/**
- * IM 机器人设置（N15）。
- *
- * 单用户语义：一个连接绑定一个 Chiron 用户，再用一次性绑定码绑定远端 owner。
- * 凭据只在这里提交一次；列表只显示 has_secret，绝不回显。
- *
- * 接入方式随平台不同：
- *  - 飞书/Lark：默认走官方 SDK 扫码一键创建应用（权限/事件预置），仍保留手动填凭据；
- *  - 钉钉：Stream 应用可对话；Webhook 自定义机器人只能发通知（官方限制）。
- */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { Button, Form, Input, Modal, Select, Spin, Switch, Tag, message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -53,9 +43,7 @@ const rotateSecret = ref('')
 const rotateWebhookURL = ref('')
 const rotateSignSecret = ref('')
 
-/** 飞书新建：扫码创建（默认）或手动填凭据。 */
 const feishuMethod = ref<'scan' | 'manual'>('scan')
-/** 钉钉：stream（可对话）或 webhook（仅通知）。 */
 const dingtalkMode = ref<'stream' | 'webhook'>('stream')
 
 const feishuOpen = ref(false)
@@ -76,8 +64,6 @@ const form = reactive({
   project_id: '',
 })
 
-// vue-tsc 3.3 在 v-model:value / v-if 里会把 reactive 对象误当成 Ref（报 form.value
-// 不存在）。用两个薄 computed 承接模板读写，既保持响应性，也不改脚本侧的调用方式。
 const formProvider = computed(() => form.provider)
 const formProjectId = computed({
   get: () => form.project_id,

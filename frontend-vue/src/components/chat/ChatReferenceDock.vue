@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 右侧对照 Dock：参考会话与子 Agent 共用一栏。
- *
- * 两者都是“并排读”的对照物，同时打开时不再各自占一条分割线、把主区挤窄；
- * 改为同一容器内的 tab。宽度仍由各自的 `useSplitWidth` 管理，切换 tab 时保留
- * 各自拖过的宽度。
- */
 import { computed } from 'vue'
 import type { ChatSession } from './chat-types'
 import type { SubagentEvent } from '../../api/subagent'
@@ -19,7 +12,6 @@ const props = defineProps<{
   referenceSessionId: string
   referenceTitle: string
   sessions: ChatSession[]
-  /** 参考栏选择器按项目分组的数据（打开下拉时由父级懒加载） */
   sessionGroups?: { id: string; name: string; sessions: ChatSession[] }[] | null
   sessionGroupsLoading?: boolean
   excludeSessionId: string
@@ -36,9 +28,7 @@ const emit = defineEmits<{
   (e: 'close-reference'): void
   (e: 'close-subagent'): void
   (e: 'retry-run', payload: { runId: string; text: string }): void
-  /** 下拉打开：请求父级拉取「项目 → 会话」分组 */
   (e: 'load-groups'): void
-  /** 子 Agent 产物点击：父级负责在工作台里预览 */
   (e: 'preview-artifact', path: string): void
 }>()
 
@@ -135,7 +125,6 @@ const showSubagent = computed(
 }
 .dock-tab:hover { background: var(--bg-hover); color: var(--text-primary); }
 .dock-tab.active { background: var(--primary-bg); color: var(--primary); }
-/* 子面板自己的宽度/手柄继续生效；在 host 内改为纵向填满剩余高度。 */
 .reference-dock :deep(> .preview-pane),
 .reference-dock :deep(> .subagent-pane) {
   flex: 1 1 auto;

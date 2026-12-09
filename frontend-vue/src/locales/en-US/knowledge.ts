@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   rag_retrieval_augmentation: "RAG retrieval augmentation",
   n_chunks: "{n} chunks",
@@ -87,7 +86,6 @@ export default {
   rag_vector_q_a: "RAG (vector Q&A)",
   wiki_full_text_search: "Wiki (full-text search)",
 
-  // ── Added by the PageIndex rebuild: provider choice / answer+citations / status ──
   knowledge_settings: "Knowledge settings",
   knowledge_settings_hint: "Pick the retrieval provider for your knowledge bases (self-hosted / PageIndex Cloud); only one can be used",
   provider: "Provider",
@@ -173,7 +171,6 @@ export default {
   models_saved: "Model overrides saved",
   models_need_reindex: "Rebuilding the index is required after changing the index model",
   models_save_failed: "Failed to save model overrides",
-  // ── Preview paging (G17) ──
   load_more: "Load more",
   load_more_failed: "This part could not be loaded — click retry to keep reading",
 }

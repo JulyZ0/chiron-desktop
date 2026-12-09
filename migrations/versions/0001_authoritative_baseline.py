@@ -1,37 +1,3 @@
-"""权威基线：一次性描述全部 schema（Resource Market 与知识库启停落地后的终态）。
-
-由 `pg_dump --schema-only` 从「原迁移链 0001..0005 跑完、再加 kb 与 market-install
-两条 0006 分支」的库导出后固化，因此**全新库 `alembic upgrade head` 即为终态**。
-
-## 为什么这次把 0001..0005 与两个 0006 合成一个文件
-
-分头开发让两条 0006 的 `down_revision` 都指向 `0005`，合并后形成**两个 head**：
-`alembic upgrade head` 直接报 Multiple head revisions；更麻烦的是 Go 侧
-`internal/db/schema_version.go` 的 `ParseMigrationHead` 会返回 "multiple migration
-heads" 错误，而 `cmd/chiron/main.go` 的 `verifySchemaVersion` 对该错误只记一条 Warn
-就 return —— schema 守卫被**静默绕过**，应用照常启动。与其加一条 merge revision 把
-分叉永久留在链上，不如按本仓「单一权威基线」的既定架构重新固化。
-
-## 本轮相对旧基线（0001）的增量
-
-  - 新增表 `market_installations`（市场安装记录，唯一约束
-    `(tenant_id, user_id, source, kind, market_id)` 是幂等的落点）；
-  - 新增列 `knowledge_bases.enabled`（用户意图，与索引状态机 `status` 正交）。
-
-其余 schema 与合并前的目标状态**逐字一致** —— 基线不再承载"逐步演进"的历史，
-它只描述终态。
-
-## 合并进基线时丢掉的东西
-
-被合并的 `0005_checkpoint_seq_unique` 在 upgrade 里有一条 `DELETE FROM
-project_checkpoints`，用于在建唯一索引前清掉历史重复行。基线里没有数据可清
-（全新库为空），因此该 DML 不再出现；`ux_project_checkpoints_session_seq_kind`
-唯一约束本身仍然存在。
-
-**改 schema 的方式：不要修改本文件，追加新的 revision。**
-单一 head 是硬要求，分叉会被 `internal/db/schema_version.go` 直接判为错误。
-"""
-
 from collections.abc import Sequence
 
 from alembic import op
@@ -41,8 +7,6 @@ down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# 顺序即 pg_dump 的可重放顺序：建表 → 序列与 OWNED BY → 列默认值 → 约束 → 索引。
-# 不要重排：默认值依赖先建好的序列，主键约束依赖先建好的表。
 _DDL: tuple[str, ...] = (
     """CREATE TABLE public.admin_model_configs (
     id character varying(36) NOT NULL,
@@ -1004,10 +968,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """基线没有"上一个版本"可回退，只能把 schema 清空。
-
-    CASCADE 是必须的：表之间有外键；序列先随表走，末尾再兜一次。
-    """
     for name in reversed(_TABLES):
         op.execute(f"DROP TABLE IF EXISTS public.{name} CASCADE")
     for name in _SEQUENCES:

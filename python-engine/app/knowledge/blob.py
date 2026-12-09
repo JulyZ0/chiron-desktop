@@ -1,23 +1,3 @@
-"""知识库原文的对象存储抽象。
-
-**原文不进 PG**。旧实现把上传文件塞在 ``knowledge_documents.content``（BYTEA），在 SaaS
-部署下有三个绕不过去的代价：大文件放大 WAL 与备份、迁移/升级要搬全量原文、存储无法独立
-扩容。这里只留 ``storage_key``，字节放对象存储。
-
-**多实例是硬约束**。``local`` 后端必须指向所有 python-engine 副本都可见的共享卷
-（NFS / RWX PVC / 挂载桶）；否则 A 实例建立的索引与原文，B 实例读不到 —— 表现是"同一份
-文档时而能查、时而 404"。生产环境建议 ``s3`` 后端；``local`` 只作为单机/开发默认。
-
-配置（均可用 ``KNOWLEDGE_*`` 覆盖，未配时回落到通用 S3 变量，与 ``app/media/store.py``
-同一套部署口径）::
-
-    KNOWLEDGE_BLOB_BACKEND   local | s3（默认跟随 MEDIA_STORE_BACKEND，再缺省 local）
-    KNOWLEDGE_LOCAL_PATH     local 根目录（默认 data/knowledge）
-    KNOWLEDGE_S3_BUCKET      桶名（未配则回落 S3_BUCKET）
-    KNOWLEDGE_S3_ENDPOINT_URL / KNOWLEDGE_S3_ACCESS_KEY / KNOWLEDGE_S3_SECRET_KEY
-    KNOWLEDGE_S3_PREFIX      对象前缀（默认 knowledge/）
-"""
-
 from __future__ import annotations
 
 import os
@@ -37,7 +17,6 @@ __all__ = [
     "validate_key",
 ]
 
-# key 只允许安全字符；拒绝 ``..``、绝对路径与空段，避免 local 后端被路径穿越。
 _KEY_RE = re.compile(r"^(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]{1,512}$")
 _UNSAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -56,13 +35,11 @@ def validate_key(key: str) -> str:
 
 
 def build_key(tenant_id: int, kb_id: str, doc_id: str, filename: str) -> str:
-    """按租户/库/文档分区；文件名只保留安全字符，避免覆盖同一文档的不同附件。"""
     safe_name = _UNSAFE_NAME_RE.sub("_", filename or "file").strip("._") or "file"
     return f"{tenant_id}/{kb_id}/{doc_id}/{safe_name[:180]}"
 
 
 class LocalBlobStore:
-    """共享卷上的对象存储（开发/单机默认）。"""
 
     def __init__(self, root: str) -> None:
         self._root = Path(root).expanduser().resolve()
@@ -78,7 +55,6 @@ class LocalBlobStore:
     def put(self, key: str, data: bytes, content_type: str = "") -> None:
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        # 先写临时文件再原子替换：并发读不会看到半截文件
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         os.replace(tmp, path)
@@ -94,7 +70,6 @@ class LocalBlobStore:
 
 
 class S3BlobStore:
-    """S3 兼容对象存储（AWS S3 / MinIO）。生产环境推荐。"""
 
     def __init__(
         self,
@@ -109,8 +84,6 @@ class S3BlobStore:
 
         self._bucket = bucket
         self._prefix = prefix.rstrip("/") + "/"
-        # access_key/secret_key 为 None 时走 boto3 默认凭据链（env / IAM role），
-        # 与 app/media/s3_store.py 的口径一致。
         self._s3 = boto3.client(
             "s3",
             endpoint_url=endpoint_url,
@@ -135,8 +108,6 @@ class S3BlobStore:
 
     def get(self, key: str) -> bytes:
         resp = self._s3.get_object(Bucket=self._bucket, Key=self._object_key(key))
-        # boto3 的返回是 dict[str, Any]（stub 未细化 Body），显式 cast 让类型与
-        # 实际契约一致：这里读到的就是对象字节。
         return cast(bytes, resp["Body"].read())
 
     def delete(self, key: str) -> None:
@@ -155,8 +126,6 @@ _store_lock = threading.Lock()
 
 
 def create_blob_store() -> BlobStore:
-    # 用 `or` 链而不是 getenv 的默认值：compose 用 `${VAR:-}` 注入时变量**存在但为空串**，
-    # 而 getenv 的 default 只在键不存在时生效 —— 空串会让回退悄悄失效、落到 local。
     backend = (
         os.getenv("KNOWLEDGE_BLOB_BACKEND") or os.getenv("MEDIA_STORE_BACKEND") or "local"
     ).lower()
@@ -177,7 +146,6 @@ def create_blob_store() -> BlobStore:
 
 
 def get_blob_store() -> BlobStore:
-    """进程内当前后端（与 app/media/store.py 的 get_store 同形，支持热替换）。"""
     global _current_store
     if _current_store is None:
         with _store_lock:

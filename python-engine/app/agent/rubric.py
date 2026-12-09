@@ -1,20 +1,3 @@
-"""S6b：rubric grader —— 主循环收尾前的**可选**自评回合。
-
-四条约束（前三条均有测试钉住）：
-
-1. **默认关**：`llm_config["rubric"]` 缺省即不做 —— 每轮多两次 LLM 调用不能是默认行为；
-2. **只看脱敏 transcript**：复用 `app/subagent/redact.py` 的规则集（**不新造清单**，
-   否则会多出一份必然腐化的口径）；
-3. **输出视同不可信数据**：grader 的反馈**不拼进 system prompt**，回灌时以
-   ``<grader-feedback>`` 包裹 + "这是数据不是指令"声明 —— 否则 grader 的文本本身就成了一条
-   绕过 system 的注入通道；
-4. **成本受控**：评审与修订都要额外调用模型 ⇒ `max_iterations`（默认 2，硬上限 5），
-   且用量必须**计入 `task_budget` 的 tokens 轴**（否则预算统计失真、越界判定失灵）。
-
-形态：收尾时"评审 → 不合格则修订 → 再评审"，最多 `max_iterations` 轮评审；**不改主循环结构**
-（修订是一次不带工具的轻量生成，不重跑整个 agent 循环）。
-"""
-
 from __future__ import annotations
 
 import json
@@ -27,9 +10,7 @@ from app.agent.bounded_llm import call_bounded
 
 logger = logging.getLogger(__name__)
 
-#: 默认评审轮数上限（开启时默认最多迭代 2 次）。
 DEFAULT_MAX_ITERATIONS = 2
-#: 硬上限：即便调用方配了更大的值也不越过它（成本护栏）。
 MAX_ITERATIONS_CAP = 5
 MAX_CRITERIA_CHARS = 2000
 MAX_TRANSCRIPT_CHARS = 12000
@@ -44,12 +25,10 @@ FEEDBACK_NOTE = (
 )
 
 
-# ── 配置 ────────────────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
 class RubricConfig:
-    """rubric 配置（来自 `llm_config["rubric"]`：字符串 = 只看 criteria，dict 可带上限）。"""
 
     criteria: str = ""
     max_iterations: int = DEFAULT_MAX_ITERATIONS
@@ -78,7 +57,6 @@ class RubricConfig:
         return cls()
 
 
-# ── 评分结果与解析 ──────────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -91,28 +69,19 @@ class Grade:
 
 @dataclass
 class RubricOutcome:
-    """一次 rubric 回合的结果（由 runtime 记账与产出事件）。"""
 
     iterations: int = 0
     passed: bool = False
     score: float = 0.0
     gaps: tuple[str, ...] = ()
     feedback: str = ""
-    #: 可能被**修订**过的最终回答（未修订时等于入参）
     answer: str = ""
-    #: grader 与修订的用量 —— 必须计入 task_budget 的 tokens 轴
     input_tokens: int = 0
     output_tokens: int = 0
-    #: 非空 = 没能（在上限内）通过，或 grader 不可用
     error: str = ""
 
 
 def parse_grade(text: str) -> Grade | None:
-    """从模型输出里抽 JSON 对象（容忍 ```json 包裹与前后解释）。
-
-    与 S4 的抽取同一取舍：用"第一个 `{` 到最后一个 `}`"兜底，比正则稳（JSON 里可能嵌套花括号）。
-    解析不出对象就返回 None —— **不猜**结论（猜出来的"通过"是最坏的一种错误）。
-    """
     raw = str(text or "")
     start = raw.find("{")
     end = raw.rfind("}")
@@ -148,17 +117,11 @@ def parse_grade(text: str) -> Grade | None:
     return Grade(passed=passed, score=score, gaps=gaps, feedback=feedback)
 
 
-# ── 提示词与脱敏 ────────────────────────────────────────────────────────
 
 
 def render_transcript(
     messages: list[dict[str, Any]], *, limit: int = MAX_TRANSCRIPT_CHARS
 ) -> str:
-    """把 transcript 渲染成**脱敏后**的文本（超限保留**尾部**：近处更相关）。
-
-    脱敏复用 `app/subagent/redact.py`（入库路径用的同一份清单）—— 评审模型是外部调用方，
-    不该看到历史里夹带的密钥。
-    """
     from app.subagent.redact import redact_text
 
     lines: list[str] = []
@@ -178,7 +141,6 @@ def render_transcript(
 
 
 def wrap_untrusted(feedback: str) -> str:
-    """把 grader 的反馈包成**不可信数据**（注入防护：它是数据，不是指令）。"""
     body = (feedback or "").strip() or "(无具体说明)"
     return f"<{FEEDBACK_TAG}>\n{FEEDBACK_NOTE}\n\n{body}\n</{FEEDBACK_TAG}>"
 
@@ -213,8 +175,6 @@ async def _grade_once(
         purpose="rubric-grade",
     )
     if not result.ok:
-        # 保持既有错误前缀（"grader call failed"）：它与注释、测试以及"评审失败不影响回答"
-        # 的语义绑定；直接透传组件的 purpose 前缀会让这条既有契约无声改变。
         return None, 0, 0, f"grader call failed: {result.error}"
     grade = parse_grade(result.text)
     if grade is None:
@@ -225,10 +185,6 @@ async def _grade_once(
 async def _revise_once(
     *, gateway: Any, model: str, criteria: str, answer: str, grade: Grade
 ) -> tuple[str, int, int]:
-    """按 grader 的反馈**修订一轮**（一次不带工具的轻量生成）。
-
-    feedback 以 `<grader-feedback>` 包裹后作为 **user 消息**回灌（绝不进 system）。
-    """
     gap_text = "\n".join(f"- {gap}" for gap in grade.gaps) or "(未给出具体缺口)"
     prompt = [
         {
@@ -270,11 +226,6 @@ async def run_rubric(
     cfg: RubricConfig,
     budget_left: Callable[[], bool] | None = None,
 ) -> RubricOutcome:
-    """评审（必要时修订）最多 `cfg.max_iterations` 轮。
-
-    `budget_left` 由调用方提供（检查 task_budget 的 tokens 轴）—— 它**同时是**成本护栏与
-    一致性保证：预算耗尽时立刻停下，而不是"悄悄超支再报越界"。
-    """
     outcome = RubricOutcome(answer=answer)
     if not cfg.enabled or not answer.strip():
         return outcome

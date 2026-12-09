@@ -1,5 +1,3 @@
-"""Three-tier response cache with an explicit, fail-closed sharing domain."""
-
 from __future__ import annotations
 
 import hashlib
@@ -19,13 +17,6 @@ logger = logging.getLogger(__name__)
 
 
 class SemanticCache:
-    """L1 process LRU, L2 Redis exact, and L3 Redis semantic response cache.
-
-    Every tier is disabled unless the caller supplies a user, a non-private scope,
-    a policy digest, and model lineage. L3 keys include a digest of every message,
-    not a recent-message window. L3 TTL defaults to ``l2_ttl`` and can be overridden
-    with ``l3_ttl``.
-    """
 
     def __init__(
         self,
@@ -373,7 +364,6 @@ class SemanticCache:
         policy_digest: str = "",
         model_lineage: Mapping[str, Any] | str | None = None,
     ) -> int:
-        """Remove one complete cache domain and return the number of deleted entries."""
         domain = self._public_domain(
             tenant_id,
             model,

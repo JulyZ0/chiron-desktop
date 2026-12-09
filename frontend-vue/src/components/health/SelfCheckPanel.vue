@@ -1,18 +1,4 @@
 <script setup lang="ts">
-/**
- * 系统自检面板（P1-9）：把"启动后第一件该确认的事"收成一张可折叠的清单。
- *
- * 三个入口复用**同一个组件**，数据来自**同一个** `useSelfCheck` 单例：
- *   1. 首页右上角「系统自检」按钮 → 抽屉（`variant="drawer"`，默认展开）；
- *   2. 设置面板顶部（常驻，折叠）；
- *   3. 欢迎引导第一步之后（常驻，折叠）。
- *
- * 两条不能破的边界：
- *   - **非 admin 整体隐藏**：`/v1/admin/diagnostics/summary` 对普通用户是 403。
- *     隐藏而不是渲染"自检失败"，否则用户会以为系统坏了（见 useSelfCheck 的 available）。
- *   - **失败不阻塞**：任何一项读不到都退化成 `unknown` 徽标 + 一行说明，
- *     面板本身永远渲染得出来，也不弹全局 toast。
- */
 import { computed, ref, useId, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Button, Tag } from 'ant-design-vue'
@@ -25,9 +11,7 @@ const router = useRouter()
 
 const props = withDefaults(
   defineProps<{
-    /** inline = 页面内嵌；drawer = 抽屉里（无边框、默认展开） */
     variant?: 'inline' | 'drawer'
-    /** 初始是否折叠。抽屉里默认展开（用户点开就是为了看） */
     defaultCollapsed?: boolean
   }>(),
   { variant: 'inline', defaultCollapsed: true },
@@ -38,8 +22,6 @@ const { available, items, loading, error, fetchedAt, overall, issueCount, ensure
 
 const collapsed = ref(props.defaultCollapsed)
 
-// 角色异步到达：available 为真（含"挂载时已是 admin"）才第一次拉取。
-// 缓存命中时 ensureLoaded 直接返回，三个入口不会各自打一组请求。
 watch(
   available,
   allowed => {
@@ -48,10 +30,6 @@ watch(
   { immediate: true },
 )
 
-/**
- * `aria-controls` 需要一个稳定且**唯一**的 id。面板可能被多处挂载（首页抽屉 +
- * 设置页各一份），`useId()` 保证同一页面里两份不会撞同一个 id。
- */
 const bodyId = `self-check-body-${useId()}`
 
 const statusText = computed(() => t(`health.status_${overall.value}`))
@@ -74,13 +52,6 @@ function statusColor(status: SelfCheckStatus): string {
   }
 }
 
-/**
- * 每一行的说明。
- *
- * 五项清单直接用后端给的观测事实（那是"事实"，不是建议）；模型 / 价格两项的
- * 文案要跟随界面语言，所以在这里按 `extra` 的数值组句 —— 不把中文字符串
- * 冻进 composable 的状态里（切语言后不会变）。
- */
 function detailText(item: SelfCheckItem): string {
   if (item.key === 'models') {
     if (item.status === 'unknown') return t('health.detail_models_unknown')
@@ -100,14 +71,6 @@ function detailText(item: SelfCheckItem): string {
   return item.detail
 }
 
-/**
- * 有落点就出「去修复」—— 包括 ok 行。
- *
- * 与 `admin/DiagnosticsView` 的取舍**不同**：那一页有几十条体检项，ok 行再挂入口
- * 会变成噪音；这里只有七行，且用户点「去修复」也可能只是想**去改配置**
- * （模型正常但想加一个）。没有落点的项（tables 由迁移统一处理、checkpoints 是
- * 引擎内部保护）一律不出按钮，避免点了发现无处可去。
- */
 function showFix(item: SelfCheckItem): boolean {
   return !!item.fixPath
 }
@@ -182,7 +145,6 @@ const hasItems = computed(() => items.value.length > 0)
       :id="bodyId"
       class="self-check-body"
     >
-      <!-- 拉取失败单独一行，但**不清空**清单：unknown 行本身已经说明"这一项看不见" -->
       <p
         v-if="error"
         class="self-check-error"
@@ -249,7 +211,6 @@ const hasItems = computed(() => items.value.length > 0)
   background: var(--bg-card);
   padding: var(--space-2) var(--space-3);
 }
-/* 抽屉里已有容器与内边距：去掉外框，只保留内容 */
 .self-check--drawer {
   border: none;
   border-radius: 0;
@@ -335,8 +296,6 @@ const hasItems = computed(() => items.value.length > 0)
   flex-direction: column;
   gap: var(--space-1);
 }
-/* 行内四列：徽标 / 名称 / 说明 / 修复。说明列 flex:1 吃掉剩余宽度，
-   窄屏时整行换行（见下面的 media 查询），不压成一条竖排。 */
 .self-check-item {
   display: flex;
   align-items: center;
@@ -377,7 +336,6 @@ const hasItems = computed(() => items.value.length > 0)
 .self-check-fix:hover {
   border-color: var(--primary);
 }
-/* ok 行的入口退成次要色：它在那里是"去改配置"，不是在喊"这里坏了" */
 .self-check-fix.is-muted {
   color: var(--text-secondary);
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-// ToolHandler exposes the Python-backed tool catalog.
 type ToolHandler struct {
 	python *engine.PythonClient
 }
@@ -22,12 +21,7 @@ func NewToolHandler(python *engine.PythonClient, _ *auth.Authenticator) *ToolHan
 	return &ToolHandler{python: python}
 }
 
-// ListTools returns tools from Python service only.
 func (h *ToolHandler) ListTools(w http.ResponseWriter, r *http.Request) {
-	// parameters 必须一并带出：Agent 的工具配置需要完整 JSON schema，只给
-	// name/description 会让前端「从可用工具中选择」生成缺 schema 的错误配置。
-	// source 是 python 注册表标注的工具来源（builtin / mcp）：前端据此把
-	// MCP 注入的工具从"看不见"变成"看得见"，故必须透传，不能只取 function 内层。
 	type toolInfo struct {
 		Name        string          `json:"name"`
 		Description string          `json:"description"`
@@ -62,22 +56,10 @@ func (h *ToolHandler) ListTools(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]interface{}{"tools": result})
 }
 
-// toolOutputMaxBytes 是单条工具结果入库的上限。
-//
-// 此前完全没有上限：一次 `read_file` 返回 10MB 就往 `tool_calls.output` 写 10MB。
-// 列表查询即便只取预览，库里的膨胀仍会拖慢备份、VACUUM 与全表统计。
-// 256KB 足够容纳绝大多数命令输出与文件片段；超出的部分由前端按需重跑或从
-// 工具自身的落盘引用取回，而不是让它永久占着一行。
 const toolOutputMaxBytes = 256 * 1024
 
-// truncateToolOutput 把 output 截到上限内，返回截断后的文本与**原始**字节数。
-//
-// 截断点必须回退到 UTF-8 字符边界：直接按字节切会把一个多字节字符劈成两半，
-// 整段文本在 psql / 前端渲染时变成 U+FFFD，比截断本身更难排查。
 func truncateToolOutput(s string, limit int) (string, int) {
 	original := len(s)
-	// limit <= 0 时不截断：负数会让 s[:cut] panic，而 panic 在 HTTP handler 里
-	// 被 recover 后这条工具记录的写入就整个丢了 —— 宁可留着超限内容。
 	if limit <= 0 || original <= limit {
 		return s, original
 	}
@@ -116,8 +98,6 @@ func recordToolCall(r *http.Request, toolName string, input map[string]interface
 		outputStr = execErr.Error()
 	}
 
-	// 截断统一放在最后：三条来源（output 字段 / 序列化整包 / 错误文本）都可能超限，
-	// 在各自分支里各截一次会漏掉后两条。
 	outputStr, outputBytes := truncateToolOutput(outputStr, toolOutputMaxBytes)
 	if outputBytes > toolOutputMaxBytes {
 		slog.Warn("tool output truncated before persist",
@@ -126,7 +106,6 @@ func recordToolCall(r *http.Request, toolName string, input map[string]interface
 
 	durationMs := elapsed.Milliseconds()
 
-	// Generate a unique ID
 	id := fmt.Sprintf("tc_%d", time.Now().UnixNano())
 
 	_, err = db.GlobalDBManager.Exec(r.Context(),

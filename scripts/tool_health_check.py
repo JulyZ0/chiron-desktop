@@ -1,36 +1,4 @@
 #!/usr/bin/env python
-"""工具健康体检 —— 67 个内置工具的端到端可用性检查。
-
-## 为什么不"逐个全调一遍"
-
-那既不安全也不可行：
-- `shell_exec` / `write_file` / `git_commit` / `forget` 是**破坏性**的；
-- `browser_*` 需要 RPA hub 连着 Go 网关；`image_generate` / `speech_to_text` 需要真实 API key；
-- `ask_user` 需要用户交互；`recall` / `kb_search` 需要 DB 与租户数据。
-
-硬调它们只会得到一堆"环境不可用"，**证明不了工具本身有没有问题**。
-
-## 真正有判别力的检查
-
-**`parameters` schema 与 handler 签名是否一致** —— 这是端到端可用性的本质：
-
-| 不一致 | 后果 |
-| --- | --- |
-| schema 声明了 handler **不接受**的参数（且无 `**kwargs`） | LLM 一旦传它 ⇒ `TypeError` ⇒ **工具永久不可用** |
-| handler 有**必填**参数但 schema 没声明 | LLM 无从知道要传 ⇒ **工具永久不可用** |
-| schema 声明了**必填**参数但 handler 有默认值 | 无功能性问题，但会让模型多问一次 |
-
-## 四层检查
-
-1. **注册完整性**：名字 / 描述 / parameters 齐备；
-2. **schema 合法性**：是合法的 JSON Schema object；
-3. **签名一致性**：上面那张表；
-4. **安全分级清单**：只读（可安全实调）/ 破坏性 / 需外部服务 / 需交互。
-
-用法（从仓库根或任意目录）：
-    python scripts/tool_health_check.py
-    python scripts/tool_health_check.py --call-readonly   # 额外实际调用只读工具
-"""
 
 from __future__ import annotations
 
@@ -44,7 +12,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "python-engine"))
 
-# 安全分级：明确哪些**不能**随便调
 READONLY = {
     "read_file",
     "skill_list",
@@ -118,14 +85,12 @@ NEEDS_INTERACTION = {"ask_user"}
 
 
 def schema_param_names(schema: dict) -> tuple[set[str], set[str]]:
-    """返回 (声明的属性名, 声明的必填名)。"""
     props = schema.get("properties") or {}
     required = schema.get("required") or []
     return set(props.keys()), set(required)
 
 
 def handler_signature(handler) -> tuple[set[str], set[str], bool]:
-    """返回 (可接受的具名参数, 无默认值的必填参数, 是否有 **kwargs)。"""
     sig = inspect.signature(handler)
     accepts: set[str] = set()
     required: set[str] = set()
@@ -155,11 +120,8 @@ def classify(name: str) -> str:
 
 
 async def call_readonly(names: list[str]) -> None:
-    """实际调用只读工具（尽量给出安全参数），观察是否抛错。"""
     from app.tools.registry import registry
 
-    # 沙箱根：fs_guard 会拒绝沙箱外的路径，实调参数必须落在沙箱内，
-    # 否则得到的全是 "path escapes sandbox" —— 那是拒绝生效，不是工具坏了。
     try:
         from app.tools.sandbox import workspace_dir
 
@@ -169,8 +131,6 @@ async def call_readonly(names: list[str]) -> None:
         ws = "."
     print(f"  （沙箱根: {ws}）")
 
-    # ⚠️ 参数名必须与 handler 完全一致：grep_files 的第一个参数是 query（不是 pattern）。
-    # 之前这里的笔误一度被误判为工具缺陷 —— 实调的价值在于能证伪，也在于能证伪自己。
     safe_args: dict[str, dict] = {
         "mode_list": {},
         "skill_list": {},
@@ -201,7 +161,6 @@ async def call_readonly(names: list[str]) -> None:
         try:
             result = await registry.execute(name, args)
             err = result.get("error") if isinstance(result, dict) else None
-            # 业务层面的"没找到/未配置"是正常答复，只把异常/未实现视为问题
             if err and ("not implemented" in str(err).lower() or "traceback" in str(err).lower()):
                 print(f"  FAIL  {name:26} {str(err)[:90]}")
             else:
@@ -232,19 +191,16 @@ def main() -> int:
         kind = classify(name)
         buckets[kind] += 1
 
-        # 1) 注册完整性
         if not tool.description or len(tool.description.strip()) < 8:
             problems.append(f"{name}: description 缺失或过短")
         if not isinstance(tool.parameters, dict) or not tool.parameters:
             problems.append(f"{name}: parameters 缺失")
             continue
 
-        # 2) schema 合法性
         if tool.parameters.get("type") != "object":
             problems.append(f"{name}: parameters.type 应为 'object'（实际 {tool.parameters.get('type')!r}）")
         declared, declared_required = schema_param_names(tool.parameters)
 
-        # 3) 签名一致性
         accepts, sig_required, var_kw = handler_signature(tool.handler)
         if not var_kw:
             extra = declared - accepts
@@ -263,7 +219,6 @@ def main() -> int:
     print(f"分级: 只读 {buckets['readonly']} / 破坏性 {buckets['destructive']} / "
           f"需外部 {buckets['external']} / 需交互 {buckets['interaction']} / 未分类 {buckets['unknown']}")
 
-    # 模式工具集一致性
     print()
     print("── 模式工具集 ──")
     reg = set(names)

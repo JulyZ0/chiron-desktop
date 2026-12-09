@@ -15,7 +15,6 @@ var rootCmd = &cobra.Command{
 }
 
 func init() {
-	// Add subcommands
 	rootCmd.AddCommand(startCmd)
 	rootCmd.AddCommand(stopCmd)
 	rootCmd.AddCommand(statusCmd)
@@ -29,8 +28,6 @@ func init() {
 
 func main() {
 	if err := rootCmd.Execute(); err != nil {
-		// run 子命令用具体退出码表达"为何结束"（超时/被拦下/预算越界），
-		// 其它命令的错误按惯例退出 1。
 		var ec *exitCodeError
 		if errors.As(err, &ec) {
 			os.Exit(ec.code)

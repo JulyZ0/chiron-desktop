@@ -1,19 +1,4 @@
 <script setup lang="ts">
-/**
- * 项目侧边栏：会话地图改造后的主入口。
- *
- * 与旧「扁平会话列表」的根本差别不是样式，而是**组织维度**：
- * 旧列表把所有会话按时间堆在一起，用户只能靠标题回想"这是哪个事的会话"；
- * 这里以**文件夹**为单位分组，会话属于哪个项目一眼可见。
- *
- * 交互约定（见 `internal/api/sessionmap_projects.go`）：
- *   - 点项目行**只原地展开/折叠**，不跳页 —— 侧栏很窄，跳页会让用户失去上下文；
- *   - 点会话行才切会话（`open-session`）；
- *   - 删除项目不删会话（后端 I5），因此这里必须明确提示"会话会回到未归入"。
- *
- * 数据自取：这个组件不依赖父级传 projects —— 侧边栏挂载时机与 ChatView 的
- * 会话加载时机不同步，靠 props 传会让"新建项目后侧栏不刷新"变成必然。
- */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Empty, Input, Modal, message } from 'ant-design-vue'
@@ -41,19 +26,9 @@ import {
 import type { ProjectSessionSummary, ProjectSummary } from './types'
 
 const emit = defineEmits<{
-  /** 切到某个会话 */
   (e: 'open-session', id: string, projectId?: string): void
-  /** 在项目内新建会话（父级带项目上下文） */
   (e: 'create-session', projectId: string): void
-  /** 请求看某个项目的画布（降级为详情页次要视图） */
   (e: 'open-canvas', projectId: string): void
-  /**
-   * 某个会话的项目归属变了（绑定 / 移出 / 移动）。
-   *
-   * 不带会话 id 是有意的：消费方（ChatView）只需知道"当前会话的归属可能已经变了"
-   * 并重查一次，而它本来就知道自己在看哪个会话。传 id 只会多一个与 `activeSessionId`
-   * 比对的步骤，比错就静默失效。
-   */
   (e: 'binding-changed'): void
 }>()
 
@@ -62,7 +37,6 @@ const { t } = useI18n()
 const loading = ref(false)
 const projects = ref<ProjectSummary[]>([])
 const unassigned = ref<ProjectSessionSummary[]>([])
-/** 已展开的项目 id → 该项目内的会话。懒加载：没展开的项目不发请求。 */
 const sessionsByProject = ref<Record<string, ProjectSessionSummary[]>>({})
 const expanded = ref<Set<string>>(new Set())
 const loadingProject = ref<string>('')
@@ -72,7 +46,6 @@ const createOpen = ref(false)
 
 const hasAnything = computed(() => projects.value.length > 0 || unassigned.value.length > 0)
 
-// 团队 Web 没有桌面桥：不能选本机文件夹，改为由服务端在用户项目根下创建托管目录。
 const folderPickerAvailable =
   typeof (
     globalThis as { chironDesktop?: { pickDirectory?: unknown } }
@@ -86,7 +59,6 @@ async function refresh() {
     const [p, u] = await Promise.all([listProjects(), listUnassignedSessions()])
     projects.value = p
     unassigned.value = u
-    // 已展开的项目重新拉一次：新建会话后数量会变，不刷新会显示过期计数。
     await Promise.all([...expanded.value].map(id => loadSessions(id)))
   } catch (err) {
     message.error(describeApiError(err, tr('chat.projects_load_failed')))
@@ -107,7 +79,6 @@ async function loadSessions(projectId: string) {
   }
 }
 
-/** 点项目行：只切换展开态。**不跳页** —— 跳页会让用户在窄侧栏里失去上下文。 */
 async function toggle(projectId: string) {
   const next = new Set(expanded.value)
   if (next.has(projectId)) {
@@ -124,16 +95,13 @@ function openCreate() {
   createOpen.value = true
 }
 
-/** 新建成功后统一收口：展开、补空会话列表、关闭弹窗。 */
 function afterCreated(project: ProjectSummary) {
   createOpen.value = false
   projects.value = [...projects.value, project]
-  // 新建后直接展开：用户刚建完就想归会话，让他少点一次。
   expanded.value = new Set([...expanded.value, project.id])
   sessionsByProject.value = { ...sessionsByProject.value, [project.id]: [] }
 }
 
-/** Web / 无桌面桥：服务端托管目录，只需项目名。 */
 async function createManagedProject() {
   creating.value = true
   try {
@@ -153,18 +121,6 @@ function submitCreate() {
   return folderPickerAvailable ? pickAndCreate() : createManagedProject()
 }
 
-/**
- * 选文件夹后建项目。
- *
- * 桥接对象挂在 `chironDesktop` 上（见 `electron/preload.cjs` 的
- * `exposeInMainWorld('chironDesktop', ...)`），与 `api/index.ts` 读的是同一个全局名。
- * 这里曾误写成 `window.desktop` —— 那个名字从来不存在，于是桌面端也会被判成
- * 「浏览器环境」，每次点选文件夹都弹「需要在桌面端使用」。
- *
- * Web 构建没有这个能力：提示后返回，由用户改用其它入口，不在这里退化成一个
- * 手填路径的输入框 —— `root_path` 必须是本机真实存在的目录，网页里手打一个
- * Windows 路径既没法校验也对用户毫无帮助。
- */
 async function pickAndCreate() {
   const bridge = (
     globalThis as {
@@ -178,8 +134,6 @@ async function pickAndCreate() {
     message.info(tr('chat.projects_desktop_only'))
     return
   }
-  // 远程模式下项目根是**执行端**（服务端）的路径：桌面选的是本机目录，跨机器时
-  // 服务端根本看不到。先讲清楚，避免用户反复"选完却提示路径不存在"。
   const remote = currentDeviceMode() === 'cloud'
   if (remote) {
     message.warning(tr('chat.projects_remote_path_hint'))
@@ -203,28 +157,18 @@ async function pickAndCreate() {
     })
     afterCreated(project)
   } catch (err) {
-    // 后端的 `invalid_root_path` / `forbidden_root_path` 都带具体原因，
-    // 直接展示原文比"创建失败"有用得多。
     message.error(describeApiError(err, tr('chat.projects_create_failed')))
   } finally {
     creating.value = false
   }
 }
 
-/**
- * 把未归入的会话放进项目。
- *
- * 409 表示该会话已在别的项目：后端回 `owner_project_id`，这里提示后带 `force=true`
- * 重试即「移动」。直接静默 force 会让用户以为"只是加进去"，实际把原项目里删掉了。
- */
 async function assign(sessionId: string, projectId: string) {
   const { bindSession } = await import('./projectsApi')
   try {
     await bindSession(projectId, sessionId, false)
     await refresh()
     await loadSessions(projectId)
-    // 归属变了就要通知父级：被绑的可能正是**用户当前正在看**的那个会话，
-    // 此时会话 id 不变，父级不会自己重查。
     emit('binding-changed')
     return
   } catch (err) {
@@ -261,7 +205,6 @@ async function removeFromProject(projectId: string, sessionId: string) {
 function removeProject(project: ProjectSummary) {
   Modal.confirm({
     title: tr('chat.projects_delete_title', { name: project.name }),
-    // 必须写清"会话不删"：I5 保证会话回到未归入分组，用户不该以为数据没了。
     content: tr('chat.projects_delete_body'),
     okText: tr('common.delete'),
     okType: 'danger',
@@ -277,7 +220,6 @@ function removeProject(project: ProjectSummary) {
   })
 }
 
-/** 设备写租约（R5）：client 项目默认只读，用户在这里显式授予/收回。 */
 async function toggleDeviceWrite(project: ProjectSummary) {
   if (project.provider !== 'client') return
   if (!project.write_allowed) {
@@ -322,7 +264,6 @@ function applyWriteAllowed(id: string, allowed: boolean) {
   projects.value = projects.value.map(p => (p.id === id ? { ...p, write_allowed: allowed } : p))
 }
 
-/** 时间显示走共享的相对时间函数：三个语言包的相对时间规则只有一份。 */
 function relative(iso: string) {
   return iso ? formatRelativeTime(iso, (k: string, p?: Record<string, unknown>) => t(k, p ?? {})) : ''
 }
@@ -367,7 +308,6 @@ defineExpose({ refresh })
       </div>
 
       <template v-else>
-        <!-- 项目分组 -->
         <div
           v-for="p in projects"
           :key="p.id"
@@ -389,7 +329,6 @@ defineExpose({ refresh })
             <FolderOpenOutlined class="proj-icon" />
             <div class="proj-info">
               <span class="proj-name">{{ p.name }}</span>
-              <!-- 路径是项目与画布的唯一区分标志，必须露出来 -->
               <span
                 class="proj-path"
                 :title="p.root_path"
@@ -477,7 +416,6 @@ defineExpose({ refresh })
           </div>
         </div>
 
-        <!-- 未归入：改造前的存量会话全在这里，删掉这个分组等于让它们从侧栏消失 -->
         <div
           v-if="unassigned.length"
           class="proj-group is-unassigned"
@@ -525,7 +463,6 @@ defineExpose({ refresh })
       </template>
     </div>
 
-    <!-- 新建项目：目录由系统对话框选，只额外允许改名 -->
     <Modal
       v-model:open="createOpen"
       :title="tr('chat.projects_new')"

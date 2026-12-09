@@ -1,25 +1,3 @@
-"""子 Agent run 注册表 —— 取消与清理的**唯一真相源**。
-
-替代原先散在 ``app/tools/subagent.py`` 的 ``_BG_TASKS``（那里只负责"持引用，别被 GC"）。
-现在它同时承担三件事：
-
-1. **持引用**（原职责，注释里那句"必须持引用否则可能被 GC 静默回收"仍成立）；
-2. **取消**：按 run 或按会话取消 —— ``task.cancel()`` 之后，``SubAgentRunner`` 里早已写好的
-   ``CancelledError`` 收尾分支会产出终态、事件与落库，**这里不需要重复实现收尾逻辑**；
-3. **清理**：看门狗（空闲/超时自动中止）与取消订阅（跨实例广播）。
-
-为什么必须跨实例广播：Go 侧没有"run → 引擎实例"的映射（后台 run 由父 turn 所在实例持有），
-所以取消请求经 Redis ``subagent:cancel`` 广播，由**持有该 run 的实例**执行。
-
-阈值（保守默认，环境变量可覆盖；设 0 关闭对应机制）：
-
-* ``SUBAGENT_IDLE_TIMEOUT``（默认 300s）—— 距最近事件超过它即视为卡死；
-* ``SUBAGENT_MAX_RUNTIME``（默认 1800s）—— 单 run 总时长硬上限。
-
-心跳来源是**事件**：``main.py`` 的常驻投递器每投递一条事件就 ``touch(run_id)``。
-因此"还在产出事件的长任务"不会被误判为空闲。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -38,14 +16,12 @@ DEFAULT_IDLE_TIMEOUT = 300
 DEFAULT_MAX_RUNTIME = 1800
 WATCHDOG_INTERVAL = 60
 
-#: 取消原因码（写入 subagent_runs.error，前端据此区分"被停掉"与"失败"）
 REASON_USER = "cancelled_by_user"
 REASON_SESSION = "cancelled_by_session"
 REASON_PARENT = "parent_cancelled"
 REASON_IDLE = "idle_timeout"
 REASON_MAX_RUNTIME = "max_runtime"
 
-#: 外部（网关广播）用的简写 → 内部原因码
 _EXTERNAL_REASONS = {
     "user": REASON_USER,
     "session": REASON_SESSION,
@@ -57,7 +33,6 @@ _EXTERNAL_REASONS = {
 
 @dataclass
 class RunHandle:
-    """一个活跃后台 run 的句柄（进程内）。"""
 
     task: asyncio.Task[Any]
     session_id: str = ""
@@ -83,7 +58,6 @@ def _env_int(name: str, default: int) -> int:
     return max(0, value)
 
 
-# ── 注册表（进程内，单事件循环，无需锁）────────────────────────────
 
 
 def register(
@@ -115,18 +89,12 @@ def unregister(run_id: str) -> None:
 
 
 def touch(run_id: str) -> None:
-    """刷新心跳（由事件投递器调用：**事件即心跳**）。"""
     handle = _RUNS.get(run_id)
     if handle is not None:
         handle.last_event_at = time.time()
 
 
 def is_active(run_id: str) -> bool:
-    """这个 run 是否还有本地任务在跑（注册表命中与否）。
-
-    用途：无父 SSE 生成器的路径（内网重跑端点）要自己冲刷 EventSink 的合并缓冲，
-    而"什么时候可以停"只有这里知道 —— 收尾那一步（``unregister``）就是终点。
-    """
     if not run_id:
         return False
     handle = _RUNS.get(run_id)
@@ -136,7 +104,6 @@ def is_active(run_id: str) -> bool:
 
 
 def cancel(run_id: str, reason: str) -> bool:
-    """取消单个 run；返回是否真的发出了取消（未知 run / 已结束返回 False，幂等）。"""
     handle = _RUNS.get(run_id)
     if handle is None:
         return False
@@ -147,7 +114,6 @@ def cancel(run_id: str, reason: str) -> bool:
 
 
 def cancel_session(session_id: str, reason: str) -> int:
-    """取消某会话下所有活跃 run，返回数量。"""
     if not session_id:
         return 0
     run_ids = list(_BY_SESSION.get(session_id, ()))
@@ -155,13 +121,11 @@ def cancel_session(session_id: str, reason: str) -> int:
 
 
 def reason_of(run_id: str) -> str:
-    """取取消原因（供 runner 收尾时写进 subagent_runs.error）。"""
     handle = _RUNS.get(run_id)
     return handle.reason if handle is not None else ""
 
 
 def list_active(session_id: str = "") -> list[dict[str, Any]]:
-    """活跃 run 快照（诊断/内部端点用）。"""
     now = time.time()
     out = []
     for run_id, handle in _RUNS.items():
@@ -177,14 +141,9 @@ def list_active(session_id: str = "") -> list[dict[str, Any]]:
     return out
 
 
-# ── 看门狗：空闲 / 超时长自动中止 ──────────────────────────────────
 
 
 async def watchdog_tick(*, idle_timeout: int, max_runtime: int, now: float | None = None) -> list[str]:
-    """扫一遍活跃 run，命中阈值就取消；返回被取消的 run_id 列表。
-
-    抽成"能单独调用"的形式，便于测试直接喂 ``now``（不必等真实时钟）。
-    """
     if idle_timeout <= 0 and max_runtime <= 0:
         return []
     ts = time.time() if now is None else now
@@ -206,27 +165,17 @@ async def watchdog_tick(*, idle_timeout: int, max_runtime: int, now: float | Non
     return fired
 
 
-#: reaper 的连续失败状态，用于熔断与降频。
-#:
-#: 为什么需要：REAP_STALE_SQL 曾因参数类型错误（SQL 期望 text、调用方传 int）**每次执行
-#: 都失败**，而这里原本只记一条 warning 且每 60s 重试 —— 于是这个"僵尸收口器"在长期
-#: 不可用时没有任何人察觉，DB 里 status='running' 的行永久残留（实测有一行停了 37 小时）。
-#: 收口器必须"会升级、会退避、会被看见"。
 _reap_failures = 0
 _reap_next_attempt = 0.0
-_REAP_BACKOFF_CAP = 3600.0  # 失败退避上限 1 小时
+_REAP_BACKOFF_CAP = 3600.0
 
 
 async def _reap_once(max_age_hours: int) -> bool:
-    """僵尸收口一次：进程内注册表管不到"重启前遗留"的 run，只能靠 DB 判定。
-
-    返回是否成功。连续失败会指数退避，并在第 3 次起升级为 error 且写明后果。
-    """
     global _reap_failures, _reap_next_attempt
 
     now = time.time()
     if _reap_failures and now < _reap_next_attempt:
-        return False  # 熔断中：跳过本次，避免刷日志
+        return False
 
     try:
         from app.tools.subagent import _get_store
@@ -270,7 +219,6 @@ async def watchdog_loop() -> None:
         idle_timeout, max_runtime, reap_after_hours, reap_interval,
     )
     last_reap = time.time()
-    # 启动即收口一次：把上次进程遗留的 running 尽快收敛，别等一个周期
     if reap_after_hours > 0:
         await _reap_once(reap_after_hours)
     while True:
@@ -292,11 +240,9 @@ def start_watchdog() -> None:
         _WATCHDOG = asyncio.create_task(watchdog_loop())
 
 
-# ── 跨实例取消：订阅网关广播的 subagent:cancel ─────────────────────
 
 
 async def subscribe_cancel_channel() -> None:
-    """订阅取消广播（Go 的 POST /v1/subagent/runs/{id}/cancel 发布）。"""
     try:
         from app.redis_client import get_redis
         from app.redis_keys import rkey
@@ -348,12 +294,6 @@ def start_cancel_subscriber() -> None:
 
 
 async def _cancel_and_ack(redis: Any, run_id: str, reason: str) -> bool:
-    """命中本地注册表 → 取消 + 写回执；返回是否真的发出了取消。
-
-    回执（``subagent:cancel:ack:{run_id}``）是网关区分"真有人认领"与"广播无人应答"的
-    **唯一依据**：没有它，实例已经重启/退出的场景下取消只能返回"已受理"——那正是
-    "点了停止却一直转圈、DB 永远停在 running"的成因（见 P4 设计）。
-    """
     if not cancel(run_id, reason):
         return False
     from app.subagent import affinity
@@ -363,12 +303,6 @@ async def _cancel_and_ack(redis: Any, run_id: str, reason: str) -> bool:
 
 
 async def stop() -> None:
-    """关机时取消后台任务（看门狗/订阅），并**注销持有的作业归属**（P4-3）。
-
-    为什么要在关机时注销：进程退出后这些 run 的收尾代码不会再执行，留着归属会让网关
-    以为"还有人在跑"，把取消路由到一个正在退出的实例；注销后网关能明确判定
-    "无人认领"，把作业收敛为 ``lost``，而不是让用户对着 running 一直转圈。
-    """
     for task in (_WATCHDOG, _SUBSCRIBER):
         if task is not None and not task.done():
             task.cancel()

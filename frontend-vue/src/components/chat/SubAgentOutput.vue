@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 子 Agent「输出」区：层级面包屑 + run 并列 tab + 结构化过程。
- *
- * 与主对话流共用 `ToolCallCard` / `ToolResultBlock` / `AskCard` —— 摘要、展开、
- * 失败配色只有一份实现，两个界面不会漂移。
- */
 import { Spin } from 'ant-design-vue'
 import type { SubagentRunView } from '../../api/subagent'
 import SubAgentApprovalCard from './SubAgentApprovalCard.vue'

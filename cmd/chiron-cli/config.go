@@ -63,10 +63,8 @@ func init() {
 }
 
 func runConfigShow(cmd *cobra.Command, args []string) error {
-	// Load config from environment/file
 	cfg := loadConfig()
 
-	// Print as JSON
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
@@ -79,7 +77,6 @@ func runConfigShow(cmd *cobra.Command, args []string) error {
 func runConfigGet(cmd *cobra.Command, args []string) error {
 	key := args[0]
 
-	// Get value from environment
 	value := os.Getenv(key)
 	if value == "" {
 		return fmt.Errorf("configuration key not found: %s", key)
@@ -93,7 +90,6 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	key := args[0]
 	value := args[1]
 
-	// Set environment variable
 	if err := os.Setenv(key, value); err != nil {
 		return fmt.Errorf("failed to set configuration: %w", err)
 	}
@@ -135,15 +131,12 @@ func runConfigImport(cmd *cobra.Command, args []string) error {
 
 	var cfg map[string]interface{}
 
-	// Try JSON first
 	if err := json.Unmarshal(data, &cfg); err != nil {
-		// Try YAML
 		if err := yaml.Unmarshal(data, &cfg); err != nil {
 			return fmt.Errorf("failed to parse config file: %w", err)
 		}
 	}
 
-	// Set environment variables
 	for key, value := range cfg {
 		if strValue, ok := value.(string); ok {
 			os.Setenv(key, strValue)

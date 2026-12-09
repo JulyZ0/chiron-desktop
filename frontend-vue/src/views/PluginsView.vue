@@ -28,19 +28,15 @@ import { errorMessageText, errorStatus } from '../utils/apiError'
 const { t } = useI18n()
 interface Plugin {
   name: string
-  /** 传输方式：空串 = stdio（与后端 `pluginTransport` 的归一化口径一致）。 */
   transport?: string
   command: string
   args?: string[]
   env?: Record<string, string>
-  /** http_sse 传输的 MCP 端点；可能与 command 互斥。 */
   url?: string
   description?: string
   version?: string
   status: string
-  /** 用户级「每插件一次性授权」：是否已被本用户确认可执行（后端 plugins.json 的 approved）。 */
   approved?: boolean
-  /** 插件级 OAuth 客户端配置（仅 http_sse 有意义）。client_secret 列表返回时已脱敏。 */
   oauth?: {
     client_id?: string
     client_secret?: string
@@ -57,7 +53,6 @@ const searchQuery = ref('')
 const expanded = ref<Set<string>>(new Set())
 const activeTab = ref('plugins')
 
-// ── 内置 MCP 插件（xerj 等）：随应用分发，只读展示可用性 ──
 const builtinPlugins = ref<BuiltinPlugin[]>([])
 
 async function loadBuiltinPlugins() {
@@ -68,7 +63,6 @@ async function loadBuiltinPlugins() {
   }
 }
 
-// ── 内置 ZCode 插件包（只读清单 + 许可证门禁结果） ──
 const zcodeLoading = ref(false)
 const zcodeError = ref(false)
 const zcodePackages = ref<ZcodePluginPackage[]>([])
@@ -91,8 +85,6 @@ async function loadZcodePackages() {
 }
 
 function zcodeEntryOf(pkg: ZcodePluginPackage): string {
-  // 入口解析与聊天侧栏共用一份（components/plugins/pluginEntry.ts）：
-  // 同一个包在两处打开时不能落到不同的入口文件。
   return pluginUiEntry(pkg.ui_meta)
 }
 
@@ -103,9 +95,6 @@ function openZcodeSurface(pkg: ZcodePluginPackage) {
   zcodeSurfaceOpen.value = true
 }
 
-// ── 反向引用：这些插件被哪些 Agent 装配（agents.plugins）──
-// 与知识库用同一套实现（utils/kbUsage 的 collectBindingUsage）；拉失败只让这一项为空，
-// 不影响插件列表本身。
 const pluginUsage = ref<Map<string, BindingUsage>>(new Map())
 
 async function loadPluginUsage() {
@@ -117,49 +106,38 @@ async function loadPluginUsage() {
   }
 }
 
-/** 卡片上的用量摘要；没有被引用时返回空串（不显示空徽标） */
 function usageLabel(name: string): string {
   const { agents } = bindingUsageOf(pluginUsage.value, name)
   return agents.length ? t('agent.n_agents', { n: agents.length }) : ''
 }
 
-/** 悬浮提示：具体是谁在用 */
 function usageTitle(name: string): string {
   const { agents } = bindingUsageOf(pluginUsage.value, name)
   return agents.length ? `Agent：${agents.join('、')}` : ''
 }
 
-// 新建/编辑
 const editorOpen = ref(false)
 const editingName = ref('')
 const form = ref({
   name: '',
-  /** "" = stdio；"http_sse" = HTTP 端点。与后端 `pluginTransport` 的归一化一致。 */
   transport: '',
   command: '', argsText: '', envText: '',
   url: '',
   description: '', version: '1.0.0',
-  /** OAuth（仅 http_sse）：这些字段属于插件条目，不是全局配置。 */
   oauthClientId: '', oauthClientSecret: '', oauthScopes: '', oauthRedirectUri: '',
 })
-/** 当前编辑的是否为 HTTP 传输（决定显示 command/args 还是 url）。 */
 const isHttp = computed(() => form.value.transport === 'http_sse')
 const saving = ref(false)
 
-// 测试
 const testingName = ref('')
 interface TestResult {
   ok: boolean
   message: string
-  /** 后端结构化返回：命令被放行名单挡下（code = plugin_command_not_allowed） */
   command?: string
-  /** 该命令的放行来自部署 env（后台改不了，需改环境变量并重启） */
   fromEnv?: boolean
 }
 const testResults = ref<Record<string, TestResult>>({})
 
-// 「一键加入白名单」：装完市场插件点测试连接被拒时，管理员可在原地加白，
-// 不必去改部署 env 再重启网关 + 引擎（见 internal/api/plugin_allowlist.go）。
 const authStore = useAuthStore()
 const allowlistingName = ref('')
 
@@ -173,13 +151,10 @@ async function addToAllowlist(p: Plugin) {
   }
   allowlistingName.value = p.name
   try {
-    // 读当前**文件**部分再追加：后端 PUT 是整体替换，直接传 [command] 会
-    // 把管理员之前加白的其它命令一并删掉。
     const current = await getPluginAllowlist()
     const next = Array.from(new Set([...(current.file_commands || []), command]))
     await updatePluginAllowlist(next)
     message.success(t('common.plugin_command_added_to_allowlist', { command }))
-    // 立刻重试，让用户看到真实的连接结果（而不是只看到"已加入白名单"）
     await testPlugin(p)
   } catch (e) {
     message.error(serverErrorMessage(e, t('errors.operation_failed')))
@@ -194,9 +169,6 @@ onMounted(() => {
   loadAuthorization()
   loadZcodePackages()
   loadBuiltinPlugins()
-  // OAuth 授权在**系统浏览器**里完成（第三方域名不留在应用内）。用户切回来时
-  // 窗口重新获得焦点，正是刷新授权状态的时机 —— 否则徽标会一直停在「需授权」，
-  // 让人以为授权没成功。
   window.addEventListener('focus', refreshOAuthStatus)
 })
 
@@ -204,7 +176,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', refreshOAuthStatus)
 })
 
-/** 窗口回到前台时刷新 OAuth 状态（失败静默，同 loadOAuthStatus）。 */
 function refreshOAuthStatus() {
   if (!plugins.value.length) return
   void loadOAuthStatus(plugins.value)
@@ -233,12 +204,6 @@ async function loadPlugins() {
   }
 }
 
-// ── #10 MCP OAuth：授权状态 / 发起 / 撤销 ──
-//
-// 与上面的「授权插件执行」（approved）是**两件事**：
-//   approved  = 用户同意在这台机器上运行该 server（本地闸）；
-//   oauth     = server 的远端要求 OAuth，浏览器跳一次第三方同意（远端闸）。
-// 顺序固定：先 approved，才能发起 oauth（后端 begin 会 409）。
 interface OAuthStatus {
   authorized: boolean
   scope?: string
@@ -248,14 +213,7 @@ interface OAuthStatus {
 const oauthStatus = ref<Record<string, OAuthStatus>>({})
 const oauthBusy = ref('')
 
-/**
- * 拉取 http_sse 插件的授权状态。
- *
- * 失败**静默**：状态只是个徽标，引擎未就绪时不该让整个插件页报错。
- */
 async function loadOAuthStatus(list: Plugin[]) {
-  // 只查真正配了 OAuth 的插件：没配 client_id 的 server 不涉及远端授权，
-  // 给它显示「需授权」会误导用户去点一个用不上的按钮。
   const oauthPlugins = list.filter(p => p.transport === 'http_sse' && p.oauth?.client_id)
   await Promise.all(oauthPlugins.map(async (p) => {
     try {
@@ -267,18 +225,10 @@ async function loadOAuthStatus(list: Plugin[]) {
   }))
 }
 
-/** 该插件是否走远端 OAuth（决定徽标/按钮是否出现）。 */
 function hasOAuth(p: Plugin): boolean {
   return p.transport === 'http_sse' && !!p.oauth?.client_id
 }
 
-/**
- * 发起 OAuth：后端返回授权地址，交给系统浏览器打开。
- *
- * 用 `window.open` 而不是应用内跳转：授权服务器是第三方域名，主进程的
- * `setWindowOpenHandler` 会把它交给系统浏览器（见 AboutPanel 的注释），
- * 会话不会离开本应用。
- */
 async function authorizeOAuth(p: Plugin) {
   oauthBusy.value = p.name
   try {
@@ -302,8 +252,6 @@ async function revokeOAuth(p: Plugin) {
   try {
     const res = await api.delete(`/v1/plugins/${encodeURIComponent(p.name)}/oauth`)
     oauthStatus.value[p.name] = { authorized: false }
-    // 引擎返回 remote 三态：远端撤销成功 / 该 server 未声明撤销端点 / 远端失败。
-    // 后两种都不能说成「已撤销」—— 用户会以为第三方那边也没了。
     const remote = res.data?.data?.remote
     if (remote === 'remote_failed') {
       message.warning(t('common.mcp_oauth_revoked_local_only'))
@@ -319,10 +267,6 @@ async function revokeOAuth(p: Plugin) {
   }
 }
 
-// ── 用户级授权：总开关 + 每插件一次性授权 ──
-// 语义（见 internal/api/plugin_handler.go 的 checkPluginExecutionAllowed）：
-//   执行插件 = 命令形态合法 ∧ 运维白名单（若配置）命中 ∧ 本用户总开关开启 ∧ 该插件已授权。
-// 创建/更新不再受此限制 —— 插件可先存下来（未授权状态），真正执行时才需要全部通过。
 const commandsEnabled = ref(false)
 
 async function loadAuthorization() {
@@ -362,18 +306,10 @@ function toggleExpanded(name: string) {
   expanded.value = next
 }
 
-/**
- * 把这个插件带进对话：本次对话只放它提供的工具（内置工具仍可用）。
- * 语义是"限定工具集"而非单纯跳转 —— 见 python-engine/app/agent/runtime.py
- * 的 _restrict_tools_to_plugins。
- */
 function useInChat(p: Plugin) {
   void router.push({ path: '/chat', query: { plugin: p.name } })
 }
 
-// ── 互联互通：装配到 Agent ──
-// 与"在对话中使用"的区别：这里写回 Agent 的 plugins 列，是**持久**绑定 ——
-// 之后每次派发该 Agent 都只放这些插件提供的工具（见 agents.plugins 迁移）。
 const attachOpen = ref(false)
 const attachPlugin = ref('')
 
@@ -382,13 +318,6 @@ function openAttach(p: Plugin) {
   attachOpen.value = true
 }
 
-// ── 编辑 ──
-/**
- * 空状态引导去市场装插件。
- *
- * 新建入口已撤下：插件的安装参数（command / args / env）与「装进来」这件事
- * 统一由市场承担，页面上只保留已有插件的编辑、启停、装配、卸载。
- */
 function goToMarket() {
   void router.push({ path: '/market', query: { kind: 'plugin' } })
 }
@@ -405,7 +334,6 @@ function openEdit(p: Plugin) {
     description: p.description || '',
     version: p.version || '1.0.0',
     oauthClientId: p.oauth?.client_id || '',
-    // 列表返回的是脱敏值（`redacted`）；不回填它，否则用户一保存就把真实 secret 覆盖成占位符。
     oauthClientSecret: '',
     oauthScopes: p.oauth?.scopes || '',
     oauthRedirectUri: p.oauth?.redirect_uri || '',
@@ -428,8 +356,6 @@ function parseEnv(text: string): Record<string, string> {
 
 async function savePlugin() {
   if (!form.value.name.trim()) { message.warning(t('common.please_enter_a_name')); return }
-  // 传输方式决定必填字段：stdio 要 command、http_sse 要 url，二者互斥。
-  // 与后端 `validatePluginTransportShape` 同口径 —— 前端先挡一次，避免白跑往返。
   if (isHttp.value) {
     if (!form.value.url.trim()) { message.warning(t('common.please_enter_url')); return }
   } else if (!form.value.command.trim()) {
@@ -448,10 +374,6 @@ async function savePlugin() {
   }
   saving.value = true
   try {
-    // 只有编辑路径：新建入口已撤下，编辑器只由 openEdit 打开；名称不可改
-    //
-    // oauth 只在 http_sse 下提交；secret 留空表示「保持原值」（后端按 provided 覆盖，
-    // 空串会清掉它 —— 所以这里显式传 undefined 让字段缺席）。
     const oauth = isHttp.value && form.value.oauthClientId.trim()
       ? {
           client_id: form.value.oauthClientId.trim(),
@@ -475,7 +397,6 @@ async function savePlugin() {
   }
 }
 
-// ── 启停 ──
 async function toggleStatus(p: Plugin, v: boolean) {
   try {
     await api.put(`/v1/plugins/${encodeURIComponent(p.name)}`, { status: v ? 'active' : 'inactive' })
@@ -487,7 +408,6 @@ async function toggleStatus(p: Plugin, v: boolean) {
   }
 }
 
-// ── 卸载 ──
 function requestUninstall(p: Plugin) {
   Modal.confirm({
     title: t('common.uninstall_plugin'),
@@ -507,7 +427,6 @@ function requestUninstall(p: Plugin) {
   })
 }
 
-// ── 连接测试 ──
 async function testPlugin(p: Plugin) {
   testingName.value = p.name
   testResults.value = { ...testResults.value, [p.name]: { ok: false, message: t('common.testing') } }
@@ -519,7 +438,6 @@ async function testPlugin(p: Plugin) {
       [p.name]: {
         ok: !!data.ok,
         message: data.message || '',
-        // 结构化信息只在命令被放行名单挡下时出现，供「加入白名单」按钮使用。
         command: data.code === 'plugin_command_not_allowed' ? data.command : undefined,
         fromEnv: data.code === 'plugin_command_not_allowed' ? !!data.from_env : undefined,
       },
@@ -563,7 +481,6 @@ async function testPlugin(p: Plugin) {
       v-model:active-key="activeTab"
       class="plugins-tabs"
     >
-      <!-- ── 插件列表 ── -->
       <TabPane
         key="plugins"
         :tab="$t('common.plugin')"
@@ -581,7 +498,6 @@ async function testPlugin(p: Plugin) {
           </Input>
         </div>
 
-        <!-- 内置插件：xerj 等随应用分发，不提供安装/卸载；缺二进制时给出修复提示。 -->
         <div
           v-if="builtinPlugins.length"
           class="builtin-plugins"
@@ -687,7 +603,6 @@ async function testPlugin(p: Plugin) {
               </Tag>
               <Tag>v{{ p.version || '1.0.0' }}</Tag>
               <span class="card-command">{{ p.command }}</span>
-              <!-- #10：OAuth 状态徽标（只对 http_sse 有意义）。 -->
               <Tag
                 v-if="hasOAuth(p)"
                 :color="oauthStatus[p.name]?.authorized ? 'green' : 'orange'"
@@ -721,7 +636,6 @@ async function testPlugin(p: Plugin) {
                 </template>
                 {{ $t('common.test_connection') }}
               </Button>
-              <!-- #10：OAuth 授权（仅 http_sse）。未授权执行时按钮置灰并提示顺序。 -->
               <Button
                 v-if="hasOAuth(p)"
                 size="small"
@@ -801,14 +715,12 @@ async function testPlugin(p: Plugin) {
               </div>
             </div>
 
-            <!-- 测试结果 -->
             <div
               v-if="testResults[p.name]"
               class="test-result"
               :class="{ ok: testResults[p.name].ok }"
             >
               <span>{{ testResults[p.name].ok ? '✅' : '❌' }} {{ testResults[p.name].message }}</span>
-              <!-- 命令被放行名单挡下时，管理员可就地加白（改 env 需重启两侧，不现实） -->
               <template v-if="!testResults[p.name].ok && testResults[p.name].command">
                 <Button
                   v-if="authStore.isAdmin"
@@ -828,7 +740,6 @@ async function testPlugin(p: Plugin) {
               </template>
             </div>
 
-            <!-- 配置详情 -->
             <div
               v-if="expanded.has(p.name)"
               class="plugin-detail"
@@ -948,7 +859,6 @@ async function testPlugin(p: Plugin) {
       </TabPane>
     </Tabs>
 
-    <!-- 编辑 Modal（新建入口已撤下，只保留编辑） -->
     <Modal
       :open="editorOpen"
       :title="$t('common.edit_name', { name: editingName })"
@@ -976,7 +886,6 @@ async function testPlugin(p: Plugin) {
             <Select.Option value="http_sse">{{ $t('common.transport_http_sse') }}</Select.Option>
           </Select>
         </div>
-        <!-- stdio：要 command + args；http_sse：要 url。两者互斥，按传输方式切换。 -->
         <template v-if="!isHttp">
           <div class="form-row">
             <label class="form-label">Command *</label>
@@ -1004,7 +913,6 @@ async function testPlugin(p: Plugin) {
           />
           <div class="form-hint">{{ $t('common.mcp_endpoint_url_hint') }}</div>
         </div>
-        <!-- OAuth 客户端：只有 http_sse 才有意义；留空 client_id 即"不使用 OAuth"。 -->
         <template v-if="isHttp">
           <div class="form-row">
             <label class="form-label">{{ $t('common.mcp_oauth_client_id') }}</label>
@@ -1058,7 +966,6 @@ async function testPlugin(p: Plugin) {
       </div>
     </Modal>
 
-    <!-- 装配到 Agent：写回 Agent 的 plugins 列（持久绑定，区别于"在对话中使用"） -->
     <AttachToAgentDialog
       v-model:open="attachOpen"
       kind="plugin"
@@ -1066,7 +973,6 @@ async function testPlugin(p: Plugin) {
       :label="attachPlugin"
     />
 
-    <!-- 插件 UI：chiron-plugin:// 只读协议 + 沙箱 iframe；blocked 包不会出现按钮 -->
     <Modal
       v-model:open="zcodeSurfaceOpen"
       :title="zcodeSurfaceTitle"

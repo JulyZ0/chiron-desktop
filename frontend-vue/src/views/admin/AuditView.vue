@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 操作审计：按租户分页查询 + 过滤 + CSV 导出。
- *
- * 数据来自 `GET /v1/admin/audit-logs`（权限 `audit:read`）。审计是**事后追查**的
- * 最后一手，所以这里只读：不做删除/改写入口，也不在页面里加载详情全文以外的资源。
- */
 import { computed, onMounted, ref } from 'vue'
 import { Button, Input, message } from 'ant-design-vue'
 import AdminPage from '@/components/admin/AdminPage.vue'
@@ -93,7 +87,6 @@ async function exportCsv() {
   if (exporting.value) return
   exporting.value = true
   try {
-    // 导出使用当前过滤器，但不带分页：要的是「这一批记录」而不是「这一页」。
     const { page: _page, per_page: _perPage, ...filters } = query()
     void _page
     void _perPage

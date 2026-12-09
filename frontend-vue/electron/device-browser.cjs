@@ -1,36 +1,8 @@
 'use strict'
-/**
- * 设备侧浏览器操作执行（S2）。
- *
- * ## 这个模块解决什么
- *
- * 服务端不再为每个会话起一个无头 Chromium。agent 的 `browser_*` 调用经
- * `/ws/device-fs` 下发到这里，由**用户眼前那个视图**执行：
- *
- *     引擎 → Go 网关 → deviceHub → /ws/device-fs → 这里 → WebContentsView
- *
- * 于是服务端每个会话省掉 100–300MB，而用户还能看见 agent 在操作什么。
- *
- * ## 为什么不把 Playwright 搬过来
- *
- * 服务端用的是 Playwright 语义（`page.locator(selector).click()`）。本进程没有
- * Playwright，也不需要它：页面就在 `WebContentsView` 里，直接
- * `webContents.executeJavaScript` 更直接、启动更快、没有第二套浏览器进程。
- *
- * 代价是 selector 语义要自己实现。这里只做**保守子集**（CSS + text= + role=），
- * 命中不了就明确报错 —— 静默的"点了但没反应"是最难排查的一类问题。
- *
- * ## 过程事件
- *
- * 用户要求"调用过程和结果实时上传"。每次操作产生 start / element / done 事件，
- * 随结果回给服务端；审计与 agent 上下文都靠它。事件里**不含页面内容**
- * （只有 url / selector / 短说明），避免把用户的页面数据搬回服务端。
- */
 
 const HIGHLIGHT_TTL_MS = 1600
 const DEFAULT_TIMEOUT_MS = 15000
 
-/** 把 Playwright 风格 selector 的前缀语法分类（纯函数，便于单测）。 */
 function normalizeSelector(raw) {
   const sel = String(raw ?? '').trim()
   if (!sel) return { kind: 'none' }
@@ -47,11 +19,6 @@ function normalizeSelector(raw) {
   return { kind: 'css', value: sel }
 }
 
-/**
- * 生成页面内"定位元素"的解析器（返回函数）。
- *
- * 三种语法走同一条路径、同一处报错，避免 CSS 能查而 text= 静默失败。
- */
 function buildResolverSource() {
   return `(() => {
     const norm = (raw) => {
@@ -95,7 +62,6 @@ function buildResolverSource() {
   })()`
 }
 
-/** 画高亮框：与 browser-highlight.cjs 同款视觉，让用户形成一致印象。 */
 function buildPaintSource(label, seq) {
   const payload = JSON.stringify({
     label: String(label || ''),
@@ -144,13 +110,6 @@ function buildPaintSource(label, seq) {
   })()`
 }
 
-/**
- * 执行一条浏览器操作。
- *
- * @param {{op: string, params?: object, session_id?: string}} request
- * @param {{getView: (sessionId?: string) => any, now?: () => number}} deps
- * @returns {Promise<{result: object, events: object[]}>}
- */
 async function handleBrowserOp(request, deps = {}) {
   const op = String((request && request.op) || '').trim()
   const params = (request && request.params) || {}
@@ -173,8 +132,6 @@ async function handleBrowserOp(request, deps = {}) {
   if (!op) throw new Error('browser op is required')
   const view = deps.getView ? deps.getView(sessionId) : null
   if (!view) {
-    // 没有视图 = 客户端没打开浏览器面板。这是"用户没开面板"，不是"工具坏了"，
-    // 所以要给一条能指导动作的错误。
     throw new Error(
       'browser view is not available: open the browser panel in the desktop app first',
     )
@@ -197,7 +154,6 @@ async function handleBrowserOp(request, deps = {}) {
       throw new Error(`element not found for selector: ${String(selector).slice(0, 120)}`)
     }
     push('element', { target: String(selector), detail: `命中 ${found.tag || '元素'}` })
-    // 画出来：用户要"看得见 agent 在做什么"，这条是那个需求的核心。
     await wc.executeJavaScript(buildPaintSource(params.label || op, 0), true).catch(() => null)
     return found
   }
@@ -324,9 +280,6 @@ async function handleBrowserOp(request, deps = {}) {
     case 'tab_create':
     case 'tab_switch':
     case 'tab_close':
-      // 桌面端一个会话只有一块视图。多标签会让"用户在看哪一页"变含糊，
-      // 而 agent 的 tab_* 语义在单视图下没有对应物。明确报不支持，
-      // 好过返回假的 tab_id 让模型按错误前提继续行动。
       throw new Error(
         `browser ${op} is not supported on the desktop client: one view per session`,
       )

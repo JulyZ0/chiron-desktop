@@ -1,5 +1,3 @@
-"""Media 包：媒体资产存储。"""
-
 from app.media.store import (
     Asset,
     BaseStore,

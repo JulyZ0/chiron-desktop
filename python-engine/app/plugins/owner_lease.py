@@ -1,28 +1,3 @@
-"""MCP owner 租约与跨实例桥（B1a）。
-
-问题：MCP 连接规模 ≈ **引擎实例数 × 活跃用户数 × 每用户 server 数**，扩容会线性放大
-对第三方 MCP server 的连接（000.md 第 6 条）。
-
-方案：把每个活跃用户**固定到一个 owner 实例**持有 MCP 连接，其它实例不建连接，只注册
-「代理工具」并在调用时经 Redis 通道转发给 owner。连接数因此从 N×M×S 降为 M×S。
-
-组成：
-- **租约**：``mcp:owner:{user_id}`` = instance_id（TTL + 续期）
-  - 抢租约：``SET ... NX EX``（原子，只有一方成功）
-  - 续期/释放：Lua CAS（仅当值仍是自己），避免误删后继 owner
-- **工具清单**：owner 把 ``[{name, description, schema}]`` 写入 ``mcp:tools:{user_id}``（TTL 同租约），
-  非 owner 读取后注册代理工具——否则 LLM 在非 owner 实例上看不到这些工具。
-- **调用桥**：pub/sub 请求-响应
-  - 请求 → ``mcp:invoke:{owner_instance_id}``（含 reply_to / req_id / tool / args）
-  - 响应 → ``mcp:reply:{caller_instance_id}``（含 req_id）
-  - 超时/owner 不可达**明确报错**（不返回空结果，避免 LLM 基于错误结果继续）
-
-失败语义与边界：
-- 无 Redis 或未开启 ``MCP_OWNER_LEASE_ENABLED`` 时完全不启用（单实例行为不变）；
-- pub/sub 不保证投递：超时即失败并报错，**不自动重试**（MCP 工具可能有副作用）；
-- 本模块只做路由，不改变工具语义；owner 故障后租约 TTL 到期，其它实例会在下一轮轮询接管。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -36,7 +11,6 @@ from app.redis_client import aclose_pubsub
 
 logger = logging.getLogger(__name__)
 
-# 抢租约：仅当键不存在时写入（原子）
 _ACQUIRE_LUA = """
 if redis.call('SET', KEYS[1], ARGV[1], 'NX', 'EX', ARGV[2]) then
   return 1
@@ -44,7 +18,6 @@ end
 return 0
 """
 
-# 续期/释放：仅当值仍是自己（避免覆盖/删除后继 owner）
 _RENEW_LUA = """
 if redis.call('GET', KEYS[1]) == ARGV[1] then
   redis.call('EXPIRE', KEYS[1], ARGV[2])
@@ -86,7 +59,6 @@ def _reply_channel(instance_id: str) -> str:
 
 
 class MCPOwnerLease:
-    """活跃用户 → owner 实例 的租约与工具清单（Redis）。"""
 
     def __init__(self, redis: Any, instance_id: str, ttl: int) -> None:
         self._redis = redis
@@ -98,15 +70,8 @@ class MCPOwnerLease:
         return self._redis is not None
 
     async def acquire(self, user_id: str) -> bool:
-        """抢占 owner（返回是否抢到）。抢不到说明其它实例持有。
-
-        Redis 故障时**不视作自己持有**（返回 False）："视作自持"会让多个实例在抖动期间
-        同时建立连接 —— 正是租约要消除的连接放大，且各实例都以为自己是 owner 时，
-        跨实例转发语义整体失效。宁可本轮无人接管：已持有者靠 renew 保住，
-        新用户的 MCP 连接推迟到 Redis 恢复的下一轮再建（轮询 25s，代价一个周期）。
-        """
         if not self.enabled or not user_id:
-            return True  # 未启用 → 视作自己持有（保持单实例语义）
+            return True
         try:
             res = await self._redis.eval(
                 _ACQUIRE_LUA, 1, _owner_key(user_id), self._instance_id, self._ttl
@@ -117,12 +82,6 @@ class MCPOwnerLease:
             return False
 
     async def renew(self, user_id: str) -> bool | None:
-        """续期（仅当自己仍是 owner）。
-
-        三态：True=续期成功；False=**确证**已易主（租约键被别的实例持有）；
-        None=Redis 故障、归属未知。调用方对 None 应保留 owner 身份等下一轮再判 ——
-        一次抖动就放弃会让 TTL 90s 的租约白白丢给别的实例（与运行锁心跳同一课）。
-        """
         if not self.enabled or not user_id:
             return True
         try:
@@ -135,7 +94,6 @@ class MCPOwnerLease:
             return None
 
     async def release(self, user_id: str) -> None:
-        """释放（仅当自己仍是 owner）。"""
         if not self.enabled or not user_id:
             return
         try:
@@ -146,7 +104,6 @@ class MCPOwnerLease:
             logger.debug("mcp owner release failed for %s: %s", user_id, exc)
 
     async def owner_of(self, user_id: str) -> str | None:
-        """返回当前 owner 实例 ID（无租约/失败返回 None）。"""
         if not self.enabled or not user_id:
             return None
         try:
@@ -158,7 +115,6 @@ class MCPOwnerLease:
         return raw.decode() if isinstance(raw, bytes) else str(raw)
 
     async def publish_tools(self, user_id: str, tools: list[dict[str, Any]]) -> None:
-        """owner 公布该用户可见的工具清单（名称/描述/参数 schema），供非 owner 注册代理。"""
         if not self.enabled or not user_id:
             return
         try:
@@ -169,7 +125,6 @@ class MCPOwnerLease:
             logger.debug("mcp tools publish failed for %s: %s", user_id, exc)
 
     async def read_tools(self, user_id: str) -> list[dict[str, Any]]:
-        """读取 owner 公布的清单（无/失败返回空列表）。"""
         if not self.enabled or not user_id:
             return []
         try:
@@ -186,10 +141,6 @@ class MCPOwnerLease:
 
 
 class MCPBridge:
-    """跨实例 MCP 工具调用桥（pub/sub 请求-响应）。
-
-    handler 由 owner 侧提供：(tool_name, args) -> awaitable result。
-    """
 
     def __init__(
         self,
@@ -229,7 +180,6 @@ class MCPBridge:
         self._pending.clear()
 
     async def invoke(self, owner_instance_id: str, tool_name: str, args: dict[str, Any]) -> Any:
-        """在 owner 实例上执行工具并返回结果；超时/失败抛 RuntimeError（不静默）。"""
         if self._redis is None or not owner_instance_id:
             raise RuntimeError("MCP bridge unavailable (no Redis or missing owner)")
         req_id = uuid.uuid4().hex

@@ -1,26 +1,4 @@
 <script setup lang="ts">
-/**
- * 单一时间线：把「提交」与「还原点」按时间交错成一条只读列表。
- *
- * ## 为什么两者要放进一条线
- *
- * 它们回答的是同一个问题 ——「过去的某个时刻，这块工作区是什么样」。分成两个并列
- * 页签时，用户看到的是两串互不相干的时间，得自己在脑子里做对表；而实际上
- * 还原点就落在某个提交之后（`head_sha` 能对上），提交历史里也常常正好有一次
- * "Agent 改完这里"。
- *
- * ## 为什么这一行只读
- *
- * 提交行点开是**只读 diff**；还原点行点一下切到「还原点」分段去做真正的回滚。
- * 不做行内回滚是刻意的：回滚要预检、要判分支车道、要处理暂存区、要二次确认，
- * 那是 CheckpointTimeline 的职责。把危险动作复制一份到合并视图里，两条路径很快
- * 就会在"确认文案 / force 语义 / 索引处理"上漂移。
- *
- * ## 窗口
- *
- * 网关给的是"最近 100 提交 + 100 还原点"的合并窗口。更早的历史用各自的分段翻页
- * （两边的游标语义不同，无法合成一条），所以这里明确提示窗口大小，不做假无限滚动。
- */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -35,9 +13,7 @@ import { formatSmart } from '../../utils/datetime'
 const props = defineProps<{ projectId: string }>()
 
 const emit = defineEmits<{
-  /** 打开某次提交的只读 diff（父级已有 openCommit）。 */
   (e: 'open-commit', commit: ProjectCommit): void
-  /** 切到「还原点」分段（真正能回滚的地方）。 */
   (e: 'open-checkpoints'): void
 }>()
 
@@ -47,7 +23,6 @@ const loading = ref(false)
 const error = ref('')
 const data = ref<ProjectTimeline | null>(null)
 
-/** 单次渲染上限：两侧各有 100 条，合并后 200 条已是"看历史"的合理深度。 */
 const RENDER_LIMIT = 200
 
 const entries = computed(() => (data.value?.entries ?? []).slice(0, RENDER_LIMIT))
@@ -61,7 +36,6 @@ const windowLabel = computed(() => {
   })
 })
 
-/** 请求代次：切项目时上一个项目的响应必须作废（否则会显示错项目的历史）。 */
 let generation = 0
 
 async function load() {
@@ -133,7 +107,6 @@ function openEntry(entry: ProjectTimelineEntry) {
           {{ loading ? t('common.loading') : t('common.refresh') }}
         </button>
       </div>
-      <!-- 没有 git 与"还没有提交"是两件事：前者要用户去装/初始化，后者只是空。 -->
       <p v-if="data.git_missing" class="tl-hint tl-warn">{{ t('chat.workbench_timeline_no_git') }}</p>
       <div v-if="!entries.length" class="tl-hint">{{ t('chat.workbench_timeline_empty') }}</div>
       <ul v-else class="tl-list">
@@ -184,7 +157,6 @@ function openEntry(entry: ProjectTimelineEntry) {
 .tl-foot { margin: 4px 0 0; font-size: var(--fs-xs); color: var(--text-tertiary); }
 .tl-list { list-style: none; margin: 0; padding: 0; }
 .tl-list li + li { border-top: var(--hairline-width) solid var(--border-subtle); }
-/* 每行左侧一条细线 + 节点，让"两条来源"在同一根轴上读得出来。 */
 .tl-row {
   inline-size: 100%;
   display: flex; align-items: center; gap: 8px;
@@ -208,7 +180,6 @@ function openEntry(entry: ProjectTimelineEntry) {
   inline-size: 7px; block-size: 7px; border-radius: 50%;
   background: var(--text-tertiary);
 }
-/* 两种来源用不同节点色：提交是外部事实（中性），还原点是我们这边的状态（强调色）。 */
 .tl-row-commit .tl-dot { background: var(--text-tertiary); }
 .tl-row-checkpoint .tl-dot { background: var(--accent); }
 .tl-row:hover { background: var(--bg-subtle); }

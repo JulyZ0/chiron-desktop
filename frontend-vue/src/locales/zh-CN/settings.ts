@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   harness_title: "行为塑形",
   harness_warning_title: "此配置会改变模型的回答行为",
@@ -55,7 +54,6 @@ export default {
   tab_business: "业务配置",
   tab_connections: "连接与密钥",
   tab_ops: "运维片段",
-  // ── 运行模式（local / cloud）：设备级设置，切换代价见 docs/desktop-local/contracts.md ──
   run_mode: "运行模式",
   run_mode_current: "当前模式：{mode}",
   run_mode_local: "本地",
@@ -70,8 +68,6 @@ export default {
   run_mode_no_address: "还没有配置服务地址",
   run_mode_confirm_placeholder: "输入 {word}",
   run_mode_desktop_only: "只有桌面客户端可以切换运行模式。",
-  // ── 用户级 API Key 自助（P1-3）：管的是「我的账号调网关的凭证」，
-  //    与管理后台的模型服务商密钥不是一回事 ──
   user_api_key_title: "API Key",
   user_api_key_desc: "用于以你自己的账号调用网关接口（请求头 X-API-Key）。密钥只在创建时完整显示一次，之后只能看到名称与状态 —— 泄露时请立刻吊销并重建。",
   user_api_key_usage_title: "如何调用",
@@ -108,7 +104,6 @@ export default {
   user_api_key_empty: "还没有 API Key",
   user_api_key_empty_hint: "新建一把用于脚本或第三方集成；不需要时随时吊销。",
 
-  // ── 快捷键（见 config/shortcutCatalog.ts）──
   shortcuts_title: "快捷键",
   shortcuts_hint: "点击键位后按下新的组合即可改键；同一组合只能分配给一个动作。",
   shortcuts_group_navigation: "导航与查找",
@@ -137,9 +132,7 @@ export default {
   shortcut_conflict: "该组合已被「{name}」占用",
   shortcut_not_customizable: "此快捷键不可修改",
 
-  // ── 运行模式（local / cloud）：设备级设置，切换代价见 docs/desktop-local/contracts.md ──
   run_mode_local_hint: "本地模式：内置数据库、网关与引擎都在本机运行，数据不出本机。需要连接局域网或公网服务时，点「打开连接设置」填写服务地址。",
-  // ── 运行状态：远程模式下"谁在跑 agent / 工具与文件在哪 / 现在通不通" ──
   run_status_title: "运行状态",
   run_status_refresh: "刷新",
   run_status_checking: "检测中",
@@ -209,7 +202,6 @@ export default {
   run_mode_wipe_hello_failed: "身份验证未通过，数据未删除。",
   run_mode_wipe_unsupported: "当前客户端版本不支持在应用内清空数据。",
 
-  // ── 关于 ──
   version_tab: "版本",
   version_current: "当前版本",
   version_development: "开发模式",
@@ -248,9 +240,6 @@ export default {
   run_mode_wipe_verify_unavailable: "当前环境下无法完成身份验证（断网或域控不可达）。请联网后重试，或按下方路径手动删除数据目录。",
   run_mode_wipe_offline_hint: "若本机处于离线 / 隔离网络且无法验证账户密码，可退出应用后手动删除下方显示的数据目录。效果与清空相同。",
 
-  // ── 执行隔离（本机沙箱档位）──
-  // 措辞原则：说清楚"挡得住什么、挡不住什么"。用户看到的是真实强度，
-  // 不是一个听起来很安全的档位名字。
   git_credentials_title: "Git 凭据",
   git_credentials_delete: "删除凭据",
   git_credentials_hint: "用于推送与创建 PR 的凭据。密钥只在保存时提交一次，之后只显示元数据；服务端加密存储，不会回传明文。",
@@ -509,8 +498,6 @@ export default {
   isolation_change_failed: "切换档位失败。",
   isolation_change_reason: "用户在设置页切换隔离档位",
 
-  // ── 引擎功能开关（桌面端可配的进程环境变量）──
-  // 措辞原则：说清"为什么必须在界面里配"（桌面端没有 shell），以及"改完要不要重启"。
   engine_env_title: "引擎功能开关",
   engine_env_intro:
     "这些开关控制引擎进程级的能力。它们只认环境变量，而桌面端从开始菜单启动时没有 shell 可以设置 —— 所以必须在这里配置，否则相关功能会一直保持关闭。",
@@ -535,8 +522,6 @@ export default {
   engine_env_memory_distill_enabled_desc:
     "开启后每回合会多一次模型调用，把当轮要点写进长期记忆（成本随对话量线性增长）。",
 
-  // ── 两步验证（TOTP，可选）──
-  // 措辞原则：说清"它挡的是什么"（旁人趁你走开操作窗口），以及"丢了设备怎么办"（恢复码）。
   two_factor_title: "两步验证",
   two_factor_intro:
     "解锁时在 Windows 账户密码之外，再要求一个验证器应用生成的 6 位验证码。它防的是「你登录了 Windows、人走开、屏幕没锁」时旁人直接操作这个窗口。",

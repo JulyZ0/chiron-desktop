@@ -1,14 +1,5 @@
 package api
 
-// ── 邮件通道配置（system_settings 的 `mail` 分类）──
-//
-// auth.MailSender 早已实现（SMTP / 晴辰云邮），但没有任何配置来源与调用方，
-// 邀请只能复制链接。这里补两件事：
-//   1. 配置读取：后台保存到 system_settings，敏感键由 settings.Store 加密；
-//      环境变量只作兜底（部署期一次性配置的部署可以用 env）。
-//   2. 统一的发信入口：邀请邮件与后台「发送测试邮件」共用同一份配置与错误口径。
-//
-// 不发信也算正常：未配置时调用方退回"复制邀请链接"，不把邀请创建失败。
 
 import (
 	"context"
@@ -27,7 +18,6 @@ import (
 
 const settingsCategoryMail = "mail"
 
-// mailRuntimeConfig 是解析后的生效配置（不含任何日志输出）。
 type mailRuntimeConfig struct {
 	Provider       string
 	Host           string
@@ -43,7 +33,6 @@ type mailRuntimeConfig struct {
 	TimeoutSeconds int
 }
 
-// mailSenderFactory 抽出是为了测试替换；生产恒为真实 HTTP/SMTP 发送器。
 var mailSenderFactory = func() auth.MailSender { return auth.NewHTTPMailSender() }
 
 func readMailRuntimeConfig(ctx context.Context, store *settings.Store) mailRuntimeConfig {
@@ -103,7 +92,6 @@ func readMailRuntimeConfig(ctx context.Context, store *settings.Store) mailRunti
 	return cfg
 }
 
-// validate 是保存与发信前的同一套判据：能发信必须字段齐全，而不是"先存下来再报错"。
 func (c mailRuntimeConfig) validate() error {
 	if !auth.IsKnownMailProvider(c.Provider) {
 		return fmt.Errorf("unsupported mail provider %q", c.Provider)
@@ -163,7 +151,6 @@ func mailTimeout(c mailRuntimeConfig) time.Duration {
 	return time.Duration(c.TimeoutSeconds) * time.Second
 }
 
-// sendInviteEmail 组织并发送邀请邮件。调用方负责确认 cfg 已通过 validate()。
 func sendInviteEmail(ctx context.Context, sender auth.MailSender, cfg mailRuntimeConfig, to, inviteURL string, expiresAt time.Time) error {
 	senderCtx, cancel := context.WithTimeout(ctx, mailTimeout(cfg))
 	defer cancel()
@@ -182,9 +169,7 @@ func sendInviteEmail(ctx context.Context, sender auth.MailSender, cfg mailRuntim
 	})
 }
 
-// ── 管理端配置视图 ──
 
-// AdminMailConfig 是 GET/PUT /v1/admin/mail 的响应体。密码/api_key 只回"是否已设置"。
 type AdminMailConfig struct {
 	Provider       string `json:"provider"`
 	Host           string `json:"host"`
@@ -217,17 +202,11 @@ func mailConfigView(cfg mailRuntimeConfig) AdminMailConfig {
 	return view
 }
 
-// GetMailConfig GET /v1/admin/mail
 func (h *AdminHandler) GetMailConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := readMailRuntimeConfig(r.Context(), h.ensureSettingsStore())
 	OK(w, mailConfigView(cfg))
 }
 
-// SaveMailConfig PUT /v1/admin/mail
-//
-// 密码/api_key 的语义：字段缺省（JSON null）或空串 = **保持原值**；要清空请显式
-// 传 `"clear_password": true` / `"clear_api_key": true`。避免前端每次保存都把
-// 只回显过布尔值的密钥覆盖成空。
 func (h *AdminHandler) SaveMailConfig(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Provider       *string `json:"provider"`
@@ -256,7 +235,6 @@ func (h *AdminHandler) SaveMailConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	cur := readMailRuntimeConfig(ctx, store)
-	// 在现有配置上叠加请求里的字段，再用同一套 validate 判"保存后能不能发信"。
 	patch := map[string]interface{}{}
 	setStr := func(key string, v *string) {
 		if v == nil {
@@ -328,8 +306,6 @@ func (h *AdminHandler) SaveMailConfig(w http.ResponseWriter, r *http.Request) {
 	OK(w, mailConfigView(cur))
 }
 
-// TestMail POST /v1/admin/mail/test —— 只允许平台 owner（见路由权限），
-// 收件人缺省为当前账号邮箱，避免把测试入口变成任意收件人的群发器。
 func (h *AdminHandler) TestMail(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		To string `json:"to"`
@@ -359,7 +335,6 @@ func (h *AdminHandler) TestMail(w http.ResponseWriter, r *http.Request) {
 		HTML:    "<p>这是一封来自 Chiron 的测试邮件。收到即表示后台邮件配置可用。</p>",
 	})
 	if err != nil {
-		// 服务商错误可能带收件人/凭据片段：只进日志（且不含密码），响应给通用错误码。
 		logAndRespond(w, err, http.StatusBadGateway, "mail send failed")
 		return
 	}

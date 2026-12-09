@@ -1,9 +1,3 @@
-"""内部后台作业 API（网关代理用）。
-
-网关侧 `/v1/jobs*` 负责认证与会话归属校验；本路由只接受 `X-Internal-Token`，
-用 session_id 过滤/复核，避免一个网关漏洞就变成跨会话读取或终止他人作业。
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -49,7 +43,6 @@ async def kill_job(
     out = await jobs_tool.job_kill(job_id)
     err = str(out.get("error") or "")
     if err:
-        # 已完成不是“取消成功”；让调用方拿到可区分的状态而不是 200+error。
         status = 404 if "unknown job" in err else 409 if "already finished" in err else 500
         raise HTTPException(status_code=status, detail=err)
     return out

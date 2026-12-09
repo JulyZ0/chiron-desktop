@@ -99,9 +99,6 @@ func HasSavedAccount(accountID string) bool {
 	return err == nil && account.Token != ""
 }
 
-// validAccountID keeps an id from the upstream login response to one file name.
-// validAccountID accepts one file name. Either separator is refused on every
-// OS: the config directory can be read from a system where the other one is.
 func validAccountID(accountID string) bool {
 	return !strings.ContainsAny(accountID, `/\`) && filepath.IsLocal(accountID) && filepath.Base(accountID) == accountID
 }
@@ -121,7 +118,6 @@ func saveAccount(accountID string, account savedAccount) error {
 	if err != nil {
 		return err
 	}
-	// Atomic write: a truncated credentials file silently breaks login.
 	return atomicWriteFile(path, data)
 }
 
@@ -235,8 +231,6 @@ func PollLogin(ctx context.Context, session *LoginSession) (*LoginResult, string
 			UserID:  userID,
 			SavedAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		// Chiron 把 token 加密进数据库；本地文件只是兼容 Reasonix 的缓存，
-		// 写不进去（数据目录只读/未配置）不应让一次已成功的扫码登录失败。
 		_ = saveAccount(accountID, account)
 		_ = saveAccount("default", account)
 		return &LoginResult{AccountID: accountID, Token: token, BaseURL: respBaseURL, UserID: userID}, status, nil

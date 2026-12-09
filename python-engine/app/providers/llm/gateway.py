@@ -1,7 +1,3 @@
-"""
-LLM Gateway Provider — 适配 GatewayRouter 到 LLMProvider Protocol
-"""
-
 from __future__ import annotations
 
 import logging
@@ -15,7 +11,6 @@ logger = logging.getLogger(__name__)
 
 
 class GatewayLLMProvider:
-    """LLM Gateway 适配器 — 实现 LLMProvider Protocol"""
 
     def __init__(
         self,
@@ -27,7 +22,6 @@ class GatewayLLMProvider:
 
     @property
     def name(self) -> str:
-        """Provider 名称"""
         return "gateway"
 
     async def chat(
@@ -39,8 +33,6 @@ class GatewayLLMProvider:
         temperature: float | None = None,
         stream: bool = True,
     ) -> AsyncIterator[dict[str, Any]]:
-        """发送聊天请求"""
-        # 转换消息格式
         chat_messages = [
             ChatMessage(
                 role=m.get("role", "user"),
@@ -53,7 +45,6 @@ class GatewayLLMProvider:
         use_model = model or self._default_model
 
         if stream:
-            # 流式返回
             async for chunk in self._gateway.chat_stream(
                 messages=chat_messages,
                 model=use_model,
@@ -82,7 +73,6 @@ class GatewayLLMProvider:
                     },
                 }
         else:
-            # 非流式，收集所有响应
             content = ""
             tool_calls = []
             usage = {}
@@ -127,8 +117,6 @@ class GatewayLLMProvider:
         text: str,
         model: str | None = None,
     ) -> list[float]:
-        """生成文本嵌入向量"""
-        # 从 providers 中获取 openai provider 来做 embedding
         if "openai" in self._gateway._providers:
             resp = await self._gateway._providers["openai"].embed(
                 text, model or self._default_model
@@ -137,5 +125,4 @@ class GatewayLLMProvider:
         return []
 
     async def close(self) -> None:
-        """关闭连接"""
-        # GatewayRouter 不需要显式关闭
+        pass

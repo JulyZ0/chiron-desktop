@@ -1,5 +1,4 @@
 <script setup lang="ts">
-/** 子 Agent 看板列视图（运行中 / 完成 / 失败），数据与列表完全同源。 */
 import { Tag } from 'ant-design-vue'
 import type { SubagentRunView } from '../../api/subagent'
 

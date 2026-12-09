@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 把对话内容沉淀为长期记忆（L2 `user_memory_entries`）。
- *
- * 与「存入知识库」的区别：知识库是供 RAG 检索的文档，记忆是供**提示词注入**的
- * 结构化条目（slot + key + value）—— 它会出现在记忆页，可被编辑、参与冲突裁决，
- * 也会在后续对话里自动带上。因此这里要求用户给出 key 与分类，而不是整篇存档。
- */
 import { computed, ref, watch } from 'vue'
 import { Input, Modal, Select, Slider, message } from 'ant-design-vue'
 import { MEMORY_SLOTS, upsertMemory, type MemorySlot } from '../../api/memory'
@@ -14,9 +7,7 @@ import { useI18n } from 'vue-i18n'
 const { t } = useI18n()
 const props = defineProps<{
   open: boolean
-  /** 要沉淀的内容（默认填进 value） */
   content: string
-  /** 默认 key（一般用会话标题） */
   defaultKey?: string
 }>()
 const emit = defineEmits<{
@@ -55,12 +46,9 @@ async function save() {
       key: key.value.trim(),
       value: value.value.trim(),
       confidence: confidence.value,
-      // 用户亲手记下的内容即「用户确认」，后端据此把它排在派生值之前
       source: 'user_confirmed',
     })
 
-    // 后端检测到与已确认值冲突时不会直接覆盖，而是登记待裁决 —— 如实告知，
-    // 否则用户会以为「记住了」，实际记忆页里还挂着一条待办。
     if (res.conflict) {
       emit('needs-confirmation', {
         key: key.value.trim(),
@@ -79,7 +67,6 @@ async function save() {
     emit('saved', res.entry?.id ?? '')
     emit('update:open', false)
   } catch (e) {
-    // axios 错误：后端给的 message 在 response.data.error，取不到就用兜底文案
     const detail = (e as { response?: { data?: { error?: unknown } } }).response?.data?.error
     message.error(typeof detail === 'string' && detail ? detail : t('errors.failed_to_save_memory'))
   } finally {

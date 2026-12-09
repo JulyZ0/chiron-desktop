@@ -1,10 +1,3 @@
-/**
- * 首次运行引导（/welcome，P1-10）的文案域。
- *
- * 键全部以 `welcome.` 开头；四步的 key 与 `api/welcomeStatus.ts` 的 `WelcomeStepId`
- * 一一对应（`step_models` / `step_connectivity` / `step_capabilities` / `step_first_message`），
- * 改名会同时让进度记录与新文案对不上。
- */
 export default {
   kicker: "首次启动",
   title: "四步走完，开始工作",

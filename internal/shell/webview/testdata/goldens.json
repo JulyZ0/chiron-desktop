@@ -1,0 +1,1082 @@
+{
+  "generator": "_probe/gen_goldens.cjs（node 直接跑 frontend-vue/electron/*.cjs）",
+  "isAllowedNavigationUrl": [
+    {
+      "url": "",
+      "expected": false
+    },
+    {
+      "url": "   ",
+      "expected": false
+    },
+    {
+      "url": "about:blank",
+      "expected": true
+    },
+    {
+      "url": "about:blank#x",
+      "expected": false
+    },
+    {
+      "url": "http://example.com",
+      "expected": true
+    },
+    {
+      "url": "https://example.com/a?b=c",
+      "expected": true
+    },
+    {
+      "url": "HTTP://Example.COM",
+      "expected": true
+    },
+    {
+      "url": "file:///C:/x.html",
+      "expected": false
+    },
+    {
+      "url": "javascript:alert(1)",
+      "expected": false
+    },
+    {
+      "url": "data:text/html,x",
+      "expected": false
+    },
+    {
+      "url": "ftp://x",
+      "expected": false
+    },
+    {
+      "url": "//example.com",
+      "expected": false
+    },
+    {
+      "url": "example.com",
+      "expected": false
+    },
+    {
+      "url": "http://",
+      "expected": false
+    },
+    {
+      "url": "chrome://settings",
+      "expected": false
+    },
+    {
+      "url": "  https://example.com  ",
+      "expected": true
+    }
+  ],
+  "toViewBounds": [
+    {
+      "rect": {
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 50
+      },
+      "options": {},
+      "expected": {
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 50
+      }
+    },
+    {
+      "rect": {
+        "x": 10,
+        "y": 20,
+        "width": 300,
+        "height": 200
+      },
+      "options": {
+        "zoomFactor": 1,
+        "scaleFactor": 1
+      },
+      "expected": {
+        "x": 10,
+        "y": 20,
+        "width": 300,
+        "height": 200
+      }
+    },
+    {
+      "rect": {
+        "x": 10,
+        "y": 20,
+        "width": 300,
+        "height": 200
+      },
+      "options": {
+        "zoomFactor": 1.5,
+        "scaleFactor": 2
+      },
+      "expected": {
+        "x": 30,
+        "y": 60,
+        "width": 900,
+        "height": 600
+      }
+    },
+    {
+      "rect": {
+        "x": -5.4,
+        "y": 7.5,
+        "width": 0.2,
+        "height": -3
+      },
+      "options": {
+        "scaleFactor": 1.5
+      },
+      "expected": {
+        "x": -8,
+        "y": 11,
+        "width": 1,
+        "height": 1
+      }
+    },
+    {
+      "rect": {
+        "x": "abc",
+        "y": null,
+        "height": null
+      },
+      "options": {},
+      "expected": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    },
+    {
+      "rect": null,
+      "options": {
+        "zoomFactor": 0,
+        "scaleFactor": -1
+      },
+      "expected": {
+        "x": 0,
+        "y": 0,
+        "width": 1,
+        "height": 1
+      }
+    },
+    {
+      "rect": {
+        "x": 1.5,
+        "y": 2.5,
+        "width": 3.5,
+        "height": 4.5
+      },
+      "options": {
+        "zoomFactor": 2,
+        "scaleFactor": 1
+      },
+      "expected": {
+        "x": 3,
+        "y": 5,
+        "width": 7,
+        "height": 9
+      }
+    }
+  ],
+  "shouldShowView": [
+    {
+      "state": {
+        "visible": true,
+        "minimized": false,
+        "bounds": {
+          "width": 10,
+          "height": 10
+        }
+      },
+      "expected": true
+    },
+    {
+      "state": {
+        "visible": false,
+        "minimized": false,
+        "bounds": {
+          "width": 10,
+          "height": 10
+        }
+      },
+      "expected": false
+    },
+    {
+      "state": {
+        "visible": true,
+        "minimized": true,
+        "bounds": {
+          "width": 10,
+          "height": 10
+        }
+      },
+      "expected": false
+    },
+    {
+      "state": {
+        "visible": true,
+        "minimized": false,
+        "bounds": {
+          "width": 0,
+          "height": 10
+        }
+      },
+      "expected": false
+    },
+    {
+      "state": {
+        "visible": true,
+        "minimized": false,
+        "bounds": null
+      },
+      "expected": false
+    },
+    {
+      "state": {
+        "visible": true,
+        "minimized": false
+      },
+      "expected": false
+    },
+    {
+      "state": {
+        "visible": true,
+        "minimized": false,
+        "bounds": {}
+      },
+      "expected": false
+    }
+  ],
+  "cdpEndpoint": [
+    {
+      "port": 0,
+      "expected": null
+    },
+    {
+      "port": -1,
+      "expected": null
+    },
+    {
+      "port": 1,
+      "expected": "http://127.0.0.1:1"
+    },
+    {
+      "port": 8080,
+      "expected": "http://127.0.0.1:8080"
+    },
+    {
+      "port": 65535,
+      "expected": "http://127.0.0.1:65535"
+    },
+    {
+      "port": 65536,
+      "expected": null
+    },
+    {
+      "port": 1.5,
+      "expected": null
+    },
+    {
+      "port": "9222",
+      "expected": "http://127.0.0.1:9222"
+    },
+    {
+      "port": null,
+      "expected": null
+    },
+    {
+      "port": null,
+      "expected": null
+    }
+  ],
+  "pickViewPage": [
+    {
+      "urls": [],
+      "url": "",
+      "matchUrl": null,
+      "expectedIndex": -1
+    },
+    {
+      "urls": [
+        "https://a"
+      ],
+      "url": "",
+      "matchUrl": null,
+      "expectedIndex": 0
+    },
+    {
+      "urls": [
+        "https://a",
+        "https://b"
+      ],
+      "url": "",
+      "matchUrl": null,
+      "expectedIndex": -1
+    },
+    {
+      "urls": [
+        "https://a",
+        "https://b"
+      ],
+      "url": "https://b",
+      "matchUrl": null,
+      "expectedIndex": 1
+    },
+    {
+      "urls": [
+        "https://a",
+        "https://b"
+      ],
+      "url": "https://c",
+      "matchUrl": null,
+      "expectedIndex": -1
+    },
+    {
+      "urls": [
+        "https://a",
+        "https://b"
+      ],
+      "url": "",
+      "matchUrl": "https://b",
+      "expectedIndex": 1
+    },
+    {
+      "urls": [
+        null,
+        "https://a"
+      ],
+      "url": "",
+      "matchUrl": null,
+      "expectedIndex": 1
+    },
+    {
+      "urls": [
+        "https://a",
+        "https://b"
+      ],
+      "url": "",
+      "matchUrl": "https://b",
+      "expectedIndex": 1
+    }
+  ],
+  "shouldAllowNetworkRequest": [
+    {
+      "url": "",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "   ",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "   ",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "   ",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "   ",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "data:text/html,x",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "data:text/html,x",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "data:text/html,x",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "data:text/html,x",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "blob:https://x/y",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "blob:https://x/y",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "blob:https://x/y",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "blob:https://x/y",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "about:blank",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "about:blank",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "about:blank",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "about:blank",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "file:///c:/x",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "file:///c:/x",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "file:///c:/x",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "file:///c:/x",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "ftp://x",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "ftp://x",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "ftp://x",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "ftp://x",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "not a url",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "not a url",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "not a url",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "not a url",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://localhost:3000/x",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://127.0.0.1:8080",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://127.0.0.1:8080",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://127.0.0.1:8080",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://127.0.0.1:8080",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://127.1.2.3:9",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://127.1.2.3:9",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://127.1.2.3:9",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://127.1.2.3:9",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://10.0.0.5",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://10.0.0.5",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://10.0.0.5",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://10.0.0.5",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://192.168.1.1",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://192.168.1.1",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://192.168.1.1",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://192.168.1.1",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://169.254.169.254/latest",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://169.254.169.254/latest",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://169.254.169.254/latest",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://169.254.169.254/latest",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://172.16.0.1",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://172.16.0.1",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://172.16.0.1",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://172.16.0.1",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://172.31.255.255",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://172.31.255.255",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://172.31.255.255",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://172.31.255.255",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://172.32.0.1",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://172.32.0.1",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "http://172.32.0.1",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://172.32.0.1",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://172.15.0.1",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://172.15.0.1",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "http://172.15.0.1",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://172.15.0.1",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://[::1]:80",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://[::1]:80",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://[::1]:80",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://[::1]:80",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "http://0.0.0.0:1",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "http://0.0.0.0:1",
+      "policy": "offline",
+      "allowed": true
+    },
+    {
+      "url": "http://0.0.0.0:1",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "http://0.0.0.0:1",
+      "policy": "OFFLINE",
+      "allowed": true
+    },
+    {
+      "url": "https://example.com",
+      "policy": "inherit",
+      "allowed": true
+    },
+    {
+      "url": "https://example.com",
+      "policy": "offline",
+      "allowed": false
+    },
+    {
+      "url": "https://example.com",
+      "policy": "",
+      "allowed": true
+    },
+    {
+      "url": "https://example.com",
+      "policy": "OFFLINE",
+      "allowed": true
+    }
+  ],
+  "buildHighlightScript": [
+    {
+      "input": {},
+      "script": "(() => {\n  const P = {\"selector\":\"\",\"label\":\"\",\"action\":\"\",\"seq\":0,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    },
+    {
+      "input": {
+        "selector": "#a",
+        "label": "点击",
+        "action": "click",
+        "seq": 3
+      },
+      "script": "(() => {\n  const P = {\"selector\":\"#a\",\"label\":\"点击\",\"action\":\"click\",\"seq\":3,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    },
+    {
+      "input": {
+        "selector": "text=登录",
+        "action": "type",
+        "seq": 0
+      },
+      "script": "(() => {\n  const P = {\"selector\":\"text=登录\",\"label\":\"type\",\"action\":\"type\",\"seq\":0,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    },
+    {
+      "input": {
+        "selector": "div > span",
+        "label": "a\"b\\c",
+        "action": "click",
+        "seq": 2.9
+      },
+      "script": "(() => {\n  const P = {\"selector\":\"div > span\",\"label\":\"a\\\"b\\\\c\",\"action\":\"click\",\"seq\":2.9,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    },
+    {
+      "input": {
+        "selector": "<img src=x>",
+        "label": "",
+        "action": "navigate",
+        "seq": -1
+      },
+      "script": "(() => {\n  const P = {\"selector\":\"<img src=x>\",\"label\":\"\",\"action\":\"navigate\",\"seq\":-1,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    },
+    {
+      "input": {
+        "selector": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "label": "llllllllll",
+        "action": "x",
+        "seq": "abc"
+      },
+      "script": "(() => {\n  const P = {\"selector\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"label\":\"llllllllll\",\"action\":\"x\",\"seq\":0,\"ttl\":1600,\"overlayId\":\"__chiron_action_overlay__\"};\n  try {\n    const doc = document;\n    let host = doc.getElementById(P.overlayId);\n    if (!host) {\n      host = doc.createElement('div');\n      host.id = P.overlayId;\n      // 覆盖层本身不吃事件：一旦吃事件，高亮就会拦住用户/agent 的下一次点击。\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (doc.body || doc.documentElement).appendChild(host);\n    }\n\n    const paint = (rect, text, found) => {\n      const box = doc.createElement('div');\n      // 颜色写死是有意的：高亮必须与站点主题无关，跟着主题走会在深色站点上消失。\n      const color = found ? '#2f7cf6' : '#e5484d';\n      box.style.cssText = [\n        'position:fixed',\n        'left:' + rect.left + 'px',\n        'top:' + rect.top + 'px',\n        'width:' + rect.width + 'px',\n        'height:' + rect.height + 'px',\n        'border:2px solid ' + color,\n        'border-radius:4px',\n        'box-sizing:border-box',\n        'box-shadow:0 0 0 9999px rgba(0,0,0,0.06)',\n        'transition:opacity 240ms ease',\n        'opacity:1',\n      ].join(';');\n\n      const badge = doc.createElement('div');\n      const seq = P.seq ? P.seq + ' ' : '';\n      badge.textContent = seq + (text || '');\n      badge.style.cssText = [\n        'position:absolute',\n        'left:-2px',\n        'top:-22px',\n        'max-width:360px',\n        'padding:2px 6px',\n        'border-radius:4px',\n        'font:600 12px/1.6 system-ui,sans-serif',\n        'color:#fff',\n        'background:' + color,\n        'white-space:nowrap',\n        'overflow:hidden',\n        'text-overflow:ellipsis',\n      ].join(';');\n      box.appendChild(badge);\n      host.appendChild(box);\n\n      const drop = () => {\n        box.style.opacity = '0';\n        setTimeout(() => box.remove(), 260);\n      };\n      setTimeout(drop, P.ttl);\n      return drop;\n    };\n\n    let rect = null;\n    let text = P.label || P.action;\n    if (P.selector) {\n      try {\n        const el = doc.querySelector(P.selector);\n        if (el) {\n          rect = el.getBoundingClientRect();\n          const tag = el.tagName ? el.tagName.toLowerCase() : '';\n          const own = (el.innerText || el.value || el.getAttribute('aria-label') || '')\n            .trim().slice(0, 40);\n          text = (text ? text + ' · ' : '') + (own || tag);\n        }\n      } catch (e) {\n        // Playwright 语义的选择器（text= / role=）不是合法 CSS：退化为整页提示。\n        rect = null;\n      }\n    }\n\n    if (!rect || (!rect.width && !rect.height)) {\n      // 定位不到也要给反馈：用户至少知道\"agent 试图操作、但没找到目标\"。\n      rect = { left: 8, top: 8, width: Math.min(520, window.innerWidth - 16), height: 44 };\n      return { ok: true, found: false, painted: 'fallback', label: text || P.action };\n    }\n    paint(rect, text, true);\n    return { ok: true, found: true, painted: 'element', label: text };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()"
+    }
+  ],
+  "buildClearScript": "(() => {\n  try {\n    const el = document.getElementById(\"__chiron_action_overlay__\");\n    if (el) el.remove();\n    return { ok: true };\n  } catch (e) {\n    return { ok: false, error: String((e && e.message) || e) };\n  }\n})()",
+  "validateHighlightRequest": [
+    {
+      "body": null,
+      "token": "t",
+      "result": {
+        "ok": false,
+        "reason": "bad-body"
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click"
+      },
+      "token": "t",
+      "result": {
+        "ok": true,
+        "request": {
+          "action": "click",
+          "selector": "",
+          "label": "",
+          "seq": 0
+        }
+      }
+    },
+    {
+      "body": {
+        "token": "x",
+        "action": "click"
+      },
+      "token": "t",
+      "result": {
+        "ok": false,
+        "reason": "bad-token"
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "   "
+      },
+      "token": "t",
+      "result": {
+        "ok": false,
+        "reason": "no-action"
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click"
+      },
+      "token": "",
+      "result": {
+        "ok": false,
+        "reason": "bad-token"
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click",
+        "selector": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+        "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+        "seq": 5.9
+      },
+      "token": "t",
+      "result": {
+        "ok": true,
+        "request": {
+          "action": "click",
+          "selector": "ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss",
+          "label": "llllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllllll",
+          "seq": 5
+        }
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click",
+        "seq": 0
+      },
+      "token": "t",
+      "result": {
+        "ok": true,
+        "request": {
+          "action": "click",
+          "selector": "",
+          "label": "",
+          "seq": 0
+        }
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click",
+        "seq": -3
+      },
+      "token": "t",
+      "result": {
+        "ok": true,
+        "request": {
+          "action": "click",
+          "selector": "",
+          "label": "",
+          "seq": 0
+        }
+      }
+    },
+    {
+      "body": {
+        "token": "t",
+        "action": "click",
+        "seq": "abc"
+      },
+      "token": "t",
+      "result": {
+        "ok": true,
+        "request": {
+          "action": "click",
+          "selector": "",
+          "label": "",
+          "seq": 0
+        }
+      }
+    },
+    {
+      "body": [],
+      "token": "t",
+      "result": {
+        "ok": false,
+        "reason": "bad-token"
+      }
+    },
+    {
+      "body": "just-a-string",
+      "token": "t",
+      "result": {
+        "ok": false,
+        "reason": "bad-body"
+      }
+    }
+  ],
+  "parseActivePort": [
+    {
+      "content": "",
+      "expected": null
+    },
+    {
+      "content": "   ",
+      "expected": null
+    },
+    {
+      "content": "9222\n/x/devtools",
+      "expected": "http://127.0.0.1:9222"
+    },
+    {
+      "content": "9222\r\nabc",
+      "expected": "http://127.0.0.1:9222"
+    },
+    {
+      "content": "abc",
+      "expected": null
+    },
+    {
+      "content": "0",
+      "expected": null
+    },
+    {
+      "content": "65536",
+      "expected": null
+    },
+    {
+      "content": "-1",
+      "expected": null
+    },
+    {
+      "content": " 9222 ",
+      "expected": "http://127.0.0.1:9222"
+    }
+  ],
+  "buildResolverSource": "(() => {\n    const norm = (raw) => {\n      const s = String(raw || '').trim();\n      if (!s) return { kind: 'none' };\n      if (s.startsWith('text=')) return { kind: 'text', value: s.slice(5).replace(/^[\"']|[\"']$/g, '') };\n      if (s.startsWith('role=')) {\n        const rest = s.slice(5);\n        const i = rest.indexOf('[');\n        const role = (i < 0 ? rest : rest.slice(0, i)).trim();\n        const label = i < 0 ? '' : rest.slice(i + 1).replace(/]$/, '').replace(/^name=[\"']?|[\"']?$/g, '');\n        return { kind: 'role', value: role, label };\n      }\n      return { kind: 'css', value: s };\n    };\n    return (raw) => {\n      const q = norm(raw);\n      if (q.kind === 'none') return null;\n      if (q.kind === 'css') {\n        try { return document.querySelector(q.value); } catch (e) { return null; }\n      }\n      const all = Array.from(document.querySelectorAll('*'));\n      if (q.kind === 'text') {\n        return all.find((el) => (el.innerText || '').trim().includes(q.value)) || null;\n      }\n      const roleOf = (el) => {\n        const explicit = el.getAttribute && el.getAttribute('role');\n        if (explicit) return explicit;\n        if (el.matches && el.matches('button,input[type=button],input[type=submit]')) return 'button';\n        if (el.matches && el.matches('a[href]')) return 'link';\n        if (el.matches && el.matches('input,textarea')) return 'textbox';\n        return '';\n      };\n      return all.find((el) => {\n        if (roleOf(el) !== q.value) return false;\n        if (!q.label) return true;\n        const name = (el.innerText || (el.getAttribute && el.getAttribute('aria-label')) || el.value || '').trim();\n        return name.includes(q.label);\n      }) || null;\n    };\n  })()",
+  "buildPaintSource": "(() => {\n    const P = {\"label\":\"点击\",\"seq\":0,\"ttl\":1600};\n    const el = document.__chironTarget;\n    if (!el) return { ok: false };\n    const r = el.getBoundingClientRect();\n    let host = document.getElementById('__chiron_action_overlay__');\n    if (!host) {\n      host = document.createElement('div');\n      host.id = '__chiron_action_overlay__';\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (document.body || document.documentElement).appendChild(host);\n    }\n    const box = document.createElement('div');\n    box.style.cssText = [\n      'position:fixed',\n      'left:' + r.left + 'px',\n      'top:' + r.top + 'px',\n      'width:' + r.width + 'px',\n      'height:' + r.height + 'px',\n      'border:2px solid #2f7cf6',\n      'border-radius:4px',\n      'box-sizing:border-box',\n      'transition:opacity 240ms ease',\n      'opacity:1',\n    ].join(';');\n    if (P.label) {\n      const badge = document.createElement('div');\n      badge.textContent = (P.seq ? P.seq + ' ' : '') + P.label;\n      badge.style.cssText = 'position:absolute;left:-2px;top:-22px;padding:2px 6px;border-radius:4px;' +\n        'font:600 12px/1.6 system-ui,sans-serif;color:#fff;background:#2f7cf6;white-space:nowrap;' +\n        'max-width:360px;overflow:hidden;text-overflow:ellipsis;';\n      box.appendChild(badge);\n    }\n    host.appendChild(box);\n    setTimeout(() => {\n      box.style.opacity = '0';\n      setTimeout(() => box.remove(), 260);\n    }, P.ttl);\n    return { ok: true };\n  })()",
+  "buildPaintSourceSeq": "(() => {\n    const P = {\"label\":\"标签\",\"seq\":7,\"ttl\":1600};\n    const el = document.__chironTarget;\n    if (!el) return { ok: false };\n    const r = el.getBoundingClientRect();\n    let host = document.getElementById('__chiron_action_overlay__');\n    if (!host) {\n      host = document.createElement('div');\n      host.id = '__chiron_action_overlay__';\n      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;';\n      (document.body || document.documentElement).appendChild(host);\n    }\n    const box = document.createElement('div');\n    box.style.cssText = [\n      'position:fixed',\n      'left:' + r.left + 'px',\n      'top:' + r.top + 'px',\n      'width:' + r.width + 'px',\n      'height:' + r.height + 'px',\n      'border:2px solid #2f7cf6',\n      'border-radius:4px',\n      'box-sizing:border-box',\n      'transition:opacity 240ms ease',\n      'opacity:1',\n    ].join(';');\n    if (P.label) {\n      const badge = document.createElement('div');\n      badge.textContent = (P.seq ? P.seq + ' ' : '') + P.label;\n      badge.style.cssText = 'position:absolute;left:-2px;top:-22px;padding:2px 6px;border-radius:4px;' +\n        'font:600 12px/1.6 system-ui,sans-serif;color:#fff;background:#2f7cf6;white-space:nowrap;' +\n        'max-width:360px;overflow:hidden;text-overflow:ellipsis;';\n      box.appendChild(badge);\n    }\n    host.appendChild(box);\n    setTimeout(() => {\n      box.style.opacity = '0';\n      setTimeout(() => box.remove(), 260);\n    }, P.ttl);\n    return { ok: true };\n  })()",
+  "normalizeSelector": [
+    {
+      "raw": "",
+      "expected": {
+        "kind": "none"
+      }
+    },
+    {
+      "raw": "  ",
+      "expected": {
+        "kind": "none"
+      }
+    },
+    {
+      "raw": "#id",
+      "expected": {
+        "kind": "css",
+        "value": "#id"
+      }
+    },
+    {
+      "raw": "text=登录",
+      "expected": {
+        "kind": "text",
+        "value": "登录"
+      }
+    },
+    {
+      "raw": "text=\"a b\"",
+      "expected": {
+        "kind": "text",
+        "value": "a b"
+      }
+    },
+    {
+      "raw": "role=button[name=\"提交\"]",
+      "expected": {
+        "kind": "role",
+        "value": "button",
+        "label": "提交"
+      }
+    },
+    {
+      "raw": "role=link",
+      "expected": {
+        "kind": "role",
+        "value": "link",
+        "label": ""
+      }
+    },
+    {
+      "raw": "div.a",
+      "expected": {
+        "kind": "css",
+        "value": "div.a"
+      }
+    }
+  ]
+}

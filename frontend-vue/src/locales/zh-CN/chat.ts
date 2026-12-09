@@ -1,9 +1,3 @@
-/**
- * chat 域文案（源语言 zh-CN）。
- *
- * 相对时间用**命名插值**（`{n}`）而不是字符串拼接：语序在不同语言里不同
- * （`{n} 分钟前` / `{n} min ago` / `قبل {n} دقيقة`），拼接必然出错。
- */
 export default {
   subagent_events_dropped: "过程事件缺失 {n} 条（预览限流，结论与审批不丢）",
 
@@ -52,10 +46,6 @@ export default {
     codeLines: '行代码',
   },
   sessionmap: {
-    /** 这是**协议前缀**而不是文案：历史会话里已经存着这种形状的用户消息，
-        服务端与引擎按它识别"一次性简短回复"。刻意不随界面语言变化（三套 locale
-        该键值完全相同），改它会让老会话里的追问退化成普通消息。
-        渲染侧不再解析它 —— 画布改成"一会话一卡"，追问就是会话里的普通消息。 */
     followup: '【请简短回答问题】:({text})',
     newSession: '新对话',
     serviceFailed: '会话服务调用失败',
@@ -241,9 +231,6 @@ export default {
   no_questions_in_this_session_yet: "当前会话暂无提问",
   current_browser_does_not_support_speech_to_text: "当前浏览器不支持语音转写",
   current_browser_does_not_support_speech_to_text_please_use_chrome_edge_safari: "当前浏览器不支持语音转写，请使用 Chrome / Edge / Safari",
-  // ── 语音输入（MediaRecorder → 本机 faster-whisper 离线转写） ──
-  // 旧实现走 Web Speech API，识别后端是 Google 在线服务，桌面包里必然失败；
-  // 文案随之重写为"本机引擎转写"，不再声称"浏览器本地识别"。
   voice_input: "语音输入（Windows 语音识别）",
   voice_input_is_unavailable_on_this_machine: "本机语音转写不可用",
   this_environment_has_no_microphone_recording_support: "当前环境不支持麦克风录音",
@@ -423,9 +410,7 @@ export default {
   tour_ask_admin_desc: "你的账号没有配置模型的权限 —— 请联系管理员，为你所在租户添加模型服务商与 API Key。",
   tour_provider_auth_title: "模型服务商认证失败",
   tour_provider_auth_desc: "这个服务商的 API Key 无效或已过期 —— 请到「模型管理 / API 密钥」里更新它，然后重发这条消息。",
-  tour_go_configure: "去配置",  // ── 差距B：输出控制（风格 / 语言偏好）+ 提示精炼 ──
-  // ── 新用户引导（P0-3）：注册后首次进入的三步。文案只描述"下一步做什么"，
-  //    不写"领取"——试用额度注册时已在账户里，再发一笔既重复又可被反复注册薅走。
+  tour_go_configure: "去配置",
   onboarding_title: "三步就能开始",
   onboarding_desc: "你的账号已经有试用额度了，走完这三步就能发出第一条消息。",
   onboarding_step_trial_title: "看看你的试用额度",
@@ -491,13 +476,11 @@ export default {
   workbench_changes_truncated: "改动过多，只显示了一部分",
   workbench_changes_head: "对照 {head}",
   workbench_agent_touched: "本次会话中 agent 改过这个文件",
-  // ── 单文件 diff（改动页签点开一条）──
   workbench_diff_open_file: "打开文件",
   workbench_diff_empty: "相对 HEAD 没有可见差异",
   workbench_diff_untracked: "新文件尚未纳入 git，没有可对照的基线；可以打开文件预览内容",
   workbench_diff_binary: "二进制文件没有文本差异可显示",
   workbench_diff_truncated: "差异过大，只显示了一部分",
-  // ── 还原点（检查点时间线 + 回滚）──
   workbench_tab_checkpoints: "还原点",
   workbench_tab_timeline: "时间线",
   workbench_timeline_all: "全部",
@@ -620,7 +603,6 @@ export default {
   checkpoint_delete_new_confirm: "会从工作区删除 {n} 个文件。它们是在这个还原点之后新建的，快照里没有它们的内容，删除后无法从这一个还原点找回。",
   checkpoint_delete_new_ok: "删除",
   checkpoint_deleted_new: "已删除 {n} 个文件",
-  // ── P1-3：差异预览 / 指标 / 缓存回收 ──
   checkpoint_preview: "预览差异",
   checkpoint_preview_running: "正在预览…",
   checkpoint_preview_title: "回滚到 #{seq}（{kind}）会改动：",
@@ -646,46 +628,36 @@ export default {
   checkpoint_gc_done: "已回收 {n} 个分片，释放 {size}",
   checkpoint_gc_result: "回收 {n} 个分片，释放 {size}；仍被引用 {kept} 个",
   checkpoint_gc_dry: "（预演，未删除）",
-  // 预览计划与执行目标失配（PRD H73）：破坏性操作只认预览时绑定的 workspace/代次/摘要
   checkpoint_gc_target_changed: "项目已切换，这次回收确认已失效，请重新预演后再确认",
   checkpoint_gc_plan_mismatch: "回收计划与当前目标不一致，已取消执行（未删除任何内容）",
   checkpoint_gc_not_executed: "网关没有执行回收（返回的仍是预演结果），未删除任何内容",
   workbench_agent_only: "agent 改过，但 git 没有记录（可能被忽略）",
   workbench_change_deleted: "这个文件已被删除，没有内容可以预览",
   refine_prompt_tooltip: "把当前输入改写成更明确的提示（不会自动发送）",
-  // ── P0-3：运行中补充指令（steer）──
-  // 与"打断并发送"刻意分开：steer 不终止回合，长任务不用从头再跑一遍。
   steer_tooltip: "作为补充指令注入正在进行的回合（不打断，模型在当前步骤后采用）",
   steer_sent: "补充指令已送达，回合继续",
   steer_failed: "补充指令未送达：{error}",
-  // ── 差距C：执行图（时间线 / 图 切换） ──
   trace_view_graph: "执行图",
   trace_view_timeline: "时间线",
   trace_view_toggle_tooltip: "在时间线与执行图之间切换（执行图显示每一步的父节点）",
   trace_graph_empty: "暂无执行图数据（该 trace 可能早于本版本，或 span 尚未落库）",
-  // ── G10/G12：轨迹窗格的轮次折叠、向前翻页与进行中标注 ──
   trace_capped_recent_turns: "只显示最近 {n} 轮（共 {total} 轮，更早的轮次已折叠）",
   trace_show_all_turns: "展开全部 {total} 轮",
   trace_collapse_to_recent: "只看最近 {n} 轮",
   trace_load_earlier: "加载更早的 {n} 行",
   trace_row_in_progress: "已开始",
   trace_timeline_empty: "暂无 trace 记录",
-  // ── D2：思考语言（与"回复语言"分开设置） ──
   reasoning_language: "思考语言",
   think_lang_auto: "跟随模型",
   think_lang_zh: "简体中文",
   think_lang_en: "English",
   think_lang_ar: "العربية",
-  // ── 收尾1：P1 完成判定的界面呈现（实时事件与历史留痕共用同一套措辞） ──
   turn_incomplete_reasons: "本轮未完成（host 证据判定）：{reasons}",
   turn_incomplete_more: "另 {n} 项",
   turn_unverified_targets: "另有改动没有成功验证跟在后面：{targets}",
   turn_unverified_more: "另 {n} 个",
-  // ── s23：子 Agent 结果 → 对照栏 ──
-  // 措辞用"在对照栏中查看"，与浮卡时期区分：它现在是布局里的一栏，不是弹窗。
   view_subagent_in_dock: "在对照栏中查看这个子 Agent",
   open_subagent_in_dock: "打开对照栏并定位到 {run}",
-  // ── 人格（后台「人格管理」的对话侧选择器）──
   persona: "人格",
   persona_default: "默认人格",
   persona_title: "切换本次对话的人格（后台「人格管理」维护）",
@@ -698,7 +670,6 @@ export default {
   open_session: '打开会话',
   new_session_from_project: '从现有项目新建会话',
 
-  // ── 后台任务（run_in_background / job_output / job_kill / job_list）──
   jobs_title: '后台任务',
   jobs_running_count: '{n} 个运行中',
   jobs_empty: '当前会话没有后台任务',
@@ -732,8 +703,6 @@ export default {
   rewind_done: '已回到这里，删除了 {n} 条消息',
   rewind_already_at_end: '这条消息已在对话末尾，没有需要删除的内容',
   rewind_workspace_degraded: '对话已回退，但工作区没能回滚：{reason}',
-  // ── #5 P3：计划审批 ──
-  // 措辞强调「你看到的是哪一版」：批准永远绑定 revision，改稿即失效。
   plan_awaiting_tag: '待批准的计划',
   plan_revision: '第 {n} 版',
   plan_diff_label: '本次改稿的差异',

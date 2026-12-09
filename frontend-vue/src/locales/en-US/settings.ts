@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   harness_title: "Behavior shaping",
   harness_warning_title: "This configuration changes how the model responds",
@@ -55,7 +54,6 @@ export default {
   tab_business: "Business configuration",
   tab_connections: "Connections & secrets",
   tab_ops: "Ops snippets",
-  // ── Run mode (local / cloud): device-level setting, see docs/desktop-local/contracts.md ──
   run_mode: "Run mode",
   run_mode_current: "Current mode: {mode}",
   run_mode_local: "Local",
@@ -70,8 +68,6 @@ export default {
   run_mode_no_address: "No server address configured yet",
   run_mode_confirm_placeholder: "Enter {word}",
   run_mode_desktop_only: "The run mode can only be switched in the desktop app.",
-  // ── User-level API keys (P1-3): credentials for calling the gateway with your
-  //    own account — distinct from the admin console's model provider keys ──
   user_api_key_title: "API Keys",
   user_api_key_desc: "Use these to call the gateway with your own account (X-API-Key header). The full key is shown only once, at creation; afterwards you can only see its name and status — revoke and recreate immediately if it leaks.",
   user_api_key_usage_title: "How to call",
@@ -108,7 +104,6 @@ export default {
   user_api_key_empty: "No API keys yet",
   user_api_key_empty_hint: "Create one for scripts or third-party integrations; revoke it whenever you no longer need it.",
 
-  // ── Shortcuts (see config/shortcutCatalog.ts) ──
   shortcuts_title: "Keyboard shortcuts",
   shortcuts_hint: "Click a key and press a new combination to rebind it. Each combination can only be assigned to one action.",
   shortcuts_group_navigation: "Navigation & search",
@@ -137,9 +132,7 @@ export default {
   shortcut_conflict: "That combination is already used by “{name}”",
   shortcut_not_customizable: "This shortcut cannot be changed",
 
-  // ── Run mode (cloud removed; local only) + wipe local data ──
   run_mode_local_hint: "Local mode: the bundled database, gateway and engine run on this machine, and your data stays here. To connect to a LAN or public server, open connection settings and enter its address.",
-  // ── Run status: who runs the agent loop, where tools and files live, and whether it is reachable ──
   run_status_title: "Run status",
   run_status_refresh: "Refresh",
   run_status_checking: "Checking",
@@ -209,7 +202,6 @@ export default {
   run_mode_wipe_hello_failed: "Verification did not pass; no data was deleted.",
   run_mode_wipe_unsupported: "This client version cannot erase data in-app.",
 
-  // ── About ──
   version_tab: "Version",
   version_current: "Current version",
   version_development: "Development",
@@ -248,9 +240,6 @@ export default {
   run_mode_wipe_verify_unavailable: "Identity verification cannot complete in this environment (offline, or the domain controller is unreachable). Reconnect and retry, or delete the data directory manually using the path below.",
   run_mode_wipe_offline_hint: "If this machine is offline / on an isolated network and the account password cannot be verified, quit the app and delete the data directory shown below. The effect is identical.",
 
-  // ── Execution isolation (on-device sandbox tiers) ──
-  // Wording rule: state what a tier blocks *and* what it does not. The user should
-  // see the real strength, not a reassuring name.
   git_credentials_title: "Git credentials",
   git_credentials_delete: "Delete credential",
   git_credentials_hint: "Credentials for pushing and creating pull requests. The secret is submitted once on save; afterwards only metadata is shown. It is encrypted at rest and never returned in plaintext.",
@@ -510,7 +499,6 @@ export default {
   isolation_change_failed: "Failed to switch the tier.",
   isolation_change_reason: "User switched the isolation tier in settings",
 
-  // ── Engine feature toggles (process env configurable from the desktop app) ──
   engine_env_title: "Engine feature toggles",
   engine_env_intro:
     "These toggles control process-level engine capabilities. They only read environment variables, and the desktop app is launched from the Start menu with no shell to set them — so they must be configured here, otherwise the related features stay off forever.",

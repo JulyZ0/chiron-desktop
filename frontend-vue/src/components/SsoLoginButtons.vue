@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * SsoLoginButtons — 三方登录按钮组
- *
- * 从 /v1/auth/sso/providers 拉取启用中的 provider，
- * 点击后整页跳转网关 SSO 登录入口（state 由后端签发）。
- * mode="bind" 时用于个人中心发起绑定（依赖登录 cookie）。
- */
 import { ref, onMounted } from 'vue'
 import { listPublicSsoProviders, ssoLoginURL, type SsoPublicProvider } from '../api/auth'
 
@@ -16,9 +9,7 @@ const props = defineProps<{ mode?: 'login' | 'bind' }>()
 const providers = ref<SsoPublicProvider[]>([])
 const loading = ref(false)
 
-// provider_type 品牌样式映射（颜色徽标 + 文案）
 function brandOf(p: SsoPublicProvider) {
-  // 表内联在函数里：常量表在模块加载时求值一次，语言切换后 label/badge 会停在旧语言。
   const brandMap: Record<string, { color: string; label: string; badge: string }> = {
     github: { color: '#24292F', label: 'GitHub', badge: 'G' },
     wechat: { color: '#07C160', label: t('chat.wechat'), badge: t('common.subtle') },
@@ -40,7 +31,6 @@ onMounted(async () => {
   try {
     providers.value = await listPublicSsoProviders()
   } catch {
-    // SSO 未配置或网关不可达时静默隐藏（登录页主流程不受影响）
     providers.value = []
   } finally {
     loading.value = false
@@ -110,7 +100,7 @@ function startSso(p: SsoPublicProvider) {
 .sso-btn {
   flex: 1 1 calc(50% - 8px);
   min-width: 0;
-  min-height: 40px; /* 触控目标 ≥ 40px */
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -135,7 +125,6 @@ function startSso(p: SsoPublicProvider) {
   outline-offset: 2px;
 }
 
-/* 窄屏（≤576px，与 .u-hide-sm 断点一致）：按钮全宽换行，易点按 */
 @media (max-width: 576px) {
   .sso-btn { flex: 1 1 100%; }
 }

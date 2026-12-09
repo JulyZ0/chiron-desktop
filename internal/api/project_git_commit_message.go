@@ -1,10 +1,5 @@
 package api
 
-// project_git_commit_message.go —— 根据**已暂存**改动生成提交信息。
-//
-// 只读：不 stage、不 commit、不拿写锁。生成结果是建议，用户仍可编辑后再提交。
-// 输入必须来自 `git diff --cached`（而不是 `git diff HEAD`）：否则提交信息会描述
-// 一些并没有进入这次提交的未暂存改动。
 
 import (
 	"encoding/json"
@@ -22,7 +17,6 @@ const (
 )
 
 type commitMessageRequest struct {
-	// Model 可选：前端可指定会话当前模型；空 = 引擎默认模型。
 	Model string `json:"model"`
 }
 
@@ -33,7 +27,6 @@ type commitMessageResult struct {
 	Files   []string `json:"files"`
 }
 
-// GenerateCommitMessage POST /v1/session-map/projects/{id}/git/commit-message
 func (h *SessionMapHandler) GenerateCommitMessage(w http.ResponseWriter, r *http.Request) {
 	loc, ok := h.requireProject(w, r)
 	if !ok {
@@ -138,7 +131,6 @@ func (h *SessionMapHandler) GenerateCommitMessage(w http.ResponseWriter, r *http
 	})
 }
 
-// commitMessageSkipPath 与 apply 的密钥口径一致：这些文件的内容不该进模型。
 func commitMessageSkipPath(path string) bool {
 	p := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
 	base := p

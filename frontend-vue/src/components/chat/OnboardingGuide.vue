@@ -1,18 +1,4 @@
 <script setup lang="ts">
-/**
- * 新用户引导（P0-3）的浮层。
- *
- * ## 为什么是 Modal 而不是 antd `Tour`
- *
- * `Tour` 需要被测元素此刻就挂在 DOM 上并可见；三步里的"选模型""发消息"分别属于
- * 不同区域，且空会话时侧栏可能还没渲染 —— 用 `Tour` 会导出一个位置乱跳的引导。
- * `Tour` 已用于**被拦下时**的带路（`ChatSetupTour.vue`），职责不同，不合并。
- *
- * ## 决策不在这里
- *
- * "该不该弹、哪一步待办"，全在 `composables/useNewUserOnboarding.ts` ⇒ 那部分可单测。
- * 本组件只做展示与把点击转成事件，进度落库由 ChatView 持有的 composable 负责。
- */
 import { computed } from 'vue'
 import { Modal } from 'ant-design-vue'
 import { t } from '../../i18n'
@@ -70,7 +56,6 @@ function close(): void {
   emit('update:open', false)
 }
 
-/** 点某一步的动作：先收起浮层再聚焦，否则浮层会盖住要指的位置 */
 function onAction(target: 'model' | 'input'): void {
   close()
   emit('focus', target)
@@ -164,12 +149,10 @@ function onAction(target: 'model' | 'input'): void {
   margin-bottom: 8px;
 }
 
-/* 当前待办那一步给一点强调：用户一眼知道"卡在哪" */
 .onboarding-step.is-current {
   border-color: var(--color-primary, #1677ff);
 }
 
-/* 已完成/已跳过降低视觉权重，但保留在列表里 —— 用户能看到自己走到哪 */
 .onboarding-step.is-done .step-title {
   color: var(--text-secondary, #6b7280);
 }

@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * 会话统计（问题 5）：tokens / 费用 / **缓存命中率** / 吞吐 / 压缩记录。
- *
- * 数据来自 `GET /v1/sessions/{id}/metrics`（internal/api/session_runtime.go）：
- * 后端把「实时层」（Redis 里以 turn_id 为 field 的每轮明细，**读取时聚合**，天然幂等）
- * 与「权威层」（`turns` + `billing_records`）归一到同一份 `totals`，并用 `source`
- * 字段标明本次数据来自哪一层 —— 排查"数字对不上"时先看它。
- */
 import { computed, ref, watch } from 'vue'
 import { getSessionMetrics, type SessionMetrics } from '../../api/sessionRuntime'
 import { createKeyedGuard } from '../../utils/staleGuard'
@@ -17,14 +9,11 @@ const metrics = ref<SessionMetrics | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 
-// G5：代次票据。面板是**唯一**没接 `staleGuard` 的异步面板（KB 预览 / InteractionInbox /
-// MediaView / workbench 都已接），而它显示的 token 与费用恰好是最容易被当作"精确数字"
-// 相信的内容 —— 快速切会话时旧响应覆盖新数据，用户看到的是**另一个会话的账**。
 const guard = createKeyedGuard(() => props.sessionId || '')
 
 async function load() {
   if (!props.sessionId) {
-    guard.ticket('') // 让在飞请求失效
+    guard.ticket('')
     metrics.value = null
     loading.value = false
     failed.value = false
@@ -35,11 +24,10 @@ async function load() {
   failed.value = false
   try {
     const data = await getSessionMetrics(props.sessionId)
-    if (!guard.isValid(ticket)) return // 已经切走了：这份数据属于上一个会话
+    if (!guard.isValid(ticket)) return
     metrics.value = data
   } catch {
     if (!guard.isValid(ticket)) return
-    // 指标不可用不该打断阅读：面板自己降级成一行提示
     failed.value = true
     metrics.value = null
   } finally {
@@ -48,14 +36,6 @@ async function load() {
 }
 watch(() => props.sessionId, load, { immediate: true })
 
-/**
- * 未提供的数字显示 `—`，而不是 0。
- *
- * 这两者含义完全不同：`0` 是"确实没有消耗"，`—` 是"没拿到这个数"。
- * 早先这里用 `(n ?? 0)`，后端字段缺失时面板照样打印 0，
- * 于是"输入 0 / 输出 0 / 费用 $0.0000"看起来像一份真实账单 —— 用户无法分辨
- * 到底是真没花钱，还是根本没收上来。
- */
 const fmtInt = (n?: number) => (typeof n === 'number' ? n.toLocaleString() : '—')
 const fmtCost = (cents?: number) =>
   typeof cents === 'number' ? `$${(cents / 100).toFixed(4)}` : '—'

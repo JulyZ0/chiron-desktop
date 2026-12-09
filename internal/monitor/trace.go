@@ -15,16 +15,13 @@ type contextKey string
 
 const traceContextKey contextKey = "chiron_trace"
 
-// ── Trace ID / Span ID ────────────────────────────────────────────────────
 
-// TraceID is a 16-byte unique identifier for a trace.
 type TraceID [16]byte
 
 func (t TraceID) String() string {
 	return fmt.Sprintf("%x", [16]byte(t))
 }
 
-// SpanID is an 8-byte unique identifier for a span.
 type SpanID [8]byte
 
 func (s SpanID) String() string {
@@ -34,7 +31,6 @@ func (s SpanID) String() string {
 func newTraceID() TraceID {
 	var id TraceID
 	if _, err := rand.Read(id[:]); err != nil {
-		// 失败时退化为时间戳+原子计数，避免全零 ID 引发 trace 冲突
 		binary.BigEndian.PutUint64(id[8:], uint64(time.Now().UnixNano()))
 		binary.BigEndian.PutUint64(id[0:], traceCounter.Add(1))
 	}
@@ -49,23 +45,20 @@ func newSpanID() SpanID {
 	return id
 }
 
-// traceCounter 提供 rand 失败时的回退自增计数，保证 ID 唯一性。
 var traceCounter atomic.Uint64
 
-// ── Span ──────────────────────────────────────────────────────────────────
 
-// Span represents a single operation within a trace.
 type Span struct {
 	TraceID    TraceID                `json:"trace_id"`
 	SpanID     SpanID                 `json:"span_id"`
 	ParentID   SpanID                 `json:"parent_span_id,omitempty"`
 	Name       string                 `json:"name"`
-	Kind       string                 `json:"kind"` // internal / server / client
+	Kind       string                 `json:"kind"`
 	StartTime  time.Time              `json:"start_time"`
 	EndTime    time.Time              `json:"end_time,omitempty"`
 	Tags       map[string]interface{} `json:"tags,omitempty"`
 	Events     []SpanEvent            `json:"events,omitempty"`
-	StatusCode string                 `json:"status_code,omitempty"` // OK / ERROR
+	StatusCode string                 `json:"status_code,omitempty"`
 	StatusMsg  string                 `json:"status_msg,omitempty"`
 	mu         sync.Mutex
 }
@@ -76,13 +69,11 @@ type SpanEvent struct {
 	Tags      map[string]interface{} `json:"tags,omitempty"`
 }
 
-// Tracer creates and manages spans.
 type Tracer struct {
 	mu       sync.Mutex
 	exportFn func(*Span)
 }
 
-// NewTracer creates a new tracer. If exportFn is nil, spans are logged via slog.
 func NewTracer(exportFn func(*Span)) *Tracer {
 	if exportFn == nil {
 		exportFn = defaultExport
@@ -108,7 +99,6 @@ func defaultExport(s *Span) {
 	if len(s.Tags) > 0 {
 		attrs = append(attrs, slog.Any("tags", s.Tags))
 	}
-	// slog.Debug 参数为 ...any：显式展开 []slog.Attr（Go 1.26 不再接受切片直接展开）
 	args := make([]any, 0, len(attrs))
 	for _, a := range attrs {
 		args = append(args, a)
@@ -116,12 +106,8 @@ func defaultExport(s *Span) {
 	slog.Debug("span", args...)
 }
 
-// Global tracer instance.
 var GlobalTracer = NewTracer(nil)
 
-// StartSpan creates a new span within the given context.
-// If the context already contains a trace, the new span becomes a child of it.
-// Returns the new context (with the span attached) and the span itself.
 func StartSpan(ctx context.Context, name, kind string) (context.Context, *Span) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -143,7 +129,6 @@ func StartSpan(ctx context.Context, name, kind string) (context.Context, *Span) 
 	return ctx, span
 }
 
-// GetSpan retrieves the current span from a context. Returns nil if not found.
 func GetSpan(ctx context.Context) *Span {
 	if ctx == nil {
 		return nil
@@ -152,7 +137,6 @@ func GetSpan(ctx context.Context) *Span {
 	return s
 }
 
-// ── Span methods ──────────────────────────────────────────────────────────
 
 func (s *Span) SetTag(key string, value interface{}) {
 	s.mu.Lock()
@@ -177,13 +161,11 @@ func (s *Span) SetStatus(code, msg string) {
 	s.StatusMsg = msg
 }
 
-// ── Exported span store (in-memory, for debugging) ──
 
 var completedSpansMu sync.Mutex
 var completedSpans []*Span
 var maxCompletedSpans = 500
 
-// GetCompletedSpans returns a copy of all completed spans.
 func GetCompletedSpans(limit int) []*Span {
 	completedSpansMu.Lock()
 	defer completedSpansMu.Unlock()
@@ -195,7 +177,6 @@ func GetCompletedSpans(limit int) []*Span {
 	return result
 }
 
-// SpanExport stores a completed span in memory and logs it.
 func SpanExport(s *Span) {
 	completedSpansMu.Lock()
 	defer completedSpansMu.Unlock()
@@ -206,12 +187,10 @@ func SpanExport(s *Span) {
 	defaultExport(s)
 }
 
-// InitWithSpanStore initializes the global tracer to use SpanExport.
 func InitWithSpanStore() {
 	GlobalTracer = NewTracer(SpanExport)
 }
 
-// End finalizes the span and exports it. Call when the operation completes.
 func (s *Span) End() {
 	s.mu.Lock()
 	s.EndTime = time.Now()
@@ -220,16 +199,10 @@ func (s *Span) End() {
 	}
 	s.mu.Unlock()
 
-	// 在锁外调用 exportFn，避免回调中获取其他锁导致死锁
 	GlobalTracer.exportFn(s)
 }
 
-// ── Convenience: context-based tracing ────────────────────────────────────
 
-// Trace wraps a function call with a span. Usage:
-//
-//	ctx, span := monitor.StartSpan(ctx, "operation", "internal")
-//	defer span.End()
 func Trace(ctx context.Context, name, kind string, fn func(ctx context.Context) error) error {
 	ctx, span := StartSpan(ctx, name, kind)
 	err := fn(ctx)
@@ -242,7 +215,6 @@ func Trace(ctx context.Context, name, kind string, fn func(ctx context.Context) 
 	return err
 }
 
-// TraceIDFromContext returns the trace ID as a hex string, or "" if none.
 func TraceIDFromContext(ctx context.Context) string {
 	s := GetSpan(ctx)
 	if s == nil {

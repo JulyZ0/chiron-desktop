@@ -1,4 +1,3 @@
-# 请求限流中间件 — 调用 Gateway 的 TenantRateLimiter
 from __future__ import annotations
 
 import logging
@@ -15,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """基于 tenant_id 的请求限流"""
 
     def __init__(self, app: Any, limiter: TenantRateLimiter) -> None:
         super().__init__(app)
@@ -24,7 +22,6 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
-        # 公开路径跳过
         if request.url.path in {"/healthz", "/readyz", "/metrics", "/info"}:
             return await call_next(request)
 

@@ -12,23 +12,11 @@ import (
 )
 
 const (
-	// maxForwardedMediaBytes 是单个附件转发给引擎的上限。
-	//
-	// 为什么不直接按 20MB 传：/v1/agent/submit 的 DecodeJSON 对请求体做了 1MB
-	// 硬上限（internal/api/response.go）。附件以 base64 data URL 随 body 下发，
-	// 超限会让整个回合 400。这里主动降级为一条可读提示，而不是让提交失败。
 	maxForwardedMediaBytes = 600 * 1024
-	// maxForwardedEncodedBytes 是本轮所有附件 base64 后的总预算（留出 JSON 余量）。
 	maxForwardedEncodedBytes = 850 * 1024
-	// inboundMediaLoadTimeout 单个入站媒体的下载超时。
 	inboundMediaLoadTimeout = 30 * time.Second
 )
 
-// loadInboundMedia 在网关放行发送者之后把 InboundMedia 解析成引擎可消费的
-// 附件（data URL 形态，形状见 python-engine/app/media/attachments.py）。
-//
-// 返回的 failures 是下载失败/超限的可读提示，由调用方立刻回给用户；成功的
-// 附件随本轮 Submit 一起下发。任何失败都不阻断其余附件。
 func (r *Runtime) loadInboundMedia(ctx context.Context, media []InboundMedia) ([]map[string]any, []string) {
 	if len(media) == 0 {
 		return nil, nil
@@ -95,7 +83,6 @@ func mediaFailureText(item InboundMedia) string {
 	return "[附件下载失败]"
 }
 
-// mediaMIMEByExtension 补上 Go 内建表在部分平台上缺失的常见文档类型。
 var mediaMIMEByExtension = map[string]string{
 	".md":   "text/markdown",
 	".csv":  "text/csv",
@@ -110,8 +97,6 @@ var mediaMIMEByExtension = map[string]string{
 	".zip":  "application/zip",
 }
 
-// inferMediaMIME 先按文件名扩展名判型（docx 等二进制文档靠这个），再回落到
-// 内容嗅探。
 func inferMediaMIME(name string, data []byte) string {
 	ext := strings.ToLower(filepath.Ext(name))
 	if v, ok := mediaMIMEByExtension[ext]; ok {

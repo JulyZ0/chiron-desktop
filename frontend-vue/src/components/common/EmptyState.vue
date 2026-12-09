@@ -2,15 +2,10 @@
 import { computed, type Component } from 'vue'
 
 interface Props {
-  /** 图标：Ant Design 图标组件或任意组件，留空显示默认空盒 */
   icon?: Component
-  /** 主文案，如「暂无知识库」 */
   description?: string
-  /** 辅助文案，如「点击右上角创建第一个知识库」 */
   hint?: string
-  /** 尺寸：list 用于列表内紧凑，page 用于整页空状态 */
   size?: 'list' | 'page'
-  /** 是否禁用自动内边距（由父级控制时设为 false） */
   autoPad?: boolean
 }
 
@@ -128,7 +123,6 @@ const wrapClass = computed(() => [
 }
 .empty-state-actions { margin-top: 16px; }
 
-/* 响应式：窄屏收敛留白，按钮/操作换行 */
 @media (max-width: 576px) {
   .empty-state--page { padding: 48px 16px; min-height: 240px; }
   .empty-state--list { min-height: 140px; }

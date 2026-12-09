@@ -1,62 +1,31 @@
-// Package diagnostics 把"**配了但不生效**"变成可自答的问题清单。
-//
-// 背景：本仓库反复出现过同一类故障 —— 配置写了、界面也显示"已保存"，但功能不生效。
-// 典型形态有三种：
-//
-//  1. **值不合法**（长度不够 / 格式不对），被启动校验或运行期 fail-closed 拒绝；
-//  2. **值合法但不是这个部署需要的**（例如 `DEGRADED_MODE=true` 让多副本各跑各的）；
-//  3. **依赖不可达**（Redis/PG/引擎/沙箱），配置本身没错，但链路断了。
-//
-// 排障时这三种都表现为"我配了，但没用"，而日志里各自出现在不同位置。本包把它们收成一份
-// **可读的诊断报告**：每条检查给出状态 + 事实（detail）+ 该怎么办（remediation）。
-//
-// 设计纪律：
-//
-//   - **判定是纯函数**（`Summarize` / `Build` / `CheckConfig`），因此可单测；真正"探活"的
-//     I/O 在调用方（internal/api 的诊断处理器）完成，把观测到的事实传进来。
-//   - **不确定就 warn，绝不假 ok**：拿不到事实时用 `StatusSkipped`（明确"没检查"），
-//     而不是 `StatusOK`（那会让人以为已验证）。
 package diagnostics
 
 import "sort"
 
-// Status 是一条检查的结论。
 type Status string
 
 const (
-	// StatusOK：已确认正常。
 	StatusOK Status = "ok"
-	// StatusWarn：能用，但存在会咬人的隐患（例如缺少信任代理网段）。
 	StatusWarn Status = "warn"
-	// StatusFail：不可用 / 配置必然不生效，需要处理。
 	StatusFail Status = "fail"
-	// StatusSkipped：**没有被检查**（缺前置条件）。它不是"通过" —— 见包注释的纪律。
 	StatusSkipped Status = "skipped"
 )
 
-// Check 是一条诊断项。
 type Check struct {
-	// ID 稳定标识（前端据此定位、文档据此引用）。
 	ID string `json:"id"`
-	// Title 一句话说明这条检查在查什么。
 	Title string `json:"title"`
-	// Category 分组（config / dependency / capability），前端据此分栏。
 	Category string `json:"category"`
 	Status   Status `json:"status"`
-	// Detail 是 host **观测到的事实**（不是建议）。
 	Detail string `json:"detail"`
-	// Remediation 是"该怎么办"；ok 时为空。
 	Remediation string `json:"remediation,omitempty"`
 }
 
-// 类别常量。
 const (
 	CategoryConfig     = "config"
 	CategoryDependency = "dependency"
 	CategoryCapability = "capability"
 )
 
-// Report 是一次诊断的完整结果。
 type Report struct {
 	GeneratedAt int64          `json:"generated_at"`
 	Status      Status         `json:"status"`
@@ -64,10 +33,6 @@ type Report struct {
 	Checks      []Check        `json:"checks"`
 }
 
-// Summarize 汇总多条检查的总体状态（**纯函数**）。
-//
-// 优先级：任一 fail ⇒ fail；否则任一 warn ⇒ warn；否则若**全部** skipped ⇒ skipped；
-// 否则 ok。最后一条很重要：全 skipped 时不能报 ok，否则"什么都没查"会被读成"一切正常"。
 func Summarize(checks []Check) Status {
 	if len(checks) == 0 {
 		return StatusSkipped
@@ -84,7 +49,6 @@ func Summarize(checks []Check) Status {
 		case StatusOK:
 			allSkipped = false
 		case StatusSkipped:
-			// 保持 allSkipped 的候选资格
 		}
 	}
 	if allSkipped {
@@ -96,8 +60,6 @@ func Summarize(checks []Check) Status {
 	return StatusOK
 }
 
-// Build 组装报告（**纯函数**：给定同样的 checks 与时间戳，结果相同）。
-// 检查按类别、再按 ID 稳定排序，便于前端与文档对齐。
 func Build(checks []Check, generatedAt int64) Report {
 	ordered := make([]Check, len(checks))
 	copy(ordered, checks)
@@ -134,12 +96,7 @@ func categoryRank(c string) int {
 	}
 }
 
-// ── 配置卫生检查（纯函数） ──────────────────────────────────────────────────
 
-// ConfigFacts 是诊断需要的配置事实（由调用方从 config.Config 提取）。
-//
-// **刻意用"事实字段"而不是直接传 *config.Config**：这样本函数是纯的、可单测，
-// 也逼着调用方把"到底读了哪些字段"写清楚（少一个字段 = 少一条检查，看得见）。
 type ConfigFacts struct {
 	AppSecretSet  bool
 	AppSecretLen  int
@@ -156,17 +113,12 @@ type ConfigFacts struct {
 	CookieSecure  bool
 }
 
-// CheckConfig 对配置事实做卫生检查（**纯函数**）。
-//
-// 每条都对应一个真实踩过的坑，注释里写清"为什么会咬人"——否则这些检查会被当成形式主义删掉。
 func CheckConfig(f ConfigFacts) []Check {
 	var out []Check
 	add := func(id, title, cat string, st Status, detail, fix string) {
 		out = append(out, Check{ID: id, Title: title, Category: cat, Status: st, Detail: detail, Remediation: fix})
 	}
 
-	// APP_SECRET 是唯一根密钥：派生 JWT/INTERNAL，并加密 system_settings 里的敏感项。
-	// 过短 ⇒ 启动校验拒绝；更换 ⇒ 后台配置无法解密（且**不可恢复**）。
 	switch {
 	case !f.AppSecretSet:
 		add("config.app_secret", "APP_SECRET 已设置", CategoryConfig, StatusFail,
@@ -189,7 +141,6 @@ func CheckConfig(f ConfigFacts) []Check {
 			"已显式设置：多副本必须完全一致，否则跨副本签发/校验会失败。", "")
 	}
 
-	// DEGRADED_MODE：单机开发用；多副本下会让各副本看到不同的会话/限流/队列。
 	if f.DegradedMode {
 		add("config.degraded_mode", "DEGRADED_MODE", CategoryConfig, StatusWarn,
 			"DEGRADED_MODE=true：Redis 不可用时不再拒绝启动，改为进程内降级。",
@@ -199,7 +150,6 @@ func CheckConfig(f ConfigFacts) []Check {
 			"未开启：Redis 等依赖不可用时会拒绝启动（fail-closed）。", "")
 	}
 
-	// 存储：cloud S3 需要端点/桶/凭据齐全；local 不需要。
 	if f.StorageBackend == "s3" {
 		var missing []string
 		if f.S3Endpoint == "" {
@@ -227,7 +177,6 @@ func CheckConfig(f ConfigFacts) []Check {
 			"STORAGE_BACKEND="+orDash(f.StorageBackend)+"（非 S3，使用本地存储）。", "")
 	}
 
-	// Cookie Secure 与部署协议必须一致，否则登录态挂了却看不出原因。
 	if f.PublicBaseURL != "" && !f.CookieSecure {
 		add("config.cookie_secure", "Cookie Secure 与部署协议", CategoryConfig, StatusWarn,
 			"PUBLIC_BASE_URL 是 https，但 CookieSecure 未生效。",
@@ -240,19 +189,15 @@ func CheckConfig(f ConfigFacts) []Check {
 	return out
 }
 
-// ── 依赖检查的构造器（事实由调用方探测后传入） ────────────────────────────────
 
-// Dep 描述一次依赖探活的结果。
 type Dep struct {
 	ID      string
 	Title   string
 	Reached bool
 	Detail  string
-	// Fix 是探测失败时的补救说明。
 	Fix string
 }
 
-// CheckDependencies 把依赖探活结果转成检查项（**纯函数**）。
 func CheckDependencies(deps []Dep) []Check {
 	var out []Check
 	for _, d := range deps {
@@ -270,7 +215,6 @@ func CheckDependencies(deps []Dep) []Check {
 	return out
 }
 
-// Capability 描述一次"能力可用性"的判定（例如"有没有可用的模型"）。
 type Capability struct {
 	ID      string
 	Title   string
@@ -279,7 +223,6 @@ type Capability struct {
 	Fix     string
 }
 
-// CheckCapabilities 把能力判定转成检查项（**纯函数**）。
 func CheckCapabilities(caps []Capability) []Check {
 	var out []Check
 	for _, c := range caps {

@@ -1,17 +1,3 @@
-"""Prompt 模板库 (Prompt Template Library)
-
-设计目标:
-- 预定义常见场景的 Prompt 模板
-- 支持一键触发快捷命令
-- 可参数化替换 ({{variable}} 语法)
-- 按工作台分类 (对话/Agent/工作流/技能)
-
-架构思想:
-类比 Kubernetes 的 Deployment Template
-- 模板定义 + 实例化 = 最终 Prompt
-- 支持版本管理和灰度发布
-"""
-
 from __future__ import annotations
 
 import logging
@@ -25,19 +11,17 @@ logger = logging.getLogger(__name__)
 
 
 class PromptCategory(StrEnum):
-    """Prompt 分类"""
 
-    ANALYSIS = "analysis"  # 分析类
-    CODE_GENERATION = "code_gen"  # 代码生成类
-    DATA_PROCESSING = "data_proc"  # 数据处理类
-    DOCUMENT_SUMMARY = "summary"  # 文档总结类
-    DEBUGGING = "debug"  # 调试类
-    OPTIMIZATION = "optimization"  # 优化类
-    GENERAL = "general"  # 通用类
+    ANALYSIS = "analysis"
+    CODE_GENERATION = "code_gen"
+    DATA_PROCESSING = "data_proc"
+    DOCUMENT_SUMMARY = "summary"
+    DEBUGGING = "debug"
+    OPTIMIZATION = "optimization"
+    GENERAL = "general"
 
 
 class TargetWorkstation(StrEnum):
-    """目标工作台"""
 
     DIALOGUE = "dialogue"
     AGENT = "agent"
@@ -48,54 +32,33 @@ class TargetWorkstation(StrEnum):
 
 @dataclass
 class PromptTemplate:
-    """Prompt 模板
 
-    类似 Kubernetes Deployment 的 YAML 定义
-    - template_id: 模板唯一标识
-    - variables: 必填变量列表
-    - system_prompt: 系统提示词
-    - user_prompt: 用户提示词
-    - tags: 标签 (用于搜索)
-    """
+    template_id: str
+    name: str
+    category: PromptCategory
+    target_workstation: TargetWorkstation
+    version: str = "1.0.0"
 
-    template_id: str  # "{category}:{scenario}"
-    name: str  # 显示名称
-    category: PromptCategory  # 分类
-    target_workstation: TargetWorkstation  # 目标工作台
-    version: str = "1.0.0"  # 语义版本
+    system_prompt: str = ""
+    user_prompt: str = ""
 
-    # Prompt 模板 (Jinja2 风格)
-    system_prompt: str = ""  # 系统角色设定
-    user_prompt: str = ""  # 用户指令
-
-    # 元数据
     description: str = ""
     tags: list[str] = field(default_factory=list)
-    variables: list[str] = field(default_factory=list)  # 必填变量
-    default_params: dict[str, Any] = field(default_factory=dict)  # 默认参数
+    variables: list[str] = field(default_factory=list)
+    default_params: dict[str, Any] = field(default_factory=dict)
 
-    # 统计信息
     usage_count: int = 0
     last_used_at: float = 0
 
-    # 实际执行函数 (Python 侧)
     _executor: Callable[..., Any] | None = field(default=None, repr=False)
 
     def render(self, **kwargs: Any) -> tuple[str, str]:
-        """渲染 Prompt (替换 {{variable}})
-
-        Returns:
-            (system_prompt, user_prompt)
-        """
-        # 合并默认参数
         params = {**self.default_params, **kwargs}
 
-        # 检查必填变量
         missing = set(self.variables) - set(params.keys())
         if missing:
             raise ValueError(f"Missing required variables: {missing}")
 
-        # 替换变量
         system_prompt = self.system_prompt
         user_prompt = self.user_prompt
 
@@ -107,24 +70,14 @@ class PromptTemplate:
 
 
 class PromptLibrary:
-    """Prompt 模板库
-
-    功能:
-    1. 模板注册/注销/更新
-    2. 基于关键词/标签的模板搜索
-    3. 模板实例化 (渲染 Prompt)
-    4. 使用统计和热排序
-    """
 
     def __init__(self) -> None:
         self._templates: dict[str, PromptTemplate] = {}
-        self._index_by_tags: dict[str, list[str]] = {}  # tag -> template_ids
+        self._index_by_tags: dict[str, list[str]] = {}
 
     async def register(self, template: PromptTemplate) -> None:
-        """注册 Prompt 模板"""
         self._templates[template.template_id] = template
 
-        # 更新标签索引
         for tag in template.tags:
             self._index_by_tags.setdefault(tag, []).append(template.template_id)
 
@@ -133,13 +86,11 @@ class PromptLibrary:
         )
 
     async def unregister(self, template_id: str) -> bool:
-        """注销 Prompt 模板"""
         if template_id not in self._templates:
             return False
 
         template = self._templates.pop(template_id)
 
-        # 清理标签索引
         for tag in template.tags:
             if tag in self._index_by_tags:
                 self._index_by_tags[tag].remove(template_id)
@@ -148,7 +99,6 @@ class PromptLibrary:
         return True
 
     async def get(self, template_id: str) -> PromptTemplate | None:
-        """获取模板"""
         return self._templates.get(template_id)
 
     async def search(
@@ -158,19 +108,15 @@ class PromptLibrary:
         workstation: TargetWorkstation | None = None,
         limit: int = 10,
     ) -> list[PromptTemplate]:
-        """搜索模板 (基于关键词 + 标签 + 分类)"""
         results = []
 
         for template in self._templates.values():
-            # 分类过滤
             if category and template.category != category:
                 continue
 
-            # 工作台过滤
             if workstation and template.target_workstation != workstation:
                 continue
 
-            # 关键词匹配 (名称 + 描述 + 标签)
             query_lower = query.lower()
             if (
                 query_lower in template.name.lower()
@@ -179,7 +125,6 @@ class PromptLibrary:
             ):
                 results.append(template)
 
-        # 按使用次数排序
         results.sort(key=lambda t: t.usage_count, reverse=True)
 
         return results[:limit]
@@ -189,25 +134,17 @@ class PromptLibrary:
         template_id: str,
         **kwargs: Any,
     ) -> tuple[str, str]:
-        """实例化并渲染 Prompt
-
-        Returns:
-            (system_prompt, user_prompt)
-        """
         template = await self.get(template_id)
         if not template:
             raise ValueError(f"Template not found: {template_id}")
 
-        # 更新统计
         template.usage_count += 1
         template.last_used_at = time.time()
 
         return template.render(**kwargs)
 
     async def preload_default_templates(self) -> None:
-        """预加载默认模板"""
 
-        # ── 分析类模板 ───────────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="analysis:sales_report",
@@ -245,7 +182,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 代码生成类模板 ──────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="code_gen:python_script",
@@ -288,7 +224,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 数据处理类模板 ──────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="data_proc:csv_clean",
@@ -308,7 +243,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 文档总结类模板 ──────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="summary:technical_doc",
@@ -327,7 +261,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 调试类模板 ──────────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="debug:error_analysis",
@@ -347,7 +280,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 优化类模板 ──────────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="optimization:code_review",
@@ -382,7 +314,6 @@ class PromptLibrary:
             )
         )
 
-        # ── 通用类模板 ──────────────────────────────────────
         await self.register(
             PromptTemplate(
                 template_id="general:free_form",
@@ -400,7 +331,6 @@ class PromptLibrary:
         logger.info(f"Preloaded {len(self._templates)} default prompt templates")
 
     def get_stats(self) -> dict[str, Any]:
-        """获取模板库统计信息"""
         total = len(self._templates)
         by_category: dict[str, int] = {}
         by_workstation: dict[str, int] = {}
@@ -425,12 +355,10 @@ class PromptLibrary:
         }
 
 
-# ── 全局单例 ────────────────────────────────────────────────────────
 _global_library: PromptLibrary | None = None
 
 
 def get_library() -> PromptLibrary:
-    """获取全局 Prompt 库单例"""
     global _global_library
 
     if _global_library is None:
@@ -440,7 +368,6 @@ def get_library() -> PromptLibrary:
 
 
 async def init_library() -> PromptLibrary:
-    """初始化 Prompt 库 (预加载模板)"""
     library = get_library()
     await library.preload_default_templates()
     return library
@@ -451,15 +378,5 @@ async def quick_execute_with_template(
     tenant_id: int,
     **kwargs: Any,
 ) -> tuple[str, str]:
-    """使用模板快速执行
-
-    Args:
-        template_id: 模板 ID (如 "analysis:sales_report")
-        tenant_id: 租户 ID
-        **kwargs: 模板变量
-
-    Returns:
-        (system_prompt, user_prompt)
-    """
     library = get_library()
     return await library.render_prompt(template_id, **kwargs)

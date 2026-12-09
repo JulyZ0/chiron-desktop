@@ -1,30 +1,3 @@
-"""tool_search — 按需激活工具（Token Economy 的入口）。
-
-## 为什么需要它
-
-每个模式默认只暴露少量"常用工具"（常规/创造 12 个、极简 3 个），
-其余 50+ 个（`browser_*` / `image_generate` / `graph_create` /
-`speech_to_text` / `text_to_speech` / `vision_analyze` / `agent_session_*` …）
-**并不在工具列表里**。这是有意的取舍：工具 schema 很占 token，全塞给模型既贵、
-又会降低选择准确率（`modes.py` 顶部那句"只暴露这些给 LLM，其余按需激活"）。
-
-但"看不见"不等于"用不了"。本工具就是那个入口：LLM 用自然语言（或关键词）描述
-它想做的事，这里在**全量注册表**里检索，命中后把工具**加入本会话的已激活集合**，
-**下一轮**它就会出现在工具列表里，于是可以正常调用。
-
-## 三个关键设计
-
-1. **下一轮才生效** —— OpenAI function-calling 协议下，模型只能调用"本轮 tools
-   里声明过的"工具。所以"本轮搜索、下一轮使用"是唯一可行的时序。返回值里明确
-   写了这一点，免得模型本轮就去调用刚搜到的工具然后失败。
-2. **会话级持久** —— 激活集合挂在 AgentRuntime 实例上（见 `runtime.run` 里的
-   `set_tool_context(activated_tools=...)`），不是每轮重建，否则搜完立刻丢。
-3. **不泄漏跨用户工具** —— 复用 `registry.to_openai_tools()`，它已按当前用户过滤
-   owner 工具（MCP/插件注入的工具不会串号）。
-
-搜索本身**只读、无副作用**：它不执行任何被搜到的工具。
-"""
-
 from __future__ import annotations
 
 import re
@@ -34,14 +7,10 @@ from app.tools.registry import registry
 
 TOOL_SEARCH_NAME = "tool_search"
 
-#: 中文/口语关键词 → 工具名片段。模型常直接用中文描述意图（"帮我截个图"），
-#: 而工具名与描述大多是英文，纯英文匹配会漏掉这些查询。
 _ALIASES: dict[str, str] = {
     "浏览器": "browser",
     "打开网站": "browser",
     "截图": "screenshot",
-    # 「网页/抓取」原先都指向 browser，于是"帮我抓一下这个网页"只会激活浏览器工具，
-    # 而 web_fetch 明明更合适（无需起视图、快得多）。浏览器保留给"要点开/要交互"的场景。
     "网页": "web_fetch",
     "抓取": "web_fetch",
     "联网": "web_search",
@@ -79,7 +48,6 @@ _ALIASES: dict[str, str] = {
 
 
 def _expand_terms(query: str) -> list[str]:
-    """把查询切成词，并把中文关键词映射为工具名片段。"""
     terms = [w for w in re.split(r"[\s,，、/|:：]+", query) if w]
     expanded = list(terms)
     lowered = query.lower()
@@ -90,7 +58,6 @@ def _expand_terms(query: str) -> list[str]:
 
 
 def _score(terms: list[str], name: str, desc: str) -> int:
-    """命中打分：工具名命中权重高于描述命中。空查询返回 1（列出全部）。"""
     if not terms:
         return 1
     lname = name.lower()
@@ -110,19 +77,12 @@ def _score(terms: list[str], name: str, desc: str) -> int:
 
 
 async def tool_search(query: str = "", limit: int = 8) -> dict[str, Any]:
-    """按需发现并激活工具。
-
-    Args:
-        query: 自然语言或关键词（支持中文，如 "浏览器" / "生成图片" / "跑工作流"）。
-            留空则列出**全部**可用工具，便于模型了解还有什么。
-        limit: 最多激活多少个（默认 8，上限 20）。
-    """
     from app.tools.context import activate_tools, get_activated_tools
 
     limit = max(1, min(int(limit or 8), 20))
     terms = _expand_terms((query or "").strip())
 
-    visible = registry.to_openai_tools()  # 已按当前用户过滤
+    visible = registry.to_openai_tools()
     already = set(get_activated_tools())
 
     scored: list[tuple[int, str, str]] = []

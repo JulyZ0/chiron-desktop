@@ -1,16 +1,3 @@
-"""服务侧的小工具：Redis 键、原文读取、Cloud key 解密。
-
-**三件事都刻意重复实现**（引擎里有对应版本）。理由：本镜像**不装引擎依赖**
-（pageindex → openai<3 与引擎的 openai 3.x 无法共存），所以不能 import 引擎的模块。
-重复的代价由契约锁住：
-
-* ``rkey`` 的前缀规则必须与引擎 ``app/redis_keys.py`` 一致（否则 worker 消费不到队列）；
-* AES-GCM 派生与 ``internal/settings`` 逐字对齐（否则解不开用户 key）；
-* 对象存储的 key 规则与引擎 ``app/knowledge/blob.py`` 一致（否则读不到原文）。
-
-后两条各有跨端测试兜底（引擎侧 test_knowledge_crypto 的固定向量 / 本合同的契约测试）。
-"""
-
 from __future__ import annotations
 
 import base64
@@ -19,12 +6,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-# ── Redis 键（与引擎 app/redis_keys.py / Go internal/db/redis_key.go 同规则）──
-#
-# 前缀**直接拼接**、不再补冒号：两侧的 `REDIS_KEY_PREFIX` 约定本身就含尾冒号
-# （如 `dev:`）。此前这里写成 `f"{prefix}:{name}"`，一旦配置前缀就得到
-# `dev::engine:tasks:kb`，而引擎写的是 `dev:engine:tasks:kb` —— worker 永远
-# 消费不到任务，界面表现为"索引永远停在 indexing"。
 
 
 def rkey(name: str) -> str:
@@ -32,15 +13,13 @@ def rkey(name: str) -> str:
     return f"{prefix}{name}"
 
 
-# ── 原文读取（S3 或共享卷；key 由引擎生成）──────────────────────────────
 
 
 class BlobMissingError(RuntimeError):
-    """原文对象不存在（对象存储被清空/迁移不完整）。"""
+    pass
 
 
 class BlobReader:
-    """只读原文 —— worker 索引时需要字节，服务不需要（检索只拿 doc_id 与问题）。"""
 
     def __init__(self, cfg: Any) -> None:
         self._cfg = cfg
@@ -83,7 +62,6 @@ class BlobReader:
         return path.read_bytes()
 
 
-# ── Cloud key 解密（与 Go internal/settings、引擎 app/knowledge/crypto.py 同构）──
 
 _CIPHER_VERSION = "v1:"
 _NONCE_SIZE = 12
@@ -91,7 +69,7 @@ _KEY_DOMAIN = b"chiron-settings:"
 
 
 class SecretDecryptError(RuntimeError):
-    """APP_SECRET 缺失或密文损坏/不匹配。消息里不携带明文。"""
+    pass
 
 
 def decrypt_secret(ciphertext: str, app_secret: str) -> str:

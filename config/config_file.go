@@ -7,7 +7,6 @@ import (
 	"strconv"
 )
 
-// ConfigFile is the JSON-serializable subset of Config for config file.
 type ConfigFile struct {
 	Port         string `json:"port,omitempty"`
 	ReadTimeout  string `json:"read_timeout,omitempty"`
@@ -26,7 +25,6 @@ type ConfigFile struct {
 	JWTExpiration string `json:"jwt_expiration,omitempty"`
 	CORSOrigins   string `json:"cors_origins,omitempty"`
 
-	// LLM 配置已迁移到 Python 引擎，此处保留存储配置字段
 	StorageBackend string `json:"storage_backend,omitempty"`
 	StorageRoot    string `json:"storage_root,omitempty"`
 	S3Endpoint     string `json:"s3_endpoint,omitempty"`
@@ -39,7 +37,6 @@ type ConfigFile struct {
 	LogLevel        string `json:"log_level,omitempty"`
 }
 
-// configPath returns the config file path (default: config/config.json).
 func configPath() string {
 	if p := os.Getenv("CONFIG_FILE"); p != "" {
 		return p
@@ -47,11 +44,8 @@ func configPath() string {
 	return "config/config.json"
 }
 
-// loadConfigFile reads a JSON config file and applies its values to env vars
-// so they are picked up by Load(). Env vars and .env still take precedence.
 func loadConfigFile() {
 	path := configPath()
-	// Search up the directory tree if the config file is not found at the relative path.
 	if _, err := os.Stat(path); os.IsNotExist(err) {
 		found := findFileUpward(path)
 		if found != path {
@@ -60,7 +54,7 @@ func loadConfigFile() {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return // file not found, skip
+		return
 	}
 
 	var cf ConfigFile
@@ -69,7 +63,6 @@ func loadConfigFile() {
 		return
 	}
 
-	// Apply each non-zero field as if it were an env var (env takes precedence)
 	setIfNot("PORT", cf.Port)
 	setIfNot("READ_TIMEOUT", cf.ReadTimeout)
 	setIfNot("WRITE_TIMEOUT", cf.WriteTimeout)
@@ -112,17 +105,7 @@ func setIfNotInt(key string, val *int) {
 	}
 }
 
-// stripJSONComments 去掉 JSON 字符串之外的 `//` 行注释与 `/* */` 块注释，并丢弃
-// UTF-8 BOM，使 config/config.json 这类 **JSONC** 文件能被 encoding/json 解析。
-//
-// 背景：config/config.json 首行就是 `//` 注释，而 loadConfigFile 原先直接
-// json.Unmarshal ⇒ 解析失败 ⇒ 整个文件的 6 个键**静默失效**（只留一行 stderr
-// warning），即「配置里有 ≠ 运行期生效」。
-//
-// 只做"去注释"这一件事：不解析、不校验、不放宽 JSON 语法（不做尾逗号等宽容处理），
-// 语法错误仍由 json.Unmarshal 报出 —— 失败要显式。
 func stripJSONComments(data []byte) []byte {
-	// 允许带 BOM 的文件（Windows 编辑器的常见产物）；BOM 会让 json 直接报错。
 	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 
 	out := make([]byte, 0, len(data))
@@ -148,7 +131,6 @@ func stripJSONComments(data []byte) []byte {
 			inString = true
 			out = append(out, c)
 		case c == '/' && i+1 < len(data) && data[i+1] == '/':
-			// 行注释：吃掉到行尾（不含换行），保留换行以免两侧 token 粘连。
 			for i < len(data) && data[i] != '\n' {
 				i++
 			}
@@ -156,12 +138,11 @@ func stripJSONComments(data []byte) []byte {
 				out = append(out, '\n')
 			}
 		case c == '/' && i+1 < len(data) && data[i+1] == '*':
-			// 块注释：吃掉 `/*` … `*/`，用一个空格占位。
 			i += 2
 			for i+1 < len(data) && !(data[i] == '*' && data[i+1] == '/') {
 				i++
 			}
-			i++ // 跳过结尾的 '/'
+			i++
 			out = append(out, ' ')
 		default:
 			out = append(out, c)

@@ -1,20 +1,3 @@
-<#
-.SYNOPSIS
-  Register Chiron desktop as a logon-autostart task with crash restart.
-
-.DESCRIPTION
-  Electron cannot run as a Windows service (Session 0 has no GUI), so this uses
-  Task Scheduler bound to the current interactive user. The task runs elevated
-  and restarts every minute on failure.
-
-  Run from an elevated PowerShell (Register-ScheduledTask requires admin).
-
-.PARAMETER AppPath
-  Full path to Chiron.exe. Detected from common install locations when omitted.
-
-.PARAMETER TaskName
-  Scheduled task name. Default: Chiron.
-#>
 [CmdletBinding()]
 param(
   [string]$AppPath = "",
@@ -50,8 +33,6 @@ $workDir = Split-Path $AppPath -Parent
 $user = "$env:USERDOMAIN\$env:USERNAME"
 $action = New-ScheduledTaskAction -Execute $AppPath -WorkingDirectory $workDir
 
-# Logon trigger: Electron needs an interactive desktop. On servers, enable
-# automatic logon for this account.
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 
 $settings = New-ScheduledTaskSettingsSet `

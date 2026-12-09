@@ -1,27 +1,3 @@
-// Command chiron-acp 是 Chiron 的 **ACP（Agent Client Protocol）前端**。
-//
-// 作用：让支持 ACP 的编辑器/客户端（Zed 等）把 Chiron 的 agent 当"本地 agent"用 ——
-// 编辑器用标准协议说话，本进程负责翻译成 Chiron 网关的 HTTP API。
-//
-//	editor ──(ACP: JSON-RPC 2.0, 换行分隔, stdio)──> chiron-acp ──(HTTP/SSE)──> gateway ──> engine
-//
-// 为什么是独立进程而不是网关的一个路由：ACP 说的是 **stdio + JSON-RPC**，而网关是 HTTP 服务；
-// 把 stdio 语义塞进 HTTP 服务会同时破坏两者。独立进程也让"编辑器崩了不影响网关"自然成立。
-//
-// 环境变量：
-//
-//	CHIRON_GATEWAY_URL  Chiron 网关地址（默认 http://127.0.0.1:8080）
-//	CHIRON_ACP_TOKEN    调用网关用的 Bearer token（**必填**；缺失时 initialize 会如实报错）
-//
-// 协议范围（够用且完整，不做半成品）：
-//
-//	initialize        —— 能力协商
-//	authenticate      —— 校验 token 可用（本进程不存储凭据，只做一次探活）
-//	session/new       —— 在网关上建一个会话
-//	session/prompt    —— 发一轮，边流边推 session/update
-//	session/cancel    —— 取消正在跑的一轮（通知）
-//
-// 未实现的方法一律返回 -32601（Method not found）—— 明确失败，不假装支持。
 package main
 
 import (
@@ -43,13 +19,11 @@ import (
 const (
 	protocolVersion = 1
 
-	// ACP 的 session/update 里用到的 kinds（与 ACP 规范一致）。
 	updateAgentMessage = "agent_message_chunk"
 	updateAgentThought = "agent_thought_chunk"
 	updateToolCall     = "tool_call"
 	updateToolCallDone = "tool_call_update"
 
-	// 停止原因（ACP 规范）。
 	stopEndTurn    = "end_turn"
 	stopMaxTokens  = "max_tokens"
 	stopCancelled  = "cancelled"
@@ -58,7 +32,6 @@ const (
 	gatewayTimeout = 300 * time.Second
 )
 
-// ── JSON-RPC 2.0 ────────────────────────────────────────────────────────────
 
 type rpcRequest struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -94,7 +67,6 @@ const (
 	codeInternalError  = -32603
 )
 
-// ── 连接 ────────────────────────────────────────────────────────────────────
 
 type conn struct {
 	gateway string
@@ -138,12 +110,11 @@ func (c *conn) write(v any) {
 
 func (c *conn) reply(id json.RawMessage, result any, rerr *rpcError) {
 	if len(id) == 0 {
-		return // 通知不需要回执
+		return
 	}
 	c.write(rpcResponse{JSONRPC: "2.0", ID: id, Result: result, Error: rerr})
 }
 
-// notifySessionUpdate 推一条 session/update（ACP 的流式通道）。
 func (c *conn) notifySessionUpdate(sessionID string, update map[string]any) {
 	c.write(rpcNotification{
 		JSONRPC: "2.0",
@@ -152,7 +123,6 @@ func (c *conn) notifySessionUpdate(sessionID string, update map[string]any) {
 	})
 }
 
-// callClient 调用**客户端**的方法（如 session/request_permission），等待其结果。
 func (c *conn) callClient(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++
@@ -174,7 +144,6 @@ func (c *conn) callClient(ctx context.Context, method string, params any) (json.
 	}
 }
 
-// ── 网关调用 ────────────────────────────────────────────────────────────────
 
 func (c *conn) doJSON(ctx context.Context, method, path string, body any, out any) error {
 	var buf bytes.Buffer
@@ -208,12 +177,10 @@ func (c *conn) doJSON(ctx context.Context, method, path string, body any, out an
 	return nil
 }
 
-// ── 方法实现 ────────────────────────────────────────────────────────────────
 
 func (c *conn) handleInitialize(id json.RawMessage, _ json.RawMessage) {
 	authMethods := []map[string]any{}
 	if c.token == "" {
-		// 如实声明：没有 token 就连不上网关，别让客户端以为"没事"。
 		authMethods = append(authMethods, map[string]any{
 			"id":          "chiron-token",
 			"name":        "Chiron API token",
@@ -223,7 +190,6 @@ func (c *conn) handleInitialize(id json.RawMessage, _ json.RawMessage) {
 	c.reply(id, map[string]any{
 		"protocolVersion": protocolVersion,
 		"agentCapabilities": map[string]any{
-			// 我们支持流式回复与"取消当前轮"；不宣称支持客户端侧 fs 代理。
 			"promptCapabilities": map[string]any{
 				"image":           false,
 				"audio":           false,
@@ -242,7 +208,6 @@ func (c *conn) handleAuthenticate(id json.RawMessage) {
 		})
 		return
 	}
-	// 一次探活：token 不可用时**当场**失败，而不是等到用户发第一条消息。
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.doJSON(ctx, http.MethodGet, "/v1/models", nil, nil); err != nil {
@@ -258,13 +223,11 @@ func (c *conn) handleSessionNew(id json.RawMessage, params json.RawMessage) {
 		McpServers []any          `json:"mcpServers"`
 		Meta       map[string]any `json:"_meta"`
 	}
-	_ = json.Unmarshal(params, &p) // 参数可空：ACP 允许只带 cwd
+	_ = json.Unmarshal(params, &p)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	// 在网关上建一个真实会话 —— 这样会话历史、计费、审计都与会话一致地成立，
-	// 而不是在 ACP 进程里伪造一个只存在于内存的 id。
 	var resp struct {
 		Data struct {
 			ID string `json:"id"`
@@ -306,7 +269,6 @@ func (c *conn) handleSessionPrompt(id json.RawMessage, params json.RawMessage) {
 		c.reply(id, nil, &rpcError{Code: codeInvalidParams, Message: "sessionId is required"})
 		return
 	}
-	// 本轮文本 = 所有 text 块拼接（非 text 块当前不支持，如实忽略而不是编造）。
 	var sb strings.Builder
 	for _, b := range p.Prompt {
 		if b.Type == "text" {
@@ -355,14 +317,12 @@ func (c *conn) handleSessionCancel(params json.RawMessage) {
 	if cancel != nil {
 		cancel()
 	}
-	// 同时通知网关侧真取消（引擎会中断这一轮）。
 	ctx, cancelCtx := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancelCtx()
 	_ = c.doJSON(ctx, http.MethodPost, "/v1/agent/interrupt",
 		map[string]any{"session_id": p.SessionID}, nil)
 }
 
-// ── 流式：把网关 SSE 事件翻译成 ACP session/update ─────────────────────────────
 
 func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (string, error) {
 	payload := map[string]any{
@@ -384,7 +344,7 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 
-	streamClient := &http.Client{} // 流式：不用总超时（长回合很常见）
+	streamClient := &http.Client{}
 	resp, err := streamClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("submit failed: %w", err)
@@ -395,18 +355,10 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 		return "", fmt.Errorf("submit rejected: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 
-	// ── H42：严格区分 SSE / 202-JSON / 其它 ────────────────────────────────
-	//
-	// 此前只判断"不是 3xx 就当事件流扫"。而网关的 `/v1/agent/submit` 既可能回
-	// `text/event-stream`，也可能回 **202 + JSON 回执**（本仓 routes_agent.go 就是后者）。
-	// 回执里没有任何 `data:` 行 ⇒ 扫描循环一次都不进 ⇒ 函数返回默认的 `end_turn`，
-	// 编辑器于是显示"回答完成"，可实际上这一轮根本没有内容。这是**假成功**。
 	contentType := strings.ToLower(resp.Header.Get("Content-Type"))
 	body := bufio.NewReaderSize(resp.Body, 64*1024)
 	isSSE := strings.Contains(contentType, "text/event-stream")
 	if !isSSE {
-		// 头不可信时看**内容形态**：真实网关可能漏设 Content-Type（或经代理被改写），
-		// 此时 `data:` 帧仍然说明这是事件流。判据只看开头几行，不读整包。
 		if head, _ := body.Peek(4096); looksLikeSSE(head) {
 			isSSE = true
 		}
@@ -414,15 +366,12 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 	if !isSSE {
 		raw, _ := io.ReadAll(io.LimitReader(body, 64*1024))
 		text := strings.TrimSpace(string(raw))
-		// 202 + JSON：网关只接受了任务，并没有把这一轮的事件流交出来。
-		// 没有事件流就拿不到 assistant 终态 ⇒ 如实失败，而不是假装 end_turn。
 		if resp.StatusCode == http.StatusAccepted {
 			return "", fmt.Errorf(
 				"gateway accepted the turn (202) but returned no event stream (%s); "+
 					"cannot report an assistant terminal state — body: %s",
 				contentType, truncateForLog(text))
 		}
-		// 少数实现会在 JSON 里直接给出终态；只有在**明确**属于助手输出时才认。
 		if stop, ok := terminalStopFromJSON(text); ok {
 			return stop, nil
 		}
@@ -431,15 +380,13 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 	}
 
 	stop := stopEndTurn
-	// sawAnyEvent：这一轮到底有没有**任何**助手侧产物（文本/思考/工具调用/结果）。
-	// 没有产物却有 done，只能说明网关这一侧什么都没做成 —— 不能报"答完了"。
 	sawAnyEvent := false
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 	for scanner.Scan() {
 		line := scanner.Text()
 		if !strings.HasPrefix(line, "data:") {
-			continue // "event:" / 注释 / 空行：ACP 侧只需要载荷
+			continue
 		}
 		payloadText := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if payloadText == "" || payloadText == "[DONE]" {
@@ -455,7 +402,7 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 			Stop      string `json:"stop_reason"`
 		}
 		if err := json.Unmarshal([]byte(payloadText), &ev); err != nil {
-			continue // 无法解析的帧：跳过而不是中断整轮
+			continue
 		}
 		switch ev.Type {
 		case "text":
@@ -497,7 +444,6 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 				"rawOutput":     ev.Content,
 			})
 		case "error":
-			// 引擎侧错误：如实收尾（ACP 没有"error 事件"，用 refusal 表达"这一轮没做成"）。
 			if ev.Error != "" {
 				c.notifySessionUpdate(sessionID, map[string]any{
 					"sessionUpdate": updateAgentMessage,
@@ -508,14 +454,11 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 		case "cancelled":
 			return stopCancelled, nil
 		case "done":
-			// 段级 done 是引擎的终态标记。但**一个助手侧产物都没有**且没带 stop 时
-			// 不能当成"答完了"（空转的 done），继续等 turn_done。
 			if !sawAnyEvent && ev.Stop == "" {
 				continue
 			}
 			return stop, nil
 		case "turn_done":
-			// 网关的整轮终态：权威的"这轮结束了"。仍然要求这一轮真的产出过东西。
 			if !sawAnyEvent {
 				return "", fmt.Errorf("turn finished without any assistant output (session=%s)", sessionID)
 			}
@@ -528,14 +471,9 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 		}
 		return "", fmt.Errorf("stream read failed: %w", err)
 	}
-	// ── H42：流结束但**没有终态事件** ⇒ 必须失败 ────────────────────────────
-	//
-	// 此前无论扫到什么（甚至一条都没有）都返回 `end_turn`。于是"网关半路断开"
-	// 与"模型确实答完了"在编辑器里长得一模一样。
 	return "", fmt.Errorf("event stream ended without a terminal turn event (session=%s)", sessionID)
 }
 
-// truncateForLog 把网关回执截短，避免把整页 HTML/JSON 塞进 ACP 错误里。
 func truncateForLog(s string) string {
 	const limit = 512
 	if len(s) <= limit {
@@ -544,10 +482,6 @@ func truncateForLog(s string) string {
 	return s[:limit] + "…"
 }
 
-// looksLikeSSE 只看开头几行判断是不是事件流（`data:` / `event:` / `:` 注释 / `id:`）。
-//
-// 为什么不能只信 Content-Type：经反代、或在测试桩里，这个头经常缺失或被改写。
-// 只看"开头是不是 JSON 对象"也不够 —— SSE 的第一行也可能恰好以 `{` 开头的注释。
 func looksLikeSSE(head []byte) bool {
 	if len(head) == 0 {
 		return false
@@ -566,16 +500,12 @@ func looksLikeSSE(head []byte) bool {
 			strings.HasPrefix(trimmed, ":"):
 			return true
 		default:
-			return false // 第一行有内容且不是 SSE 帧 ⇒ 按普通响应处理
+			return false
 		}
 	}
 	return false
 }
 
-// terminalStopFromJSON 只在 JSON 回执**明确**表达助手终态时才接受。
-//
-// 判据刻意保守：必须有非空 `stop_reason`（或 `stopReason`）且不是错误 envelope。
-// "有个 200 和一个 JSON" 不等于"这一轮答完了" —— 那正是 H42 要消灭的假成功。
 func terminalStopFromJSON(body string) (string, bool) {
 	if body == "" {
 		return "", false
@@ -610,7 +540,6 @@ func terminalStopFromJSON(body string) (string, bool) {
 	return "", false
 }
 
-// ── 主循环 ──────────────────────────────────────────────────────────────────
 
 func (c *conn) dispatch(ctx context.Context, raw []byte) {
 	var req rpcRequest
@@ -631,15 +560,7 @@ func (c *conn) dispatch(ctx context.Context, raw []byte) {
 	case "session/new":
 		c.handleSessionNew(req.ID, req.Params)
 	case "session/prompt":
-		// ── H42：一轮 prompt 可能跑几分钟，**不能**在这里同步等 ──────────────
-		//
-		// 此前 `dispatch` 是同步调用的，于是 stdin 循环被这一轮堵住：
-		// `session/cancel` 与「审批/权限」回执都得排队——用户点了取消，编辑器
-		// 却要等模型自己跑完才被读到；而取消的价值恰恰是"立刻停"。
-		// 这里改成独立 goroutine：阅读循环继续收报文，取消与回执即时生效。
-		// 写回路径本来就在 `c.write` 的互斥量里，多协程并发输出是安全的。
 		go func(id json.RawMessage, params json.RawMessage) {
-			// 单个请求崩掉不能带走整个进程（否则编辑器侧表现为"agent 突然消失"）。
 			defer func() {
 				if r := recover(); r != nil {
 					log.Printf("chiron-acp: session/prompt panic: %v", r)
@@ -651,8 +572,6 @@ func (c *conn) dispatch(ctx context.Context, raw []byte) {
 	case "session/cancel":
 		c.handleSessionCancel(req.Params)
 	default:
-		// 客户端对我们发起的请求的回执（有 id、无 method 之外的形式）：
-		// 由 callClient 的等待者消费。
 		if len(req.ID) > 0 && req.Method == "" {
 			var n int
 			if err := json.Unmarshal(req.ID, &n); err == nil {
@@ -680,7 +599,7 @@ func main() {
 	}
 	token := strings.TrimSpace(os.Getenv("CHIRON_ACP_TOKEN"))
 
-	log.SetOutput(os.Stderr) // stdout 是协议通道，日志一律走 stderr
+	log.SetOutput(os.Stderr)
 	log.Printf("chiron-acp started (gateway=%s, token=%s)", gateway, tokenState(token))
 
 	c := newConn(gateway, token)

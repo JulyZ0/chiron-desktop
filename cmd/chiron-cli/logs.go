@@ -59,7 +59,6 @@ func runLogs(cmd *cobra.Command, args []string) error {
 		filepath.Join("logs", logsService+".stderr.log"),
 	}
 
-	// 至少一个日志文件存在
 	existing := false
 	for _, p := range logPaths {
 		if _, err := os.Stat(p); err == nil {
@@ -156,7 +155,6 @@ func readLastLines(file *os.File, n int) ([]string, error) {
 }
 
 func followLogs(paths []string) error {
-	// 璁板綍鍚勬枃浠跺綋鍓嶄綅缃紙鏂囦欢灏撅級
 	offsets := map[string]int64{}
 	for _, p := range paths {
 		file, err := os.Open(p)
@@ -184,7 +182,7 @@ func followLogs(paths []string) error {
 						fmt.Print(line)
 					}
 					if err != nil {
-						break // EOF 或错误
+						break
 					}
 				}
 				newOff, _ := file.Seek(0, 1)

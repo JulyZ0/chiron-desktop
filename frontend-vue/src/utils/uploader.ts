@@ -1,15 +1,3 @@
-/**
- * 通用分片上传 SDK（断点续传）
- *
- * 协议（后端 /v1/uploads）：
- *   POST /v1/uploads                    → { upload_id, chunk_size, chunk_count }
- *   PUT  /v1/uploads/{id}/chunks/{i}    → 上传一个分片（body 为原始字节，幂等）
- *   GET  /v1/uploads/{id}               → { received_chunks }（断点续传依据）
- *   POST /v1/uploads/{id}/complete      → 合并并按 purpose 落库 → { file_url }
- *
- * 特性：2MB 分片、并发 3、逐片进度、失败重试（指数退避）、暂停/恢复、中断续传
- * （localStorage 记录 upload_id，重进页面查询已收分片后续传）。
- */
 import { api } from '../api'
 import {
   canPersistUpload,
@@ -24,7 +12,6 @@ export type UploadPurpose = 'media' | 'kb_doc' | 'generic'
 
 export interface ChunkUploadOptions {
   purpose: UploadPurpose
-  /** media: 文件夹 id；kb_doc: kb_id */
   parentId?: string
   category?: string
   chunkSize?: number
@@ -37,7 +24,6 @@ export interface ChunkUploadHandle {
   pause: () => void
   resume: () => void
   abort: () => void
-  /** asset_id 仅在 purpose=media 时由服务端返回（落 media_assets 后可用它换签名 URL） */
   done: Promise<{ file_url: string; upload_id: string; size: number; asset_id?: string; duplicate?: boolean }>
 }
 
@@ -46,13 +32,6 @@ const DEFAULT_CONCURRENCY = 3
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
 
-/**
- * 当前上传身份（H72）：user + tenant + mode + origin。
- *
- * 只有 user id 是不够的：同一账号在「本地模式 ↔ 团队云」或两个不同部署之间，
- * 服务端的 `upload_id` 毫无关系。把 mode/origin 也算进身份，续传状态才不会
- * 跨实例复用。
- */
 function currentUploadOwner(): UploadOwner {
   let userId = ''
   let tenantId = ''
@@ -67,11 +46,9 @@ function currentUploadOwner(): UploadOwner {
     if (typeof tenant === 'string') tenantId = tenant
     else if (typeof tenant === 'number') tenantId = String(tenant)
   } catch {
-    // 解析失败 = 没有可信身份，按"不可持久化续传"处理。
   }
   let mode = ''
   try {
-    // 动态 require 避免把 deviceMode 的初始化副作用拉进纯函数单测。
     mode = String((globalThis as { __chironDeviceMode?: string }).__chironDeviceMode || '')
   } catch {
     mode = ''
@@ -96,10 +73,6 @@ export async function createChunkUpload(file: File, opts: ChunkUploadOptions): P
   const concurrency = Math.max(1, opts.concurrency || DEFAULT_CONCURRENCY)
   const chunkCount = Math.max(1, Math.ceil(file.size / chunkSize))
 
-  // 断点续传：localStorage 按 文件指纹 + purpose 记录 upload_id。
-  // 指纹必须能区分不同文件：仅用 name+size 会让「同名同大小」的文件
-  //（导出文件、重复下载、批量截图很常见）复用同一个 upload_id，
-  // 把一个文件的分片写进另一个的上传会话。补入 lastModified 与分片大小。
   const fileFingerprint = `${file.name}:${file.size}:${file.lastModified}:${chunkSize}`
   const owner = currentUploadOwner()
   const storageKey = uploadStorageKey({
@@ -107,13 +80,10 @@ export async function createChunkUpload(file: File, opts: ChunkUploadOptions): P
     parentId: opts.parentId,
     fingerprint: fileFingerprint,
   })
-  // H72：值不再是裸 upload_id，而是带归属的信封；读时比对身份，
-  // 不一致就**丢弃**（宁可重传一次，也不要接着别人的会话写分片）。
   const storedRaw = localStorage.getItem(storageKey)
   const verdict = decodeUploadEnvelope(storedRaw, owner, fileFingerprint)
   let uploadId = verdict.usable ? verdict.uploadId : ''
   if (!verdict.usable && storedRaw) {
-    // 旧版裸字符串、别人的状态、或结构损坏：一律清掉，避免下次再撞同一把坏钥匙。
     localStorage.removeItem(storageKey)
   }
   let received: number[] = []
@@ -188,7 +158,6 @@ export async function createChunkUpload(file: File, opts: ChunkUploadOptions): P
     const workers = Array.from({ length: Math.min(concurrency, chunkCount) }, () => worker())
     await Promise.all(workers)
     if (aborted) throw new Error('upload aborted')
-    // 全部成功 → complete（合并落库）
     const res = await api.post(`/v1/uploads/${uploadId}/complete`)
     localStorage.removeItem(storageKey)
     const data = res.data?.data

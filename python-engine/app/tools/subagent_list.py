@@ -1,21 +1,3 @@
-"""list_subagent_runs 工具 —— 主 Agent 的「主动感知」入口。
-
-为什么需要它：子 Agent 的结论此前只有两条**被动**通道 ——
-
-1. ``followup``：多跳投递（队列 → 网关 → 新一轮），每一跳都能静默丢，且受速率上限、
-   级联保护与 deadline 限制；
-2. ``read_subagent_result``：**必须知道 run_id**，且一次只取一个。
-
-两者都预设"主 Agent 已经知道有哪个 run 存在"。一旦它在长对话里忘了 run_id
-（很常见：派发发生在几十轮以前），就只能等用户去刷新侧边栏 —— 观测于是退化成"推送模型"。
-
-本工具把观测补成**可查询**模型（原则：回传不依赖投递链路）：
-"我派过哪些子任务、它们现在怎么样了" —— 一次查询回答，数据来自 **DB（唯一权威）**。
-
-隔离：与 ``read_subagent_result`` 同一套三重校验（tenant + user + **root_session_id**），
-主 Agent 永远读不到别的会话的子 Agent 结果。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -26,11 +8,9 @@ from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
-#: 单条 summary 在列表里的上限：列表是"总览"，细节用 read_subagent_result 取
 SUMMARY_MAX_CHARS = 400
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
-#: 允许的过滤值（与状态机一致；空串 = 不过滤）
 STATUS_VALUES = ("running", "completed", "failed", "cancelled", "lost")
 
 LIST_SQL = """
@@ -47,12 +27,6 @@ SELECT id, parent_run_id, status, profile_name, summary, steps, read_only,
 
 
 async def list_subagent_runs(status: str = "", limit: int = 0) -> dict[str, Any]:
-    """列出**本会话**派发的子 Agent 运行（最新在前）。
-
-    Args:
-        status: 可选过滤：running / completed / failed / cancelled / lost；留空看全部。
-        limit: 返回条数上限（默认 20，最大 50）。
-    """
     wanted = (status or "").strip().lower()
     if wanted and wanted not in STATUS_VALUES:
         return {"error": f"unknown status filter: {status}（可选：{', '.join(STATUS_VALUES)}）"}
@@ -143,6 +117,5 @@ registry.register(
         "required": [],
     },
     handler=list_subagent_runs,
-    # G15：只读列表查询 ⇒ 可并发。
     concurrency_safe=True,
 )

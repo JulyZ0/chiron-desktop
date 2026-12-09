@@ -1,9 +1,4 @@
 <script setup lang="ts">
-/**
- * 项目影子状态条：影子有改动时提示，并提供应用/丢弃/重建入口。
- *
- * 挂在项目工作台顶部；无项目或全局未开启影子时保持静默，不占空间。
- */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { message, Modal } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -61,11 +56,6 @@ const stateLabel = computed(() => {
   if (value.state === 'dirty') return t('settings.shadow_dirty', { n: count.value })
   return t('settings.shadow_ready')
 })
-// 容量：影子是项目副本，Agent 还可能在里面装依赖 —— 占用要可见，超 80% 变色。
-//
-// 优先用 `disk_bytes`（目录实际占用，与管理页/全局配额同源）。`size_bytes` 是 manifest
-// 逻辑大小，懒模式下含未落盘的 tracked 条目，按它显示会虚报几十倍；老引擎没有
-// `disk_bytes` 时回退，保持兼容而不是显示空白。
 const usedBytes = computed(() => {
   const value = status.value
   return Number(value?.disk_bytes ?? value?.size_bytes ?? 0)
@@ -87,17 +77,13 @@ const nearQuota = computed(() => {
   return used / quota >= 0.8
 })
 const hasMigratable = computed(() => Number(status.value?.unmigrated_commits || 0) > 0)
-// 懒拷贝：文件按需读、未物化到磁盘 ⇒ shell 不可用，必须给一条明确出口。
 const isLazy = computed(() => status.value?.mode === 'lazy')
-// 创建时没进影子的文件。以前只是后端一个 `skipped` 计数，用户完全看不到 ——
-// Agent 在影子里读不到某个文件时，唯一的现象是"它不存在"。
 const skipped = computed(() => status.value?.skipped ?? null)
 const skippedTotal = computed(() => Number(skipped.value?.total || 0))
 const skippedItems = computed(() => skipped.value?.items ?? [])
 const skippedMore = computed(() =>
   Math.max(0, skippedTotal.value - skippedItems.value.length),
 )
-/** 后端给的是机器可读原因，翻成一句话；未知原因原样显示，不吞掉信息。 */
 function skippedReason(reason: string): string {
   const key = `settings.shadow_skipped_reason_${reason}`
   const text = t(key)
@@ -123,7 +109,6 @@ async function materialize() {
     busy.value = false
   }
 }
-// 卷的事实（D3）：创建慢/配额兑现不了，根因大多在这里；只在展开时提示，不占头部。
 const volumeWarnings = computed(() => {
   const info = status.value?.volume
   if (!info) return [] as string[]
@@ -133,11 +118,8 @@ const volumeWarnings = computed(() => {
   else if (info.tight_free) out.push(t('settings.shadow_volume_tight'))
   return out
 })
-// 真实仓库切了分支/提交过：逐文件 hash 看不出来，但 apply 会落到错误的上下文。
-// 提前在 bar 上提示，而不是等用户点完"应用"才收到一条错误。
 const drift = computed(() => status.value?.repo_drift ?? {})
 const hasDrift = computed(() => Object.keys(drift.value).length > 0)
-// 给确认框用的可读描述：`main -> feature` / `abc123 -> def456`。
 const driftDetail = computed(() => Object.values(drift.value).join(' · '))
 
 async function load() {
@@ -183,7 +165,6 @@ async function apply(force = false, skipCheckpoint = false) {
     })
     if (!result.ok) {
       if (result.error === 'shadow_stale') {
-        // 基线失效（真实项目被回滚过）。必须直说原因并给两个动作，而不是报"文件冲突"。
         message.error(t('settings.shadow_stale'))
         if (await confirm(t('settings.shadow_stale_rebuild_title'), t('settings.shadow_stale_rebuild_body'))) {
           busy.value = false
@@ -191,7 +172,6 @@ async function apply(force = false, skipCheckpoint = false) {
           return
         }
       } else if (result.error === 'checkpoint_unavailable') {
-        // 没有还原点就没有回滚路径：默认中止，只有用户明确同意才继续写。
         message.error(t('settings.shadow_no_checkpoint'))
         if (await confirm(t('settings.shadow_no_checkpoint_title'), t('settings.shadow_no_checkpoint_body'))) {
           busy.value = false
@@ -199,7 +179,6 @@ async function apply(force = false, skipCheckpoint = false) {
           return
         }
       } else if (result.error === 'shadow_repo_drift') {
-        // 漂移中止是**默认且正确**的行为；放行必须由用户显式确认。
         message.error(t('settings.shadow_drift'))
         if (await confirm(t('settings.shadow_drift_force_title'), t('settings.shadow_drift_force_body'))) {
           busy.value = false
@@ -221,11 +200,9 @@ async function apply(force = false, skipCheckpoint = false) {
       }
     } else {
       message.success(t('settings.shadow_applied', { n: result.applied?.length ?? 0 }))
-      // 写入前建了还原点：明确告诉用户"可以回滚到应用前"（以前 apply 没有任何回滚路径）。
       if (result.pre_apply) {
         message.info(t('settings.shadow_pre_apply', { seq: result.pre_apply.seq }), 8)
       }
-      // apply 只搬文件内容：影子里 Agent 做过的提交在 patch 里，必须明确告诉用户。
       if (result.shadow_commits) {
         message.info(
           t('settings.shadow_commits_exported', {
@@ -252,7 +229,6 @@ async function apply(force = false, skipCheckpoint = false) {
   }
 }
 
-/** 应用 + 迁移提交（一次拿到内容与历史；是 apply 的替代路径）。 */
 async function migrate() {
   if (busy.value || !props.projectId) return
   if (!(await confirm(t('settings.shadow_migrate'), t('settings.shadow_confirm_migrate')))) return
@@ -282,7 +258,6 @@ async function migrate() {
   }
 }
 
-/** 创建中允许取消：引擎在文件/阶段边界收尾，不做强制中断。 */
 async function cancelCreate() {
   if (busy.value || !props.projectId) return
   busy.value = true
@@ -318,12 +293,6 @@ async function discard() {
   }
 }
 
-/**
- * 本地提交/切分支后，把影子基线移到真实仓库当前 HEAD。
- *
- * 默认 `rebase`：影子干净时等价于 follow；有改动时把改动一起重放到新 HEAD。
- * 冲突由后端整段回滚，这里只负责把"哪几个文件冲突"如实展示出来。
- */
 async function sync() {
   if (busy.value || !props.projectId) return
   if (!(await confirm(
@@ -378,7 +347,6 @@ async function rebuild() {
   }
 }
 
-/** 人类可读的字节数。只用于 diff 上限提示，精度够用即可。 */
 function fmtBytes(bytes?: number): string {
   const value = Number(bytes || 0)
   if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
@@ -394,8 +362,6 @@ async function showDiff(change: ShadowChange) {
   try {
     const result = await getShadowDiff(props.projectId, change.path)
     if (result.too_large) {
-      // 后端主动短路：既没算 diff 也没读全量内容，这里必须说清"为什么没有 diff"，
-      // 否则用户会以为文件没有改动。
       diffText.value = t('settings.shadow_diff_too_large', {
         size: fmtBytes(result.size),
         limit: fmtBytes(result.limit),

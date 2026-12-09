@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 自助改密页（首登强制 / 主动修改）。
- *
- * 团队模式里初始密码由管理员一次性交付，必须能在这里换掉。未改密前后端
- * AuthMiddleware 会拦下除本页相关接口外的所有请求（403 password_change_required），
- * 路由守卫也会把用户送回这里。
- */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Alert, Button, Card, Input, message } from 'ant-design-vue'
@@ -25,7 +18,6 @@ const submitting = ref(false)
 
 const forced = computed(() => auth.mustChangePassword)
 const displayName = computed(() => auth.user?.nickname || auth.user?.name || auth.user?.email || '')
-/** 本地 owner 的密码是随机值（password_set=false）：首次设置不需要旧密码。 */
 const needsOldPassword = computed(() => auth.user?.password_set !== false)
 
 async function submit() {

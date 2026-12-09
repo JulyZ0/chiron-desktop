@@ -35,26 +35,11 @@ import { useAuthStore } from '../stores/auth'
 import { errorDetail } from '../utils/apiError'
 import { serverErrorDetail, errorStatus } from '../utils/apiError'
 const { t } = useI18n()
-// ── 数据 ──
-// 后端列表项可能带 visibility（'private'|'tenant'）；缺失视为 private
 type AgentRow = Agent & { visibility?: 'private' | 'tenant' }
 
-// ── 属主判定 ──
-// 列表接口会同时返回本租户内别人共享（visibility='tenant'）的 Agent，而后端
-// update / delete / setAgentVisibility 三处的 SQL 都带 `AND user_id = $N`，
-// 非属主点下去必定 403。所以这里前置判断，把必然失败的操作置灰，而不是让用户
-// 点完才吃一个报错。
 const authStore = useAuthStore()
 const currentUserId = computed(() => authStore.user?.id ?? '')
 
-/**
- * 能否编辑/删除这个 Agent。
- *
- * 两个方向都刻意不误锁：
- * ① `a.user_id` 缺失（老数据、或本地模式后端没回填）→ 放行，交给后端裁决；
- * ② 当前用户 id 拿不到 → 同样放行。宁可多一次 403 提示，也不要让所有者
- *    因为拿不到自己的 id 而被锁在门外。
- */
 function canManage(a: AgentRow): boolean {
   if (!a.user_id) return true
   if (!currentUserId.value) return true
@@ -99,12 +84,6 @@ async function loadSessions() {
   }
 }
 
-/**
- * 跨台活动直达：`?session=<id>` 时直接打开那一次运行的结果。
- *
- * 「最近活动」的 route 现在带 session id（internal/api/activities.go），点 Agent
- * 记录会落到这里 —— 以前只到列表页，用户还得自己翻。
- */
 async function openSessionFromQuery() {
   const sid = typeof route.query.session === 'string' ? route.query.session.trim() : ''
   if (!sid) return
@@ -112,7 +91,6 @@ async function openSessionFromQuery() {
     detailSession.value = await getAgentSession(sid)
     detailOpen.value = true
   } catch {
-    // 找不到（已删 / 非本人）就留在列表页，不打扰
   }
 }
 
@@ -132,7 +110,6 @@ function onBotSaved(c: IMConnection) {
   if (i >= 0) botConnections.value[i] = c
 }
 
-// 机器人被停用/删除后，当前 Tab 会消失；回退到「我的 Agent」，避免空白页。
 watch(botTabs, (list) => {
   if (!activeTab.value.startsWith('bot:')) return
   if (!list.some(c => `bot:${c.id}` === activeTab.value)) activeTab.value = 'agents'
@@ -147,7 +124,6 @@ onMounted(() => {
 onUnmounted(() => stopPolling())
 
 
-// ── 新建 / 编辑 ──
 interface EditorState {
   id: string
   name: string
@@ -169,8 +145,6 @@ const form = ref<EditorState>({
   temperature: 0.6, max_turns: 5, timeout_seconds: 120, enabled: true,
 })
 
-// ── 工作台绑定：Agent 自带的知识库 / 技能 / 插件（派发时由引擎消费）──
-// 单独用 ref 而不塞进 EditorState：它们只在编辑器里维护，不该影响既有字段与校验。
 const formKbId = ref<string | undefined>(undefined)
 const formSkills = ref<string[]>([])
 const formPlugins = ref<string[]>([])
@@ -187,7 +161,6 @@ async function loadBindingOptions() {
   ) return
   bindingLoading.value = true
   try {
-    // 三个接口互不依赖：任一失败只让那一类为空，不拖垮编辑器
     const [bases, skills, plugins] = await Promise.all([
       listKnowledgeBases().catch(() => [] as WorkbenchResource[]),
       listSkillResources().catch(() => [] as WorkbenchResource[]),
@@ -207,17 +180,12 @@ function resetBinding() {
   formPlugins.value = []
 }
 
-// ── 两栏工作台的状态 ──
-// 左栏筛选 + 列表，右栏详情 + 表单。`creating` 为真时右栏显示空白表单，
-// 此时 `selectedAgentId` 为空 —— 两种「右栏有内容」的情形混在一个布尔里判断。
 const searchQuery = ref('')
 type AgentGroup = 'all' | 'mine' | 'team' | 'disabled'
 const groupFilter = ref<AgentGroup>('all')
 const selectedAgentId = ref('')
 const creating = ref(false)
-/** 右栏操作结果的内联反馈（与 message toast 并行：toast 会消失，这里留在详情里） */
 const feedback = ref<{ type: 'success' | 'error'; text: string } | null>(null)
-/** 最近一次「开始编辑」时的表单快照，用来判断是否有未保存修改 */
 const formBaseline = ref('')
 
 const selectedAgent = computed<AgentRow | null>(
@@ -233,8 +201,6 @@ const groupCounts = computed(() => ({
 }))
 
 const filteredAgents = computed(() => {
-  // 「全部」不做启用态过滤：已停用的 Agent 同样列出（行内带「已停用」标记），
-  // 否则用户没有重新启用的入口，页面会像"没装过"；只有显式选「已停用」时才只看停用项。
   const q = searchQuery.value.trim().toLowerCase()
   return agents.value.filter((a) => {
     if (q) {
@@ -265,10 +231,6 @@ function markClean() {
 
 const isDirty = computed(() => formBaseline.value !== '' && snapshot() !== formBaseline.value)
 
-/**
- * 有未保存修改时先确认，再执行切换动作。
- * 用 `Modal.confirm` 而不是拦整屏 —— 它只是一个小确认框，焦点仍由用户控制。
- */
 function guardDirty(next: () => void) {
   if (!isDirty.value) { next(); return }
   Modal.confirm({
@@ -281,7 +243,6 @@ function guardDirty(next: () => void) {
   })
 }
 
-/** 把列表项回填到右栏表单（只读展示与编辑共用同一份状态） */
 function applyAgent(a: AgentRow) {
   editingId.value = a.id
   selectedAgentId.value = a.id
@@ -300,7 +261,6 @@ function applyAgent(a: AgentRow) {
     timeout_seconds: a.timeout_seconds || 120,
     enabled: a.enabled,
   }
-  // 回填工作台绑定（后端未升级时字段为 undefined，视为未绑定）
   formKbId.value = a.kb_id || undefined
   formSkills.value = Array.isArray(a.skills) ? [...a.skills] : []
   formPlugins.value = Array.isArray(a.plugins) ? [...a.plugins] : []
@@ -309,23 +269,15 @@ function applyAgent(a: AgentRow) {
   markClean()
 }
 
-/**
- * 空状态/头部入口：去市场装 Agent。
- *
- * 本页不提供「新建」：Agent 的定义（prompt / 工具集 / 绑定）与「装进来」统一由
- * 资源市场承担，这里只保留已有 Agent 的编辑、启停、派发、删除。
- */
 function goToMarket() {
   void router.push({ path: '/market', query: { kind: 'agent' } })
 }
 
 function openEdit(a: AgentRow) {
-  // 重复点当前项不该弹「放弃修改」—— 那只是同一条详情
   if (a.id === selectedAgentId.value && !creating.value) return
   guardDirty(() => applyAgent(a))
 }
 
-/** 关闭右栏（窄屏＝返回列表）；有未保存修改时先确认 */
 function closeDetail() {
   guardDirty(() => {
     creating.value = false
@@ -361,7 +313,6 @@ async function saveEditor() {
     max_turns: f.max_turns,
     timeout_seconds: f.timeout_seconds,
     enabled: f.enabled,
-    // 工作台绑定：Agent 自带的知识库 / 技能 / 插件
     kb_id: formKbId.value || '',
     skills: formSkills.value,
     plugins: formPlugins.value,
@@ -376,11 +327,9 @@ async function saveEditor() {
     message.success(text)
     feedback.value = { type: 'success', text }
     await loadAgents()
-    // 新建成功后直接落到新 Agent 的详情上；更新则回填服务端的最新值（清掉脏标记）
     const nextId = isCreate ? (saved?.id || '') : editingId.value
     const fresh = agents.value.find(a => a.id === nextId)
     if (fresh) applyAgent(fresh)
-    // applyAgent 会清掉 feedback，这里补回操作结果
     feedback.value = { type: 'success', text }
   } catch (e) {
     const text = t('errors.save_failed_error', { error: errorDetail(e, '') })
@@ -391,12 +340,10 @@ async function saveEditor() {
   }
 }
 
-// ── 启停 / 删除 ──
 async function toggleEnabled(a: AgentRow) {
   try {
     await updateAgent(a.id, { enabled: !a.enabled })
     a.enabled = !a.enabled
-    // 详情正开着且没有别的未保存修改时，让表单里的开关跟着走
     if (selectedAgentId.value === a.id && !isDirty.value) {
       form.value.enabled = a.enabled
       markClean()
@@ -406,7 +353,6 @@ async function toggleEnabled(a: AgentRow) {
   }
 }
 
-// ── 共享可见性（团队共享 / 私有；owner-only，非属主 403 提示）──
 async function toggleVisibility(a: AgentRow) {
   const next = a.visibility === 'tenant' ? 'private' : 'tenant'
   try {
@@ -434,7 +380,6 @@ function requestDelete(a: AgentRow) {
       try {
         await deleteAgent(a.id)
         message.success(t('common.deleted'))
-        // 删掉的正是右栏在看的那个：清空详情，避免留着一份指向已删除实体的表单
         if (selectedAgentId.value === a.id || editingId.value === a.id) {
           creating.value = false
           selectedAgentId.value = ''
@@ -450,12 +395,10 @@ function requestDelete(a: AgentRow) {
   })
 }
 
-// ── 互联互通：在对话中发起会话（携带 Agent 配置上下文）──
 function chatWithAgent(a: Agent) {
   router.push({ path: '/chat', query: { agent: a.id } })
 }
 
-// ── 运行 + 轮询 ──
 const runOpen = ref(false)
 const runTarget = ref<Agent | null>(null)
 const runTask = ref('')
@@ -473,7 +416,6 @@ function startPolling(sessionId: string) {
     try {
       const s = await getAgentSession(sessionId)
       runSession.value = s
-      // 同步到历史列表（若有）
       const idx = sessions.value.findIndex(x => x.id === s.id)
       if (idx >= 0) sessions.value[idx] = s
       if (s.status === 'completed' || s.status === 'failed') stopPolling()
@@ -515,7 +457,6 @@ function closeRun() {
   runOpen.value = false
 }
 
-// ── 历史结果查看 ──
 const detailOpen = ref(false)
 const detailSession = ref<AgentSession | null>(null)
 
@@ -529,12 +470,6 @@ async function openDetail(s: AgentSession) {
   detailOpen.value = true
 }
 
-// ── 结果展示 ──
-// 解析逻辑移到 utils：同一份逻辑要供「存入知识库」复用，且能被单测覆盖
-/**
- * 运行结果的**视图模型**：模板直接读这些字段（耗时、工具调用数、token 用量），
- * 而 `ParsedAgentResult` 出于解析容错一律是 `unknown` —— 在边界处一次性收窄。
- */
 interface AgentResultView {
   output?: string
   error?: string
@@ -547,7 +482,6 @@ function parseResult(s: AgentSession): AgentResultView {
   return parseAgentResult(s.result) as AgentResultView
 }
 
-/** 把这次运行的结果带进对话继续讨论（内容经 sessionStorage 投递，避免超长 URL） */
 function continueInChat() {
   const session = detailSession.value
   if (!session) return
@@ -566,8 +500,6 @@ function continueInChat() {
   router.push('/chat')
 }
 
-// ── 运行结果存入知识库 ──
-// 复用对话那边的组件：Agent 结果同样沉淀成 Markdown 文档，走同一条分片上传链路
 const saveToKbOpen = ref(false)
 const saveToKbContent = ref('')
 const saveToKbTitle = ref('')
@@ -628,7 +560,6 @@ function toolCount(a: Agent): number {
       v-model:active-key="activeTab"
       class="agents-tabs"
     >
-      <!-- ── Tab 1：我的 Agent（两栏工作台）── -->
       <TabPane
         key="agents"
         :tab="$t('agent.my_agents')"
@@ -637,7 +568,6 @@ function toolCount(a: Agent): number {
           class="workspace"
           :class="{ 'has-selection': detailVisible }"
         >
-          <!-- 左栏：筛选 + 列表 -->
           <aside
             class="pane pane-list"
             :aria-label="$t('agent.list_pane_title')"
@@ -724,15 +654,6 @@ function toolCount(a: Agent): number {
                   </Button>
                 </template>
               </Alert>
-              <!--
-                空状态分两种，判定口径不能混：
-                ① `agents.length === 0` —— 真的一个 Agent 都没有（含"装完了但后端没回"的情况），
-                   给的是"去市场装一个"的入口；
-                ② `filteredAgents.length === 0` —— 有 Agent，只是当前分组/搜索把它们筛掉了，
-                   这时说的是"没有匹配"，不能引导用户去市场重装。
-                已停用的 Agent 属于第一种的"非空"：它在「全部」分组里仍然列出（带「已停用」标记），
-                否则用户会失去启用入口 —— 页面看起来就像"没装过"。
-              -->
               <EmptyState
                 v-else-if="agents.length === 0"
                 :icon="markRaw(RobotOutlined)"
@@ -807,7 +728,6 @@ function toolCount(a: Agent): number {
             </div>
           </aside>
 
-          <!-- 右栏：详情 + 编辑表单 -->
           <section
             class="pane pane-detail"
             :aria-label="$t('agent.detail_title')"
@@ -1156,7 +1076,6 @@ function toolCount(a: Agent): number {
         </div>
       </TabPane>
 
-      <!-- ── 已启用机器人：每个连接一个 Tab ── -->
       <TabPane
         v-for="bot in botTabs"
         :key="`bot:${bot.id}`"
@@ -1165,7 +1084,6 @@ function toolCount(a: Agent): number {
         <ImBotProfilePanel :connection="bot" @saved="onBotSaved" />
       </TabPane>
 
-      <!-- ── Tab 2：运行记录 ── -->
       <TabPane
         key="sessions"
         :tab="$t('common.run_history')"
@@ -1241,9 +1159,6 @@ function toolCount(a: Agent): number {
         </div>
       </TabPane>
 
-      <!-- ── Tab 3：Super-agent 接管 ──
-           放在最后而不是第一个：接管是「配置一次、长期放着」的东西，
-           日常高频操作是前两个 Tab。放在首位会让每次进页面都多一次视觉负担。 -->
       <TabPane
         key="takeover"
         :tab="$t('agent.superagent_title')"
@@ -1252,7 +1167,6 @@ function toolCount(a: Agent): number {
       </TabPane>
     </Tabs>
 
-    <!-- ── 运行 Modal ── -->
     <Modal
       :open="runOpen"
       :title="$t('common.run_name', { name: runTarget?.name || '' })"
@@ -1336,7 +1250,6 @@ function toolCount(a: Agent): number {
       </div>
     </Modal>
 
-    <!-- ── 历史结果详情 Modal ── -->
     <Modal
       :open="detailOpen"
       :title="$t('common.run_result_name', { name: detailSession?.agent_name || '' })"
@@ -1408,7 +1321,6 @@ function toolCount(a: Agent): number {
       </div>
     </Modal>
 
-    <!-- ── 存入知识库（复用对话侧的组件与分片上传链路）── -->
     <SaveToKnowledgeDialog
       v-model:open="saveToKbOpen"
       :content="saveToKbContent"
@@ -1422,7 +1334,6 @@ function toolCount(a: Agent): number {
 .page-sub { margin: 4px 0 0; color: var(--text-tertiary); font-size: var(--fs-sm); }
 .agents-tabs :deep(.ant-tabs-nav) { margin-bottom: 16px; }
 
-/* ── 两栏工作台 ── */
 .workspace {
   display: grid;
   grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
@@ -1514,7 +1425,6 @@ function toolCount(a: Agent): number {
 .item-meta { display: flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text-tertiary); }
 .item-meta-dot { opacity: 0.6; }
 
-/* ── 右栏详情 ── */
 .pane-detail { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
 .back-btn {
   display: none; align-items: center; gap: 6px;
@@ -1550,7 +1460,6 @@ function toolCount(a: Agent): number {
 .card-menu :deep(.ant-dropdown-menu-item) { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); border-radius: var(--radius-md); }
 .menu-icon { font-size: var(--fs-base); }
 
-/* ── 表单 ── */
 .editor-form { display: flex; flex-direction: column; gap: 12px; }
 .form-row { display: flex; flex-direction: column; gap: 6px; }
 .form-label { font-size: var(--fs-xs); font-weight: var(--fw-medium); color: var(--text-secondary); }
@@ -1568,7 +1477,6 @@ function toolCount(a: Agent): number {
 .dirty-flag.dirty { color: var(--warning); }
 .footer-actions { display: flex; align-items: center; gap: 8px; }
 
-/* ── 运行记录 ── */
 .session-list { display: flex; flex-direction: column; gap: 8px; }
 .session-row {
   display: flex; align-items: center; gap: 12px;
@@ -1589,7 +1497,6 @@ function toolCount(a: Agent): number {
 .session-agent { font-size: var(--fs-sm); color: var(--text-secondary); }
 .session-time { font-size: var(--fs-sm); color: var(--text-tertiary); }
 
-/* ── 运行结果 ── */
 .run-actions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .run-result { margin-top: 16px; display: flex; flex-direction: column; gap: 10px; }
 .result-block { border: var(--hairline-width) solid var(--border-card); border-radius: var(--sig-radius-card); background: var(--bg-secondary); overflow: hidden; }
@@ -1598,7 +1505,6 @@ function toolCount(a: Agent): number {
 .result-meta { display: flex; flex-wrap: wrap; gap: 4px; }
 .result-actions { margin-top: 16px; display: flex; justify-content: flex-end; gap: 8px; }
 
-/* ── 窄屏：单栏，列表为主；选中后进详情并带返回 ── */
 @media (max-width: 900px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .workspace .pane-detail { display: none; }

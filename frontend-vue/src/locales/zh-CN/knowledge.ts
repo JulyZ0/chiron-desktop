@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   rag_retrieval_augmentation: "RAG 检索增强",
   n_chunks: "{n} 个分块",
@@ -87,7 +86,6 @@ export default {
   rag_vector_q_a: "RAG（向量问答）",
   wiki_full_text_search: "Wiki（全文检索）",
 
-  // ── PageIndex 重构新增：provider 二选一 / 答案 + 引用 / 库状态 ──
   knowledge_settings: "知识库设置",
   knowledge_settings_hint: "选择知识库使用的检索提供方（自托管 / PageIndex Cloud），两者只能选一个",
   provider: "检索提供方",
@@ -125,7 +123,6 @@ export default {
   kb_disabled_hint: "已停用：不参与检索、不能构建索引；索引仍保留，重新启用即可用",
   index_build_started: "索引任务已提交，正在后台执行",
   index_still_running: "索引仍在后台执行，可稍后刷新查看状态",
-  // ── 索引进度 / 重建（P1-1） ──
   citation_doc_page: "{doc} · 第 {page} 页",
   index_progress_n_of_m: "{done}/{total} 篇已完成索引",
   index_failed_documents: "索引失败的文档",
@@ -141,14 +138,11 @@ export default {
   located_referenced_document: "已定位到引用的文档",
   located_referenced_document_page: "已定位到被引用的文档（第 {page} 页）",
   clear_located_document: "取消定位",
-  // ── 对话多库选择 ──
   max_knowledge_bases_n: "一次对话最多选择 {n} 个知识库",
-  // ── 多库检索权重（P1-8） ──
   kb_weights: "知识库权重",
   kb_weight_for: "{name} 的检索权重",
   kb_weights_hint: "选中多个知识库时可调整各自权重（0.1–3.0，默认 1.0）：权重高的库在合并结果里排得更前，但不影响命中与否",
 
-  // ── 检索观测与徽标（P1-6） ──
   badge_retrieval: "检索 {kb} 个库 · 命中 {hits} 条",
   badge_zero_hit: "检索 {kb} 个库 · 未命中",
   badge_error: "检索 {kb} 个库 · {errors} 个库失败",
@@ -165,7 +159,6 @@ export default {
   stats_no_failures: "近 7 天没有检索失败",
   stats_unavailable: "检索观测暂不可读（Redis 不可用）",
   stats_refresh: "刷新统计",
-  // ── 列表卡片上的近 24h 命中率（P1-8） ──
   card_hit_rate: "近 24h 命中率 {rate}%（{hits}/{queries}）",
   card_zero_hit_tag: "近 24h 零命中",
   card_zero_hit_hint: "近 24 小时检索过但一条都没命中：换一种问法，或确认相关文档已索引完成",
@@ -178,7 +171,6 @@ export default {
   models_saved: "模型覆盖已保存",
   models_need_reindex: "修改索引模型后需要重建索引才能生效",
   models_save_failed: "模型覆盖保存失败",
-  // ── 预览分页（G17）──
   load_more: "加载更多",
   load_more_failed: "这一段没能加载出来，点「重试」接着读",
 }

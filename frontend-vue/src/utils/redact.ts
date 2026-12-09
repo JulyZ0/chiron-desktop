@@ -1,20 +1,5 @@
-/**
- * 前端出口脱敏（PRD 9.9 / H62）。
- *
- * 缺陷形态：`console.*` 与界面上的错误提示直接打出服务端/Provider 的原文与
- * **整个 Axios 错误对象**。后者包含 `config.headers.Authorization` —— 只要用户
- * 打开一次 DevTools 或把报错截图发出来，Bearer token 就跟着泄漏；浏览器
- * 崩溃报告、前端日志上报同理。
- *
- * 与后端 `app/subagent/redact.py` 同口径（形态规则一致、标记一致），只是这里
- * 多了一条"结构化对象里剔除 Authorization/Cookie 头"，因为前端拿到的是对象而
- * 不是文本。
- */
-
-/** 与服务端一致的脱敏标记。 */
 export const REDACTED = '[REDACTED]'
 
-/** 密钥形态（顺序即匹配顺序；与服务端 PATTERNS 对齐）。 */
 const PATTERNS: Array<{ kind: string; re: RegExp }> = [
   { kind: 'anthropic_key', re: /sk-ant-[A-Za-z0-9_-]{16,}/g },
   { kind: 'openai_key', re: /\bsk-[A-Za-z0-9_-]{16,}/g },
@@ -27,18 +12,15 @@ const PATTERNS: Array<{ kind: string; re: RegExp }> = [
   { kind: 'private_key_block', re: /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g },
   {
     kind: 'json_secret_field',
-    // JS 没有 `(?i)` 内联标志（那是 PCRE/Go 的写法）：大小写不敏感只能靠 `i` 标志。
     re: /"(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|secret|token|password|passwd|pwd)"\s*:\s*"[^"]{8,}"/gi,
   },
   {
     kind: 'password_assignment',
     re: /\b(?:password|passwd|pwd)['"]?\s*[:=]\s*["']?[^\s"',]{8,}/gi,
   },
-  // URL 里的凭据：`https://user:pass@host`。
   { kind: 'url_credentials', re: /\/\/[^/@\s]+:[^/@\s]+@/g },
 ]
 
-/** 文本脱敏（幂等：已脱敏的标记不会再被匹配）。 */
 export function redactText(input: unknown): string {
   const text = typeof input === 'string' ? input : input == null ? '' : String(input)
   if (!text) return ''
@@ -49,7 +31,6 @@ export function redactText(input: unknown): string {
   return out
 }
 
-/** 需要整体抹掉的敏感头（值不进入日志）。 */
 const SENSITIVE_HEADERS = new Set(['authorization', 'cookie', 'set-cookie', 'x-api-key', 'proxy-authorization'])
 
 function redactHeaders(headers: unknown): unknown {
@@ -61,12 +42,6 @@ function redactHeaders(headers: unknown): unknown {
   return out
 }
 
-/**
- * 结构化脱敏：深拷贝一份可安全打印/上报的对象。
- *
- * 重点处理 Axios 错误：`config.headers.Authorization`、`request.responseURL`
- * （可能带签名 query）、`response.data` 里的密钥字段。
- */
 export function redactUnknown(value: unknown, depth = 0): unknown {
   if (depth > 6) return REDACTED
   if (value == null) return value
@@ -92,7 +67,6 @@ export function redactUnknown(value: unknown, depth = 0): unknown {
   return out
 }
 
-/** 从 Axios 错误里抽出可安全上报的摘要（status / code / request-id / 脱敏正文）。 */
 export function summarizeApiError(error: unknown): {
   status: number
   code: string

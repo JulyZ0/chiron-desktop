@@ -1,24 +1,3 @@
-"""注释卫生守卫：只检查**本次改动新增的行**，让注释债务只减不增。
-
-为什么只查 diff：存量里大量注释在解释「为什么」（取舍、踩过的坑），全量清理必然误伤。
-新写/改动的代码按 `CONTRIBUTING.md` 的「代码注释」小节来，旧代码保持不动。
-
-**两级判定**——分开是为了不制造假阳性：
-
-* **error**（`--strict` 时退出码 1）：分隔装饰线 `// ─────`、无主 TODO/FIXME。
-  这两类零争议：装饰线没有信息量，无主 TODO 是没有收件人的许愿。
-* **warn**（永远不失败）：**函数体内**的连续注释 ≥6 行。顶层注释（模块说明、
-  导出符号文档注释）豁免 —— `go doc` 与读者都要靠它，报它等于把护栏变成噪音源。
-
-用法：
-    python scripts/check_comment_hygiene.py                # 对比 origin/main
-    python scripts/check_comment_hygiene.py --base HEAD~1
-    python scripts/check_comment_hygiene.py --strict       # 有 error 时失败
-    COMMENT_HYGIENE_BASE=<sha> ...                         # CI 用（PR 的 base / push 的 before）
-
-CI 里找不到可比基线时**直接失败**：否则这门禁会静默变成空转。
-"""
-
 from __future__ import annotations
 
 import os
@@ -29,20 +8,15 @@ import sys
 
 REPO = pathlib.Path(__file__).resolve().parent.parent
 MAX_BLOCK = 6
-#: 只认本仓自己的源码；vendor 与生成物不属于我们的注释债。
 SKIP_PREFIXES = ("vendor/", "node_modules/", "frontend-vue/dist/", "python-engine/data/")
 SOURCE_SUFFIXES = {".go", ".py"}
 COMMENT = re.compile(r"^\s*(//|#)")
 DECOR = re.compile(r"^\s*(//|#)\s*[─━=\-—_*]{4,}\s*$")
-#: 只认**标记**形态（标记词后紧跟冒号或左括号），不认行文里出现的这几个词 ——
-#: 否则解释规则的注释会被规则自己判违规。
 WISH = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b\s*[:(]")
-#: 带责任人 / issue / 文档链接的 TODO 算已认领，不报。
 OWNED_WISH = re.compile(r"\b(TODO|FIXME|XXX|HACK)\b[^\n]*?(\(@|#[0-9]+|https?://)")
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
-    # 显式 UTF-8：Windows 上 text=True 会按 GBK 解码，中文注释直接抛 UnicodeDecodeError
     return subprocess.run(
         ["git", *args], cwd=REPO, capture_output=True, text=True,
         encoding="utf-8", errors="replace",
@@ -56,7 +30,7 @@ def base_of(argv: list[str]) -> str:
         if a.startswith("--base="):
             return a.split("=", 1)[1]
     env = os.environ.get("COMMENT_HYGIENE_BASE", "").strip()
-    if env.strip("0"):  # 首次 push 时 before 是全 0，不可用
+    if env.strip("0"):
         return env
     for cand in ("origin/main", "origin/master", "HEAD~1"):
         if _git("rev-parse", "--verify", "--quiet", cand).returncode == 0:
@@ -72,7 +46,6 @@ def merge_base(base: str) -> str | None:
 
 
 def changed_added_lines(base: str) -> dict[str, set[int]] | None:
-    """返回 {文件: 新增行号}；比较范围是分叉点到**工作区**，未提交改动也算。"""
     anchor = merge_base(base) or base
     r = _git("diff", "--unified=0", "--no-color", anchor)
     if r.returncode != 0:
@@ -97,7 +70,6 @@ def is_source(path: str) -> bool:
 
 
 def untracked_sources() -> set[str]:
-    """未跟踪的源码文件：`git diff` 看不见它们，不单独收进来就会漏检。"""
     r = _git("ls-files", "--others", "--exclude-standard")
     if r.returncode != 0:
         return set()
@@ -114,10 +86,8 @@ def scan(path: str, added: set[int]) -> tuple[list[str], list[str]]:
     block: list[tuple[int, str]] = []
 
     def flush() -> None:
-        # 块内必须有新增行才算本次引入；只碰相邻旧块不该被反复报
         if len(block) >= MAX_BLOCK and any(n in added for n, _ in block):
             first_no, first_raw = block[0]
-            # 顶层缩进为 0：模块说明 / 导出符号文档注释，豁免
             if len(first_raw) - len(first_raw.lstrip()) > 0:
                 warns.append(
                     f"{path}:{first_no}-{block[-1][0]} 函数体内连续注释 {len(block)} 行"
@@ -143,13 +113,10 @@ def scan(path: str, added: set[int]) -> tuple[list[str], list[str]]:
 def main() -> int:
     base = base_of(sys.argv)
     if not base:
-        # CI 中静默跳过 = 伪门禁，比没有检查更糟
         print("FAIL: 找不到可比基线（用 --base 或 COMMENT_HYGIENE_BASE 指定）")
         return 1
     added = changed_added_lines(base)
     if added is None:
-        # env 给的 base 可能因 force push 变成孤儿提交：回退到分叉点，
-        # 既不空转也不误红。仍失败才判错，因为"无法对比"≈门禁失效。
         for cand in ("origin/master", "origin/main", "HEAD~1"):
             if _git("rev-parse", "--verify", "--quiet", cand).returncode != 0:
                 continue
@@ -165,7 +132,6 @@ def main() -> int:
         p for p in added
         if is_source(p)
     )
-    # 未跟踪文件整个都是本次新增：所有行都算改动行，否则新文件里的装饰线会漏检
     fresh = untracked_sources()
     for p in fresh:
         try:

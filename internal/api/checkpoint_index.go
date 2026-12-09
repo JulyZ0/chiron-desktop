@@ -1,17 +1,5 @@
 package api
 
-// ── 检查点：回滚后的暂存区修正（index stage / reset）──
-//
-// 回滚只写工作区，不动 `.git/index`。被覆盖的路径如果本来有暂存改动，之后直接
-// `git commit` 会提交**回滚前**的旧内容 —— 用户看到"工作区是快照、提交出来却
-// 不是"。前端在回滚结果里拿到 `index_stale` 后，让用户对这批路径三选一：
-//
-//  1. 不动（默认，最保守）；
-//  2. `stage`：把工作区（= 快照内容）同步进索引；
-//  3. `reset`：把索引退回 HEAD（保留工作区）。
-//
-// 引擎在改索引前把旧暂存内容导出成补丁，随响应返回；用户反悔时可以
-// `git apply --cached` 装回去。这条路由与回滚同权：校验归属、抢项目 Git 写锁。
 
 import (
 	"errors"
@@ -25,19 +13,13 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-// checkpointIndexMaxPaths 与引擎的 MAX_RESTORE_PATHS 同口径：逐文件操作，
-// 上千条只可能是脚本出了错。
 const checkpointIndexMaxPaths = 2000
 
 type checkpointIndexBody struct {
-	// Mode 只能是 stage / reset。**没有"默认值"**：这是改索引的动作，
-	// 缺省即拒绝，避免一个手滑的 {} 请求把暂存区改掉。
 	Mode string `json:"mode"`
-	// Paths 通常是回滚结果里的 `index_stale`，原样回传。
 	Paths []string `json:"paths"`
 }
 
-// CheckpointIndexHandler 是 POST /v1/checkpoints/{cid}/index。
 func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if python == nil {
@@ -108,8 +90,6 @@ func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 
-		// 与回滚同级：有活跃 run 时不改索引（那一轮可能正在 add/commit）；
-		// 抢项目写锁避免与回滚/提交/stash 互相踩。
 		active, err := projectHasActiveRuns(r.Context(), loc.ID)
 		if err != nil {
 			logAndRespond(w, err, http.StatusServiceUnavailable, ErrDBUnavailable)
@@ -168,10 +148,6 @@ func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
 	}
 }
 
-// CheckpointIndexPatchHandler 是 GET /v1/checkpoints/{cid}/index-patch/{sha}。
-//
-// 只读：取回改索引前导出的旧暂存补丁。补丁按检查点分目录存放，因此校验
-// checkpoint 归属就足以授权 —— 不能只用全局摘要，否则"知道 sha"就等于"能读"。
 func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if python == nil {
@@ -205,7 +181,6 @@ func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 		if owned == nil {
-			// 与其它检查点端点同口径：不存在与无权访问都是 404。
 			NotFound(w, "checkpoint not found")
 			return
 		}
@@ -213,7 +188,6 @@ func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
 		if err := python.PostJSON(r.Context(), "/v1/checkpoints/patch",
 			map[string]interface{}{"checkpoint_id": cid, "sha": sha},
 			&result, engine.WithRequestTimeout(30*time.Second)); err != nil {
-			// 补丁可能已被保留期回收：这是正常的 404，不是服务故障。
 			JSON(w, http.StatusNotFound, APIResponse{
 				Success: false, Error: "checkpoint patch not found", Code: CodeNotFound,
 			})
@@ -223,7 +197,6 @@ func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
 	}
 }
 
-// isHexString 只接受小写/大写十六进制（调用方已 lower）。
 func isHexString(v string) bool {
 	for _, ch := range v {
 		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {

@@ -1,21 +1,3 @@
-"""IM 机器人连接与聊天映射（N15）。
-
-单用户定位：**每个连接只属于一个 Chiron 用户，并且只服务一个绑定后的远端 owner**。
-因此没有多用户 allowlist 表，也没有租户级共享连接。
-
-## 两张表
-
-- `im_bot_connections`：凭据（信封加密）、非敏感配置、owner 绑定、运行状态快照。
-- `im_bot_chats`：远端 chat/thread → Chiron session 的稳定映射。映射在连接删除时
-  级联删除，但会话本身保留（用户仍可在桌面端查看历史）。
-
-## 为什么不存消息正文
-
-IM 消息最终都写进 Chiron 的 `messages`；这里再存一份会形成第二个事实源，
-既增加隐私面，也让"删除会话"无法真正删干净。消息 ID 去重放 Redis（TTL），
-只保存映射与连接元数据。
-"""
-
 from __future__ import annotations
 
 from alembic import op

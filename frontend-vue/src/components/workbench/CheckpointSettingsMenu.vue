@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * 项目级检查点设置的**第二个入口**（工作台标题栏），与「还原点」页签里的
- * 偏好折叠块读写同一份 `GET/PUT /v1/session-map/projects/{id}/checkpoint-settings`。
- *
- * 为什么单独做一个入口：`index_mode` / `trust_filters` / `metadata_tier` 决定的是
- * **回滚时怎么动作**，用户要改它时不一定会打开时间线。入口藏在时间线里，
- * 结果是"回滚后又被自动 stage 了一次"这种事发生时，用户根本不知道去哪关。
- *
- * 面板是**项目级**的：没有项目时不显示、不发请求。切换项目时用代次丢弃晚到的
- * 响应 —— 否则会把 A 的设置显示成 B 的，保存后静默写进 B。
- */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -28,12 +17,10 @@ const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
 const settings = ref<CheckpointSettings | null>(null)
-/** 多行文本 ↔ `extra_blacklist`：每行一个 glob，空行与首尾空白不保存 */
 const extraBlacklistText = ref('')
 
 const hasProject = computed(() => !!props.projectId)
 
-/** 请求代次：切项目时让上一个项目的晚到响应失效。 */
 let generation = 0
 
 function parseBlacklist(text: string): string[] {
@@ -66,7 +53,6 @@ async function load() {
     sync(next)
   } catch (e) {
     if (gen !== generation) return
-    // 读不到就显示原因，不拿默认值假装"已经读到了"。
     settings.value = null
     error.value = describeApiError(e)
   } finally {
@@ -80,7 +66,6 @@ async function save() {
   if (!current || !projectId || saving.value) return
   saving.value = true
   try {
-    // 用服务端返回值覆盖：PUT 可能裁剪/规整字段，界面必须以落库结果为准。
     sync(await saveCheckpointSettings(projectId, {
       ...current,
       extra_blacklist: parseBlacklist(extraBlacklistText.value),
@@ -199,7 +184,6 @@ watch(() => props.projectId, load)
 </template>
 
 <style scoped>
-/* 相对定位锚点：面板挂在这个按钮下面，不挤动标题栏其它控件 */
 .cp-set-anchor { position: relative; display: inline-flex; }
 .cp-set-trigger {
   display: inline-flex; align-items: center; justify-content: center;

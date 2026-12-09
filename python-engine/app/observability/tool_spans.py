@@ -1,12 +1,3 @@
-"""工具执行 span（R9）。
-
-只记**元数据**：工具名、来源、租户/用户、耗时、成功/错误类型。参数与返回内容不写 ——
-工具参数里经常有路径、代码片段甚至密钥，span 不是日志。
-
-无 OTLP 时 OpenTelemetry 返回 no-op tracer，这里零开销；所有属性写入都吞异常，
-观测失败不影响工具本身。
-"""
-
 from __future__ import annotations
 
 import time

@@ -1,25 +1,4 @@
 <script setup lang="ts">
-/**
- * 资源市场「外部源」配置面板。
- *
- * ## 产品决策（照做，不要在这里"优化"）
- *
- * 1. **初装默认关闭**：`remote_enabled` 默认 false，页面上必须明说"开启后本机将开始访问
- *    第三方 URL"。关闭时下方源列表仍然**可见但不可编辑**（disabled）—— 藏起来会让用户
- *    以为配置丢了，而可见只读能让人看清"关着的时候还有哪些源待启用"。
- * 2. **源总数硬上限 20**：显示 `已配置 N / 20`，满 20 就禁用「添加」。**不给**把上限调大
- *    的输入框 —— 20 是产品决策，不是配置项。
- * 3. `allow_user_sources` 默认关闭：说明文案必须点出「这是把 SSRF 面变成自助入口」，
- *    否则运维会以为它只是个便利开关。
- * 4. `allow_remote_mcp` 默认关闭：外部源默认只能提供目录数据。
- *
- * ## 键名即契约
- *
- * `remote_enabled` / `catalog_sources`（字符串数组）/ `allow_user_sources` /
- * `allow_remote_mcp` / `max_sources`。写错一个字符不会报错，只会静默不生效 ——
- * 所以读写都收敛在 `api/admin.ts` 的 `getMarketSettings` / `saveMarketSettings`，
- * 本组件只持有归一后的 `MarketSettingsConfig`。
- */
 import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Alert, Button, Input, Modal, Spin, Switch, Tag, message } from 'ant-design-vue'
 import { DeleteOutlined } from '@ant-design/icons-vue'
@@ -37,39 +16,27 @@ const { t } = useI18n()
 
 const loading = ref(false)
 const saving = ref(false)
-/** 读取失败的原文：有值时展示提示，但不是空白面板（沿用空态字段继续可编辑） */
 const loadError = ref('')
 
-/** 上次持久化的快照 —— 「未保存」标记与「重置」都以它为基准 */
 const saved = ref<MarketSettingsConfig>(emptyMarketSettings())
-/** 正在编辑的草稿 */
 const draft = ref<MarketSettingsConfig>(emptyMarketSettings())
 
-/** 添加框的输入与行内校验文案 */
 const newSource = ref('')
 
-/** 保存失败提示：优先 Error.message，取不到用兜底文案 */
 function saveErrorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : t('errors.unknown_error')
 }
 
-/** 只认同 https：外部源要让本机发请求，明文 http 会把 URL 与内容暴露在链路上 */
 function isHttps(url: string): boolean {
   return /^https:\/\/[^\s/]+/i.test(url.trim())
 }
 
-/** 已配置条数 >= 上限即满 */
 const atLimit = computed(() => draft.value.catalog_sources.length >= draft.value.max_sources)
 
-/** 非 https 的存量条数（后端可能存了旧数据 / 手工写入）—— 有值时禁止保存 */
 const invalidCount = computed(
   () => draft.value.catalog_sources.filter(u => !isHttps(u)).length,
 )
 
-/**
- * 添加框当下的行内错误。空输入不报错（还没开始填，报错会像在指责用户）。
- * 返回 i18n 后的文案而不是 key：模板里直接渲染，避免漏掉插值。
- */
 const newSourceError = computed(() => {
   const value = newSource.value.trim()
   if (!value) return ''
@@ -78,13 +45,10 @@ const newSourceError = computed(() => {
   return ''
 })
 
-/** 总开关关闭时下方整块只读 —— 顺序在这里定，模板不再重复判断 */
 const fieldsDisabled = computed(() => !draft.value.remote_enabled)
 
-/** 能否添加：总开关开着、未满、输入合法 */
 const canAdd = computed(() => !fieldsDisabled.value && !atLimit.value && !newSourceError.value)
 
-/** 「未保存」判据：只比业务字段，忽略 max_sources 这类派生值 */
 function fingerprint(c: MarketSettingsConfig): string {
   return JSON.stringify({
     remote_enabled: c.remote_enabled,
@@ -95,7 +59,6 @@ function fingerprint(c: MarketSettingsConfig): string {
 }
 const dirty = computed(() => fingerprint(draft.value) !== fingerprint(saved.value))
 
-/** 是否可保存：有改动、无非法地址、未在保存中 */
 const canSave = computed(
   () => dirty.value && invalidCount.value === 0 && !saving.value && !loading.value,
 )
@@ -113,7 +76,6 @@ function removeSource(index: number) {
   draft.value.catalog_sources = draft.value.catalog_sources.filter((_, i) => i !== index)
 }
 
-/** 重置只回滚到「上次保存」的配置，不重新拉后端 —— 否则会顺手丢掉用户的其它修改 */
 function resetDraft() {
   draft.value = {
     ...saved.value,
@@ -130,7 +92,6 @@ async function load() {
     saved.value = config
     draft.value = { ...config, catalog_sources: [...config.catalog_sources] }
   } catch (err) {
-    // 读不到时保留「全关」的空态：安全开关的未知态必须是关，不能是开
     loadError.value = saveErrorText(err)
   } finally {
     loading.value = false
@@ -142,7 +103,6 @@ async function save() {
   saving.value = true
   try {
     await saveMarketSettings(draft.value)
-    // 以提交值作为新基准（后端会把 max_sources 归一到同一值）
     saved.value = { ...draft.value, catalog_sources: [...draft.value.catalog_sources] }
     message.success(t('admin.market.saved'))
   } catch (err) {
@@ -152,15 +112,10 @@ async function save() {
   }
 }
 
-// ── 未保存时离开提醒 ───────────────────────────────────────────────
-// 路由守卫只在真的有 router 时注册：本组件也会被单测直接 mount（无 router 上下文），
-// 无条件调 onBeforeRouteLeave 会打一条 dev 警告，噪音掩盖真实问题。
 
-/** 硬刷新/关窗口的兜底（路由守卫管不到 beforeunload） */
 function onBeforeUnload(e: BeforeUnloadEvent) {
   if (!dirty.value) return
   e.preventDefault()
-  // 现代浏览器只认 returnValue 非空，文案由浏览器决定
   e.returnValue = ''
 }
 
@@ -217,7 +172,6 @@ onBeforeUnmount(() => {
         </template>
       </Alert>
 
-      <!-- 总开关：默认关闭，且明确写出开启后的后果 -->
       <section class="mp-section">
         <div class="mp-master">
           <div class="mp-master-text">
@@ -252,7 +206,6 @@ onBeforeUnmount(() => {
         />
       </section>
 
-      <!-- 源列表：关闭时可见但不可编辑 -->
       <section
         class="mp-section"
         data-test="market-sources-section"
@@ -331,7 +284,6 @@ onBeforeUnmount(() => {
             {{ $t('admin.market.source_add') }}
           </Button>
         </div>
-        <!-- 行内校验优先于上限提示：先告诉用户"这条不对"，再说"加不进去了" -->
         <p
           v-if="newSourceError"
           class="mp-error"
@@ -348,7 +300,6 @@ onBeforeUnmount(() => {
         </p>
       </section>
 
-      <!-- 两个子开关：默认关闭，各自说明为什么 -->
       <section class="mp-section">
         <div class="mp-switch-row">
           <div class="mp-switch-text">
@@ -424,7 +375,6 @@ onBeforeUnmount(() => {
   margin-bottom: 12px;
   transition: opacity var(--dur-fast) ease;
 }
-/* 关闭态：整体压暗表示只读，但仍可读（藏起来会让人以为配置丢了） */
 .mp-section--disabled { opacity: 0.7; }
 
 .mp-master { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }

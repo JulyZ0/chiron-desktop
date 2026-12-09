@@ -5,18 +5,6 @@ import (
 	"fmt"
 )
 
-// ParseHashReply 把 HGETALL 之类命令的返回解析成 map[string]string。
-//
-// ⚠️ **go-redis v9 的 `Do(ctx, "HGETALL", key)` 返回 `map[interface{}]interface{}`**，
-// 而 v8 时代是扁平 `[]interface{}`。若调用方还按 v8 断言 `res.Val().([]interface{})`，
-// 会拿到 `ok == false` 且**不报错** —— 静默失败。
-//
-// 这正是「模型发现从未运行、/v1/models 永远返回空」的根因：
-// internal/api/model_discovery.go 的 keysetActiveProviders 解析不出任何 provider，
-// 于是发现循环一次都没进过（日志里连一条 warn 都没有）。
-//
-// 这里一次性兼容三种形态（v9 map / RESP3 map[string]interface{} / 老式扁平数组），
-// 调用方不必再各自写脆弱的类型断言。
 func ParseHashReply(reply interface{}) map[string]string {
 	out := make(map[string]string)
 	switch v := reply.(type) {
@@ -44,8 +32,6 @@ func ParseHashReply(reply interface{}) map[string]string {
 	return out
 }
 
-// HashAll 读一个 HASH 的全部字段，是跨 go-redis 版本的统一入口。
-// rdb 为 nil 时返回空 map（而非报错），便于调用方静默降级。
 func HashAll(ctx context.Context, rdb RedisClient, key string) (map[string]string, error) {
 	if rdb == nil {
 		return map[string]string{}, nil

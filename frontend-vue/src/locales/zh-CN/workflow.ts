@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   task: "## 任务",
   dag_orchestration: "DAG 流程编排",

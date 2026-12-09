@@ -1,14 +1,3 @@
-"""索引 worker 的数据库访问。
-
-**只碰它需要的那几列**（worker 与引擎共享同一份 schema，但不共享代码 —— 两边的依赖树
-无法共存）。因此这里对列名的假设必须与迁移保持一致；契约由"引擎侧写、worker 读"的
-端到端用例兜住（``tests/test_index_contract.py``）。
-
-写操作只有四类：文档状态、库状态、库的 index_ref / index_engine、用户的 Cloud folder。
-业务状态机（谁能改、改成什么）仍以引擎的 ``app/knowledge/service.py`` 为准，这里只做
-"把结果落下去"。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -32,7 +21,6 @@ class Store:
             await self._pool.close()
             self._pool = None
 
-    # ── 读 ──
 
     async def get_kb(self, kb_id: str) -> Any:
         return await self._pool.fetchrow(
@@ -49,12 +37,6 @@ class Store:
         )
 
     async def stuck_indexing(self, limit: int = 20) -> list[Any]:
-        """库状态是 indexing、但仍有 pending/indexing 文档的库。
-
-        worker 启动时用它做一次**自愈**：任务消息可能因为旧的 socket 超时故障被丢在
-        队列外（或消费组建立前就过期），而文档仍在排队 —— 界面会永远停在「索引中」。
-        重新投递是幂等的（`handle_kb_index` 对已 ready 的库直接跳过）。
-        """
         return list(
             await self._pool.fetch(
                 """SELECT kb.id, kb.user_id
@@ -72,12 +54,6 @@ class Store:
         )
 
     async def pending_docs(self, kb_id: str, *, force: bool = False) -> list[Any]:
-        """待索引文档。
-
-        默认增量（``status <> 'ready'``）；``force=True`` 返回**全部**文档 —— 这是
-        "升级 pageindex 后重建索引"的入口。没有 force 时，已 ready 的文档永远不会被
-        重索引，升级 checklist 里的"重建"就无法落地。
-        """
         where = (
             "knowledge_base_id = $1"
             if force
@@ -93,7 +69,6 @@ class Store:
             )
         )
 
-    # ── 写 ──
 
     async def set_kb_status(self, kb_id: str, status: str, error_message: str = "") -> None:
         await self._pool.execute(
@@ -115,7 +90,6 @@ class Store:
         )
 
     async def set_kb_index_engine(self, kb_id: str, engine: str) -> None:
-        """记录建立/刷新索引时的 SDK 版本（升级后据此判断要不要重建）。"""
         await self._pool.execute(
             "UPDATE knowledge_bases SET index_engine = $2 WHERE id = $1",
             kb_id,

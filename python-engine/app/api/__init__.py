@@ -1,5 +1,3 @@
-"""Python 工具服务 API（Phase 1）。"""
-
 from fastapi import APIRouter
 
 from app.api.agents import router as agents_router
@@ -39,20 +37,14 @@ api_router.include_router(internal_subagent_router)
 api_router.include_router(jobs_router)
 api_router.include_router(internal_market_router)
 api_router.include_router(internal_knowledge_router)
-# 后台「自诊断」：必需表存在性（只读 information_schema，清单与启动自检同源）
 api_router.include_router(internal_diagnostics_router)
-# 受控 Git 外呼：创建 PR / MR（内部 token 鉴权，见 app/api/internal_git.py）
 api_router.include_router(internal_git_router)
-# 会话自动命名：首轮结束后由网关调用（内部 token 鉴权，见 app/api/internal_session.py）
 api_router.include_router(internal_session_router)
-# 检查点维护：回滚差异预览（只读）与未跟踪 CAS 回收（P1-3，内部 token 鉴权）
 api_router.include_router(internal_checkpoints_router)
-# MCP OAuth 授权：begin / complete（浏览器回调）/ status / revoke（见 app/api/internal_mcp_oauth.py）
 api_router.include_router(internal_mcp_oauth_router)
 api_router.include_router(interactions_router)
 api_router.include_router(skills_router)
 api_router.include_router(knowledge_router)
-# 对外路径别名（`GET /v1/knowledge/{kb_id}/stats`，见 app/api/knowledge.py）
 api_router.include_router(knowledge_public_router)
 api_router.include_router(plugins_router)
 api_router.include_router(chat_router)
@@ -66,7 +58,5 @@ api_router.include_router(system_router)
 api_router.include_router(shadow_router)
 api_router.include_router(checkpoints_router)
 api_router.include_router(superagent_router)
-# 本地语音转写（POST /v1/audio/transcribe，见 app/api/audio.py）
 api_router.include_router(audio_router)
-# 后台「Python 依赖管理」：pip list / PyPI 搜索 / 安装任务 / 卸载（内部 token 鉴权）
 api_router.include_router(deps_router)

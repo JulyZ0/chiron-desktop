@@ -1,56 +1,4 @@
 #!/usr/bin/env python
-"""构建 PageIndex / LangExtract 的**真实**组件包（组件源目录布局）。
-
-产物就是 ``app/components/manager.py`` 能直接吃的那种东西：
-
-    <out>/<name>/manifest.json          # 契约见 desktop-local/app/components/manager.py
-    <out>/<name>/bundle.zip             # 解压后 = 组件版本目录的内容
-
-``bundle.zip`` 里的布局::
-
-    run.py                              # entry：启动器，起 /healthz + /info
-    runtime/site-packages/**            # 隔离 venv 装出来的整棵依赖树
-    runtime/requirements.lock.txt       # pip freeze 快照（复现用）
-    runtime/build-info.json             # 解释器 / 平台 / 依赖 / 体积诊断
-
-为什么依赖走 zip 而不是逐个文件列进 ``manifest.files``：manager 限制
-``files`` 最多 256 项，而一个真实依赖树有几千个文件；``files`` 里出现 ``.zip``
-时 manager 会先按文件级 sha256 校验、再解压、最后删掉归档（见 manager
-``_extract_zip`` / ``install``），所以「一个归档 + 归档 sha256」是唯一可行形态。
-
-为什么还要 ``run.py`` 这一层：manager 用 ``CHIRON_PYTHON`` 或 core 自己的
-``sys.executable`` 启动 ``.py`` entry，**不会**用 venv 里的解释器，也不会把
-venv 的 site-packages 加进 ``sys.path``。所以构建产物不能依赖
-``<venv>/Scripts/python.exe``（它里面的 ``pyvenv.cfg`` 指向构建机的 base
-解释器，搬台机器就废），只能带**纯 site-packages**，由 ``run.py`` 在启动时
-``sys.path.insert`` 进去。
-
-用法::
-
-    cd desktop-local
-
-    # 真实构建（联网 pip install，产出 dist/components/<name>/）
-    python scripts/build_component.py --name pageindex --out dist/components
-    python scripts/build_component.py --name langextract --out dist/components
-
-    # 换解释器 / 换锁文件 / 带上离线依赖目录
-    python scripts/build_component.py --name pageindex --out dist/components \\
-        --python C:/Python312/python.exe --requirements lock.txt
-
-    # 离线冒烟（不建 venv、不装依赖，只验证打包链路）
-    python scripts/build_component.py --name pageindex --out /tmp/out --no-venv
-
-    # 校验已产出的包（不构建、不联网）
-    python scripts/build_component.py --name pageindex --out dist/components --verify
-
-    # 装到本地 core（把 out 当组件源）
-    CHIRON_COMPONENT_BASE_URL=dist/components python -m app.main
-
-进度写 stderr，最终摘要以 JSON 写 stdout（便于脚本消费）。退出码 0 = 成功。
-
-脚本只用标准库（venv / subprocess / zipfile / hashlib），**不 import app**：
-它要能在没有本地 core 依赖的机器 / CI 上单独跑。
-"""
 
 from __future__ import annotations
 
@@ -73,13 +21,9 @@ from pathlib import Path
 from string import Template
 from typing import Any
 
-# --------------------------------------------------------------------- 路径 / 常量
 SCRIPT_DIR = Path(__file__).resolve().parent
 DESKTOP_LOCAL = SCRIPT_DIR.parent
 
-# H51：构建期要给 manifest 签名，而签名实现住在 `app/components/` 里（与安装端
-# 同一个规范化函数）。构建器是**脚本**，被 `python scripts/build_component.py` 直接
-# 调用时 `app` 不在 sys.path 上 —— 这里补一次，避免"同样的 manifest 两边各拼一份 JSON"。
 if str(DESKTOP_LOCAL) not in sys.path:
     sys.path.insert(0, str(DESKTOP_LOCAL))
 REQUIREMENTS_DIR = SCRIPT_DIR / "components"
@@ -89,7 +33,6 @@ MANIFEST_NAME = "manifest.json"
 
 
 def sign_manifest_payload(payload: dict[str, Any]) -> dict[str, Any]:
-    """给 manifest 签名（H51）。延迟 import：构建器在"只做自检"的场景下不需要它。"""
     from app.components.manifest_signature import sign_payload
 
     return sign_payload(payload)
@@ -100,11 +43,9 @@ SITE_PACKAGES_DIR = "site-packages"
 LOCK_NAME = "requirements.lock.txt"
 BUILD_INFO_NAME = "build-info.json"
 
-#: 与 ``app/components/manager.py`` 的同名常量保持一致（构建期先自检，别等安装时才炸）
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
 
-#: venv 里自带的构建工具，不属于运行时依赖，打进去纯增体积
 SKIP_TOP_LEVEL_DIRS = ("pip", "setuptools", "wheel", "pkg_resources", "_distutils_hack")
 
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
@@ -113,25 +54,18 @@ DRIVE_RE = re.compile(r"^[A-Za-z]:")
 
 
 class BuildError(RuntimeError):
-    """构建失败（消息直接打给人看）。"""
+    pass
 
 
-# --------------------------------------------------------------------- 组件表
 @dataclass(frozen=True)
 class ComponentTarget:
-    """一个可构建组件的静态信息（manifest 的其余字段由构建期填充）。"""
 
     name: str
-    #: 组件包自身版本，直接当 ``manifest.version`` 与安装目录名
     version: str
-    #: ``run.py`` 里 import 的顶层模块名（``--self-check`` 与 /info 用）
     import_name: str
-    #: 默认依赖锁文件名（相对 ``scripts/components/``）
     requirements: str
-    #: 启动参数（写进 manifest.args，manager 原样追加到命令行）
     args: tuple[str, ...] = ()
     health_path: str = "/healthz"
-    #: 冷导入可能要十几秒（包里没预编译 .pyc 时），留足余量；/healthz 本身不会等导入
     health_timeout_ms: int = 30000
     description: str = ""
 
@@ -165,13 +99,7 @@ def _log(message: str) -> None:
     print(f"[build_component] {message}", file=sys.stderr, flush=True)
 
 
-# --------------------------------------------------------------------- 路径安全
 def safe_entry_path(raw: str, what: str = "条目") -> str:
-    """把归档条目 / manifest 路径规范成安全相对 POSIX 路径。
-
-    与 ``manager.safe_relative`` 同一套规则（拒绝空、绝对路径、盘符、``..``），
-    这样构建期能拦下的东西，安装期一定也拦得住（测试里两边都比对过）。
-    """
     text = str(raw or "").strip()
     if not text:
         raise BuildError(f"{what}为空")
@@ -214,9 +142,7 @@ def dir_bytes(path: Path) -> int:
     return total
 
 
-# --------------------------------------------------------------------- 子进程
 def run(cmd: Sequence[str], *, what: str, cwd: Path | None = None) -> str:
-    """跑一条命令；失败时把 stderr 尾部塞进异常（真实错误，不吞）。"""
     _log(f"{what}：{' '.join(cmd)}")
     completed = subprocess.run(  # noqa: S603 —— 命令由本脚本拼好，不含外部输入
         list(cmd),
@@ -232,7 +158,6 @@ def run(cmd: Sequence[str], *, what: str, cwd: Path | None = None) -> str:
     return completed.stdout or ""
 
 
-# --------------------------------------------------------------------- venv
 def venv_python(venv_dir: Path) -> Path:
     if os.name == "nt":
         candidates = (venv_dir / "Scripts" / "python.exe", venv_dir / "bin" / "python.exe")
@@ -256,11 +181,6 @@ def install_requirements(
     find_links: Sequence[str | Path] = (),
     offline: bool = False,
 ) -> None:
-    """在 venv 里 ``pip install -r``。
-
-    ``offline`` 配 ``find_links`` 就是"只用本地 wheel 目录装"：CI 先把 wheel 缓存下来，
-    构建时不再对 PyPI 发一个请求（也用于本机限时环境）。
-    """
     cmd = [
         str(venv_py),
         "-m",
@@ -268,8 +188,6 @@ def install_requirements(
         "install",
         "--disable-pip-version-check",
         "--no-input",
-        # 产物里本来就会跳过 __pycache__（见 copy_site_packages），装的时候编译
-        # 几千个 .pyc 纯属浪费：在慢盘 / 杀毒扫描的环境里能省掉一半安装时间。
         "--no-compile",
     ]
     if offline:
@@ -281,7 +199,6 @@ def install_requirements(
 
 
 def venv_site_packages(venv_py: Path) -> list[Path]:
-    """问 venv 要 purelib / platlib（Windows 上两者相同，去重后可能只剩一个）。"""
     code = (
         "import json, sysconfig;"
         "p = sysconfig.get_paths();"
@@ -297,25 +214,17 @@ def venv_site_packages(venv_py: Path) -> list[Path]:
 def pip_freeze(venv_py: Path) -> str:
     try:
         return run([str(venv_py), "-m", "pip", "freeze", "--all"], what="记录 pip freeze")
-    except BuildError as exc:  # freeze 失败不该毁掉整个构建
+    except BuildError as exc:
         _log(f"警告：pip freeze 失败，锁定快照将为空（{exc}）")
         return ""
 
 
-# --------------------------------------------------------------------- 拷贝依赖树
 def copy_site_packages(
     sources: Iterable[Path],
     dest: Path,
     *,
     skip_top_level: Sequence[str] = SKIP_TOP_LEVEL_DIRS,
 ) -> dict[str, Any]:
-    """把若干 site-packages 合并拷进 ``dest``。
-
-    - 跳过 ``__pycache__``（可再生成，省体积）；
-    - 跳过符号链接（manager 解压时见到 symlink 条目会整包拒绝，所以包里不能有）；
-    - 跳过 venv 自带的 pip / setuptools / wheel 一类构建工具；
-    - 顺序合并，同名文件后者覆盖（日志里记一条）。
-    """
     files = 0
     total = 0
     skipped: list[str] = []
@@ -368,7 +277,6 @@ def copy_site_packages(
     }
 
 
-# --------------------------------------------------------------------- 启动器
 _LAUNCHER_TEMPLATE = Template(
     '''#!/usr/bin/env python
 """$name 组件启动器（由 desktop-local/scripts/build_component.py 生成，勿手改）。
@@ -552,13 +460,7 @@ def write_launcher(path: Path, target: ComponentTarget) -> None:
         path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-# --------------------------------------------------------------------- 打包
 def collect_payload_files(payload_root: Path) -> list[tuple[str, Path]]:
-    """列出 payload 下所有待打包文件（``(相对 POSIX 路径, 绝对路径)``）。
-
-    跳过符号链接（manager 见到 symlink 条目会整包拒绝），并对每个相对路径做一次
-    穿越校验 —— 写包前就把不安全的条目拦掉，别指望解压端兜着。
-    """
     entries: list[tuple[str, Path]] = []
     for root, dirnames, filenames in os.walk(payload_root, followlinks=False):
         root_path = Path(root)
@@ -582,7 +484,6 @@ def collect_payload_files(payload_root: Path) -> list[tuple[str, Path]]:
 
 
 def check_payload_limits(entries: Sequence[tuple[str, Path]]) -> dict[str, Any]:
-    """构建期就对齐 manager 的体积上限（单文件 256 MiB / 解压总量 1 GiB）。"""
     total = 0
     oversized: list[str] = []
     for rel, path in entries:
@@ -607,13 +508,11 @@ def write_bundle(
     *,
     compresslevel: int = 6,
 ) -> dict[str, Any]:
-    """把 payload 打成一个 zip（条目名 = 相对 POSIX 路径，时间戳固定便于复现）。"""
     out_zip.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=compresslevel) as archive:
         for rel, path in entries:
             info = zipfile.ZipInfo(rel, date_time=(1980, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
-            # 显式写普通文件位，避免把构建机的权限/时间带进去（也避免误标成 symlink）
             info.external_attr = (stat.S_IFREG | 0o644) << 16
             with path.open("rb") as source, archive.open(info, "w") as sink:
                 shutil.copyfileobj(source, sink, 1024 * 1024)
@@ -634,11 +533,6 @@ def write_bundle(
 
 
 def validate_bundle(bundle: Path, *, entry: str) -> list[str]:
-    """按 manager 的解压规则自检一个归档；返回问题列表（空 = 通过）。
-
-    不抛异常：调用方（``build`` / ``verify_package``）拿到列表后统一报错，
-    测试也直接断言列表内容。
-    """
     problems: list[str] = []
     try:
         archive = zipfile.ZipFile(bundle)
@@ -675,14 +569,12 @@ def validate_bundle(bundle: Path, *, entry: str) -> list[str]:
     return problems
 
 
-# --------------------------------------------------------------------- manifest
 def build_manifest(target: ComponentTarget, version: str, archive: dict[str, Any]) -> dict[str, Any]:
     return {
         "name": target.name,
         "version": version,
         "entry": LAUNCHER_NAME,
         "args": list(target.args),
-        # 单个归档 + 顶层 sha256（manager 只允许这种情况用字符串摘要）
         "files": [{"path": BUNDLE_NAME, "sha256": archive["sha256"]}],
         "sha256": archive["sha256"],
         "health": {"path": target.health_path, "timeoutMs": target.health_timeout_ms},
@@ -691,7 +583,6 @@ def build_manifest(target: ComponentTarget, version: str, archive: dict[str, Any
     }
 
 
-# --------------------------------------------------------------------- 构建
 @dataclass(frozen=True)
 class BuildOptions:
     name: str
@@ -714,12 +605,6 @@ def build(
     *,
     installer: Callable[[Path, Path], None] | None = None,
 ) -> dict[str, Any]:
-    """跑完整的构建流程，返回摘要（**不**打印）。
-
-    ``installer`` 是测试用的注入点：默认走真实 ``pip install -r``，测试里换成
-    "往 venv 的 site-packages 写一个假包"，这样整条链路（venv → 拷贝 → zip →
-    manifest）都能被验证，且不联网。
-    """
     target = target_for(options.name)
     version = str(options.version or target.version).strip()
     if not VERSION_RE.match(version):
@@ -732,7 +617,6 @@ def build(
         find_links=options.find_links,
         offline=options.offline,
     )
-    # 锁文件缺失要在建 venv **之前**就报，别让人等 30 秒才看到"文件不存在"
     if not options.no_venv and not options.skip_install and not requirements.is_file():
         raise BuildError(f"依赖锁文件不存在：{requirements}（用 --requirements 指定，或加 --no-venv 跳过依赖）")
 
@@ -751,7 +635,6 @@ def build(
     copied: dict[str, Any] = {"files": 0, "bytes": 0, "skipped": [], "overridden": [], "sources": []}
 
     try:
-        # --- 1. 隔离 venv + 装依赖 ---
         if not options.no_venv:
             step = time.monotonic()
             venv_dir = work / "venv"
@@ -769,7 +652,6 @@ def build(
 
         all_site_dirs = [*site_dirs, *options.extra_site_packages]
 
-        # --- 2. 组装 payload ---
         step = time.monotonic()
         if all_site_dirs:
             copied = copy_site_packages(all_site_dirs, payload / RUNTIME_DIR / SITE_PACKAGES_DIR)
@@ -809,7 +691,6 @@ def build(
         )
         timings["payload"] = round(time.monotonic() - step, 2)
 
-        # --- 3. 打包 + 自检 ---
         step = time.monotonic()
         entries = collect_payload_files(payload)
         if not entries:
@@ -821,13 +702,10 @@ def build(
             raise BuildError("自检未通过：" + "；".join(problems))
         timings["bundle"] = round(time.monotonic() - step, 2)
 
-        # --- 4. 落位成组件源布局 ---
         out_dir = Path(options.out) / target.name
         out_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(bundle["path"], out_dir / BUNDLE_NAME)
         manifest = build_manifest(target, version, bundle)
-        # H51：产物必须签名 —— 安装端会验签，未签名的包装不进去。
-        # 没有签名私钥时这里直接失败（比产出一个装不进去的包更早暴露问题）。
         manifest = sign_manifest_payload(manifest)
         (out_dir / MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
@@ -865,18 +743,11 @@ def build(
         "venv": venv_info,
         "timings": timings,
         "elapsedSeconds": elapsed,
-        # 未压缩总量 / zip 大小：越大说明压得越狠（纯二进制依赖通常接近 1）
         "compressionRatio": round(bundle["uncompressedBytes"] / bundle["bytes"], 2) if bundle["bytes"] else 0,
     }
 
 
-# --------------------------------------------------------------------- 校验
 def verify_package(package_dir: Path, *, name: str | None = None) -> dict[str, Any]:
-    """校验一个已产出的组件包（不构建、不联网）。
-
-    按 manager 的 manifest 规则逐项复核：name/version/entry 形状、每个文件的
-    sha256、归档条目安全、entry 真的在归档里、体积上限。
-    """
     package_dir = Path(package_dir)
     manifest_path = package_dir / MANIFEST_NAME
     if not manifest_path.is_file():
@@ -951,7 +822,6 @@ def verify_package(package_dir: Path, *, name: str | None = None) -> dict[str, A
     }
 
 
-# --------------------------------------------------------------------- CLI
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="build_component.py",

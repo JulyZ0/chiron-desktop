@@ -1,13 +1,3 @@
-"""统一任务执行处理器 (Unified Task Executor)
-
-整合对话、Agent、工作流的所有能力,通过 TaskRouter 自动编排执行
-
-API 路由:
-- POST /v1/chat/submit       提交自然语言任务 (自动编排)
-- GET  /v1/chat/sessions     获取会话列表
-- GET  /v1/chat/sessions/{id}/messages 获取消息历史
-"""
-
 from __future__ import annotations
 
 import json
@@ -30,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 
 class _SessionNotFoundError(Exception):
-    """The session does not exist in the caller's owner scope."""
+    pass
 
 
 SessionOwnerKey = tuple[str, str, str]
@@ -75,12 +65,9 @@ def _session_matches_owner(
 
 @dataclass
 class ChatSession:
-    """对话会话"""
 
     session_id: str
     tenant_id: int
-    # 会话归属是用户级的：内存兜底路径也要能校验 user，否则 DB 不可用时会
-    # 退化成"同租户内任意用户可读别人会话"。
     user_id: str = ""
     title: str = ""
     mode: str = "auto"
@@ -88,12 +75,10 @@ class ChatSession:
     created_at: float = field(default_factory=time.time)
     updated_at: float = 0
 
-    # 共享上下文 (跨工作台状态)
     shared_context: dict[str, Any] = field(default_factory=dict)
 
 
 def _dt_to_ts(value: Any) -> float:
-    """timestamptz → Unix 秒 (datetime / None / 数值兼容)。"""
     if value is None:
         return time.time()
     if isinstance(value, datetime):
@@ -102,37 +87,21 @@ def _dt_to_ts(value: Any) -> float:
 
 
 class UnifiedChatHandler:
-    """统一聊天处理器 (整合所有工作台能力)
-
-    功能:
-    1. 接收用户自然语言输入
-    2. 调用 TaskRouter 自动编排执行
-    3. 发布结果到 ContextBus
-    4. 维护会话历史和共享上下文
-    """
 
     def __init__(self) -> None:
         self.sessions: dict[SessionOwnerKey, ChatSession] = {}
         self.router = TaskRouter()
-        self._db_warned = False  # DB 降级仅告警一次
+        self._db_warned = False
 
-    # L1 会话缓存上限(S 资源修复: 原 self.sessions 无界,消息无限 append → 内存线性增长)
     _MAX_L1_SESSIONS = 200
 
     def _evict_l1_sessions(self) -> None:
-        """超出上限时淘汰最久未更新的会话,防止内存无限增长。"""
         while len(self.sessions) > self._MAX_L1_SESSIONS:
             oldest_id = min(self.sessions, key=lambda k: self.sessions[k].updated_at)
             self.sessions.pop(oldest_id, None)
 
-    # ── PostgreSQL 持久化层 (统一任务会话) ──────────────────────────
-    # 写策略: 先写库,再更新内存 L1 缓存 (写穿透)。
-    # 读策略: 读库为准 (多实例一致),内存仅作 DB 不可用时的兜底。
-    # 所有 DB 操作独立 try/except: 池未初始化 / 表缺失 / 连接异常均
-    # 降级为纯内存模式并 warn 一次,绝不阻断主任务执行。
 
     def _warn_db(self, exc: Exception) -> None:
-        """DB 不可用时仅告警一次,避免日志刷屏。"""
         if not self._db_warned:
             self._db_warned = True
             logger.warning(
@@ -143,7 +112,6 @@ class UnifiedChatHandler:
     async def _db_get_session(
         self, session_id: str, tenant_id: int, user_id: str
     ) -> dict[str, Any] | None:
-        """Read a session only within the caller's complete owner scope."""
         pool = get_pool()
         row = await pool.fetchrow(
             "SELECT id, tenant_id, user_id, title, mode, shared_context, "
@@ -164,10 +132,6 @@ class UnifiedChatHandler:
         mode: str,
         shared_context: dict[str, Any],
     ) -> bool:
-        """Ensure the session row exists in the caller's owner scope.
-
-        Return False for DB degradation and raise on a foreign ID conflict.
-        """
         try:
             pool = get_pool()
             await pool.execute(
@@ -206,7 +170,6 @@ class UnifiedChatHandler:
         metadata: dict[str, Any],
         error: str = "",
     ) -> None:
-        """Append a message only when the session still belongs to the caller."""
         try:
             pool = get_pool()
             row = await pool.fetchrow(
@@ -237,7 +200,6 @@ class UnifiedChatHandler:
         mode: str,
         shared_context: dict[str, Any],
     ) -> None:
-        """Update context only when the session still belongs to the caller."""
         try:
             pool = get_pool()
             row = await pool.fetchrow(
@@ -263,35 +225,13 @@ class UnifiedChatHandler:
         user_input: str,
         tenant_id: int,
         session_id: str | None = None,
-        mode: str = "auto",  # "auto" / "agent"
+        mode: str = "auto",
         trace_id: str = "",
         context: dict[str, Any] | None = None,
         user_id: str = "",
-        llm_config: dict[str, Any] | None = None,  # P1-d：会话运行时状态（模型/provider/模式）
-        attachments: list[Any] | None = None,  # 媒体库附件（与 SSE 链路同字段）
+        llm_config: dict[str, Any] | None = None,
+        attachments: list[Any] | None = None,
     ) -> dict[str, Any]:
-        """提交任务 (自动编排)
-
-        流程:
-        1. 创建/获取会话
-        2. 调用 TaskRouter 编排执行
-        3. 将结果写入共享上下文
-        4. 发布结果到 ContextBus
-        5. 返回给用户
-
-        Args:
-            context: 可选会话上下文 (跨工作台注入):
-                - kb_id (str): 知识库 ID,执行前做 RAG 检索,片段拼接到 user_input 前
-                - agent (dict): mode=agent 时的 SubAgent 配置覆盖
-                  (system_prompt / model / max_turns / name,缺省保持现有默认值)
-                - skill_names (list[str]): 透传给 TaskRouter.route_task 的 context,
-                  供能力匹配阶段作提示 (不改变现有匹配逻辑)
-            user_id: 会话归属用户标识 (Go 网关经 ?user_id=<claims.UserID> 注入;
-                缺省以 tenant_id 兜底),持久化到 unified_sessions.user_id。
-
-        持久化: 会话与每轮消息写 PostgreSQL (unified_sessions / unified_messages),
-        DB 不可用时降级为内存模式 (见 get_session_messages 同款策略)。
-        """
         import uuid
 
         owner_user_id = str(user_id or tenant_id)
@@ -299,8 +239,6 @@ class UnifiedChatHandler:
         has_requested_session = bool(session_id)
 
         if not trace_id:
-            # R9：优先复用网关传下来的 trace id（X-Chiron-Trace-Id → contextvar），
-            # 否则才自行生成；两条链路的日志/事件因此可对齐。
             from app.observability.trace_context import current_trace_id
 
             trace_id = current_trace_id() or uuid.uuid4().hex[:12]
@@ -309,10 +247,6 @@ class UnifiedChatHandler:
         ctx_agent = (
             context.get("agent") if isinstance(context.get("agent"), dict) else None
         )
-        # 只带 agent_id 时按 id 补全配置。SSE 链路由 Go 网关的 resolveAgentContext
-        # 补全（internal/api/agents.go:722），而统一链路的 /v1/chat/submit 是直通
-        # 代理、不经那道补全 —— 不在这里补，前端"带 Agent 进对话"在统一模式下会
-        # 静默退化成"没带 Agent"。
         if not ctx_agent:
             agent_ids = context_ids(context, "agent")
             if agent_ids:
@@ -320,27 +254,15 @@ class UnifiedChatHandler:
                 if payload:
                     ctx_agent = payload
                     context["agent"] = payload
-                    # Agent 自带的 kb/skill/plugin 绑定提升到顶层（用户显式选择优先）。
-                    # 必须在下面解析 kb 之前做，否则绑定的知识库不生效。
                     apply_agent_bindings(context, payload)
 
-        # 多值优先、单值回退（老客户端与手写 URL 只发单值）。读取口径见
-        # app/agent/workbench_context.py —— 三条链路共用同一套，避免"在首页多选
-        # 生效、在侧栏多选不生效"这类行为分歧。
         ctx_kb_ids = context_ids(context, "kb")
 
-        # P1-d：会话运行时状态（模式/模型/provider）并入本链路 context ——
-        # 前端组装的 context 不含这些字段；并入后 session.shared_context（持久化，
-        # 刷新/重开会话不丢）与下游 route_task（意图理解、任务拆解）取同一个口径。
         context = {**(context or {}), "llm_config": dict(llm_config or {})}
 
-        # ── 创建/获取会话 (内存 L1 缓存 + PostgreSQL 写穿透持久化) ──
         if not session_id:
             session_id = f"session_{int(time.time())}_{tenant_id}_{uuid.uuid4().hex[:8]}"
 
-        # quick-execute 是 chat/submit 的别名；两条入口都必须把**实际会话 ID**
-        # 交给 TaskRouter。provider 只读 ContextVar，不读这里的 llm_config，因此
-        # 仅透传模型/provider 仍会导致 OpenCode 请求缺少 x-opencode-session。
         context["session_id"] = session_id
 
         owner_key = _session_owner_key(tenant_id, owner_user_id, session_id)
@@ -398,7 +320,6 @@ class UnifiedChatHandler:
             )
             created_session = True
 
-        # Restored and cached sessions require a fresh owner check before writing.
         if not created_session:
             try:
                 current_row = await self._db_get_session(
@@ -460,7 +381,6 @@ class UnifiedChatHandler:
         )
 
         try:
-            # 会话上下文注入: context.kb_id / kb_ids → 执行前 RAG 检索,片段拼接到 user_input 前
             kb_hits = 0
             kb_citations: list[dict[str, Any]] = []
             effective_input = user_input
@@ -481,10 +401,7 @@ class UnifiedChatHandler:
                     session_id,
                 )
 
-            # 调用 TaskRouter (带模式选择)
             if mode == "agent":
-                # Agent 直连 gateway，不经过 TaskRouter；OpenCode 的会话头仍须由
-                # 这里设置。用实际 session_id，并在返回后精确复位，避免并发串线。
                 from app.providers.session_context import reset_llm_session_id, set_llm_session_id
 
                 session_token = set_llm_session_id(session_id)
@@ -499,9 +416,7 @@ class UnifiedChatHandler:
                 finally:
                     reset_llm_session_id(session_token)
             else:
-                # 自动模式 (默认)
                 if context:
-                    # context (含 skill_names) 透传给 route_task,供意图/能力匹配阶段参考
                     result = await self.router.route_task(
                         user_input=effective_input,
                         tenant_id=tenant_id,
@@ -517,9 +432,6 @@ class UnifiedChatHandler:
                         trace_id=trace_id,
                     )
 
-            # 提取最终输出
-            # Fail loud: 执行器返回 status=error (如 gateway 未初始化) 时,
-            # 不得包装成 success=True 响应,必须转入异常路径返回明确错误。
             if result.get("status") == "error":
                 output_data = result.get("output")
                 error_msg = (
@@ -527,17 +439,11 @@ class UnifiedChatHandler:
                     if isinstance(output_data, dict)
                     else "execution failed"
                 )
-                # auto 链路失败前的调用也是真实花掉的：把 TaskRouter 汇总的用量
-                # 挂在异常上带到回包（与 `_execute_via_agent` 的失败路径同口径）。
                 err = RuntimeError(str(error_msg))
                 if isinstance(result.get("usage"), dict):
                     err.usage = result.get("usage")  # type: ignore[attr-defined]
                 raise err
 
-            # 聚合层只看"跑完没跑完"，全部子任务失败时仍会给出 status=completed。
-            # 对调用方这必须是一次失败：否则首页快捷执行拿到的是 success=true +
-            # 一段 subtasks_failed 的 JSON，界面把它当正常回答展示 —— 用户看到的就是
-            # "点了执行，跳过去一堆 JSON / 像卡死了"。有成功子任务时保留部分结果。
             subtasks = result.get("subtasks") or []
             failed = [
                 s
@@ -564,33 +470,21 @@ class UnifiedChatHandler:
 
             final_output = self._extract_output(result)
 
-            # 结果元数据: 基础字段 + 上下文注入的可选字段 (kb_hits/kb_id/agent_name)
             meta: dict[str, Any] = {
                 "task_id": result.get("task_id"),
                 "duration_ms": result.get("total_duration_ms"),
                 "subtasks": result.get("subtasks", []),
             }
-            # 用量（agent 模式由 `_execute_via_agent` 带回；auto 模式由 TaskRouter
-            # 的 UsageAccumulator 汇总意图理解 + agent:* 能力的调用）。**顶层与
-            # metadata 各放一份**：网关两处都认（见 internal/api/unified_usage.go），
-            # 这样老/新网关都能记账，不会因为"字段挪了个位置"就静默丢账。
             usage_block = result.get("usage")
             usage_missing = not isinstance(usage_block, dict)
             if not usage_missing:
                 meta["usage"] = usage_block
             else:
-                # 引擎没回报用量（纯工具链路 / 老版本）：显式标注，让网关"只记一次
-                # 调用"而不是把 0 当成"已知无用量"。表里没有 usage_missing 列，持久化
-                # 口径仍由 token 全 0 派生（计费接口的 zero_token_events）。
                 meta["usage_missing"] = True
-            # 多值用 kb_ids 呈现；同时保留单值的首个，避免既有前端
-            # （metadata.kb_id 驱动的知识库引用标签）失效。
             if ctx_kb_ids:
                 meta["kb_hits"] = kb_hits
                 meta["kb_id"] = ctx_kb_ids[0]
                 meta["kb_ids"] = ctx_kb_ids
-                # 可点击的引用条目（P1-1）：kb_id/doc_id/doc_name/page 齐备时前端能把
-                # 每条引用点回 `/knowledge/:kbId?doc=:docId`；缺 id 的条目仍可读。
                 if kb_citations:
                     meta["kb_citations"] = kb_citations
             if mode == "agent":
@@ -633,7 +527,6 @@ class UnifiedChatHandler:
             )
             session.shared_context.update(next_shared_context)
 
-            # 发布结果到 ContextBus (publish_result 默认即 RESULT_PUBLISH)
             await publish_result(
                 topic=f"chat.sessions.{session_id}",
                 data={
@@ -656,10 +549,7 @@ class UnifiedChatHandler:
                 "session_id": session_id,
                 "trace_id": trace_id,
                 "output": final_output,
-                # 顶层 usage：网关据此写 `usage_events`（引擎不记账）。
                 "usage": usage_block if isinstance(usage_block, dict) else None,
-                # 无用量时显式标注（见上面 meta["usage_missing"] 的注释）：
-                # 网关记录调用、token 记 0，而不是把这次调用整个丢掉。
                 "usage_missing": usage_missing,
                 "metadata": {
                     **meta,
@@ -709,8 +599,6 @@ class UnifiedChatHandler:
                 "error": str(e),
                 "session_id": session_id,
                 "trace_id": trace_id,
-                # 失败回合也可能已经消耗了 token（见 `_execute_via_agent` 的异常附件）。
-                # 没有就是 None —— 不编一个 0 出来冒充"已知无用量"。
                 "usage": getattr(e, "usage", None),
                 "usage_missing": not isinstance(getattr(e, "usage", None), dict),
             }
@@ -723,11 +611,6 @@ class UnifiedChatHandler:
         agent_config: dict[str, Any] | None = None,
         attachments: list[Any] | None = None,
     ) -> dict[str, Any]:
-        """通过 Agent 工作台执行
-
-        agent_config (来自 context.agent) 可覆盖 SubAgent 的
-        name / system_prompt / model / max_turns,缺省时保持现有默认值。
-        """
         from app.agent.multi_agent import SubAgent
         from app.main import get_gateway
 
@@ -741,10 +624,8 @@ class UnifiedChatHandler:
 
         agent_config = agent_config or {}
 
-        # name 覆盖
         agent_name = str(agent_config.get("name") or "unified_chat_agent")
 
-        # system_prompt 覆盖 (缺省保持现有默认)
         default_prompt = """你是一个多功能 AI 助手。请帮助用户完成各种任务,包括:
 1. 数据分析和问题解答
 2. 代码生成和调试
@@ -754,10 +635,8 @@ class UnifiedChatHandler:
 如果用户需要执行具体操作(如运行 Python 代码),请使用相应的工具。"""
         system_prompt = str(agent_config.get("system_prompt") or default_prompt)
 
-        # model 覆盖 (缺省保持现有默认 gpt-4o-mini)
         model = str(agent_config.get("model") or "gpt-4o-mini")
 
-        # max_turns 覆盖 (缺省与主路径一致，见 settings.max_turns)
         try:
             max_turns = int(agent_config.get("max_turns", 40) or 40)
         except (TypeError, ValueError):
@@ -765,7 +644,6 @@ class UnifiedChatHandler:
         if max_turns <= 0:
             max_turns = 40
 
-        # Agent 自带的工具集：与 main.py 的 submit 路径同一语义 —— 非空就只放这些工具
         agent_tools = agent_config.get("tools")
         tools = [t for t in agent_tools if isinstance(t, dict)] if isinstance(agent_tools, list) else None
 
@@ -779,10 +657,6 @@ class UnifiedChatHandler:
             max_turns=max_turns,
         )
 
-        # 附件 → 模型可见内容：与 SSE 链路**同一个判定**（app/media/attachments.py）。
-        # 产出 OpenAI 风格 content parts 交给 SubAgent（它现在接收 parts，见
-        # multi_agent.SubAgent.run），所以图片是真的交给模型看图，而不是退化成
-        # 一句"请调用 vision_analyze"。
         task_input: str | list[dict[str, Any]] = user_input
         if attachments:
             from app.media.attachments import to_content_parts
@@ -795,13 +669,8 @@ class UnifiedChatHandler:
                 content.extend(parts)
                 task_input = content
 
-        # SubAgent.run 已实现: 真实调用并透传结果 (绝不返回伪造输出)
         agent_result = await agent.run(task=task_input, tenant_id=tenant_id)
         if not agent_result.success:
-            # Fail loud: Agent 执行失败必须向上抛出,由 submit_task 返回 success=False
-            #
-            # 但**用量不能跟着丢**：失败前那几次 LLM 调用是真实花掉的。把用量挂在
-            # 异常上带到回包里，网关照样记账（与 takeover 的"异常路径也要上报"同口径）。
             err = RuntimeError(
                 f"Agent execution failed: {agent_result.error or 'unknown error'}"
             )
@@ -820,16 +689,10 @@ class UnifiedChatHandler:
                 "tool_calls": agent_result.tool_calls,
             },
             "total_duration_ms": int(agent_result.duration * 1000),
-            # 用量随回包交给网关记账（`usage_events` 的唯一事实源在 Go 侧）。
-            # 引擎不记账：这里只报**事实**，价格与归属由网关决定（见 openai_compat 的
-            # 同一口径）。缺了它，统一任务模式的回合在计费页里**一行都没有** ——
-            # 与 SSE 链路"有行无 token"是两种不同形态的漏账，都表现为"用量看起来是 0"。
             "usage": {
                 "model": model,
                 "input_tokens": int(agent_result.token_usage.get("input_tokens", 0) or 0),
                 "output_tokens": int(agent_result.token_usage.get("output_tokens", 0) or 0),
-                # SubAgent 的流式累计里没有单列缓存命中；显式写 0 而不是省略，
-                # 让网关侧"没有这个字段"与"确实是 0"不会混淆。
                 "cached_tokens": int(agent_result.token_usage.get("cached_tokens", 0) or 0),
             },
         }
@@ -844,32 +707,6 @@ class UnifiedChatHandler:
         top_k: int = 5,
         limit: int = 12,
     ) -> tuple[str, int, list[dict[str, Any]]]:
-        """基于 context.kb_id / kb_ids 做 RAG 检索 (复用 knowledge:kb_search 的 kb_search 工具)
-
-        多选知识库时逐库检索，再按**轮询配额**合并（workbench_context.merge_by_quota），
-        **结果按 kb 分组去重后**再拼成注入块：
-
-        * 分组：不同库的 embedding/索引不同，分数不可比，混在一起模型也说不清
-          "这句话出自哪个库"。注入块按库分节（``### 库名``），引用标签形如
-          ``[库名 · 文件名 第 3 页]``；
-        * 去重：同一份文档常被导入多个库（个人库 + 团队库），两库检索会返回**同一段文字**，
-          不去重时它会在提示词里出现两遍，白占预算、还会让模型重复引用；
-        * ``limit`` 是合并后的硬上限（保护多选时的首字节延迟）。
-
-        返回 ``(引用块, 命中数, 引用列表)``；引用列表供上层写进 assistant metadata
-        （``kb_citations``），前端据此渲染可点击的引用条目（``/knowledge/:kbId?doc=:docId``）。
-        任何失败 (DB 不可用 / kb 不存在 / 无命中) 都降级为 ``("", 0, [])``，不阻断主任务。
-
-        **身份必须传真实 user_id**：``kb_search`` 用工具上下文里的 user_id 做
-        ``kb_access_allowed`` 归属校验。此前这里把 ``user_id`` 写成 ``tenant_id``，
-        于是"自己的私有库"也判成越权、检索恒 0 命中（表现为"选了知识库但回答里没有
-        任何引用"）。缺省时退回空串，由 kb_access_allowed 判为无权，而不是误认成
-        某个用户的身份。
-
-        **上限 5 个库**（与前端 ``contextChips.MAX_CONTEXT_KBS`` 对齐）：每个库都是一次
-        分钟级的 LLM 推理，库数不设上限等于让一次对话的首字节等待变成库数的倍数。
-        """
-        # 去重保序 + 截断到上限（后端也做一遍：URL 里手写 20 个 kb 参数不该拖垮整轮对话）
         ordered = [k for k in dict.fromkeys(kb_ids or []) if k][:MAX_CONTEXT_KBS]
         if not ordered:
             return "", 0, []
@@ -877,7 +714,6 @@ class UnifiedChatHandler:
             from app.tools.context import set_tool_context
             from app.tools.kb import kb_search
 
-            # kb_search 依赖工具上下文做归属校验 (与 TaskRouter._execute_single_task 同口径)
             set_tool_context(
                 session_id=f"task_{trace_id}" if trace_id else "chat_context_rag",
                 user_id=user_id or "",
@@ -885,15 +721,12 @@ class UnifiedChatHandler:
             )
 
             kb_names = await self._kb_display_names(ordered)
-            # 每个库一组（组内保序），元素是"待注入的一行"; merge_by_quota 只认列表，
-            # 因此分组信息挂在元素本身，渲染时再按 kb 聚合。
             groups: list[list[dict[str, Any]]] = []
             citations_out: list[dict[str, Any]] = []
             total_hits = 0
             seen: set[str] = set()
 
             def _remember(key: str) -> bool:
-                """跨库去重：True 表示首次出现（该注入），False 表示重复。"""
                 if key in seen:
                     return False
                 seen.add(key)
@@ -904,26 +737,20 @@ class UnifiedChatHandler:
                 try:
                     result = await kb_search(kb_id=kb_id, query=query, top_k=top_k)
                 except Exception as exc:  # noqa: BLE001 — 单库异常不得拖垮其余库
-                    # kb_search 自己只吞 KnowledgeError；DB 抖动等仍会抛。多选场景下
-                    # 让一个坏库把整轮 RAG 打空，比"少一个库的引用"糟得多。
                     logger.warning(
                         "KB context retrieval errored (kb_id=%s): %s", kb_id, exc
                     )
                     continue
                 if not isinstance(result, dict) or "error" in result:
-                    # 单个库失败不拖垮其余库：多选场景下不该因为一个坏 id 全盘降级
                     error = result.get("error") if isinstance(result, dict) else result
                     logger.warning(
                         "KB context retrieval skipped (kb_id=%s): %s", kb_id, error
                     )
                     continue
-                # PageIndex 返回"答案 + 引用"而不是片段：答案本身就是要注入的上下文，
-                # 引用提供可追溯来源（仍截断到 300 字符，与旧的片段注入同一预算口径）
                 answer = str(result.get("answer") or "").strip()
                 citations = [c for c in (result.get("citations") or []) if isinstance(c, dict)]
                 total_hits += len(citations) or (1 if answer else 0)
                 group: list[dict[str, Any]] = []
-                # 答案也要去重：同一份文档在多个库里导过时，两个库的答案往往一字不差
                 if answer and _remember(f"answer:{answer[:200]}"):
                     group.append(
                         {"kb_id": kb_id, "kb_name": kb_name, "text": answer[:300]}
@@ -934,7 +761,6 @@ class UnifiedChatHandler:
                     page_no = page if isinstance(page, int) and page > 0 else None
                     text = str(cite.get("snippet") or "").strip()[:300]
                     doc_id = str(cite.get("doc_id") or "")
-                    # 去重键优先用稳定坐标（文档 + 页 + 块），缺失时退回文本内容
                     key = (
                         f"cite:{doc_id or doc_name}:{page_no or ''}:{cite.get('block_id') or ''}"
                         if (doc_id or doc_name)
@@ -970,7 +796,6 @@ class UnifiedChatHandler:
             if not merged:
                 return "", 0, []
 
-            # 按 kb 分组渲染：轮询配额保证"每个库都有代表"，分组只是呈现方式
             sections: list[tuple[str, list[str]]] = []
             for item in merged:
                 kb_id = str(item.get("kb_id") or "")
@@ -984,7 +809,6 @@ class UnifiedChatHandler:
 
             lines: list[str] = []
             for title, items in sections:
-                # 单库且已有名字时也分节：模型据此能回答"分别出自哪些库"
                 lines.append(f"### {title}")
                 lines.extend(f"- {text}" for text in items)
             block = "【知识库引用】\n" + "\n".join(lines)
@@ -1000,12 +824,6 @@ class UnifiedChatHandler:
             return "", 0, []
 
     async def _kb_display_names(self, kb_ids: list[str]) -> dict[str, str]:
-        """批量取库名（注入块与引用标签用）。
-
-        取不到就返回空表：库名是**展示**信息，缺了用 id 顶替即可，绝不能因此让
-        检索本身失败。用 ``id::text = ANY($1)`` 而不是 uuid 数组：调用方传进来的是
-        从 URL/context 来的字符串，让 PG 做类型转换比在 Python 侧校验更省事。
-        """
         if not kb_ids:
             return {}
         try:
@@ -1019,11 +837,9 @@ class UnifiedChatHandler:
         return {str(row["id"]): str(row["name"] or "") for row in rows}
 
     def _extract_output(self, result: dict[str, Any]) -> str:
-        """从执行结果中提取最终输出"""
         output_data = result.get("output", {})
 
         if isinstance(output_data, dict):
-            # 查找最后一个成功的子任务输出
             outputs = output_data.get("outputs", [])
             for output_item in reversed(outputs):
                 if output_item.get("output"):
@@ -1031,7 +847,6 @@ class UnifiedChatHandler:
                         output_item["output"], ensure_ascii=False, indent=2
                     )[:4000]
 
-            # 降级: 返回摘要
             return json.dumps(output_data, ensure_ascii=False, indent=2)[:2000]
 
         elif isinstance(output_data, str):
@@ -1047,25 +862,13 @@ class UnifiedChatHandler:
         user_id: str | None = None,
         limit: int = 50,
     ) -> dict[str, Any]:
-        """获取会话消息历史 (DB 优先,内存兜底)
-
-        S 安全修复:必须提供 tenant_id 并校验会话归属,杜绝跨租户读取消息。
-
-        返回结构保持兼容:
-        {success, session_id, messages: [{role, content, timestamp, metadata?, error?}], shared_context}
-        timestamp 为 Unix 秒 (由 DB created_at 转换)。
-        """
         if not tenant_id:
             return {"success": False, "error": "tenant_id is required"}
-        # 只校验 tenant 不够：同租户的其他用户拿到 session_id 就能读别人的消息。
-        # 会话归属是用户级的，租户只是它的外边界。空白身份（"   "）不是身份：
-        # 它会把不同调用者塞进同一个"空白"域，因此先规约再判空。
         user_id = str(user_id or "").strip()
         if not user_id:
             return {"success": False, "error": "user_id is required"}
         owner_key = _session_owner_key(tenant_id, user_id, session_id)
 
-        # 1) DB 优先: 读库为准,保证多实例一致
         try:
             pool = get_pool()
         except RuntimeError:
@@ -1107,7 +910,6 @@ class UnifiedChatHandler:
                         msg["error"] = m["error"]
                     messages.append(msg)
                 shared_context = dict(row["shared_context"] or {})
-                # 回填 L1 缓存 (DB 不可用时内存兜底仍可读到最新)
                 cache = self.sessions.get(owner_key)
                 if (
                     cache is not None
@@ -1125,9 +927,7 @@ class UnifiedChatHandler:
             except Exception as e:  # noqa: BLE001 — 表缺失/连接异常 → 降级内存
                 self._warn_db(e)
 
-        # 2) 内存兜底 (DB 不可用,维持旧版行为)
         session = self.sessions.get(owner_key)
-        # 与 DB 路径保持同一套归属规则：tenant 与 user 都要匹配。
         if (
             not session
             or getattr(session, "tenant_id", None) != tenant_id
@@ -1143,34 +943,24 @@ class UnifiedChatHandler:
         }
 
 
-# ── 全局单例 ───────────────────────────────────────────────────────
 _global_chat_handler: UnifiedChatHandler | None = None
 
 
 def get_chat_handler() -> UnifiedChatHandler:
-    """获取全局聊天处理器 (单例模式)"""
     global _global_chat_handler
     if _global_chat_handler is None:
         _global_chat_handler = UnifiedChatHandler()
     return _global_chat_handler
 
 
-# ── FastAPI 路由（六大工作台统一对话入口） ──────────────────────────
 from fastapi import APIRouter, Request  # noqa: E402
 
 router = APIRouter(tags=["chat"])
 
 
-# ── Agent 关联目标的补全（模块级：统一链路专用）─────────────────────────────
-#
-# SSE 链路（/v1/agent/submit）经 Go 网关的 resolveAgentContext 补全
-# （internal/api/agents.go:722）；统一链路的 /v1/chat/submit 是直通代理，不经那道
-# 补全，所以必须在这里做 —— 否则前端"带 Agent 进对话"在统一模式下静默退化成
-# "没带 Agent"：无报错、无日志，只是人格与工具都没了。
 
 
 def _decode_json_column(value: Any) -> Any:
-    """解析 json / jsonb 列（pgx 对 json 列可能给 str，对 jsonb 可能给 list/dict）。"""
     if value is None:
         return None
     if isinstance(value, (list, dict)):
@@ -1184,7 +974,6 @@ def _decode_json_column(value: Any) -> Any:
 
 
 def _string_list(value: Any) -> list[str]:
-    """把 jsonb 字符串数组收敛成去空列表（非字符串项丢弃）。"""
     decoded = _decode_json_column(value)
     if not isinstance(decoded, list):
         return []
@@ -1192,12 +981,6 @@ def _string_list(value: Any) -> list[str]:
 
 
 def agent_payload_from_row(row: Any) -> dict[str, Any]:
-    """把 agents 表的一行转成 context.agent 的形态。
-
-    字段口径与 Go 网关的 agentContextPayload（internal/api/agents.go:652）一致：
-    name / system_prompt / max_turns / model / tools / kb_id / skills / plugins。
-    两者必须同步 —— 否则同一条前端请求走不同链路，Agent 的能力会不一样。
-    """
     data = dict(row)
     payload: dict[str, Any] = {}
 
@@ -1212,7 +995,6 @@ def agent_payload_from_row(row: Any) -> dict[str, Any]:
     if isinstance(max_turns, int) and max_turns > 0:
         payload["max_turns"] = max_turns
 
-    # model 存在 llm_config 里（与 Go 侧 agentModel 同口径）
     llm_config = _decode_json_column(data.get("llm_config"))
     if isinstance(llm_config, dict) and llm_config.get("model"):
         payload["model"] = str(llm_config["model"])
@@ -1237,11 +1019,6 @@ def agent_payload_from_row(row: Any) -> dict[str, Any]:
 
 
 def apply_agent_bindings(context: dict[str, Any], payload: dict[str, Any]) -> None:
-    """把 Agent 自带的绑定提升到 context 顶层；已有显式选择时不覆盖。
-
-    与 Go 网关的 applyAgentBindings（internal/api/agents.go）同口径：用户显式带了
-    知识库/技能/插件就以用户的选择为准，Agent 的绑定只补空缺。
-    """
     if not context_ids(context, "kb") and payload.get("kb_id"):
         context["kb_id"] = payload["kb_id"]
     if not context.get("skill_names") and payload.get("skills"):
@@ -1253,7 +1030,6 @@ def apply_agent_bindings(context: dict[str, Any], payload: dict[str, Any]) -> No
 async def load_agent_payload(
     agent_id: str, tenant_id: int, user_id: str
 ) -> dict[str, Any] | None:
-    """按 id 取 Agent 配置；不存在/非本人/DB 不可用时返回 None（不阻断对话）。"""
     if not agent_id.strip():
         return None
     try:
@@ -1278,23 +1054,11 @@ async def load_agent_payload(
 
 @router.post("/v1/chat/submit")
 async def submit_chat(request: Request) -> dict[str, Any]:
-    """统一任务提交入口：TaskRouter 自动编排六大工作台能力
-
-    Body: {message/user_input, tenant_id?, session_id?, mode?, context?}
-    context (可选 dict): 跨工作台会话上下文注入 —
-        kb_id (str): 执行前 RAG 检索,片段以【知识库引用】拼接到输入前
-        agent (dict): mode=agent 时覆盖 SubAgent 配置 (system_prompt/model/max_turns/name)
-        skill_names (list[str]): 透传 TaskRouter 作能力匹配提示
-    Go 网关代理时追加 ?user_id=<claims.UserID>，作为 tenant_id 兜底。
-    """
     body = await request.json()
     user_input = str(body.get("message") or body.get("user_input") or "")
     if not user_input.strip():
         return {"success": False, "error": "message is required"}
 
-    # 多租户隔离:query 的 tenant_id 由 Go 网关从已验证 JWT claims 可信注入,
-    # 必须优先于 body 中客户端可伪造的 tenant_id(S 安全修复,防止跨租户)。
-    # 两者都存在且不一致时直接拒绝,绝不允许以客户端 body 覆盖可信身份。
     query_tid = str(request.query_params.get("tenant_id") or "")
     body_tid = str(body.get("tenant_id") or "")
     if query_tid and body_tid and query_tid != body_tid:
@@ -1307,39 +1071,21 @@ async def submit_chat(request: Request) -> dict[str, Any]:
     context = body.get("context")
     if context is not None and not isinstance(context, dict):
         return {"success": False, "error": "context must be an object"}
-    # user_id 持久化标识 (Go 网关代理时追加 ?user_id=<claims.UserID>)。
-    # 同 tenant_id 逻辑:query 可信优先,防止客户端伪造 user_id 冒充他人。
     query_uid = str(request.query_params.get("user_id") or "")
     body_uid = str(body.get("user_id") or "")
     if query_uid and body_uid and query_uid != body_uid:
         return {"success": False, "error": "user_id mismatch"}
-    # H26：鉴权中间件把"完全不带 query 身份"的请求当作 body 身份端点放行
-    # （见 app/middleware/auth.py 分支①）—— 于是本入口此前只凭 body 里的
-    # tenant_id 就能进 submit_task，而 submit_task 在 user_id 为空时把所有者
-    # 退化成 tenant_id（"同租户公共域"）。结果：所有不带身份的调用者共享一个
-    # owner 域，可以互相续写/读取对方的会话。写入路径必须 fail-closed：
-    # 身份只从可信来源取（query、body；两者一致性已校验，middleware 已验证的
-    # request.state 兜底），取不到就拒绝，绝不退化成 tenant 级公共会话。
     state_uid = str(getattr(request.state, "user_id", "") or "")
     user_id = (query_uid or body_uid or state_uid).strip()
     if not user_id:
         return {"success": False, "error": "user_id is required"}
-    # P1-d：此前完全忽略 body.llm_config → 界面上切换模型/模式对这条链路
-    # （ChatView 的 sendUnified 走的正是它）完全无效。这里读出来交给 ChatHandler
-    # 落进会话 shared_context 并透传给 TaskRouter（意图理解等步骤的模型/provider 由此决定）。
     llm_config = body.get("llm_config")
     if not isinstance(llm_config, dict):
         llm_config = {}
-    # 媒体库附件（与 SSE 链路同名字段）。统一链路的执行端（SubAgent）只吃字符串，
-    # 所以这里带上后由 `submit_task` 渲染成文本 —— 渲染口径与 SSE 链路共用一处
-    # （app/media/attachments.py）。
     attach_raw = body.get("attachments")
     attachments = attach_raw if isinstance(attach_raw, list) else []
-    # tenant_id 列已收窄为 smallint（int），在请求边界把字符串规约到整数域。
     from app.tools.context import to_tenant_int
 
-    # tenant 0 不是有效归属（DB 里是"无租户"桶），与 app/api/memory.py 的
-    # _conflict_scope 同口径：没有可信租户时拒绝写入，而不是落进公共桶。
     tenant = to_tenant_int(tenant_id)
     if tenant <= 0:
         return {"success": False, "error": "tenant_id is required"}
@@ -1360,18 +1106,11 @@ async def submit_chat(request: Request) -> dict[str, Any]:
 async def get_messages(
     request: Request, session_id: str, limit: int = 50
 ) -> dict[str, Any]:
-    """获取会话消息历史（含跨工作台共享上下文）
-
-    S 安全修复:强制租户校验。tenant_id 优先取 Go 网关可信注入的
-    ?tenant_id= 查询参数,缺省尝试 request.state.tenant_id(中间件设置时)。
-    """
     _raw_tid = request.query_params.get("tenant_id") or getattr(request.state, "tenant_id", "") or ""
     try:
         tenant_id = int(_raw_tid) if _raw_tid else 0
     except (TypeError, ValueError):
         tenant_id = 0
-    # 会话归属是用户级的：网关注入的 ?user_id= 与 tenant 一样必须透传下来，
-    # 否则同租户内可跨用户读取他人会话消息。空白值等同缺失（见 handler 侧判定）。
     user_id = (
         str(request.query_params.get("user_id") or "")
         or str(getattr(request.state, "user_id", "") or "")

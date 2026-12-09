@@ -1,33 +1,17 @@
 <script setup lang="ts">
-/**
- * SKILL.md 正文预览（Markdown 渲染）。
- *
- * 复用仓库既有的渲染链路 —— `markdown-it` + `DOMPurify`，与 `ShareView.vue`
- * 的公开分享页取自同一套配置（不引入 KaTeX / mermaid：技能正文是说明文档，
- * 不需要公式与图表，少两个重量级依赖的运行时开销）。
- *
- * 为什么单独抽成组件：技能详情是**只读正文**，与聊天消息（流式、思考折叠、
- * 工具卡片）不是一类东西。直接把 `MessageItem` 拖进来会带上一整套会话状态，
- * 而把 `renderMarkdown` 复制一份又会把安全白名单散成两处 —— 抄一遍就意味着
- * 下次收紧白名单时会漏掉这处。
- */
 import { computed } from 'vue'
 import MarkdownIt from 'markdown-it'
 import DOMPurify from 'dompurify'
 
 const props = withDefaults(defineProps<{
-  /** Markdown 正文（SKILL.md 的 body 部分） */
   source: string
-  /** 正文为空时的占位文案 */
   emptyText?: string
 }>(), {
   emptyText: '',
 })
 
-// 模块级实例：组件在同一时刻只会有一个，没必要每次挂载都重建渲染器与规则表
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true })
 
-/** 外链统一新窗口打开，并补 rel —— 只放行 http(s)，javascript: 等伪协议由 DOMPurify 拦下 */
 const defaultLinkOpen = md.renderer.rules.link_open
   ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
 md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
@@ -67,7 +51,6 @@ const html = computed(() => (hasBody.value ? renderMarkdown(body.value) : ''))
 
 <template>
   <div class="skill-doc">
-    <!-- 正文来自技能包，经 DOMPurify 白名单过滤后再 v-html（同 ShareView 的口径） -->
     <div
       v-if="hasBody"
       class="skill-doc-body"
@@ -89,7 +72,6 @@ const html = computed(() => (hasBody.value ? renderMarkdown(body.value) : ''))
   background: var(--bg-surface);
   padding: var(--space-4) var(--space-4) var(--space-5);
   overflow-wrap: anywhere;
-  /* 长 SKILL.md 不能把详情栏撑到无限高：正文区自己滚动，页面其余部分保持稳定。 */
   max-height: 60vh;
   overflow-y: auto;
   overscroll-behavior: contain;

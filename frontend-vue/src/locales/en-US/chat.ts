@@ -1,6 +1,3 @@
-/**
- * chat domain strings (en-US). Keys must match zh-CN/chat.ts.
- */
 export default {
   subagent_events_dropped: "{n} progress events were dropped (preview throttling; results and approvals are never dropped)",
 
@@ -49,7 +46,6 @@ export default {
     codeLines: 'lines of code',
   },
   sessionmap: {
-    /** 见 zh-CN 同名注释：协议前缀，不随语言变化。 */
     followup: '【请简短回答问题】:({text})',
     newSession: 'New chat',
     serviceFailed: 'Session service call failed',
@@ -235,10 +231,6 @@ export default {
   no_questions_in_this_session_yet: "No questions in this session yet",
   current_browser_does_not_support_speech_to_text: "Current browser does not support speech-to-text",
   current_browser_does_not_support_speech_to_text_please_use_chrome_edge_safari: "Current browser does not support speech-to-text; please use Chrome / Edge / Safari",
-  // Voice input (MediaRecorder → local faster-whisper on this machine).
-  // The old implementation used the Web Speech API, whose recognition backend is
-  // Google's online service — it always fails inside the desktop build, so the
-  // copy no longer claims "recognised locally in the browser".
   voice_input: "Voice input (Windows speech recognition)",
   voice_input_is_unavailable_on_this_machine: "Voice transcription is unavailable on this machine",
   this_environment_has_no_microphone_recording_support: "This environment does not support microphone recording",
@@ -419,9 +411,6 @@ export default {
   tour_provider_auth_title: "Model provider authentication failed",
   tour_provider_auth_desc: "This provider's API key is invalid or expired — update it under Model Management / API Keys, then send the message again.",
   tour_go_configure: "Go configure",
-  // ── New-user onboarding (P0-3): three steps after sign-up. Copy says what to
-  //    do next; it never says "claim" — the trial credits are already in the
-  //    account, and granting more would be both redundant and farmable.
   onboarding_title: "Three steps to get started",
   onboarding_desc: "Your account already has trial credits. Finish these three steps to send your first message.",
   onboarding_step_trial_title: "Check your trial allowance",
@@ -437,7 +426,6 @@ export default {
   onboarding_go_pick_model: "Pick a model",
   onboarding_go_send: "Send a message",
   onboarding_skip_all: "Skip for now",
-  // ── Gap B: output controls (style / language) + prompt refine ──
   output_style: "Reply style",
   language_preference: "Reply language",
   style_default: "Platform default",
@@ -488,13 +476,11 @@ export default {
   workbench_changes_truncated: "Too many changes; only some are shown",
   workbench_changes_head: "Against {head}",
   workbench_agent_touched: "The agent changed this file in this session",
-  // ── Per-file diff (opened from the Changes tab) ──
   workbench_diff_open_file: "Open file",
   workbench_diff_empty: "No visible difference against HEAD",
   workbench_diff_untracked: "This new file is not tracked by git yet, so there is no baseline; open it to preview its content",
   workbench_diff_binary: "Binary files have no textual diff to show",
   workbench_diff_truncated: "The diff is too large; only part of it is shown",
-  // ── Restore points (checkpoint timeline + rollback) ──
   workbench_tab_checkpoints: "Restore points",
   workbench_tab_timeline: "Timeline",
   workbench_timeline_all: "All",
@@ -617,7 +603,6 @@ export default {
   checkpoint_delete_new_confirm: "This removes {n} files from the workspace. They were created after this checkpoint, so the snapshot has no content for them — they cannot be recovered from this checkpoint afterwards.",
   checkpoint_delete_new_ok: "Delete",
   checkpoint_deleted_new: "Deleted {n} files",
-  // ── P1-3: diff preview / metrics / CAS reclaim ──
   checkpoint_preview: "Preview changes",
   checkpoint_preview_running: "Previewing…",
   checkpoint_preview_title: "Restoring to #{seq} ({kind}) will:",
@@ -643,46 +628,36 @@ export default {
   checkpoint_gc_done: "Reclaimed {n} shards, freed {size}",
   checkpoint_gc_result: "Reclaimed {n} shards, freed {size}; {kept} still referenced",
   checkpoint_gc_dry: " (dry run, nothing deleted)",
-  // Preview plan vs execution target mismatch (PRD H73)
   checkpoint_gc_target_changed: "The project changed, so this reclaim confirmation is no longer valid. Preview again and confirm.",
   checkpoint_gc_plan_mismatch: "The reclaim plan does not match the current target; execution was cancelled (nothing deleted)",
   checkpoint_gc_not_executed: "The gateway did not run the reclaim (it still returned a dry run); nothing was deleted",
   workbench_agent_only: "The agent changed this file, but git has no record of it (it may be ignored)",
   workbench_change_deleted: "This file was deleted, so there is nothing to preview",
   refine_prompt_tooltip: "Rewrite the current input into a clearer prompt (it is not sent automatically)",
-  // ── P0-3: steer a running turn ──
-  // Deliberately separate from "interrupt and send": steer does not end the turn,
-  // so a long task does not have to start over.
   steer_tooltip: "Inject as a supplementary instruction into the running turn (no interruption; adopted after the current step)",
   steer_sent: "Instruction delivered; the turn continues",
   steer_failed: "Instruction not delivered: {error}",
-  // ── Gap C: execution graph (timeline / graph toggle) ──
   trace_view_graph: "Graph",
   trace_view_timeline: "Timeline",
   trace_view_toggle_tooltip: "Switch between the timeline and the execution graph (the graph shows each step's parent)",
   trace_graph_empty: "No execution graph data yet (this trace may predate the feature, or spans are not stored)",
-  // ── G10/G12: turn collapsing, earlier-page loading and in-progress labels in the trace pane ──
   trace_capped_recent_turns: "Showing only the last {n} of {total} turns (earlier turns are collapsed)",
   trace_show_all_turns: "Show all {total} turns",
   trace_collapse_to_recent: "Show only the last {n} turns",
   trace_load_earlier: "Load {n} earlier rows",
   trace_row_in_progress: "Started",
   trace_timeline_empty: "No trace records yet",
-  // ── D2: reasoning language (separate from reply language) ──
   reasoning_language: "Reasoning language",
   think_lang_auto: "Model default",
   think_lang_zh: "简体中文",
   think_lang_en: "English",
   think_lang_ar: "العربية",
-  // ── Wrap-up 1: surfacing P1's completion verdict (same wording for live event & persisted trace) ──
   turn_incomplete_reasons: "Turn not completed (host evidence): {reasons}",
   turn_incomplete_more: "{n} more",
   turn_unverified_targets: "Changes without a successful verification: {targets}",
   turn_unverified_more: "{n} more",
-  // ── s23: subagent result → comparison dock ──
   view_subagent_in_dock: "View this subagent in the dock",
   open_subagent_in_dock: "Open the dock and focus {run}",
-  // Persona picker (managed in admin "Personas")
   persona: "Persona",
   persona_default: "Default persona",
   persona_title: "Switch the persona for this conversation (managed in admin)",
@@ -728,9 +703,6 @@ export default {
   rewind_done: 'Rewound: {n} messages deleted',
   rewind_already_at_end: 'This message is already at the end of the conversation, nothing to delete',
   rewind_workspace_degraded: 'Conversation rewound, but the workspace could not be rolled back: {reason}',
-  // ── #5 P3: plan approval ──
-  // Wording stresses *which revision* you are looking at: approval binds to revision,
-  // and any revision immediately invalidates it.
   plan_awaiting_tag: 'Plan awaiting approval',
   plan_revision: 'Revision {n}',
   plan_diff_label: 'Changes in this revision',

@@ -1,24 +1,4 @@
 #!/usr/bin/env bash
-# check-release-ready.sh —— 发布前就绪自检（可独立跑，也被 `ci-smoke.sh --release` 调用）
-#
-# 它**不重跑**任何门禁。重跑等于把发布前的等待时间翻倍，而且跑的东西与之后
-# 要签字的产物未必是同一份。它只做两类核对：
-#
-#   1. 仓库状态本身：迁移链只有 1 个 head、工作树干净、HEAD 可解析；
-#   2. 门禁**证据**：`.artifacts/ci-smoke/{go,python,frontend-full}.result`
-#      存在、可读、结论为 pass，且记录的是**当前 HEAD**。
-#
-# 第 2 类的最后一条最容易被忽略：跑完门禁又改了一行再提交，旧的"全绿"就
-# 不再覆盖新的提交，此时放行等于拿上一次的结论给这一次签字。
-#
-# 证据由 `bash scripts/ci-smoke.sh`（**全量，不要加 --fast**）写入：
-# `--fast` 会跳过前端全量，因此不产出 frontend-full.result —— 发布门禁不接受跳过。
-#
-# 用法：
-#   bash scripts/check-release-ready.sh
-#   CHIRON_SMOKE_ARTIFACTS=<dir> bash scripts/check-release-ready.sh   # 换证据目录
-#
-# 退出码：0 = 全部就绪；1 = 存在未就绪项（逐条打印原因，不中断）。
 
 set -uo pipefail
 
@@ -35,12 +15,9 @@ info() { printf '  [info] %s\n' "$*"; }
 section() { printf '\n── %s\n' "$*"; }
 
 result_field() {
-  # result_field <文件> <键>：读 ci-smoke 落的 key=value 行；缺失返回空串
   awk -F= -v key="$2" '$1 == key { sub(/^[^=]*=/, ""); print; exit }' "$1" 2>/dev/null
 }
 
-# 三门禁的 slug → 证据文件。前端取 `frontend-full`（不是 frontend-static）：
-# 打包静态冒烟只读源码，`--fast` 也能绿，拿它当发布就绪等于放行一份没跑过单测的前端。
 gate_file() {
   case "$1" in
     go) printf '%s/go.result\n' "$ARTIFACTS" ;;
@@ -80,8 +57,6 @@ else
   bad '拿不到 git HEAD（当前目录不在 git 工作树里）'
 fi
 
-# 未跟踪文件也算脏：发布出包走的是 `git archive` 之外的构建，但"本地绿、提交里没有"
-# 是同一类失真，而且它会让"门禁跑过"与"发布的内容"对不上。
 DIRTY="$(git status --porcelain 2>/dev/null || true)"
 if [ -n "$DIRTY" ]; then
   bad "工作树不干净（$(printf '%s\n' "$DIRTY" | wc -l | tr -d ' ') 项改动）—— 发布只从已提交的内容出包"
@@ -96,7 +71,6 @@ if [ ! -d migrations/versions ]; then
 elif ! command -v python >/dev/null 2>&1; then
   bad '找不到 python —— 无法校验迁移链（单 head 是网关启动的硬前提）'
 else
-  # 与 ci-smoke.sh 的 schema 环节共用同一个脚本，避免两份正则各自漂移。
   if schema_out="$(python scripts/check_migration_head.py 2>&1)"; then
     ok "迁移链单 head：${schema_out#*heads=}"
   else
@@ -138,7 +112,6 @@ for gate in go python frontend; do
 done
 
 section '其它证据'
-# 只做展示：这几项在 --fast / 未开 --integration 时本来就可能是 skip 或缺失。
 for slug in schema frontend-static integration; do
   file="$ARTIFACTS/$slug.result"
   if [ -f "$file" ]; then

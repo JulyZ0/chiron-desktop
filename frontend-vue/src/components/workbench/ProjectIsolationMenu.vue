@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 项目级隔离默认值：网络 / git 网络命令 / 凭证三个属性，`inherit` = 跟全局默认。
- *
- * 放在工作台标题栏：项目级默认属于项目，不应该塞进设备设置页；会话覆盖在
- * 对话工具栏里。改动只影响后续回合。
- */
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { SafetyCertificateOutlined } from '@ant-design/icons-vue'

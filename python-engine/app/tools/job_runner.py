@@ -1,13 +1,3 @@
-"""tool_job 执行器 —— 以独立一次性子进程运行后台命令（与 PersistentTerminal 解耦）。
-
-设计（多引擎实例无缝扩展）：
-- run_in_background 的任务经 engine:tasks 队列分发（消费组 + 全局门控），任意 worker 实例可执行；
-- 结果写 Redis `job:result:{job_id}`（TTL 24h），任意实例的 job_output 都可读取（跨实例可见）；
-- job_kill 置 Redis `job:kill:{job_id}` 标志，worker 的 watcher 发现后 kill 子进程 —— 可靠终止；
-- 后台命令运行在独立子进程（bash -c / cmd /c），不复用同 session 的前台持久 shell，
-  因此 kill 后台任务不会干扰/重置前台终端的 shell 状态；
-- Redis 不可用时由 tools/jobs.py 本地降级调用 execute_tool_job(redis=None, ...)（单实例语义）。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -22,13 +12,10 @@ from app.redis_keys import rkey
 
 logger = logging.getLogger(__name__)
 
-JOB_RESULT_TTL = 24 * 3600  # 结果保留时长（秒）
-JOB_KILL_TTL = 120  # 取消标志有效期（秒）；进程被 kill 后残留标志由完成路径清理
-KILL_POLL_INTERVAL = 0.5  # watcher 轮询取消标志间隔（秒）
-JOB_TIMEOUT = 3600  # 单条后台命令上限（与原 run_in_background timeout 一致）
-# 单条后台命令的输出上限。`proc.communicate()` 会把**全部** stdout 读进内存，
-# 一条 `yes` / `npm run build` 日志刷屏就能打爆副本；这里边读边丢，超限即杀进程，
-# 并把"被截断"写进结果 —— 静默截断会让用户以为命令真的只输出了这些。
+JOB_RESULT_TTL = 24 * 3600
+JOB_KILL_TTL = 120
+KILL_POLL_INTERVAL = 0.5
+JOB_TIMEOUT = 3600
 JOB_MAX_OUTPUT_BYTES = int(os.getenv("JOB_MAX_OUTPUT_BYTES", str(8 << 20)))
 
 
@@ -62,11 +49,6 @@ async def _kill_proc(proc: asyncio.subprocess.Process) -> None:
 async def _communicate_capped(
     proc: asyncio.subprocess.Process, limit: int
 ) -> tuple[bytes, bool]:
-    """读取 stdout，最多保留 `limit` 字节；超限杀进程并返回 overflowed=True。
-
-    必须**边读边丢**而不是先 communicate 再截断：后者在截断前已经吃掉了全部内存。
-    stderr 已在 subprocess_exec 里并入 stdout，所以只有一条流。
-    """
     stream = proc.stdout
     if stream is None:
         await proc.wait()
@@ -99,7 +81,6 @@ async def _communicate_capped(
 
 
 async def _kill_watcher(redis: Any, job_id: str, proc: asyncio.subprocess.Process) -> None:
-    """轮询取消标志；发现后 kill 子进程（Redis 故障则静默退出，命令继续自然执行）。"""
     while True:
         await asyncio.sleep(KILL_POLL_INTERVAL)
         try:
@@ -127,7 +108,6 @@ async def _write_meta(
         if session_id:
             mapping["session_id"] = session_id
         await redis.hset(meta_key(job_id), mapping=mapping)
-        # created_at 只在第一次写入，避免后续状态更新把它改成"刚创建"。
         await redis.hsetnx(meta_key(job_id), "created_at", str(time.time()))
         await redis.expire(meta_key(job_id), JOB_RESULT_TTL)
     except Exception as exc:  # noqa: BLE001
@@ -157,12 +137,6 @@ async def _write_result(redis: Any, job_id: str, status: str, output: str = "", 
 
 
 def restore_job_context(payload: dict[str, Any]) -> None:
-    """把**投递时随载荷带来**的身份恢复到工具上下文（队列 worker 里 contextvars 是空的）。
-
-    为什么必须随载荷带：worker 在**另一个任务/进程**里执行 `tool_job`，租户/用户/会话都不在
-    它的 context 里 —— 不恢复的话 `exec_audit` 只能记下"执行了什么"，答不出"**谁**执行的"，
-    而后者正是这份审计存在的理由（见 `app/tools/exec_audit.py` 的模块说明）。
-    """
     identity = {
         key: payload.get(key)
         for key in ("tenant_id", "user_id", "session_id")
@@ -182,7 +156,6 @@ def _audit_job(
     exit_code: int | None = None,
     reason: str | None = None,
 ) -> None:
-    """把一次后台命令写进 exec_audit（与 shell_exec/run_code/persistent_shell 同一本账）。"""
     from app.tools.exec_audit import record_execution
 
     record_execution(
@@ -201,12 +174,6 @@ async def execute_tool_job(
     command: str,
     timeout: float = JOB_TIMEOUT,
 ) -> dict[str, Any]:
-    """执行一条后台命令并写终态，返回 {job_id, status, output?, exit_code?}。
-
-    status: completed / failed / cancelled / blocked。
-    - 取消（Redis kill 标志 或 调用方 task.cancel）都会终止子进程；
-    - 命令被显式 kill（exit_code<0 且 kill 标志存在）记为 cancelled。
-    """
     from app.tools.exec_audit import (
         OUTCOME_BLOCKED,
         OUTCOME_CANCELLED,
@@ -227,10 +194,6 @@ async def execute_tool_job(
 
     session_id = get_session_id() or ""
 
-    # 准入检查：与 shell_exec / persistent_shell 同一套口径 —— 逃逸拦截 + 可执行名
-    # 白名单 + python 代码静态检查。此前这里只有 `_has_escape`，于是
-    # `run_in_background("curl …")` 或 `run_in_background("python -c 'import os; …'")`
-    # 绕过了另外两个入口都会命中的防护，而它跑的是同一个沙箱、同一个 workspace。
     blocked_reason = await check_shell_command(command)
     if blocked_reason:
         msg = f"[blocked: {blocked_reason}] command not allowed in sandbox"
@@ -240,9 +203,6 @@ async def execute_tool_job(
         return {"job_id": job_id, "status": "blocked", "output": msg, "exit_code": -1}
 
     await _write_meta(redis, job_id, "running", command, session_id)
-    # 按档位包装：后台命令跑得比前台久得多（JOB_TIMEOUT 是 1 小时），若这里不降级，
-    # 它就是绕开隔离档位最长的一条路。装不上隔离层时 fail-closed（记 blocked），
-    # 不退回无隔离开启。
     try:
         exec_argv = isolation_exec_argv([*_shell_cmd(), command])
     except Exception as exc:  # noqa: BLE001
@@ -258,21 +218,8 @@ async def execute_tool_job(
         stderr=asyncio.subprocess.STDOUT,
         cwd=str(workspace_dir()),
         env=sandboxed_env(),
-        # S5-2：与 shell_exec / persistent_shell 共用同一份 rlimit（此前后台命令
-        # 没有内存/CPU/文件大小上限，一条 `yes` 就能把副本拖死，且它跑得比前台久得多：
-        # JOB_TIMEOUT 是 1 小时）。
         **_rlimit_kwargs(),
     )
-    # Windows：挂进 Job Object，**这是后台命令唯一的进程树回收机制**。
-    #
-    # 后台命令是"最长寿"的一条路径（`JOB_TIMEOUT` = 1 小时），而此前它只做了
-    # `isolation_exec_argv` 的档位包装、没有 Job Object。后果：agent 起一个
-    # `npm run dev` / `python server.py`，Chiron 退出后它仍在跑 —— 用户看到的正是
-    # "关掉应用，进程列表里还挂着一堆 python.exe / node.exe"。
-    #
-    # `KILL_ON_JOB_CLOSE` 让「引擎进程消失」等价于「整棵进程树被回收」，所以 job
-    # 句柄必须持有到本轮结束，提前 GC 会立刻杀掉还在跑的命令。
-    # `_job` 是刻意的 dummy 命名：我们不读它，但要保住这个引用（局部变量活到函数返回）。
     from app.isolation import COMMAND_LIMITS, attach_job
 
     _job = attach_job(proc, COMMAND_LIMITS, label="job_runner")
@@ -290,13 +237,11 @@ async def execute_tool_job(
         )
         output = out_b.decode("utf-8", errors="replace")
         if overflowed:
-            # 进程已因超限被杀：不能装作正常完成（否则用户会以为构建成功）。
             status = "failed"
             output += (
                 f"\n[output exceeded {JOB_MAX_OUTPUT_BYTES} bytes; process killed]"
             )
         exit_code = proc.returncode or 0
-        # 被 kill 判定：退出码 <0 且存在取消标志（Redis 可用时）
         killed = False
         if exit_code < 0 and redis is not None:
             try:
@@ -316,7 +261,6 @@ async def execute_tool_job(
     except asyncio.CancelledError:
         status = "cancelled"
         await _kill_proc(proc)
-        # 取消会**向外抛**，尾部的审计写不到 —— 所以在这里先记一笔（取消 ≠ 失败）
         _audit_job(
             command, OUTCOME_CANCELLED, started=started, exit_code=-1, reason="job cancelled"
         )
@@ -332,8 +276,6 @@ async def execute_tool_job(
         await _write_meta(redis, job_id, status, command, session_id)
         await _write_result(redis, job_id, status, output, exit_code)
 
-    # 终态审计：后台命令此前**完全没有** exec 痕迹（shell_exec/run_code/persistent_shell 有），
-    # 而它恰恰是最难事后观察的一条路径（跑完就结束、只看得到 Redis 里的结果）。
     if timed_out:
         outcome = OUTCOME_TIMEOUT
     elif status == "cancelled":

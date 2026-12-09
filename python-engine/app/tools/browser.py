@@ -1,24 +1,3 @@
-"""Browser tools backed by Playwright.
-
-旧的 RPA Hub（Chrome 扩展 / `/ws/rpa`）已退役：工具名与参数保持不变，执行后端换成
-Playwright。这样浏览器能力不依赖网关的 RPA 桥，桌面端和团队模式走同一套实现。
-
-隔离边界：
-- 每个 `tenant:user` 一个独立的 BrowserContext，cookie / storage 不串；
-- 默认 headless；
-- `CHIRON_BROWSER_CDP_URL` 连接桌面端**内嵌视图**的 CDP 端点；
-- `CHIRON_BROWSER_HEADLESS=0` 可让本机调试时显示窗口。
-
-**不提供外部浏览器后端**（系统 Chrome/Edge、用户自己的 Chrome）。它们跑在本进程
-之外，隔离分区、离线 webRequest 拦截、每步高亮注入都无处落脚 —— 用上去等于让
-"禁网"和"隔离"变成一句空话，而用户以为策略仍在生效。允许的只有两种：Playwright
-自带 Chromium（我们启动的进程）、或指向本应用内嵌视图的 CDP。显式设置
-`CHIRON_BROWSER_EXECUTABLE` 会直接报错而不是静默降级。
-
-失败语义：Playwright 未安装、浏览器二进制缺失、CDP 连接失败都抛
-``BrowserUnavailableError``；工具层不返回“假成功”。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -47,26 +26,10 @@ _MAX_HTML = 20000
 
 
 class BrowserUnavailableError(RuntimeError):
-    """浏览器后端不可用（未安装 / 无浏览器二进制 / CDP 连不上）。"""
+    pass
 
 
 def _refuse_external_executable(requested: str) -> BrowserUnavailableError:
-    """拒绝任何"外部浏览器"作为执行后端。
-
-    这条限制不是保守，是**能力事实**：外部浏览器（系统 Chrome/Edge、用户自己的
-    Chrome）不受本进程控制。一旦把 agent 指过去，下面这些保证会**同时**失效：
-
-    - 独立 partition / cookie 隔离：它用用户自己的 profile，带着全部登录态；
-    - 离线策略的 webRequest 拦截：那是我们视图上的钩子，外部进程根本没有；
-    - 每步高亮的注入：注入点在主进程的 `WebContentsView` 上；
-    - 生命周期与安全基线：退出、销毁、`will-navigate` 白名单都管不到它。
-
-    换句话说，"禁网"与"隔离"在外部浏览器上是一句空话。所以宁可报不可用，也不
-    提供一条看起来能用、实际把策略绕过去的路径。
-
-    允许的只有两种：Playwright 自带 Chromium（我们启动、参数可控），或
-    `CHIRON_BROWSER_CDP_URL` 指向**本应用内嵌视图**的端点。
-    """
     return BrowserUnavailableError(
         "browser backend rejected: external browsers are not supported "
         f"(requested executable: {requested}). External Chrome/Edge runs outside this "
@@ -78,11 +41,6 @@ def _refuse_external_executable(requested: str) -> BrowserUnavailableError:
 
 
 def _no_view_page_message() -> str:
-    """CDP 连上了，但 context 里没有可接管的页面。
-
-    把**下一步动作**放在最前面：``Target.createTarget`` 那条底层报错只说"不能新建"，
-    很容易被读成"浏览器内核没起来"，而真实原因通常是用户还没打开浏览器面板。
-    """
     return (
         "no browser view page to attach to: open the browser panel in the desktop app "
         "first, then retry."
@@ -90,11 +48,6 @@ def _no_view_page_message() -> str:
 
 
 def _single_view_message() -> str:
-    """桌面端一个会话只有一块视图，因此没有"再开一个标签"这件事。
-
-    与 `frontend-vue/electron/device-browser.cjs` 的 tab_* 拒绝口径一致：明确说
-    不支持，好过返回一个假的 tab_id 让模型按错误前提继续行动。
-    """
     return (
         "the desktop client exposes a single browser view per session, so "
         "browser_tab_create is not supported there; use browser_navigate to open "
@@ -103,12 +56,6 @@ def _single_view_message() -> str:
 
 
 def browser_runtime_status() -> dict[str, object]:
-    """浏览器运行时的可观测状态（不启动浏览器，只做能力探测）。
-
-    安装包内置 Chromium 后，用户仍可能因为 PATH/权限/系统策略落到系统浏览器或
-    直接不可用。状态接口把“当前会用哪一层、缺什么”说清楚，避免只报一句
-    `browser launch failed`。
-    """
     try:
         import playwright  # noqa: F401
 
@@ -120,9 +67,6 @@ def browser_runtime_status() -> dict[str, object]:
     if bundled:
         root = Path(bundled)
         bundled_ok = root.is_dir() and any(root.glob("chromium-*"))
-    # 只认两种后端：内嵌视图的 CDP，或我们自己的 Chromium。
-    # 外部浏览器（系统 Chrome/Edge）**不列为候选**：它不受本进程控制，
-    # 隔离分区、离线拦截、高亮注入在它身上全都不成立（见 _refuse_external_executable）。
     cdp = (os.getenv("CHIRON_BROWSER_CDP_URL") or "").strip()
     rejected = (os.getenv("CHIRON_BROWSER_EXECUTABLE") or "").strip()
     if cdp:
@@ -135,7 +79,6 @@ def browser_runtime_status() -> dict[str, object]:
     if available:
         hint = ""
     elif rejected:
-        # 用户显式配了外部可执行文件：说清为什么不用它，而不是含糊地说"不可用"。
         hint = (
             "不支持外部浏览器（不受本进程控制，隔离与禁网都无法生效）："
             "请清除 CHIRON_BROWSER_EXECUTABLE，并重装安装包（内置 Chromium）"
@@ -159,7 +102,6 @@ def browser_runtime_status() -> dict[str, object]:
 
 
 def _page_url(page: Any) -> str:
-    """取页面当前 URL；页面已关闭时返回空串。"""
     try:
         return str(getattr(page, "url", "") or "")
     except Exception:  # noqa: BLE001 — 页面可能在读的瞬间被关掉
@@ -167,20 +109,6 @@ def _page_url(page: Any) -> str:
 
 
 def _is_app_shell(page: Any) -> bool:
-    """这个页面是不是本应用自己的界面（主窗口），而不是 agent 该驱动的那块视图。
-
-    判据有两类，覆盖应用窗口的两种加载方式（见 frontend-vue/electron/main.cjs）：
-
-    * ``file:`` —— 打包后主窗口 ``loadFile(dist/index.html)``，而且视图的导航白名单
-      只有 http / https / about:blank（见 ``browser-view.cjs`` 的
-      ``isAllowedNavigationUrl``），所以 file:// 页面必然是本应用界面；
-    * dev 服务器的 origin —— 开发模式主窗口 ``loadURL(DEV_URL)``，默认
-      ``http://localhost:5173``（``shared.cjs`` 的 ``DEFAULT_DEV_URL``），
-      可用 ``CHIRON_DEV_URL`` 覆盖。漏掉这一类，开发时就会把 agent 的导航
-      打到聊天界面上。
-
-    认错方向的代价很大 —— 把 agent 的导航打到主界面上，用户会看到整个聊天界面跳走。
-    """
     url = _page_url(page)
     if url.lower().startswith("file:"):
         return True
@@ -207,7 +135,6 @@ class _Tab:
 
 
 class BrowserManager:
-    """进程内 Playwright 浏览器 + 按用户隔离的 context。"""
 
     def __init__(self) -> None:
         self._pw: Any = None
@@ -217,15 +144,8 @@ class BrowserManager:
         self._active: dict[str, int] = {}
         self._next_tab = 1
         self._lock = asyncio.Lock()
-        #: 当前浏览器是否为 CDP 连上来的**别人的**浏览器。决定 close 的语义：
-        #: 连上来的不能 close()，那会把用户桌面端的视图一起关掉。
         self._cdp_attached = False
-        #: 当前回合是否离线。**默认 True（fail-closed）**：拦截器在页面创建时就
-        #: 挂上，而第一轮同步发生在 `_current()` 里；若默认放行，从建页到首次同步
-        #: 之间会有一个"策略还没读到"的窗口，而页面加载恰好就发生在这个窗口里。
         self._offline = True
-        #: 已挂过请求拦截的 context id。CDP 模式所有 owner 复用同一个 context，
-        #: 重复 `route()` 会让拦截器叠加执行。
         self._routed: set[int] = set()
 
     async def _ensure_browser(self) -> Any:
@@ -246,8 +166,6 @@ class BrowserManager:
             "false",
             "no",
         }
-        # 显式要求外部浏览器时直接拒绝：放行它等于让隔离与禁网静默失效。
-        # 必须在这里就失败（而不是"用了但没生效"），否则用户以为策略在保护他。
         requested = os.getenv("CHIRON_BROWSER_EXECUTABLE", "").strip()
         if requested:
             await self._pw.stop()
@@ -256,9 +174,6 @@ class BrowserManager:
 
         try:
             if cdp:
-                # CDP 是**优先路径但不是唯一路径**：桌面端会给出内嵌视图的端点，团队
-                # 模式 / 视图还没起来时端点不存在。退回自己 launch 在功能上完全等价，
-                # 只是用户看不见画面。
                 try:
                     self._browser = await self._pw.chromium.connect_over_cdp(cdp)
                     self._cdp_attached = True
@@ -269,9 +184,6 @@ class BrowserManager:
                     cdp = ""
                     self._browser = None
             if not cdp:
-                # 只用 Playwright 自带 Chromium：它是**我们启动**的进程，参数、profile、
-                # 生命周期全在手里，隔离分区与 webRequest 拦截才有落脚点。
-                # 刻意**不再**回落系统 Chrome/Edge —— 那是一条无法执行策略的路径。
                 self._browser = await self._pw.chromium.launch(headless=headless)
         except BrowserUnavailableError:
             await self._pw.stop()
@@ -291,15 +203,6 @@ class BrowserManager:
         return self._browser
 
     def _sync_policy(self) -> None:
-        """把当前回合的 network 策略同步到实例字段。
-
-        为什么不在拦截器里直接读 contextvar：Playwright 的 ``route`` 回调跑在它自己的
-        内部任务上，**不继承**工具调用时的 contextvar —— 在那里
-        ``policy_from_context()`` 会拿到默认策略（online），拦截器就永远形同虚设。
-        所以在每个进入浏览器的公开方法里先把策略"抄"到实例上，回调只读实例字段。
-
-        读取失败按离线处理：策略层故障不等于用户允许联网。
-        """
         try:
             self._offline = policy_from_context().offline
         except Exception:  # noqa: BLE001 — 判定期异常按最严口径兜底
@@ -307,16 +210,6 @@ class BrowserManager:
             self._offline = True
 
     async def _install_request_guard(self, ctx: Any) -> None:
-        """给这个 context 挂上请求级闸门（幂等）。
-
-        工具层的入口闸门只判断 ``navigate`` 的目标 URL，管不到页面加载后自己发出的
-        请求：``fetch`` / ``<img>`` / ``<script>`` / ``<iframe>`` / WebSocket 全都
-        绕过 ``browser_navigate``，直接把内网数据送出去。这是 offline 模式下真正
-        的数据外泄通道，必须在浏览器进程里拦。
-
-        CDP 模式下所有 owner 复用同一个 context，重复 ``route()`` 会让拦截器叠加
-        执行，因此用 ``id(ctx)`` 记账。
-        """
         key = id(ctx)
         if key in self._routed:
             return
@@ -336,8 +229,6 @@ class BrowserManager:
                     logger.error("browser request gate crashed: %s", url[:200], exc_info=True)
                     denial = "isolation_network_denied: request gate failed (fails closed)"
             if denial:
-                # 静默取消，不弹窗打断：被取消的请求在页面里表现为网络错误，
-                # 这正是"离线"应有的样子。日志留一条便于排查"为什么这张图不显示"。
                 logger.warning("offline policy blocked browser sub-request: %s", url[:200])
                 await route_ctx.abort()
                 return
@@ -348,7 +239,6 @@ class BrowserManager:
         except Exception:  # noqa: BLE001 — 老版本/特殊后端可能不支持
             logger.error("browser request guard could not be installed", exc_info=True)
 
-        # WebSocket 是独立的出网通道，不经过 route("**/*")（Playwright 1.48+）。
         ws_route = getattr(ctx, "route_web_socket", None)
         if ws_route is not None:
 
@@ -385,16 +275,6 @@ class BrowserManager:
             return ctx
 
     async def _adopt_or_create_context(self, browser: Any) -> Any:
-        """取一个能用的 BrowserContext。
-
-        CDP 模式下**必须复用**已有的 context，不能 new：连上来的浏览器里页面已经挂在
-        它的默认 context 上（那是用户眼前的那一块视图），新建 context 会得到一批用户
-        看不见的隐藏页面 —— 工具照样"成功"，屏幕上却什么都没发生。
-
-        自己 launch 的浏览器则相反：没有现成 context，必须新建。判据取
-        `browser.contexts` 是否非空，而不是看环境变量 —— 降级路径（CDP 连不上、
-        回落到 launch）也要走对。
-        """
         existing = list(getattr(browser, "contexts", []) or [])
         if existing:
             return existing[0]
@@ -405,16 +285,6 @@ class BrowserManager:
         return self._tabs[owner]
 
     def _adoptable_pages(self, ctx: Any) -> list[Any]:
-        """连上来的 context 里可被 agent 接管、且尚未登记的页面。
-
-        CDP 模式下 ``new_page()`` **一定**失败：Electron 的 DevTools 端点不实现
-        ``Target.createTarget``（报 ``Protocol error (Target.createTarget):
-        Not supported``）。用户眼前那块视图本来就已经作为页面挂在连上来的默认
-        context 上，所以这里只做"认领"，不新建。
-
-        跳过本应用自己的界面（``file:``）：认错方向的后果是把 agent 的导航打到
-        主界面上，用户会看到整个聊天界面跳走。
-        """
         taken = {id(tab.page) for tabs in self._tabs.values() for tab in tabs}
         pages: list[Any] = []
         for page in list(getattr(ctx, "pages", []) or []):
@@ -429,13 +299,9 @@ class BrowserManager:
         if self._cdp_attached:
             candidates = self._adoptable_pages(ctx)
             if not candidates:
-                # 已经有登记的 tab 还来建新的：桌面端一个会话只有一块视图，
-                # 这是"不支持"，不是"视图没了"，两者给的动作完全不同。
                 if self._tabs.get(owner):
                     raise BrowserUnavailableError(_single_view_message())
                 raise BrowserUnavailableError(_no_view_page_message())
-            # 优先已经加载过真实站点的那个：about:blank 是视图的初始态，
-            # 用户真正打开的页面才更可能是 agent 要操作的目标。
             loaded = [
                 p
                 for p in candidates
@@ -592,9 +458,6 @@ class BrowserManager:
         target = next((tab for tab in tabs if tab.id == tab_id), None)
         if target is None:
             raise BrowserUnavailableError(f"tab {tab_id} not found")
-        # CDP 模式下这个"标签"就是用户眼前那块视图，`page.close()` 会把它关掉。
-        # 与 `close()` 同一条口径：连上来的东西只能断开，不能销毁。这里只把它从
-        # 本进程的登记里摘掉，页面本身留给用户。
         if not self._cdp_attached:
             await target.page.close()
         self._tabs[owner] = [tab for tab in tabs if tab.id != tab_id]
@@ -604,14 +467,6 @@ class BrowserManager:
 
 
     async def close(self) -> None:
-        """释放浏览器资源。**CDP 模式下只断开连接，不关浏览器。**
-
-        这是本文件里最容易写错的一处：`Browser.close()` 在 CDP 连接下会关掉整个
-        被连的浏览器 —— 对桌面端来说就是"把用户正在看的那个窗口关掉"。而断开连接
-        （`Playwright.stop()`）不会。
-
-        自己 launch 的浏览器则必须真的 close，否则进程会留在后台。
-        """
         async with self._lock:
             browser = self._browser
             self._browser = None
@@ -628,7 +483,6 @@ class BrowserManager:
                     logger.debug("browser close failed", exc_info=True)
             if self._pw is not None:
                 try:
-                    # 无论是否 CDP，Playwright 自己都必须停：它会回收驱动进程。
                     await self._pw.stop()
                 except Exception:  # noqa: BLE001
                     logger.debug("playwright stop failed", exc_info=True)
@@ -636,14 +490,6 @@ class BrowserManager:
 
 
 class BrowserBackend(Protocol):
-    """浏览器后端的公开形状。
-
-    两个实现：服务端本地 Playwright（`BrowserManager`）与转给桌面客户端的
-    `DeviceBrowserBackend`。工具层只调这些方法，因此它们必须同形——
-    否则“换一个后端”会在运行时才暴露为 AttributeError。
-    用 Protocol 而不是抽象基类：两个实现不需要互相依赖，也不需要
-    改动继承关系，结构上一致即可。
-    """
 
     async def navigate(
         self, owner: str, url: str, tab_id: int | None = None
@@ -685,36 +531,15 @@ class BrowserBackend(Protocol):
 _manager: BrowserManager | None = None
 
 
-#: 本进程当前的项目归属（由 agent 循环按会话写入，见 set_device_project）。
-#:
-#: 为什么用模块级变量而不是每次工具调用重新查库：浏览器工具是热路径，每个 click 都
-#: 查一次数据库会把它变成 IO 型操作。归属在一次 run 内是稳定的，随上下文设置一次即可。
 _device_project: str = ""
 
 
 def set_device_project(project_id: str) -> None:
-    """告诉浏览器工具：本次 run 的项目归属。
-
-    空串 = 没有项目（纯聊天会话）。此时浏览器走服务端本地实现。
-    """
     global _device_project
     _device_project = str(project_id or "").strip()
 
 
 def _mgr() -> BrowserBackend:
-    """选择浏览器后端。
-
-    两条路径的边界很清楚：
-
-    * **桌面客户端项目**（有 `_device_project`）——交给用户自己的
-      `WebContentsView` 执行。服务端不起 Chromium，省下 100–300MB/会话，
-      而且 agent 操作的就是用户眼前那一块。
-    * **其余**（团队 Web、未归属项目、单机开发）——服务端本地 Playwright。
-
-    客户端不可用时**不静默回落**本地：那会让“省内存”在某些情况下
-    惄惄失效，而用户以为浏览器跑在自己机器上。错误会从工具层
-    原样返回，由上层提示用户打开桌面端。
-    """
     global _manager
     if _device_project:
         from app.config import settings
@@ -724,7 +549,6 @@ def _mgr() -> BrowserBackend:
         token = str(getattr(settings, "internal_token", "") or "")
         if base and token:
             return DeviceBrowserBackend(base, token, _device_project)
-        # 配置缺失不能静默降级：那会让“浏览器已下放”成为一个假象。
         raise BrowserUnavailableError(
             "device browser backend is not configured: gateway_internal_url / "
             "internal_token must be set for client-owned projects"
@@ -741,7 +565,6 @@ def _owner() -> str:
 
 
 def _validate_url(url: str) -> str | None:
-    """只允许 http/https；阻止 file/javascript/data 等本地/脚本路径。"""
     from urllib.parse import urlparse
 
     if urlparse(url).scheme.lower() not in ("http", "https"):
@@ -750,25 +573,13 @@ def _validate_url(url: str) -> str | None:
 
 
 def bind_manager(manager: BrowserManager | None) -> None:
-    """测试注入点；生产使用进程内单例。"""
     global _manager
     _manager = manager
 
 
-# ── 工具实现（工具名/参数保持旧契约） ─────────────────────────
 
 
 def _redirect_denial(result: dict[str, Any], tool_name: str) -> dict[str, Any] | None:
-    """**操作后**复查页面落点；``None`` = 落点合规。
-
-    只守"入口 URL"是不够的：一次 ``browser_click`` 或页面里的脚本就能把标签带到外网，
-    而紧接着的 ``browser_read`` / ``browser_screenshot`` 会把那个页面的内容原样送回
-    模型。修前这些出口不做任何复查，于是 offline 下"内网页面上点一个外链"就是完整的
-    数据外泄路径 —— 入口闸门对此完全无感。
-
-    只判 http(s)：``about:`` / ``data:`` / ``file:`` 不产生网络出口，本地文件边界由
-    路径工具与 ``_validate_url`` 负责，不该在这里被误伤（新开空白标签就是 about:blank）。
-    """
     url = result.get("url")
     if not isinstance(url, str) or not url:
         return None
@@ -778,8 +589,6 @@ def _redirect_denial(result: dict[str, Any], tool_name: str) -> dict[str, Any] |
     denial = _url_denial(url, tool_name)
     if not denial:
         return None
-    # 关键：**不返回页面内容**。read/screenshot 的正文此刻已在内存里，
-    # 回给模型就等于外泄已经发生。
     return {
         "error": denial,
         "error_code": "isolation_network_denied",
@@ -794,13 +603,6 @@ def _redirect_denial(result: dict[str, Any], tool_name: str) -> dict[str, Any] |
 
 
 def _url_denial(url: str, tool_name: str) -> str | None:
-    """``network=offline`` 下的地址闸门；``None`` = 放行。
-
-    **策略层故障一律按"只允许本机/内网"兜底**（fail-closed）。曾经这里在导入或判定
-    异常时返回 ``None`` 放行，理由是"策略是加固不是依赖"；但浏览器恰恰是把内网数据
-    送去外网的那个出口 —— 一次导入故障就等于把"禁网"整个关掉，而故障只留下一行
-    warning。导入已提到模块顶层：策略加载失败会在启动期暴露，而不是第一次点开网页时。
-    """
     try:
         return browser_url_denial(url, tool_name=tool_name)
     except Exception:  # noqa: BLE001 — 判定期异常按最严口径兜底
@@ -808,23 +610,14 @@ def _url_denial(url: str, tool_name: str) -> str | None:
         return fail_closed_browser_url_denial(url, tool_name=tool_name)
 
 
-# ── 每步高亮的旁路上报（P4） ─────────────────────────────────
-#
-# 桌面端起了一个只绑回环的高亮服务，主进程收到请求就在**用户眼前那块视图**里描边。
-# 三条设计约束，缺一条都会伤到主流程：
-#   1. **旁路**：高亮失败一律忽略。它只是"给人看的"，不该让 browser_click 失败；
-#   2. **超时极短**：主进程可能没在、可能卡住，不能因为它拖慢每一步；
-#   3. **不阻塞**：用独立短连接 + 200ms 超时，失败就当没发生。
 
 _HIGHLIGHT_TIMEOUT = 0.2
 
 
 async def _notify_highlight(action: str, *, selector: str = "", label: str = "") -> None:
-    """告诉桌面端"即将发生这一步"，由它在视图里描边。失败静默。"""
     url = (os.getenv("CHIRON_BROWSER_HIGHLIGHT_URL") or "").strip()
     token = (os.getenv("CHIRON_BROWSER_HIGHLIGHT_TOKEN") or "").strip()
     if not url or not token:
-        # 没有桌面端（团队模式 / 单测）：不是错误，直接跳过。
         return
     payload = json.dumps(
         {"token": token, "action": action, "selector": selector, "label": label}
@@ -851,14 +644,11 @@ async def browser_navigate(url: str, tab_id: int | None = None) -> dict[str, Any
     invalid = _validate_url(url)
     if invalid:
         return {"error": invalid}
-    # 禁网策略下浏览器仍可用，但只能去本机/内网。闸门放在这里而不是工具级：
-    # "禁用浏览器"和"别把数据送出去"是两回事，用户要的是后者。
     denial = _url_denial(url, "browser_navigate")
     if denial:
         return {"error": denial, "error_code": "isolation_network_denied", "tool": "browser_navigate"}
     await _notify_highlight("navigate", label=url)
     result = await _mgr().navigate(_owner(), url, tab_id)
-    # 最终落点可能已被服务端重定向带偏，按"操作后地址"再判一次。
     return _redirect_denial(result, "browser_navigate") or result
 
 
@@ -884,7 +674,6 @@ async def browser_read(selector: str, tab_id: int | None = None) -> dict[str, An
     if not selector:
         return {"error": "selector is required"}
     result = await _mgr().read(_owner(), selector, tab_id)
-    # 数据出口：页面若已在外网，正文不能在"读过之后"才拦。
     return _redirect_denial(result, "browser_read") or result
 
 
@@ -941,7 +730,6 @@ async def browser_tab_close(tab_id: int) -> dict[str, Any]:
     return await _mgr().tab_close(_owner(), tab_id)
 
 
-# ── 注册（11 个工具，名称/顺序与旧契约一致） ──────────────────
 
 _TOOL_DEFS: list[tuple[str, str, dict[str, Any], list[str], Any]] = [
     (

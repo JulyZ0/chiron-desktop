@@ -1,19 +1,4 @@
 <script setup lang="ts">
-/**
- * 首次运行引导（P1-10）：新装机按「配置模型 → 连通性 → 可选能力 → 第一条消息」走完，
- * 再进主界面。
- *
- * 三条设计约束（都来自"这份页面会被第一次打开软件的人看到"）：
- *  1. **每一步都能跳过**。装好就用是硬需求，任何一个组件今天不可用都不该把用户锁在引导里；
- *  2. **状态只从真实接口来**。模型看 `/v1/models`、连通性看 `/v1/system/components`、
- *     能力看 `/v1/kb` 与 `/v1/system/workspace-isolation` —— 不读上一次的界面缓存，
- *     否则用户会在"看起来已就绪"的引导里反复撞墙；
- *  3. **进度按 userId 隔离**，存在 localStorage（见 `api/welcomeStatus.ts`）。
- *     引导是"本机 + 本账号"的一次性体验，不需要后端新表。
- *
- * 与自动跳转的分工：跳不跳由路由守卫判定（有登录、无模型、未 done），本页只负责
- * "到了之后怎么走"。守卫判定的缓存见 `shouldAutoEnterWelcome` 的 30s TTL 注释。
- */
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { Button, Spin } from 'ant-design-vue'
@@ -26,7 +11,6 @@ import {
 import { useI18n } from 'vue-i18n'
 import type { LlmModel } from '../api'
 import { useAuthStore } from '../stores/auth'
-// 第一步之后常驻的自检面板（P1-9）：与首页抽屉 / 设置顶部共用同一个组件与单例数据源
 import SelfCheckPanel from '../components/health/SelfCheckPanel.vue'
 import {
   WELCOME_STEPS,
@@ -49,8 +33,6 @@ const { t } = useI18n()
 const router = useRouter()
 const auth = useAuthStore()
 
-// 进度按 userId 隔离：身份异步到达（本地会话 / profile 拉取）时重新读一次，
-// 否则会把上一位用户的进度当成自己的。
 const userId = computed(() => auth.user?.id ?? '')
 const progress = ref<WelcomeProgress>(loadWelcomeProgress(userId.value))
 watch(userId, id => {
@@ -61,12 +43,6 @@ const currentStep = computed<WelcomeStepId>(() => progress.value.step)
 const currentIndex = computed(() => Math.max(0, WELCOME_STEPS.indexOf(currentStep.value)))
 const finished = computed(() => progress.value.done)
 
-/**
- * 步骤 id（camelCase，同时是存储键）→ 文案 key 的映射。
- *
- * 不直接拼 `welcome.step_${step}`：`firstMessage` 的文案 key 是 `step_first_message`，
- * 拼字符串会得到一个永远命不中的键（界面上显示原始 key）。
- */
 const STEP_LABEL_KEYS: Record<WelcomeStepId, string> = {
   models: 'welcome.step_models',
   connectivity: 'welcome.step_connectivity',
@@ -78,7 +54,6 @@ function stepLabel(step: WelcomeStepId): string {
   return t(STEP_LABEL_KEYS[step])
 }
 
-/** 三组探测各自的状态机：idle = 还没查，loading = 查询中，ready = 有结果（成功或失败） */
 type ProbeState = 'idle' | 'loading' | 'ready'
 
 const modelsState = ref<ProbeState>('idle')
@@ -111,7 +86,6 @@ async function loadCapabilities(): Promise<void> {
   capabilitiesState.value = 'ready'
 }
 
-/** 只在进入某一步时按需探测：先让第 1 步尽快出结果，不把四个请求堆在启动路径上 */
 function ensureStepData(step: WelcomeStepId): void {
   if (step === 'models' && modelsState.value === 'idle') void loadModels()
   if (step === 'connectivity' && connectivityState.value === 'idle') void loadConnectivity()
@@ -127,12 +101,6 @@ const connectivityReady = computed(
   () => connectivityState.value === 'ready' && connectivity.value?.allUp === true,
 )
 
-/**
- * "完成"按钮是否可用。
- *
- * 只有前两步有硬性条件（模型必须存在、必需组件必须健康）：第 3 步是可选能力，
- * 第 4 步只是跳转。条件不满足时用户仍然可以跳过，不会被卡住。
- */
 const canAdvance = computed(() => {
   if (currentStep.value === 'models') return modelsReady.value
   if (currentStep.value === 'connectivity') return connectivityReady.value
@@ -176,12 +144,6 @@ function stepReachable(step: WelcomeStepId): boolean {
   return index >= 0 && index <= currentIndex.value
 }
 
-/**
- * 记录当前步的结局并前进。
- *
- * 最后一步（第一条消息）不再停留在本页：完成 → `/chat`，跳过 → `/`。
- * 两种结局都写 done，因此此后不会再被守卫自动拉回引导。
- */
 function finishCurrentStep(status: WelcomeStepStatus): void {
   const step = currentStep.value
   progress.value = markWelcomeStep(userId.value, step, status)
@@ -202,7 +164,6 @@ function prevStep(): void {
   goToStep(WELCOME_STEPS[currentIndex.value - 1])
 }
 
-/** 跳过全部：把四步都记成 skipped 并回首页 —— 跳过也是"走完"，不能反复弹 */
 function skipAll(): void {
   for (const step of WELCOME_STEPS) {
     progress.value = markWelcomeStep(userId.value, step, 'skipped')
@@ -220,7 +181,6 @@ function restart(): void {
 }
 
 function openModels(): void {
-  // 用户在 /models 存完模型回到首页时，守卫不该还拿着"没有模型"的旧缓存把人弹回引导
   invalidateWelcomeModelCache()
   void router.push('/models')
 }
@@ -286,7 +246,6 @@ function openModels(): void {
     </template>
 
     <template v-else>
-      <!-- 步骤导航：已完成/已到达的步骤可回看；尚未到达的置灰（键盘仍可聚焦，故用 disabled） -->
       <nav
         class="welcome-steps-wrap"
         :aria-label="t('welcome.steps_label')"
@@ -320,7 +279,6 @@ function openModels(): void {
         class="welcome-card"
         aria-live="polite"
       >
-        <!-- ① 模型 -->
         <div
           v-if="currentStep === 'models'"
           data-testid="welcome-panel-models"
@@ -387,7 +345,6 @@ function openModels(): void {
           </div>
         </div>
 
-        <!-- ② 连通性 -->
         <div
           v-else-if="currentStep === 'connectivity'"
           data-testid="welcome-panel-connectivity"
@@ -483,7 +440,6 @@ function openModels(): void {
           </div>
         </div>
 
-        <!-- ③ 可选能力 -->
         <div
           v-else-if="currentStep === 'capabilities'"
           data-testid="welcome-panel-capabilities"
@@ -536,7 +492,6 @@ function openModels(): void {
           </div>
         </div>
 
-        <!-- ④ 第一条消息 -->
         <div
           v-else
           data-testid="welcome-panel-firstMessage"
@@ -564,9 +519,6 @@ function openModels(): void {
         </div>
       </section>
 
-      <!-- 系统自检（P1-9）：走完第一步后常驻显示（折叠）。
-           只在引导进行中出现 —— 完成态那一屏保持"只看结果"，且已完成的用户
-           再进来时不该有任何额外探测（见 WelcomeView.spec 的"不探测"用例）。 -->
       <SelfCheckPanel
         v-if="currentIndex >= 1"
         class="welcome-selfcheck"
@@ -590,7 +542,6 @@ function openModels(): void {
 </template>
 
 <style scoped>
-/* 单栏 + 限宽：引导页在任何窗口宽度下都只有一条阅读线，窄屏不折叠成卡片墙 */
 .welcome-page {
   display: flex;
   flex-direction: column;
@@ -643,7 +594,6 @@ function openModels(): void {
   outline-offset: 1px;
 }
 
-/* ── 步骤导航 ── */
 .welcome-steps {
   display: flex;
   flex-wrap: wrap;
@@ -704,7 +654,6 @@ function openModels(): void {
   font-size: var(--fs-sm);
 }
 
-/* ── 卡片 ── */
 .welcome-card {
   padding: var(--space-6);
   border: var(--hairline-width) solid var(--border-default);
@@ -747,7 +696,6 @@ function openModels(): void {
   flex: none;
 }
 
-/* ── 组件清单 ── */
 .component-list {
   display: grid;
   gap: var(--space-1);
@@ -777,7 +725,6 @@ function openModels(): void {
   color: var(--text-tertiary);
 }
 
-/* ── 能力行 ── */
 .cap-row {
   display: flex;
   flex-wrap: wrap;
@@ -806,7 +753,6 @@ function openModels(): void {
   color: var(--warning);
 }
 
-/* ── 操作区 ── */
 .welcome-actions {
   display: flex;
   flex-wrap: wrap;
@@ -829,7 +775,6 @@ function openModels(): void {
   font-size: var(--fs-xs);
 }
 
-/* ── 完成态 ── */
 .welcome-done {
   text-align: center;
 }
@@ -841,7 +786,6 @@ function openModels(): void {
   margin: var(--space-3) 0 var(--space-2);
 }
 
-/* 窄屏：单栏、跳过按钮不再绝对定位（否则会压住标题） */
 @media (max-width: 640px) {
   .welcome-page {
     padding: var(--space-5) var(--space-4) var(--space-12);

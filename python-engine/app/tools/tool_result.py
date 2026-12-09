@@ -1,10 +1,3 @@
-"""read_tool_result —— 取回被结构摘要替换掉的工具结果原文。
-
-与 ``read_subagent_result`` 同构：当某个工具结果超过阈值时，进上下文的只是一段**结构摘要** +
-``result_ref``；细节由本工具按需分段取回。于是"大结果"从「截断即丢失」变成「可查」——
-这也是模型不必重复调用同一个工具去拿同样内容的前提。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -15,7 +8,6 @@ from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
-#: 单次返回上限：**分段取是刻意的** —— 否则"取回"就等于又一次把大结果灌进上下文
 DEFAULT_LIMIT = 8000
 MAX_LIMIT = 32000
 
@@ -23,7 +15,6 @@ MAX_LIMIT = 32000
 async def read_tool_result(
     result_ref: str, offset: int = 0, limit: int = DEFAULT_LIMIT
 ) -> dict[str, Any]:
-    """取回先前工具结果的原文（支持 offset/limit 分段）。"""
     ref = (result_ref or "").strip()
     if not ref:
         return {"error": "result_ref is required"}
@@ -79,6 +70,5 @@ registry.register(
         "required": ["result_ref"],
     },
     handler=read_tool_result,
-    # G15：只读取回 ⇒ 可并发（它同时是 spill 的豁免工具，理由见 spill.py）。
     concurrency_safe=True,
 )

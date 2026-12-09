@@ -8,13 +8,10 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
-// AtomicRedis wraps a RedisClient and supports atomic hot-swapping.
-// All RedisClient methods delegate to the current backend via atomic load.
 type AtomicRedis struct {
 	current atomic.Pointer[RedisClient]
 }
 
-// NewAtomicRedis creates an AtomicRedis with the given initial backend.
 func NewAtomicRedis(initial RedisClient) *AtomicRedis {
 	a := &AtomicRedis{}
 	a.current.Store(&initial)
@@ -24,7 +21,6 @@ func NewAtomicRedis(initial RedisClient) *AtomicRedis {
 func (a *AtomicRedis) load() RedisClient {
 	p := a.current.Load()
 	if p == nil {
-		// 未初始化时返回 nil 而非 panic，调用方已处理 nil 情况
 		return nil
 	}
 	return *p
@@ -138,12 +134,10 @@ func (a *AtomicRedis) ForEachMaster(ctx context.Context, fn func(ctx context.Con
 	return a.load().ForEachMaster(ctx, fn)
 }
 
-// Swap atomically replaces the underlying RedisClient backend.
 func (a *AtomicRedis) Swap(new RedisClient) {
 	a.current.Store(&new)
 }
 
-// Mode returns the type name of the current backend: "single", "cluster", "sentinel", or "unknown".
 func (a *AtomicRedis) Mode() string {
 	switch a.load().(type) {
 	case *SingleRedis:
@@ -157,7 +151,6 @@ func (a *AtomicRedis) Mode() string {
 	}
 }
 
-// LoadRaw returns the current underlying RedisClient (for inspection).
 func (a *AtomicRedis) LoadRaw() RedisClient {
 	return a.load()
 }

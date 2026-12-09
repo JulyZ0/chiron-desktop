@@ -8,20 +8,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-// 执行审计的**集中摄取**（N4）：引擎与独立沙箱服务把各自的 `exec_audit` 记录送到网关，
-// 统一落到同一条审计流（`db.AuditLog` → Redis Stream `audit:events`）。
-//
-// 为什么需要它：多副本部署里每个引擎实例（以及 S5e 的沙箱服务）各有自己的落盘目录 ——
-// 排障时"只看得见本机那份"。集中摄取让审计回到一处可查（也是 S5e-2 的验收依赖）。
-//
-// 端点：POST /v1/internal/audit/exec（内部令牌；由引擎/沙箱服务调用）
-//
-//	请求：{"records": [{tenant_id, user_id, session_id, tool, command, outcome,
-//	                    exit_code, reason, duration_ms, ts, instance}]}
-//	响应：{"accepted": N}
-//
-// 语义：**逐条校验、部分接受** —— 缺 `tool` 或 `outcome` 的记录跳过并计入 `skipped`，
-// 而不是整批 400（一条坏记录不该让整批审计丢失）。空批次 / 超过上限才是 400。
 const (
 	execAuditMaxBatch        = 500
 	execAuditCommandMaxChars = 500
@@ -45,7 +31,6 @@ type execAuditBatch struct {
 	Records []execAuditRecord `json:"records"`
 }
 
-// ExecAuditIngestHandler 是执行审计集中摄取入口。
 func ExecAuditIngestHandler(w http.ResponseWriter, r *http.Request) {
 	var body execAuditBatch
 	if err := DecodeJSON(w, r, &body); err != nil {
@@ -102,7 +87,6 @@ func ExecAuditIngestHandler(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]any{"accepted": accepted, "skipped": skipped})
 }
 
-// truncateRunes 按**字符**截断（不是字节）：命令里常见多字节字符，按字节截会切出乱码。
 func truncateRunes(s string, limit int) string {
 	runes := []rune(s)
 	if len(runes) <= limit {

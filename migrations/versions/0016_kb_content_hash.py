@@ -1,16 +1,3 @@
-"""knowledge_documents.content_sha256 for cross-session dedupe.
-
-Revision ID: 0016_kb_content_hash
-Revises: 0015_kb_status_normalize
-Create Date: 2026-11-27
-
-同一个文件被重复导入（批量选文件夹、换个人再传一次）时，库里会出现多条内容完全
-相同的文档：索引重复烧 token，检索也会返回同一段内容的多个副本。这里为文档增加
-内容哈希列，上传收尾阶段按 (tenant, kb, sha256) 判重。
-
-幂等：列/索引不存在时才创建，重跑安全。
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

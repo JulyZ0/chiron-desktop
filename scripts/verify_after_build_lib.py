@@ -1,61 +1,4 @@
 #!/usr/bin/env python3
-"""重建后的自动验收（P0-1）—— 对着**已经跑起来的**桌面本地栈逐项断言。
-
-## 为什么要有它
-
-重建（打包 / 换版本 / 改完引擎后重新安装）最怕的是"界面能打开"这种弱证据：
-窗口起来了，但依赖页 502、计费全 0、分享页白屏、隔离悄悄降级 —— 这些都不会
-让应用启动失败，只会让用户在两天后撞上。本脚本把"重建后必须成立的事实"写成
-可执行的断言，一条命令给出 PASS/FAIL/SKIP 加**下一步该去哪里查**。
-
-## 运行前提
-
-本机桌面应用**已经启动**（本地模式），且 `runtime-state.json` 存在：
-
-    %APPDATA%\\gh_JulyZ0_chiron\\local\\runtime-state.json
-
-端口一律从状态文件读，不接受手填 —— 桌面栈的网关/引擎端口是**随机**的，
-写死一个默认值只会在下次启动时指向空气。
-
-## 断言清单（与任务 P0-1 的 a–f 一一对应）
-
-| id | 端点 | 判据 |
-| --- | --- | --- |
-| 0a | runtime-state.json | 可读、schema=1、gatewayPort 合法 |
-| g | `--resources` 指向的 `resources/`（磁盘） | xerj 存在且可执行、`<platform>/chromium-*` 存在；**排在 `/ready` 之前** |
-| 0b | GET /ready → POST /v1/auth/session | 栈就绪（PG/Redis up）且拿到 owner 会话 |
-| a | GET /v1/admin/deps/list | 200 且 `tool` ∈ {uv, pip} 且 `packages` 非空 |
-| b | GET /v1/system/isolation | `effective` 与 `requested` 一致且不低于 floor；`restricted` 不可用即 FAIL |
-| c | GET /v1/billing/usage?range=90d | `total_input` > 0（0 恒等于"SUM 聚合坏了"） |
-| c' | GET /v1/admin/billing/price-coverage | **只提示**未定价模型，不计 FAIL |
-| d | GET /v1/shares → 匿名 GET /s/<token> | 200 且含 `<div id="app"`；无分享则 SKIP |
-| e | GET /v1/subagent/runs → GET /v1/models | 路由在册；模型列表非空并报默认模型 |
-| f | GET /v1/admin/diagnostics/summary | 逐项报告 `checks[].status`（只读，不判失败） |
-
-## 三条硬规矩
-
-1. **绝不打印 token**。会话换来的 Bearer 只活在内存里；任何要回显的文本都先过
-   `redact()`，`--json` 报告里也不含该字段（有单测钉住）。
-2. **判据是纯函数**。所有 IO（HTTP / 读文件）与"这算 PASS 还是 FAIL"分开，
-   后者留在 `judge_*` 里 —— 测试注一个假 transport 就能覆盖每个分支。
-3. **端点读不到 ≠ 断言失败**。SKIP 表示"这次没条件验"（没有分享、没有子 Agent
-   run），必须与 FAIL 分开计数；否则一次"没数据"会把重建判成坏的。
-
-## 退出码
-
-* `0` —— 没有 FAIL（可以有 SKIP/INFO）；
-* `1` —— 至少一条断言 FAIL（含"`/ready` 连得上但依赖 down"：那是重建缺陷）；
-* `2` —— 环境不具备：状态文件缺失/损坏、网关端口连不上（应用没启动）、换不到会话。
-
-## 用法
-
-    python scripts/verify_after_build_lib.py              # 人读输出
-    python scripts/verify_after_build_lib.py --json       # 机器可读
-    python scripts/verify_after_build_lib.py --runtime-state D:/tmp/runtime-state.json --base-url http://127.0.0.1:8080
-
-`scripts/verify-after-build.ps1`（Windows）与 `scripts/verify-after-build.sh`
-（git-bash）是同一份实现的两个壳，行为与输出逐字一致。
-"""
 
 from __future__ import annotations
 
@@ -73,60 +16,36 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-#: 状态文件的格式版本。与 `frontend-vue/electron/runtime-state.cjs::STATE_SCHEMA`
-#: 是同一个数：读不懂的版本一律拒绝，绝不"猜字段"。
 STATE_SCHEMA = 1
 
-#: Electron userData 的目录名（契约 §5 默认 `gh_JulyZ0_chiron`；可被
-#: `CHIRON_DESKTOP_USER_DATA_DIR_NAME` 覆盖，只接受单段目录名）。
 APP_DIR_NAME = (
     os.environ.get("CHIRON_DESKTOP_USER_DATA_DIR_NAME", "").strip()
     or "gh_JulyZ0_chiron"
 )
 
-#: 本地模式的数据子目录（contracts.md）与状态文件名。
 LOCAL_DIR_NAME = "local"
 STATE_FILENAME = "runtime-state.json"
 
-#: 检出的四态。INFO 与 SKIP 都不影响退出码，区别是"看到了事实"与"没条件验"。
 PASS, FAIL, SKIP, INFO = "PASS", "FAIL", "SKIP", "INFO"
 _STATUS_ORDER = (PASS, FAIL, SKIP, INFO)
 
-#: 请求预算（秒）。deps 走 `pip list` / `uv pip list`，引擎侧自己的上限是 30s
-#: （`python-engine/app/api/deps.py::LIST_TIMEOUT_SECONDS`），所以这里必须比它长，
-#: 否则我们会先超时、把"引擎慢慢算出来了"误报成"引擎不可达"。
 DEFAULT_TIMEOUT = 30.0
 DEPS_TIMEOUT = 90.0
 
-#: 分享页断言要看到的最小 SPA 骨架（`frontend-vue/index.html` 里的挂载点）。
-#: 只认 `<div id="app"`，退一步也接受 `id="app"`（打包压缩会改写空白）。
 SPA_MARKERS = ('<div id="app"', 'id="app"')
 
-#: 响应体回显上限：错误信息够定位就行，整页日志塞进报告只会淹掉结论。
 BODY_PREVIEW = 400
 
-#: 形似 JWT 的三段式长串（每段至少 8 个 URL-safe 字符）。用于 `_redact_jwt`。
 _JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 
 
 class StateError(RuntimeError):
-    """runtime-state 不可用（缺失 / 坏 JSON / 版本不认识 / 端口非法）。
-
-    单独一个异常类型而不是 `ValueError`：调用方要能把"状态文件问题"直接映射成
-    退出码 2（环境不具备），与"断言失败"（退出码 1）分开。
-    """
+    pass
 
 
-# ── runtime-state 解析 ──────────────────────────────────────────────────
 
 
 def default_runtime_state_path(env: dict[str, str] | None = None) -> str:
-    """按桌面壳的同一优先级给出状态文件路径。
-
-    顺序与 `frontend-vue/electron/config.cjs::userDataDir` 一致：
-    `CHIRON_DESKTOP_USER_DATA` 覆盖优先，其次 Windows 的 `APPDATA`。
-    非 Windows 上 `APPDATA` 不存在时返回空串，由调用方给出可操作的报错。
-    """
     env = dict(os.environ if env is None else env)
     override = str(env.get("CHIRON_DESKTOP_USER_DATA") or "").strip()
     if override:
@@ -141,11 +60,6 @@ def resolve_runtime_state_path(
     cli_path: str | None = None,
     env: dict[str, str] | None = None,
 ) -> str:
-    """决定读哪个状态文件：命令行 > 环境变量 > 默认位置。
-
-    `CHIRON_VERIFY_RUNTIME_STATE` 单独一个变量名（不复用应用自己的），是为了让
-    "验收脚本指向一份拷出来的状态文件"这件事不改变应用的行为。
-    """
     env = dict(os.environ if env is None else env)
     for candidate in (cli_path, env.get("CHIRON_VERIFY_RUNTIME_STATE")):
         if candidate and str(candidate).strip():
@@ -154,11 +68,6 @@ def resolve_runtime_state_path(
 
 
 def parse_runtime_state(text: str) -> dict[str, Any]:
-    """把状态文件的文本解析成端口表；任何不可用都抛 `StateError`（带 next step）。
-
-    不提供"缺字段就用 8080"的兜底：端口是随机的，猜一个只会把"应用没起来"变成
-    "连接被拒绝"，而后者更难看懂。
-    """
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as exc:
@@ -191,7 +100,6 @@ def parse_runtime_state(text: str) -> dict[str, Any]:
 
 
 def load_runtime_state(path: str) -> dict[str, Any]:
-    """读 + 解析状态文件。读不到时把"该看哪里"写进报错。"""
     if not path:
         raise StateError(
             "找不到 %APPDATA%：请用 --runtime-state 指定状态文件，"
@@ -226,12 +134,10 @@ def _as_port(value: Any) -> int | None:
     return port if 1 <= port <= 65535 else None
 
 
-# ── 请求组装（纯函数）──────────────────────────────────────────────────
 
 
 @dataclass
 class HttpResult:
-    """一次 HTTP 往返的结果。`status=None` 表示连接层就失败了（见 `error`）。"""
 
     status: int | None
     payload: Any = None
@@ -245,7 +151,6 @@ class HttpResult:
 
 @dataclass
 class Request:
-    """待发请求。拆成数据而不是直接发，是为了让测试能逐字段断言。"""
 
     method: str
     url: str
@@ -254,8 +159,6 @@ class Request:
 
 
 def build_base_url(gateway_port: int) -> str:
-    """网关基址。**固定 127.0.0.1**：loopback 免口令那条闸门只认 loopback 来源，
-    换成 `localhost` 在解析出 `::1` 时反而会被判成非本机（取决于 hosts 与绑定族）。"""
     return f"http://127.0.0.1:{int(gateway_port)}"
 
 
@@ -267,7 +170,6 @@ def build_request(
     body: Any = None,
     anonymous: bool = False,
 ) -> Request:
-    """组装一条请求。`anonymous=True` 时**不带**任何凭据（分享页就是这么被验的）。"""
     headers = {"Accept": "application/json"}
     data = None
     if body is not None:
@@ -279,22 +181,15 @@ def build_request(
 
 
 def build_session_request(base_url: str) -> Request:
-    """换取 owner 会话的请求：`POST /v1/auth/session`（loopback 免口令）。"""
     return build_request(base_url, "/v1/auth/session", method="POST", body={}, anonymous=True)
 
 
 def build_page_request(base_url: str, share_token: str) -> Request:
-    """匿名打开分享页 `/s/<token>`：显式不带 Authorization，模拟"链接发给别人"。"""
     token = str(share_token or "").strip()
     return build_request(base_url, "/s/" + token, anonymous=True)
 
 
 def redact(text: Any, secrets: Any = ()) -> str:
-    """回显前洗一遍：把已知凭据与形似 JWT 的内容替换掉。
-
-    两道都留着：`secrets` 是精确的已知值，正则兜住"错误体里带了别人的 token"
-    （例如上游把请求头原样回显）。宁可多遮，不可漏一次。
-    """
     out = str(text if text is not None else "")
     for secret in secrets or ():
         secret = str(secret or "")
@@ -304,37 +199,21 @@ def redact(text: Any, secrets: Any = ()) -> str:
 
 
 def _redact_jwt(text: str) -> str:
-    """兜住"别人把令牌回显进错误体"：形如 `a.b.c` 的长串一律遮掉。
-
-    不能按空格切词再判断前缀：真实日志里它总带着前缀（`token=eyJ...`、
-    `Bearer eyJ...`、`Authorization: Bearer eyJ...`），按 token 边界匹配才可靠。
-    """
     return _JWT_RE.sub("***", text)
 
 
 def preview(text: str, limit: int = BODY_PREVIEW) -> str:
-    """截断一段回显文本。"""
     body = " ".join(str(text or "").split())
     return body if len(body) <= limit else body[:limit] + "…"
 
 
 def envelope_data(payload: Any) -> Any:
-    """剥掉网关的 `{success, data}` 外壳；没有外壳就原样返回。
-
-    脱敏中间件（`internal/api/sanitize_response.go`）会把 `/v1/admin/` 下**字段名
-    含 key/secret/token 等子串**的值替换成 `********`，所以这里不假设字段值可信。
-    """
     if isinstance(payload, dict) and "data" in payload:
         return payload.get("data")
     return payload
 
 
 def pick_token(payload: Any) -> str:
-    """从会话响应里取 Bearer。取不到（或已被脱敏成 `********`）返回空串。
-
-    脱敏后的 `********` **必须当成"没有 token"**：它不是凭据，拿它去打后续接口
-    只会得到一串 401，而真正的病因（脱敏名单把 token 列了进去）会被埋掉。
-    """
     data = envelope_data(payload)
     if isinstance(data, dict):
         token = data.get("token")
@@ -346,7 +225,6 @@ def pick_token(payload: Any) -> str:
 
 
 def pick_default_model(settings_payload: Any) -> str:
-    """从 `GET /v1/admin/settings?category=python` 的响应里取 `default_model`。"""
     data = envelope_data(settings_payload)
     config = data.get("config") if isinstance(data, dict) else None
     if isinstance(config, dict):
@@ -356,12 +234,10 @@ def pick_default_model(settings_payload: Any) -> str:
     return ""
 
 
-# ── 判定（纯函数，逐项对应任务 a–f）────────────────────────────────────
 
 
 @dataclass
 class Check:
-    """清单里的一行：状态 + 结论 + **下一步去哪里查** + 机器可读证据。"""
 
     id: str
     title: str
@@ -384,7 +260,6 @@ class Check:
 
 
 def _http_failure(result: HttpResult, base_hint: str) -> str:
-    """把"请求没成功"翻译成一句带证据的话（供 FAIL 的 detail 用）。"""
     if result.error:
         return f"请求失败：{preview(result.error)}"
     status = result.status
@@ -393,7 +268,6 @@ def _http_failure(result: HttpResult, base_hint: str) -> str:
 
 
 def judge_state(state: dict[str, Any]) -> Check:
-    """0a：状态文件本身就是第一条断言（端口错，后面全是噪音）。"""
     engine_port = state.get("enginePort")
     detail = f"gatewayPort={state['gatewayPort']}"
     if engine_port:
@@ -416,11 +290,6 @@ def judge_state(state: dict[str, Any]) -> Check:
 
 
 def judge_ready(result: HttpResult) -> Check:
-    """0b 前半：`GET /ready` 证明端口上跑的是**我们的**栈，且 PG/Redis 都 up。
-
-    只看端口通不够 —— 强杀后端口会被别的程序复用（`runtime-state.cjs` 的注释
-    里写了同一件事），ready 里的两个依赖状态才是"这是我们的栈"的证据。
-    """
     if not result.ok:
         return Check(
             id="0b",
@@ -453,7 +322,6 @@ def judge_ready(result: HttpResult) -> Check:
 
 
 def judge_session(result: HttpResult, secrets: Any = ()) -> Check:
-    """0b 后半：换取 owner 会话。**只看"有没有 token"，绝不回显它**。"""
     title = "owner 会话（POST /v1/auth/session）"
     if not result.ok:
         hint = _session_hint(result.status)
@@ -489,7 +357,6 @@ def judge_session(result: HttpResult, secrets: Any = ()) -> Check:
 
 
 def _session_hint(status: int | None) -> str:
-    """把会话端点的失败码翻译成"下一步查哪里"。"""
     if status == 404:
         return (
             "端点未注册：网关须以 LOCAL_BOOTSTRAP=1 启动（internal/api/routes_auth.go），"
@@ -508,12 +375,6 @@ def _session_hint(status: int | None) -> str:
 
 
 def judge_deps(result: HttpResult) -> Check:
-    """a：依赖通道。`tool` 必须是 uv 或 pip，清单不能空。
-
-    为什么把 `tool=metadata` 判成 FAIL：那是引擎"两个工具都跑不了"的降级路径
-    （`python-engine/app/api/deps.py::list_packages` 的 degraded 分支），页面能看，
-    但装/卸/回滚全都做不了 —— 重建产物缺 uv 就是这么暴露的。
-    """
     title = "依赖通道（/v1/admin/deps/list）"
     hint_base = (
         "看 internal/api/deps_admin.go::List → python-engine/app/api/deps.py::list_packages；"
@@ -567,14 +428,6 @@ def judge_deps(result: HttpResult) -> Check:
 
 
 def judge_isolation(result: HttpResult, require_restricted: bool = True) -> Check:
-    """b：隔离档位。三条判据，任一命中即 FAIL（而不是抛异常把脚本打断）：
-
-    1. `effective` 与 `requested` 不一致（被降级）或跌破 `floor`；
-    2. `restricted` 不可用（`unavailable_reasons.restricted` 有内容）——
-       任务 P0-1 明确要求这一条给 FAIL；本机不打算用该档位时加
-       `--ignore-restricted`，本项转 PASS 并在 note 里留下原因；
-    3. 响应结构不认识（缺 effective/requested）—— 那说明网关与引擎的契约漂了。
-    """
     title = "隔离档位（/v1/system/isolation）"
     hint_base = (
         "看 python-engine/app/isolation/__init__.py::status 与 internal/api/routes_proxy.go 的 "
@@ -658,13 +511,6 @@ def judge_isolation(result: HttpResult, require_restricted: bool = True) -> Chec
 
 
 def judge_usage(result: HttpResult) -> Check:
-    """c：计费总量。`total_input=0` 是"SUM 聚合坏了"的**判据**，不是"还没用过"。
-
-    证据链：`total_calls > 0` 说明记账行在，`zero_token_events` 很小说明那些行本该
-    带 token —— 于是 total_input 为 0 只可能是聚合/扫描把 bigint 读丢了
-    （`internal/api/billing_usage.go::usageDaily` 的 `::bigint` cast 与
-    `db.FetchAll` → `intOf` 的 numeric 分支）。
-    """
     title = "计费用量（/v1/billing/usage）"
     hint_base = (
         "直查库：SELECT count(*), sum(input_tokens), sum(output_tokens) FROM usage_events "
@@ -711,7 +557,6 @@ def judge_usage(result: HttpResult) -> Check:
 
 
 def judge_price_coverage(result: HttpResult) -> Check:
-    """c'：价格覆盖率。**只提示，不计 FAIL** —— 缺价是运营补数据的事，不是重建坏了。"""
     title = "价格覆盖率（/v1/admin/billing/price-coverage，仅提示）"
     if not result.ok:
         return Check(
@@ -754,7 +599,6 @@ def judge_price_coverage(result: HttpResult) -> Check:
 
 
 def judge_shares(result: HttpResult) -> tuple[Check, str]:
-    """d 前半：取一条有效分享。没有就 SKIP —— "没有分享"不等于"分享坏了"。"""
     title = "分享链接（/v1/shares）"
     hint = (
         "分享行由 internal/api/share.go 写入 conversation_shares（user_id + 未撤销 + 未过期）；"
@@ -796,12 +640,6 @@ def judge_shares(result: HttpResult) -> tuple[Check, str]:
 
 
 def judge_share_page(result: HttpResult) -> Check:
-    """d 后半：匿名打开 `/s/<token>`，必须是 200 且含 SPA 挂载点。
-
-    这一项验的是"静态托管 + SPA 兜底"这条**打包物**链路（`/s/` 是客户端路由，
-    网关回 index.html 由它接管），而不是分享内容本身 —— 内容有独立的 JSON 端点
-    `GET /v1/share/{id}`，本脚本不做（它需要真实分享数据才能命中）。
-    """
     title = "分享页（匿名 GET /s/<token>）"
     if not result.ok:
         return Check(
@@ -834,11 +672,6 @@ def judge_share_page(result: HttpResult) -> Check:
 
 
 def judge_subagent_runs(result: HttpResult) -> Check:
-    """e 前半：`/v1/subagent/runs` 路由在册。**无运行记录是 SKIP，不是 FAIL**。
-
-    实际派发需要用户在界面里触发一次子 Agent —— 脚本不做这件事（那要真调模型、
-    真要花 token）。这里只证明"路由没缺、鉴权没挡"。
-    """
     title = "子 Agent 路由（/v1/subagent/runs）"
     if result.status == 404:
         return Check(
@@ -874,7 +707,6 @@ def judge_subagent_runs(result: HttpResult) -> Check:
 
 
 def judge_models(result: HttpResult, default_model: str = "") -> Check:
-    """e 后半：模型列表非空 + 报默认模型（派发链路的下游前提）。"""
     title = "模型列表（/v1/models）"
     if not result.ok:
         return Check(
@@ -908,13 +740,6 @@ def judge_models(result: HttpResult, default_model: str = "") -> Check:
 
 
 def judge_diagnostics(result: HttpResult) -> Check:
-    """f：诊断摘要。只报告 `checks[].status`，不改写退出码。
-
-    顺手抓一个真实坑：`/v1/admin/` 在脱敏白名单里，而 `key` 是**子串**匹配的
-    敏感字段名 ⇒ `checks[].key` 被改写成 `********`，前端再按 key 映射图标/跳转
-    就会全部落到兜底分支。脚本把这件事显式写出来（不改状态：它不影响"重建是否
-    可用"，但影响诊断页的正确性）。
-    """
     title = "诊断摘要（/v1/admin/diagnostics/summary）"
     if not result.ok:
         return Check(
@@ -976,27 +801,10 @@ def _as_int(value: Any) -> int:
         return 0
 
 
-# ── 磁盘产物断言（g）──────────────────────────────────────────────────
-#
-# 为什么这一类断言必须存在，而且必须排在 `/ready` **前面**：
-#
-# `desktop:pack` 串了 `prepare:runtime` / `prepare:browsers` / `prepare:xerj`，三者
-# 分别把解释器、Chromium、Xerj 就位到 `assets/`，再由 electron-builder 的
-# extraResources 搬进 `resources/`。任何一环没落地，**引擎起不来**，而报告只会说
-# "引擎不可用" —— 排查方向被引到引擎本身，实际是包缺文件。
-#
-# 所以 g 不能排在 `run_checks` 的 fatal 提前返回之后：`/ready` 失败时恰恰最需要
-# 这条结论。它读的是磁盘，不依赖任何 HTTP。
-#
-# 为什么需要 `--resources` 而不是从 runtime-state 推：`runtime-state.json` 只存
-# 端口/pid/instanceId（`frontend-vue/electron/runtime-state.cjs`），**不含安装路径**。
-# 猜一个默认位置（`%LOCALAPPDATA%\Programs\...`）在便携版/自定义安装目录上会误报，
-# 那比 SKIP 更糟。没传就 SKIP，与"没分享所以分享页 SKIP"同一条哲学。
 
 
 @dataclass
 class ArtifactProbe:
-    """`resources/` 的探测结果。IO 在 `probe_artifacts`，判定在 `judge_artifacts`。"""
 
     resources_dir: str = ""
     xerj_path: str = ""
@@ -1008,14 +816,6 @@ class ArtifactProbe:
 
 
 def _platform_key() -> str:
-    """当前平台的 extraResources 键（`assets/<area>/<key>/...` 里的一段）。
-
-    与 `desktop-local/scripts/prepare_{xerj,browsers,python,uv}.py` 是**同一个拼法**。
-    这里重复实现而不 import：`desktop-local/scripts/` 不是包（没有 `__init__.py`），
-    且本脚本要能被单独拷走运行（`verify-after-build.ps1` 只调它这一个文件）。
-    两处拼法一致由 `test_verify_after_build.py::test_platform_key_matches_prepare_scripts`
-    钉住 —— 改了一边没改另一边，那条测试会红。
-    """
     system = platform.system().lower()
     machine = platform.machine().lower()
     arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
@@ -1029,11 +829,6 @@ def _platform_key() -> str:
 
 
 def _is_executable(path: Path) -> bool:
-    """Windows 上看后缀，POSIX 上看执行位。
-
-    `os.access(path, os.X_OK)` 在 Windows 上**恒为真**（只要文件存在），拿它判
-    "可执行"等于什么都没判。Windows 的等价判据是"扩展名是 PE 可执行"。
-    """
     if not path.is_file():
         return False
     if os.name == "nt":
@@ -1045,14 +840,12 @@ def _is_executable(path: Path) -> bool:
 
 
 def probe_artifacts(resources_dir: str, platform_key: str = "") -> ArtifactProbe:
-    """只读探测 `resources/` 下的 Xerj 与 Chromium 产物。不抛异常。"""
     key = (platform_key or "").strip() or _platform_key()
     root = Path(resources_dir).expanduser() if resources_dir else None
     probe = ArtifactProbe(resources_dir=str(root or ""))
     if root is None:
         return probe
 
-    # Xerj：`resources/xerj/<key>/xerj[.exe]`（electron-builder.yml 的 `to: xerj`）。
     exe_name = "xerj.exe" if os.name == "nt" else "xerj"
     xerj = root / "xerj" / key / exe_name if key else root / "xerj" / exe_name
     probe.xerj_path = str(xerj)
@@ -1063,7 +856,6 @@ def probe_artifacts(resources_dir: str, platform_key: str = "") -> ArtifactProbe
     except OSError:
         pass
 
-    # Chromium：`resources/playwright-browsers/<key>/chromium-*`。
     browsers = root / "playwright-browsers"
     probe.browsers_root = str(browsers)
     try:
@@ -1082,14 +874,6 @@ def probe_artifacts(resources_dir: str, platform_key: str = "") -> ArtifactProbe
 
 
 def judge_artifacts(probe: ArtifactProbe, platform_key: str = "") -> Check:
-    """g：打包产物是否真的进了 `resources/`。
-
-    三条判据，任一不满足即 FAIL —— 因为这三样各自缺失都会让某个功能**整体不可用**，
-    且表现都不指向"包缺文件"：
-      · 缺 Xerj ⇒ 只读检索节点起不来，插件页写着"内置"；
-      · Chromium 是 0 字节/空目录 ⇒ 浏览器工具回退系统 Chrome，行为不受控；
-      · 平台键下没有 chromium-* ⇒ 打进去的是别的架构。
-    """
     title = "打包产物（resources/）"
     key = (platform_key or "").strip() or _platform_key()
     if not probe.resources_dir:
@@ -1123,7 +907,6 @@ def judge_artifacts(probe: ArtifactProbe, platform_key: str = "") -> Check:
     elif not probe.xerj_executable:
         problems.append(f"xerj 存在但不可执行（{probe.xerj_path}）")
     elif probe.xerj_size < 1024:
-        # 真实二进制是几十 MB；几百字节必然是下载中断的残留或占位文件。
         problems.append(f"xerj 体积异常（{probe.xerj_size} 字节，疑似下载中断的残留）")
 
     if not probe.browsers_variants:
@@ -1163,11 +946,9 @@ def judge_artifacts(probe: ArtifactProbe, platform_key: str = "") -> Check:
     )
 
 
-# ── 汇总 / 渲染 ────────────────────────────────────────────────────────
 
 
 def summarize(checks: list[Check]) -> dict[str, int]:
-    """四态计数。`PASS/FAIL/SKIP` 是任务要的汇总口径，`INFO` 单列（只提示）。"""
     counts = {status: 0 for status in _STATUS_ORDER}
     for check in checks:
         counts[check.status if check.status in counts else INFO] += 1
@@ -1175,12 +956,10 @@ def summarize(checks: list[Check]) -> dict[str, int]:
 
 
 def exit_code(checks: list[Check]) -> int:
-    """只有 FAIL 让脚本失败；SKIP/INFO 不影响（"没条件验"不是"坏了"）。"""
     return 1 if any(c.status == FAIL for c in checks) else 0
 
 
 def build_report(checks: list[Check], meta: dict[str, Any]) -> dict[str, Any]:
-    """组装机器可读报告。**不含 token**（meta 由调用方保证只放端口/路径）。"""
     counts = summarize(checks)
     return {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -1192,7 +971,6 @@ def build_report(checks: list[Check], meta: dict[str, Any]) -> dict[str, Any]:
 
 
 def render_text(report: dict[str, Any]) -> str:
-    """人读视图：一行一条结论，FAIL/SKIP 下挂 hint（"下一步查哪里"）。"""
     lines: list[str] = []
     meta = report.get("meta") or {}
     lines.append("重建后自动验收（本地模式）")
@@ -1225,11 +1003,6 @@ def render_text(report: dict[str, Any]) -> str:
 
 
 def _verdict(report: dict[str, Any]) -> str:
-    """"失败"要分两种说：环境没起来 ≠ 这一版重建坏了。
-
-    混为一谈的后果是运维拿着"重建不可验收"去回滚一个其实没问题的版本，或者
-    反过来对着一个坏版本重试"是不是应用没启动"。
-    """
     counts = report.get("counts") or {}
     if counts.get(FAIL, 0) == 0:
         return "通过（无 FAIL）"
@@ -1239,14 +1012,11 @@ def _verdict(report: dict[str, Any]) -> str:
     return "存在 FAIL，重建不可验收"
 
 
-# ── 编排（IO 全部走可注入的 transport）───────────────────────────────────
 
-#: transport 的形状：(Request, timeout) -> HttpResult。测试注入假实现即可全程离线。
 Transport = Callable[[Request, float], HttpResult]
 
 
 def urllib_transport(request: Request, timeout: float) -> HttpResult:
-    """默认 transport：stdlib urllib（脚本要能在裸 Python 上跑，不引第三方依赖）。"""
     req = urllib.request.Request(
         request.url, data=request.body, headers=request.headers, method=request.method
     )
@@ -1283,7 +1053,6 @@ def run_checks(
     require_restricted: bool = True,
     resources_dir: str = "",
 ) -> tuple[list[Check], dict[str, Any]]:
-    """按依赖顺序跑完全部检查。返回 (checks, meta)；不抛异常（失败都变成 Check）。"""
     meta: dict[str, Any] = {
         "runtime_state_path": state.get("path", ""),
         "gateway_port": state.get("gatewayPort"),
@@ -1292,8 +1061,6 @@ def run_checks(
     }
     checks: list[Check] = [judge_state(state)]
 
-    # g 放在 `/ready` **之前**，因为"产物没进包"正是栈起不来的常见原因：
-    # 排在 fatal 提前返回之后，这条结论就永远不会出现在报告里（见 judge_artifacts 注释）。
     probe = probe_artifacts(resources_dir)
     checks.append(judge_artifacts(probe))
     meta["resources_dir"] = probe.resources_dir
@@ -1302,8 +1069,6 @@ def run_checks(
     checks.append(judge_ready(ready))
     meta["ready"] = ready.status
     if not ready.ok:
-        # 两种"没就绪"要分开：连不上 = 应用没启动（环境问题，退出码 2）；
-        # 连得上但 5xx/依赖 down = 这一版重建真的坏了（退出码 1）。
         meta["fatal_kind"] = "unreachable" if ready.status is None else "unhealthy"
         meta["fatal"] = (
             "网关端口连不上：桌面应用没在运行，或 runtime-state.json 已过期"
@@ -1344,7 +1109,6 @@ def run_checks(
 def _judge_billing(
     transport: Transport, base_url: str, token: str, timeout: float
 ) -> tuple[Check, Check]:
-    """计费两项。用量端点带 `range=90d`（现行契约），另附 `days=90` 兼容旧参数。"""
     usage = _call(
         transport,
         build_request(base_url, "/v1/billing/usage?range=90d&days=90", token=token),
@@ -1359,7 +1123,6 @@ def _judge_billing(
 def _judge_shares(
     transport: Transport, base_url: str, token: str, timeout: float
 ) -> list[Check]:
-    """分享两项：先列，再匿名打开取样的那一条（没有可用的就 SKIP）。"""
     listed = _call(transport, build_request(base_url, "/v1/shares", token=token), timeout)
     list_check, share_token = judge_shares(listed)
     out = [list_check]
@@ -1373,7 +1136,6 @@ def _judge_shares(
 def _judge_subagent(
     transport: Transport, base_url: str, token: str, timeout: float
 ) -> list[Check]:
-    """子 Agent 两项：路由在册（无 run 则 SKIP）+ 模型列表非空（报默认模型）。"""
     probe_session = "verify-no-such-session"
     runs = _call(
         transport,
@@ -1394,7 +1156,6 @@ def _judge_subagent(
 
 
 def _scrub(check: Check, secrets: Any) -> None:
-    """最后一道：把凭据从任何会被打印的字符串里清掉（就地改写）。"""
     check.detail = redact(check.detail, secrets)
     check.hint = redact(check.hint, secrets)
     check.notes = [redact(n, secrets) for n in check.notes]
@@ -1403,7 +1164,6 @@ def _scrub(check: Check, secrets: Any) -> None:
             check.evidence[key] = redact(value, secrets)
 
 
-# ── CLI ───────────────────────────────────────────────────────────────
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1435,7 +1195,6 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _utf8_stdout() -> None:
-    """Windows 控制台默认 cp936，直接打印服务端中文会变成乱码或抛 UnicodeEncodeError。"""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -1484,12 +1243,6 @@ def main(
 
 
 def _exit_for(checks: list[Check], meta: dict[str, Any]) -> int:
-    """退出码：环境不具备优先于断言失败，但"栈起来了却不健康"仍算断言失败。
-
-    `fatal_kind=unhealthy` 是**刻意**的例外：`/ready` 连通但依赖 down，说明端口上
-    确实是这一版重建的栈，那就是重建缺陷（退出码 1）；只有"连不上"与"换不到会话"
-    才让脚本以 2 退出，避免 CI 把"应用没启动"读成"重建坏了"。
-    """
     if meta.get("fatal_kind") in ("unreachable", "session"):
         return 2
     return exit_code(checks)

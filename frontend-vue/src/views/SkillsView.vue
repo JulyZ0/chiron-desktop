@@ -39,20 +39,8 @@ interface Skill {
   parameters: SkillParam[]
   installed_at?: number
   enabled?: boolean
-  /**
-   * 技能所在层（后端 `SkillStore` 的 scope）：user / tenant / shared / builtin。
-   * 老版本后端可能不带这个字段 —— 详情里的来源徽标对缺失值按"自定义"处理。
-   */
   source?: string
-  /**
-   * P1-2 触发策略：是否每轮注入 system 上下文（后端缺省 true）。
-   * 关掉之后模型不会在技能目录里看到它，但仍可被显式 @ 或工具读取。
-   */
   auto_inject?: boolean
-  /**
-   * P1-2 来源（与 `source`/scope 正交）：`market:<source>/<id>` / `local` / `generated` /
-   * `builtin`；老数据为空串，展示与分组都按「本地」处理。
-   */
   origin?: string
 }
 
@@ -71,7 +59,6 @@ const execColors: Record<string, string> = {
 }
 const router = useRouter()
 
-// ── 加载 ──
 async function loadSkills() {
   loading.value = true
   error.value = false
@@ -86,9 +73,6 @@ async function loadSkills() {
   }
 }
 
-// ── 反向引用：这些技能被哪些 Agent / 工作流在用 ──
-// 两个来源互不依赖（Agent 的 skills 列 / 工作流图里的 skill 节点），
-// 任一拉取失败只让那一半为空，不拖垮技能列表本身。
 const skillUsage = ref<Map<string, SkillUsage>>(new Map())
 
 async function loadSkillUsage() {
@@ -101,7 +85,6 @@ async function loadSkillUsage() {
   skillUsage.value = collectSkillUsage({ agents, graphs })
 }
 
-/** 卡片上的用量摘要；没有任何引用时返回空串（不显示空标记） */
 function usageLabel(name: string): string {
   const { agents, workflows } = usageOf(skillUsage.value, name)
   const parts: string[] = []
@@ -110,7 +93,6 @@ function usageLabel(name: string): string {
   return parts.join(' · ')
 }
 
-/** 悬浮提示：具体是谁在用 */
 function usageTitle(name: string): string {
   const { agents, workflows } = usageOf(skillUsage.value, name)
   const lines: string[] = []
@@ -131,15 +113,6 @@ const execTypes = computed(() => {
   return Array.from(set)
 })
 
-// ── 两栏工作台：左栏筛选 + 列表，右栏详情 ──
-/**
- * 详情徽标用的**层**分组（`source` = 后端 scope）：内置（builtin/shared 只读层）/
- * 自定义（user/root 私有层）/ 团队（tenant 共享层）。
- *
- * 它只用于"README 里那句 '来源: 团队共享'"，**不再是左侧筛选维度** ——
- * 筛选维度换成了下面的 origin（市场/本地/生成）。两套维度并列会让人分不清主次，
- * 所以这里刻意保留成纯展示函数，没有对应的 filter 状态。
- */
 type SkillGroup = 'builtin' | 'custom' | 'team'
 const selectedSkillName = ref('')
 
@@ -147,15 +120,9 @@ function sourceKey(s: Skill): SkillGroup {
   const src = (s.source || '').toLowerCase()
   if (src === 'tenant') return 'team'
   if (src === 'shared' || src === 'builtin') return 'builtin'
-  // user / root / 老后端缺字段 —— 都归到"自定义"（用户可写的那一层）
   return 'custom'
 }
 
-/**
- * P1-2 的第二个维度：**来源**（`origin`）。与上面的 scope 维度**二选一**显示 ——
- * 两套芯片同时摆出来会让人分不清"团队共享"和"市场安装"到底哪个是主筛选。
- * 这里选择 origin：它回答的是"这个技能怎么来的"，正好对上市场/本地/生成三种处置方式。
- */
 type OriginGroup = 'all' | 'market' | 'local' | 'generated'
 const originFilter = ref<OriginGroup>('all')
 
@@ -163,7 +130,6 @@ function originKey(s: Skill): Exclude<OriginGroup, 'all'> {
   const origin = (s.origin || '').trim().toLowerCase()
   if (origin.startsWith('market:')) return 'market'
   if (origin === 'generated') return 'generated'
-  // local / builtin / 老数据空串 —— 都算"本地"（内置技能也是随包就有的本地资产）
   return 'local'
 }
 
@@ -175,7 +141,6 @@ function originLabel(s: Skill): string {
   }
 }
 
-/** 只有市场来源的技能才谈得上"升级"（本地/生成的没有上游） */
 function isMarketSkill(s: Skill): boolean {
   return originKey(s) === 'market'
 }
@@ -213,14 +178,12 @@ const filteredSkills = computed(() => {
   })
 })
 
-/** SKILL.md 正文：prompt 型技能的 exec.source 就是正文；脚本型技能的 source 是代码 */
 const docBody = computed(() => {
   const s = selectedSkill.value
   if (!s || s.exec?.type !== 'prompt') return ''
   return s.exec?.source || ''
 })
 
-/** 非 prompt 型技能的执行内容（脚本 / 端点），用等宽块展示而不是当 Markdown 渲染 */
 const execSourceCode = computed(() => {
   const s = selectedSkill.value
   if (!s || s.exec?.type === 'prompt') return ''
@@ -229,7 +192,6 @@ const execSourceCode = computed(() => {
 
 function selectSkill(s: Skill) {
   selectedSkillName.value = s.name
-  // 换了技能就清掉上一条升级提示：否则"另一个技能已是最新"会显示在新技能详情里
   upgradeNotice.value = null
 }
 
@@ -238,19 +200,6 @@ function closeDetail() {
   upgradeNotice.value = null
 }
 
-// ── 启停 ──
-/**
- * 阻止开关的点击冒泡到所在列表项（否则会顺带切换选中项）。
- *
- * **不能写成 `@click.stop`**：`.stop` 修饰符生成的处理函数假定第一个参数是原生
- * 事件对象，而 ant-design-vue 的 `Switch` 是 `emit('click', newChecked, e)` ——
- * 第一个参数是**布尔值**。修饰符对它调 `e.stopPropagation()` 直接抛
- * `TypeError: e.stopPropagation is not a function`；事件处理器里的 throw 会被
- * `onErrorCaptured` 接走，整页替换成 ErrorBoundary 的兜底文案
- * "An unexpected error occurred. Please try again."，看起来像"禁用技能就崩了"。
- *
- * 原生事件在**第二个**参数上，所以这里显式取。
- */
 function onSwitchClick(_checked: unknown, e?: Event) {
   e?.stopPropagation()
 }
@@ -266,11 +215,6 @@ async function toggleEnabled(s: Skill, v: boolean) {
   }
 }
 
-// ── P1-2：触发策略（auto_inject）──
-//
-// 关掉之后该技能**不进每轮 system 上下文**（后端 skill catalog 过滤），但仍可被
-// 显式 @ 或工具读取。写的是**元数据**（PATCH /v1/skills/{name}/meta），不是完整的
-// 技能定义 —— 用 PUT 会把正文一起回写，生成型技能的正文可能因此被旧副本覆盖。
 const autoInjectSaving = ref('')
 
 async function toggleAutoInject(s: Skill, v: boolean) {
@@ -290,9 +234,7 @@ async function toggleAutoInject(s: Skill, v: boolean) {
   }
 }
 
-// ── P1-2：检查更新 / 升级（仅市场来源）──
 const upgradeLoading = ref(false)
-/** 内联提示：升级结果就地显示，不再弹一个"成功"的 toast 然后什么也看不到 */
 const upgradeNotice = ref<{ type: 'success' | 'info' | 'warning' | 'error'; text: string } | null>(null)
 
 async function runUpgrade(s: Skill) {
@@ -315,8 +257,6 @@ async function runUpgrade(s: Skill) {
       await loadSkills()
       if (d.to_version) s.version = d.to_version
     } else if (d.reason === 'bundled_with_app') {
-      // 内置技能：内容随应用二进制发布，没有可拉取的独立上游。
-      // 不能显示"已是最新版本"—— 那暗示"再等等会有新版"，实际要升级应用本身。
       upgradeNotice.value = { type: 'info', text: tr('agent.upgrade_bundled_with_app') }
     } else {
       upgradeNotice.value = {
@@ -325,7 +265,6 @@ async function runUpgrade(s: Skill) {
       }
     }
   } catch (e) {
-    // 409 = 没有可用来源（非市场来源 / 没记下安装地址）：这是**稳定结论**，不是故障
     const status = (e as { response?: { status?: number } })?.response?.status
     upgradeNotice.value = {
       type: status === 409 ? 'warning' : 'error',
@@ -338,7 +277,6 @@ async function runUpgrade(s: Skill) {
   }
 }
 
-// ── 删除 ──
 function requestDelete(s: Skill) {
   Modal.confirm({
     title: tr('agent.delete_skill'),
@@ -350,7 +288,6 @@ function requestDelete(s: Skill) {
       try {
         await api.delete(`/v1/skills/${encodeURIComponent(s.name)}`)
         message.success(tr('common.deleted'))
-        // 删掉的正是右栏在看的那个：清空详情，别留一份指向已删除技能的界面
         if (selectedSkillName.value === s.name) selectedSkillName.value = ''
         await loadSkills()
       } catch {
@@ -360,14 +297,10 @@ function requestDelete(s: Skill) {
   })
 }
 
-// ── 互联互通：在对话中使用该技能 ──
 function useInChat(s: Skill) {
   router.push({ path: '/chat', query: { skill: s.name } })
 }
 
-// ── 互联互通：装配到 Agent ──
-// 与"在对话中使用"的区别：这里写回 Agent 的 skills 列，是**持久**绑定 ——
-// 之后每次派发该 Agent 都会带上它。
 const attachOpen = ref(false)
 const attachSkill = ref('')
 
@@ -376,17 +309,12 @@ function openAttach(s: Skill) {
   attachOpen.value = true
 }
 
-// ── 运行 ──
 const runOpen = ref(false)
 const runTarget = ref<Skill | null>(null)
 const runValues = ref<Record<string, unknown>>({})
 const runSubmitting = ref(false)
 const runResult = ref<unknown>(null)
 
-/**
- * 运行表单取值：Select / InputNumber / Input 只接受 `string | number`
- * （布尔型参数由 Switch 单独绑定 `=== true`），这里做一次窄化。
- */
 function paramText(name: string): string | number {
   const v = runValues.value[name]
   return typeof v === 'string' || typeof v === 'number' ? v : ''
@@ -432,7 +360,6 @@ function renderResult(res: unknown): string {
   return JSON.stringify(res, null, 2)
 }
 
-// ── 安装 ──
 const installURL = ref('')
 const installInline = ref('')
 const installLoading = ref(false)
@@ -457,9 +384,7 @@ async function handleInstall() {
   }
 }
 
-// ── 生成 ──
 const genDesc = ref('')
-/** POST /v1/skills/generate 返回的 skill 摘要（模板直接读 name/description） */
 interface GeneratedSkill {
   name?: string
   description?: string
@@ -486,15 +411,10 @@ async function handleGenerate() {
   }
 }
 
-// ── 发现（GET /v1/skills/discover）──
-//
-// 这是**唯一**能看到"远端有、本地没有"的入口：此前前端只有安装（要用户自己知道地址）
-// 与列表（只看已装），中间的"发现 → 挑选 → 安装"整段是断的。
 const catalogUrl = ref('')
 const discovery = ref<SkillDiscovery>({ local: [], remote: [] })
 const discoverLoading = ref(false)
 const discoverError = ref('')
-/** 是否已经拉过一次目录 —— 用来区分"还没拉"与"拉了但目录是空的" */
 const discoverDone = ref(false)
 
 async function handleDiscover() {
@@ -504,7 +424,6 @@ async function handleDiscover() {
     discovery.value = await discoverSkills(catalogUrl.value.trim() || undefined)
     discoverDone.value = true
   } catch (e) {
-    // 就地报错：拉取失败必须与"目录里确实没有技能"区分开，否则用户以为目录是空的。
     discoverError.value = errorMessageText(e, tr('errors.operation_failed'))
     discovery.value = { local: [], remote: [] }
     discoverDone.value = false
@@ -513,7 +432,6 @@ async function handleDiscover() {
   }
 }
 
-/** 把发现结果里的条目装进本地（复用安装端点，装完刷新列表与发现结果） */
 async function installDiscovered(item: DiscoveredSkill) {
   if (!item.source) {
     message.warning(tr('agent.discover_no_install_url'))
@@ -551,7 +469,6 @@ async function installDiscovered(item: DiscoveredSkill) {
           class="workspace"
           :class="{ 'has-selection': detailVisible }"
         >
-          <!-- 左栏：筛选 + 列表 -->
           <aside
             class="pane pane-list"
             :aria-label="$t('agent.skill_list')"
@@ -717,7 +634,6 @@ async function installDiscovered(item: DiscoveredSkill) {
             </div>
           </aside>
 
-          <!-- 右栏：详情 + SKILL.md 正文 -->
           <section
             class="pane pane-detail"
             :aria-label="$t('agent.skill_detail_title')"
@@ -829,7 +745,6 @@ async function installDiscovered(item: DiscoveredSkill) {
                 </span>
               </div>
 
-              <!-- 版本 / 升级：只有市场来源才谈得上"检查更新" -->
               <div
                 v-if="isMarketSkill(selectedSkill)"
                 class="upgrade-row"
@@ -884,7 +799,6 @@ async function installDiscovered(item: DiscoveredSkill) {
                 </Tag>
               </div>
 
-              <!-- SKILL.md 正文：prompt 型技能的 exec.source 即正文，走 Markdown 渲染 -->
               <section class="doc-section">
                 <h3 class="doc-title">
                   {{ $t('agent.skill_md_preview') }}
@@ -913,7 +827,6 @@ async function installDiscovered(item: DiscoveredSkill) {
                 </template>
               </section>
 
-              <!-- 参数：列表比裸 JSON 好读，仍是原始字段，没有改契约 -->
               <section
                 v-if="selectedSkill.parameters?.length"
                 class="doc-section"
@@ -965,7 +878,6 @@ async function installDiscovered(item: DiscoveredSkill) {
           </section>
         </div>
 
-    <!-- ── 运行 Modal ── -->
     <Modal
       :open="runOpen"
       :title="$t('common.run_name', { name: runTarget?.name || '' })"
@@ -1060,7 +972,6 @@ async function installDiscovered(item: DiscoveredSkill) {
       </div>
     </Modal>
 
-    <!-- 装配到 Agent：写回 Agent 的 skills 列（持久绑定，区别于"在对话中使用"） -->
     <AttachToAgentDialog
       v-model:open="attachOpen"
       kind="skill"
@@ -1076,7 +987,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .page-sub { margin: 4px 0 0; color: var(--text-tertiary); font-size: var(--fs-sm); }
 .skills-tabs :deep(.ant-tabs-nav) { margin-bottom: 16px; }
 
-/* ── 两栏工作台（与 Agents 页同构）── */
 .workspace {
   display: grid;
   grid-template-columns: minmax(260px, 320px) minmax(0, 1fr);
@@ -1170,7 +1080,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .item-usage { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .item-switch { flex: none; }
 
-/* ── 右栏详情 ── */
 .pane-detail { padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 14px; }
 .back-btn {
   display: none; align-items: center; gap: 6px;
@@ -1201,7 +1110,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .detail-enable { display: inline-flex; align-items: center; gap: 6px; }
 .detail-enable + .detail-enable { margin-inline-start: 0; }
 .enable-label { font-size: var(--fs-xs); color: var(--text-tertiary); }
-/* P1-2：版本 / 升级行与内联结果提示 */
 .upgrade-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
 .upgrade-current { font-size: var(--fs-xs); color: var(--text-tertiary); }
 .upgrade-notice { margin-top: 8px; }
@@ -1257,7 +1165,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .card-menu :deep(.ant-dropdown-menu-item) { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); border-radius: var(--radius-md); }
 .menu-icon { font-size: var(--fs-base); }
 
-/* ── 安装 / 发现 / 生成（保持原样，仅统一 token）── */
 .card-name-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .card-name { font-size: var(--fs-base); font-weight: var(--fw-semibold); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .exec-tag { flex: none; }
@@ -1272,7 +1179,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .install-btn { margin-top: 14px; }
 .panel-hint { margin: 8px 0 0; font-size: var(--fs-xs); color: var(--text-tertiary); line-height: 1.5; }
 
-/* 发现页签：左侧条目信息、右侧安装按钮，窄屏时上下堆叠 */
 .discover-alert { margin-top: 14px; }
 .discover-list { display: flex; flex-direction: column; gap: 10px; margin-top: 16px; }
 .discover-item {
@@ -1303,7 +1209,6 @@ async function installDiscovered(item: DiscoveredSkill) {
 .result-label { padding: 8px 12px; font-size: var(--fs-sm); color: var(--text-tertiary); background: var(--bg-secondary); border-bottom: var(--hairline-width) solid var(--border-card); }
 .result-pre { margin: 0; padding: 12px; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.6; color: var(--text-primary); white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow-y: auto; }
 
-/* ── 窄屏：单栏，列表为主；选中后进详情并带返回 ── */
 @media (max-width: 900px) {
   .workspace { grid-template-columns: minmax(0, 1fr); }
   .workspace .pane-detail { display: none; }

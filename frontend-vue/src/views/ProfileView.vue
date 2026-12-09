@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 个人资料页（/profile）。
- *
- * 只负责页面外壳与标题；设置内容全部来自 SettingsPanel —— 与头像弹窗共用
- * 同一份实现，两条入口不会各自漂移。
- */
 import { UserOutlined } from '@ant-design/icons-vue'
 import { Button } from 'ant-design-vue'
 import { useRouter } from 'vue-router'

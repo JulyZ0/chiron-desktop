@@ -2,10 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..') // frontend-vue/
+const root = path.resolve(fileURLToPath(new URL('.', import.meta.url)), '..')
 const locales = path.join(root, 'src', 'locales')
 
-// ---- parse legacy.ts (gettext: KEY === zh-CN source, value === translation) ----
 function parseLegacy(file) {
   const text = fs.readFileSync(file, 'utf8')
   const re = /^\s*'((?:\\.|[^'\\])*)'\s*:\s*'((?:\\.|[^'\\])*)',?\s*$/gm
@@ -23,7 +22,6 @@ console.log('zh-CN legacy entries:', zh.size)
 console.log('en-US legacy entries:', en.size)
 console.log('ar  legacy entries:', ar.size)
 
-// ---- domain classifier (keyword rules; English value primary, Chinese fallback) ----
 const RULES = [
   ['auth', ['login', 'register', 'logout', 'password', 'verification', 'captcha', 'account', 'sign in', 'sign up', 'reset', 'username', '登录', '注册', '密码', '验证码', '账号', '用户名', '退出', '登出']],
   ['errors', ['fail', 'error', 'exception', 'invalid', 'timeout', 'exceed', 'insufficient', 'not found', 'denied', 'conflict', 'expired', 'format', 'length', 'required', 'validate', 'quota', '失败', '错误', '异常', '无效', '超时', '超出', '不足', '不存在', '未找到', '权限', '拒绝', '冲突', '过期', '格式', '长度', '必填', '校验']],
@@ -42,7 +40,7 @@ const RULES = [
 
 function classify(key, enVal) {
   const e = (enVal || '').toLowerCase()
-  const c = key // Chinese key
+  const c = key
   for (const [domain, kws] of RULES) {
     for (const kw of kws) {
       if (e.includes(kw) || c.includes(kw)) return domain

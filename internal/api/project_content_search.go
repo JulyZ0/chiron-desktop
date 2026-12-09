@@ -1,13 +1,5 @@
 package api
 
-// 项目内容搜索（F6，只读）。
-//
-// 与 `searchProjectFiles` 的区别：那个按**文件名/路径**匹配，给 `@` 补全用；这里读文件
-// 内容并按行返回命中。约束全部是"防一次搜索拖死网关"：
-// - 跳过依赖/构建/元数据目录；
-// - 单文件 ≤1MB、总读取 ≤16MB、最多扫 3000 个文件；
-// - 命中上限 + 每行截断；返回 truncated 让界面如实说明。
-// 客户端的项目（文件在用户设备上）暂不支持：逐个 RPC 读文件会把"搜索"变成几百次往返。
 
 import (
 	"context"
@@ -39,7 +31,6 @@ var contentSearchSkipDirs = map[string]bool{
 	"coverage": true, ".idea": true, ".vscode": true,
 }
 
-// searchProjectContent 在 root 内按行搜索 query（大小写不敏感）。
 func searchProjectContent(
 	ctx context.Context, root, query string, limit int,
 ) ([]ProjectContentHit, bool, error) {
@@ -61,7 +52,7 @@ func searchProjectContent(
 	truncated := false
 	err = filepath.WalkDir(realRoot, func(path string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return nil // 单个目录不可读不该让整次搜索失败
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -94,7 +85,7 @@ func searchProjectContent(
 			return nil
 		}
 		buf, err := io.ReadAll(io.LimitReader(f, contentSearchFileMax))
-		_ = f.Close() // 不能 defer：Walk 里会累积到几千个未关闭句柄
+		_ = f.Close()
 		if err != nil {
 			return nil
 		}
@@ -126,7 +117,6 @@ func searchProjectContent(
 	return hits, truncated, nil
 }
 
-// isBinaryContent 用 NUL 字节判断二进制；只检查前 512 字节（与 git 同口径）。
 func isBinaryContent(b []byte) bool {
 	n := len(b)
 	if n > 512 {

@@ -1,12 +1,5 @@
 package api
 
-// im_profile_bindings.go —— IM Profile 的服务端强校验。
-//
-// 背景：IM 运行时的模型、工具、技能、插件都来自保存时的那份 Profile。以前
-// 保存只校验了 JSON 形态与 KB/人格归属，写进库的模型/工具名是否真的存在、
-// 当前用户是否可用要等下一轮对话才暴露（`unknown tool` / `no usable key`）。
-// 这里在 PUT /v1/im/connections/{id}/profile 时按目录/注册表逐项核对，并在
-// 400 响应里点名字段，避免"界面能选、运行期才失败"。
 
 import (
 	"context"
@@ -24,22 +17,15 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/im"
 )
 
-// imProfileCatalog 是一次校验用到的目录快照。
 type imProfileCatalog struct {
-	// providers 是 provider 目录中的 id（llmProviderCatalog）。
 	providers map[string]struct{}
-	// usableProviders 是当前可用的 provider：有 active key，或目录声明
-	// RequiresKey=false（本地/自托管端点）。
 	usableProviders map[string]struct{}
-	// models 是 provider → 已启用模型名集合。
 	models map[string]map[string]struct{}
-	// tools/skills/plugins 是当前用户可见的名称集合。
 	tools   map[string]struct{}
 	skills  map[string]struct{}
 	plugins map[string]struct{}
 }
 
-// validateProfileBindingsForSave 加载目录并校验；校验失败时已写好响应（400/503）。
 func (h *IMHandler) validateProfileBindingsForSave(w http.ResponseWriter, r *http.Request, claims *auth.Claims, p *im.Profile) bool {
 	catalog, err := h.loadIMProfileCatalog(r.Context(), claims, p)
 	if err != nil {
@@ -53,8 +39,6 @@ func (h *IMHandler) validateProfileBindingsForSave(w http.ResponseWriter, r *htt
 	return true
 }
 
-// loadIMProfileCatalog 按需要加载目录：未选择模型/工具/技能/插件时不发起
-// 无关查询；引擎不可用时只影响确实需要它的字段。
 func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claims, p *im.Profile) (*imProfileCatalog, error) {
 	if claims == nil {
 		return nil, fmt.Errorf("missing authenticated user")
@@ -88,8 +72,6 @@ func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claim
 		}
 	}
 
-	// 只在确实选择了工具时才查引擎；`tools: []` 是缺省值，不应让引擎可用性
-	// 影响普通 Profile 的保存。
 	if toolNames, _ := profileToolNames(p.Tools); len(toolNames) > 0 {
 		if h.python == nil {
 			return nil, fmt.Errorf("python engine unavailable, cannot verify tools")
@@ -188,7 +170,6 @@ func loadModelCatalog(ctx context.Context, catalog *imProfileCatalog) error {
 	return keyRows.Err()
 }
 
-// validateProfileBindings 是纯校验：不读库、不联网，便于单测覆盖所有拒绝分支。
 func validateProfileBindings(p *im.Profile, catalog *imProfileCatalog) error {
 	if p == nil || catalog == nil {
 		return nil
@@ -258,8 +239,6 @@ func modelAvailable(catalog *imProfileCatalog, model string) bool {
 	return false
 }
 
-// profileToolNames 从 Profile.Tools 里取工具名，兼容字符串数组与
-// `[{"name": "..."}]` 两种历史形态。
 func profileToolNames(raw json.RawMessage) ([]string, error) {
 	if len(raw) == 0 || strings.TrimSpace(string(raw)) == "" || string(raw) == "null" {
 		return nil, nil
@@ -291,9 +270,6 @@ func profileToolNames(raw json.RawMessage) ([]string, error) {
 	return names, nil
 }
 
-// imPluginNamesForUser 读取当前用户 plugins.json 里的 MCP server 名。
-// 插件配置按用户隔离（{PluginDataDir}/{user_id}/plugins.json），因此文件里
-// 出现的名字天然对用户可见；市场安装同样写进这份文件。
 func imPluginNamesForUser(userID string) (map[string]struct{}, error) {
 	root := strings.TrimSpace(os.Getenv("PLUGIN_DATA_DIR"))
 	if root == "" {

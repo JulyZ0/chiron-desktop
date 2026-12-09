@@ -1,21 +1,3 @@
-"""resume_subagent 工具 —— 带着**已记录的步骤**继续跑，或从某一步分叉（R5(b)）。
-
-与 `rerun_subagent` 的差别只在**起始上下文**：
-
-* `rerun_subagent`：按原任务**再派一次**（起始上下文仍是父会话 seed / Profile）；
-* `resume_subagent`：沿着**它自己已产生的步骤**继续，并可选在 `at_step` 处**截断**（分叉）。
-
-为什么两者都要：后台子 agent 常在中途结束（实例重启 → `lost`、用户停止 → `cancelled`、
-上游报错 → `failed`）。重跑是"从头再来"，而很多时候模型只需要"接着做剩下的事" —— 那时把
-已经做完的过程丢掉，等于白烧一遍 token，还会让新 run 重复副作用。
-
-三条边界（那份设计文档**不在仓库里**，三条规矩在此写全）：
-
-* **只许终态 run**（`RERUNNABLE`，与重跑同一集合）：`running` 的已有主，续跑会得到两份并发作业；
-* **原 run 一个字不改**：续跑产生**新 run**，旧 run 保持终态（它是证据）；
-* **写权限只能收紧**：`read_only` 的 run 续跑后仍只读（与"重跑不是提权通道"同一条纪律）。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -30,15 +12,12 @@ from app.tools.registry import registry
 
 logger = logging.getLogger(__name__)
 
-#: 读取被续跑的 run（访问谓词与 `read_subagent_result` / `rerun_subagent` **同一份**，
-#: 见 `app/subagent/access.py`：跨租户 / 跨会话一律拒）。
 RUN_SQL = f"""
 SELECT id, task, profile_name, read_only, status, depth
   FROM subagent_runs
  WHERE id = $1{RUN_ACCESS_CLAUSE}
 """
 
-#: 取步骤：`at_step = 0` ⇒ 全部（续到底）；否则只取 `seq < at_step`（分叉）。
 STEPS_SQL = """
 SELECT seq, kind, role, tool_name, content
   FROM subagent_run_steps
@@ -49,19 +28,6 @@ SELECT seq, kind, role, tool_name, content
 
 
 async def resume_subagent(run_id: str, instruction: str, at_step: int = 0) -> dict[str, Any]:
-    """从 *run_id* 的已有步骤继续（或从 `at_step` 分叉），并给出新的指令。
-
-    Args:
-        run_id: 要续跑的**已结束** run（来自 ``subagent`` / ``list_subagent_runs``）。
-        instruction: 接下来要做什么。**必填** —— 续跑不是"再跑一遍同一件事"（那是
-            ``rerun_subagent``），它需要有新的目标，否则只是重复副作用。
-        at_step: 分叉点。`0`（默认）= **续到底**（带上全部步骤）；`N > 0` = 只带
-            ``seq < N`` 的步骤，从第 N 步之前另走一条路。
-
-    Returns:
-        与 `subagent` 相同的载荷，外加 `resumed_from` / `resume_at_step` /
-        `resumed_steps`（真正带上了多少步）/ `resumed_truncated`。
-    """
     if not settings.subagent_resume_enabled:
         return {
             "error": (
@@ -129,11 +95,8 @@ async def resume_subagent(run_id: str, instruction: str, at_step: int = 0) -> di
         [dict(r) for r in (steps or [])], run_id=run_id, at_step=step or None
     )
     if not context:
-        # 没有步骤可带：仍然允许（沿同一条任务线继续），但**说清楚** —— 否则调用方会以为
-        # 自己续上了某个过程，实际是空手开始（那和重跑没区别，只是不带原任务）。
         logger.info("resume_subagent: run %s has no recorded steps at at_step=%s", run_id, step)
 
-    # 局部导入：工具模块之间不互相 import，避免注册期的循环依赖（与 rerun_subagent 同款）
     from app.tools.subagent import subagent as delegate
 
     try:
@@ -141,7 +104,6 @@ async def resume_subagent(run_id: str, instruction: str, at_step: int = 0) -> di
             task=goal,
             profile=str(row["profile_name"] or ""),
             run_in_background=True,
-            # 写权限**只能收紧**：原 run 只读 ⇒ 续跑也只读（续跑不是提权通道）
             allow_write=not bool(row["read_only"]),
             resume_context=context.text,
             resumed_from=run_id,

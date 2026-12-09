@@ -2,8 +2,6 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <!-- 独立配置页：不加载前端 dist/，也不依赖任何网络资源 —— 它存在的意义
-         正是"还没有可用的服务地址"。样式沿用主应用的纸色底与 clay 主色。 -->
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
     <title>Chiron — 连接服务</title>
     <style>
@@ -117,9 +115,6 @@
 
       <div id="status" class="status"></div>
 
-      <!-- 允许不安全连接：只在地址是「明文 + 非回环」时出现。
-           没有这个开关时，保存会被主进程的传输安全策略拒绝，而错误文案却让用户
-           去开一个界面上不存在的配置（H50 的缺口）。 -->
       <div id="insecure-row" class="insecure-row" hidden>
         <label class="insecure-label">
           <input id="insecure" type="checkbox" />
@@ -135,7 +130,6 @@
         <button id="test" type="button">测试连接</button>
         <button id="save" type="button" class="primary" disabled>保存并进入</button>
       </div>
-      <!-- 这个页面常常是当时唯一的窗口：没有出口，地址填错的人就被锁在这里 -->
       <div class="actions sub">
         <button id="local" type="button">改用本地模式</button>
       </div>

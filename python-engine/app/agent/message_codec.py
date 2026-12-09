@@ -1,23 +1,3 @@
-"""message_codec — 提供商无关的中立消息格式与转换层。
-
-SaaS 架构决策：内部（runtime/session 缓存/压缩）统一使用**中立格式**，
-到各 provider 边界才做适配转换，以便日后在 OpenAI / Anthropic / DeepSeek /
-本地模型等多家 agent 提供商之间切换（新增提供商只需新写 to_xxx/from_xxx）。
-
-中立格式（provider-agnostic）:
-    {"role": "system"|"user"|"assistant"|"tool",
-     "content": str,
-     "tool_call_id": str,                          # role=tool 时关联
-     "tool_calls": [{"id", "name", "arguments"}]}  # role=assistant 时的工具请求
-    - arguments 为 JSON 字符串
-    - 不包含任何 provider 专有包装（如 OpenAI 的 type/function）
-
-转换函数：
-    to_openai(messages)      → OpenAI Chat Completions 消息格式（dict 列表）
-    from_openai(messages)    → OpenAI 格式 → 中立（兼容历史缓存）
-    to_chat_messages(...)    → 中立 → gateway.ChatMessage 对象列表
-"""
-
 from __future__ import annotations
 
 import json
@@ -26,7 +6,6 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from app.gateway.provider import ChatMessage
 
-# ═════════════════════ 中立格式工具 ═════════════════════
 
 ROLES = ("system", "user", "assistant", "tool")
 
@@ -38,17 +17,13 @@ def make_message(
     tool_calls: list[dict[str, Any]] | None = None,
     **extra: Any,
 ) -> dict[str, Any]:
-    """构造中立格式消息（固定字段顺序：role → content → tool_call_id → tool_calls）。"""
     if role not in ROLES:
         raise ValueError(f"unknown role: {role}")
     msg: dict[str, Any] = {"role": role}
-    # tool_calls 存在时 content 可为空串（各 provider 有自己的 content 处理）
     msg["content"] = content if content is not None else ""
     if tool_call_id and role == "tool":
         msg["tool_call_id"] = tool_call_id
     if tool_calls:
-        # 中立化 tool_calls：兼容 OpenAi 包装 {id,type,function:{name,arguments}}
-        # 与已有中立 {id,name,arguments} 两种输入
         normalized = []
         for tc in tool_calls:
             if (
@@ -74,14 +49,13 @@ def make_message(
                 )
         msg["tool_calls"] = normalized
     if extra:
-        extra.pop("reasoning_content", None)  # 思考内容不随消息持久化
+        extra.pop("reasoning_content", None)
         if extra:
             msg.update(extra)
     return msg
 
 
 def is_neutral(messages: list[dict[str, Any]]) -> bool:
-    """检测消息列表是否已是中立格式（无 OpenAI 包装）。"""
     for m in messages:
         for tc in m.get("tool_calls") or []:
             if isinstance(tc, dict) and "function" in tc:
@@ -89,11 +63,9 @@ def is_neutral(messages: list[dict[str, Any]]) -> bool:
     return True
 
 
-# ═════════════════════ OpenAI 适配 ═════════════════════
 
 
 def to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """中立格式 → OpenAI Chat Completions 消息（dict 列表）。"""
     out = []
     for m in messages:
         msg: dict[str, Any] = {"role": m.get("role", "user")}
@@ -120,7 +92,6 @@ def to_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def from_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """OpenAI 格式 → 中立格式（兼容历史 session 缓存）。"""
     return [
         make_message(
             role=m.get("role", "user"),
@@ -132,30 +103,19 @@ def from_openai(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-# ═════════════════════ 自动格式推断 ═════════════════════
 
 
 def detect_format(messages: list[dict[str, Any]]) -> str:
-    """自动推断消息格式：openai | anthropic | gemini | neutral | unknown。
-
-    市场格式特征（调研结论）：
-    - OpenAI：role 含 "tool"，或 tool_calls 带 {type:"function", function:{...}} 包装
-    - Anthropic：content 是 blocks 数组且含 {type:"tool_use"}/{type:"tool_result"}
-    - Gemini：role 为 "model"，或 content 含 {functionCall}/{functionResponse} parts
-    - 中立：tool_calls 为 {id,name,arguments}（无包装）
-    """
     for m in messages or []:
         if not isinstance(m, dict):
             continue
         role = m.get("role", "")
         content = m.get("content")
         tool_calls = m.get("tool_calls")
-        # OpenAI 特异特征：tool_calls 带 {type:"function", function:{...}} 包装
         if tool_calls and any(
             isinstance(tc, dict) and "function" in tc for tc in tool_calls
         ):
             return "openai"
-        # Gemini 特异特征：role=model（中立/OpenAI 均无此 role）
         if role == "model":
             return "gemini"
         if isinstance(content, list):
@@ -170,7 +130,6 @@ def detect_format(messages: list[dict[str, Any]]) -> str:
 
 
 def auto_normalize(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """自动推断输入格式并统一为中立格式（SaaS：任意提供商来源的历史/缓存均可消费）。"""
     if not messages:
         return []
     fmt = detect_format(messages)
@@ -182,7 +141,6 @@ def auto_normalize(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         return from_gemini(messages)
     if fmt == "neutral":
         return messages
-    # unknown：逐条中立化（尽力处理）
     return [
         make_message(
             role=m.get("role", "user"),
@@ -194,15 +152,9 @@ def auto_normalize(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
-# ═════════════════════ Anthropic 适配 ═════════════════════
 
 
 def from_anthropic(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Anthropic Messages API 格式 → 中立格式。
-
-    - content 为 blocks 数组：text / tool_use（assistant）/ tool_result（user 消息内）
-    - tool_result 拆为独立 role="tool" 消息（tool_call_id = tool_use_id）
-    """
     out: list[dict[str, Any]] = []
     for m in messages or []:
         role = m.get("role", "user")
@@ -264,11 +216,9 @@ def from_anthropic(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-# ═════════════════════ Gemini 适配 ═════════════════════
 
 
 def from_gemini(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Gemini 格式（role: user/model，parts 数组）→ 中立格式（基础支持）。"""
     out: list[dict[str, Any]] = []
     for m in messages or []:
         role = "assistant" if m.get("role") == "model" else m.get("role", "user")
@@ -319,11 +269,9 @@ def from_gemini(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-# ═════════════════════ gateway 适配 ═════════════════════
 
 
 def to_chat_messages(messages: list[dict[str, Any]]) -> list[ChatMessage]:
-    """中立格式 → gateway.ChatMessage 对象列表（provider 边界）。"""
     from app.gateway.provider import ChatMessage, ToolCall
 
     return [

@@ -1,24 +1,8 @@
-/**
- * 转录投影：把扁平的 chat item 序列投影为「行序列 + 回合/工具组结构」。
- *
- * 单独成层的理由：窗口化几何（transcriptWindow）、锚点（transcriptAnchor）与单写者
- * （transcriptViewport）的契约都是「行的线性序列 + 稳定 key」。本层保持这一点不变，
- * 只在中间注入折叠头、剔除被折叠的行，三个契约因此都无需改动。
- *
- * flat 模式与 items 一一对应（不注入头行、不隐藏行），用于先把本层接进渲染路径而
- * 不产生任何几何变化；grouped 模式才产生折叠头与隐藏行。
- *
- * 两条硬约束：
- * - 行 key 必须与 `itemKey` 逐字符一致（锚点与窗口都按 key 认身份，改名等于换行）。
- * - 用户消息永不隐藏：折叠只能收起思考/工具/助手正文，不能把提问藏起来。
- */
-
 import type { ChatItem, ToolStatus } from './chat-types'
 
 import { t } from '../../i18n'
 export type ToolGroupKind = 'explore' | 'modify' | 'delegate' | 'shell'
 export type ProjectionMode = 'flat' | 'grouped'
-/** 折叠身份：回合为 `t:<turnId>`，工具组为 `t:<turnId>:g<n>` */
 export type FoldKey = string
 
 export interface ProjectedHeader {
@@ -32,35 +16,23 @@ export interface ProjectedHeader {
 }
 
 export interface ProjectedRow {
-  /** 与 items 下标派生的 itemKey 一致（折叠头行例外，见 headerKey） */
   key: string
-  /** 供 estimateRowSize 选择估计值的行型 */
   kind: string
-  /** items 原始下标；折叠头行取该回合首个非用户行的下标 */
   index: number
   item?: ChatItem
   turnKey: string
   groupKey?: string
   header?: ProjectedHeader
-  /** 尾部常驻：不参与窗口卸载（按回合判定，折叠不改变它） */
   resident: boolean
 }
 
 export interface TurnSlice {
   key: string
-  /** 该回合在 items 中的下标区间 [from, to) */
   from: number
   to: number
   resident: boolean
 }
 
-/**
- * 已完成回合的投影缓存。
- *
- * 流式期间每个 token 都会更新当前回合的正文；已完成的回合不会被修改，没必要
- * 每帧重新分组、生成摘要字符串与行对象。键是 `TurnSlice.key`，调用方在
- * 切会话 / 改折叠 / 语言变化时必须清空。
- */
 export interface TurnProjectionCacheEntry {
   from: number
   to: number
@@ -75,22 +47,8 @@ export interface ProjectionInput {
   items: readonly ChatItem[]
   folds?: ReadonlyMap<FoldKey, boolean>
   mode?: ProjectionMode
-  /** 尾部常驻的回合数（含活跃回合） */
   residentTailTurns?: number
-  /**
-   * 当前是否有回合**仍在运行**（2026-10-09，§4.7）。
-   *
-   * 活跃判据原先只看**位置**（`turn.to === items.length`）⇒ 只要后面没有更新的回合，
-   * 最后一轮就**永远**算"活跃"（工具组 `status: 'running'` 且默认展开）。而终结该轮的
-   * `done` 事件**只在带 token 时**才压入 `turn_stats`（`ChatView.vue:2239`）⇒
-   * **一次不带 token 的 `done` 会让最后一轮永远停在 running** ✗（一个用户看得见的 bug）。
-   *
-   * 现在由调用方给**生命周期**信号（`MessageList` 传自己的 `loading`）：`done` / `cancelled` /
-   * `error` / `guardrail_blocked` 都会把 `loading` 置 false ⇒ 该轮随之终结 ✓。
-   * 缺省 `false` ⇒ **历史**（没有正在跑的回合）里不该有任何回合是"活跃"的 ✓。
-   */
   running?: boolean
-  /** 已完成回合的缓存；省略则每次全量投影（测试与一次性调用）。 */
   cache?: TurnProjectionCache
 }
 
@@ -98,21 +56,16 @@ export interface ProjectionResult {
   rows: ProjectedRow[]
   keys: string[]
   turns: TurnSlice[]
-  /** 本帧生效的折叠态（含投影补出的默认值），供渲染层画 chevron */
   folds: ReadonlyMap<FoldKey, boolean>
 }
 
 const EMPTY_FOLDS: ReadonlyMap<FoldKey, boolean> = new Map()
 export const DEFAULT_RESIDENT_TAIL_TURNS = 2
 
-/** 无回合身份的行（实时流 / 旧数据）共用的回合 key：这类行不参与按回合常驻 */
 export const RUNTIME_TURN_KEY = 't:-'
 
-/** 折叠头行的 key 前缀：不能与 itemKey（`t:...:`）撞车 */
 const HEAD_PREFIX = 'h:'
 
-/** 稳定行身份 = 回合身份 + kind + id。同一 assistant 消息拆成 reasoning/text/tool_* 时
- * id 可能相同，故加 kind 前缀；无 turnId（实时流/旧数据）记 `t:-`。 */
 export function itemKey(item: ChatItem, index: number): string {
   const scope = turnKeyOf(item)
   const body = item.id ? `${item.kind}:${item.id}` : `${item.kind}:idx${index}`
@@ -131,11 +84,6 @@ export function isUserText(item: ChatItem | undefined): boolean {
   return !!item && item.kind === 'text' && item.role === 'user'
 }
 
-// ── 工具语义分组 ─────────────────────────────────────────────
-// 名单取自 python-engine/app/tools 的注册表（registry.register 调用点）。Chiron 的
-// ToolDef 没有 readOnly 字段（tools/registry.py），所以未识别工具（MCP / 插件工具、
-// 后端新增工具）按保守口径归入 modify，并在组头统计里计入「其它」——绝不把它们算成
-// 「编辑 N 处」，否则摘要会说谎。
 
 const EXPLORE_TOOLS = new Set(`read_file read_image grep_files search_files glob_files
 web_search web_fetch kb_list kb_search rag_query recall memory_search
@@ -163,10 +111,6 @@ const WRITE_TOOLS = new Set(`write_file git_commit`.split(/\s+/))
 const EDIT_TOOLS = new Set(`edit_file skill_install skill_generate remember forget`.split(/\s+/))
 const JOB_TOOLS = new Set(`run_in_background job_output job_kill job_list`.split(/\s+/))
 
-/**
- * 分组标题：写成**函数**而不是常量表 —— 常量表在模块加载时求值一次，语言切换后
- * 折叠标题会一直停在旧语言（本模块的 `t` 来自非组件入口，本身不具响应式）。
- */
 function groupTitle(kind: ToolGroupKind): string {
   switch (kind) {
     case 'explore': return t('knowledge.read_retrieve')
@@ -187,7 +131,6 @@ export function toolGroupKind(name: string): ToolGroupKind {
 interface ToolGroup {
   key: FoldKey
   kind: ToolGroupKind
-  /** items 下标区间 [from, to)，保证连续 */
   from: number
   to: number
   names: string[]
@@ -199,7 +142,6 @@ function countIn(names: readonly string[], set: Set<string>): number {
   return n
 }
 
-/** 组头摘要：按工具语义分档计数，未识别的进「其它」 */
 export function toolGroupSummary(kind: ToolGroupKind, names: readonly string[]): string {
   const parts: string[] = []
   let labelled = 0
@@ -262,8 +204,6 @@ function sliceTurns(items: readonly ChatItem[]): TurnSlice[] {
   return turns
 }
 
-/** 只合并**相邻**的工具行：跨过 reasoning/正文的 tool_result 另开一组，
- * 否则折叠一个组会连带藏掉中间那段思考。 */
 function sliceToolGroups(items: readonly ChatItem[], from: number, to: number, turnKey: string): ToolGroup[] {
   const groups: ToolGroup[] = []
   const groupByCallId = new Map<string, ToolGroup>()
@@ -332,12 +272,6 @@ function firstNonUserIndex(items: readonly ChatItem[], from: number, to: number)
   return from
 }
 
-/**
- * 回合版本：只覆盖会影响投影结构的字段。
- *
- * 不拼接整段正文（流式正文可能很长、每 token 变化）；长度 + 前 16 字符足以识别
- * “已完成回合被重试/编辑”这一类变化，而普通流式更新只发生在当前回合（不缓存）。
- */
 function turnVersion(items: readonly ChatItem[], from: number, to: number): string {
   let out = ''
   for (let i = from; i < to; i++) {
@@ -358,8 +292,6 @@ export function projectTranscript(input: ProjectionInput): ProjectionResult {
   const tailTurns = Math.max(1, input.residentTailTurns ?? DEFAULT_RESIDENT_TAIL_TURNS)
   const turns = sliceTurns(items)
   for (let i = 0; i < turns.length; i++) {
-    // 无回合身份的行（实时流 / 旧数据）不按回合常驻：它们没有回合边界，若并进
-    // "最后一个回合"就会把整个会话算成常驻，窗口化随之失效。这类行由按行兜底覆盖。
     turns[i].resident = turns[i].key !== RUNTIME_TURN_KEY && i >= turns.length - tailTurns
   }
   const resident = residentFlagsOf(items, turns)
@@ -385,13 +317,6 @@ export function projectTranscript(input: ProjectionInput): ProjectionResult {
   const rows: ProjectedRow[] = []
 
   for (const turn of turns) {
-    // L31：**常驻尾部也参与缓存**。此前 `!turn.resident` 把最后两轮排除在外，于是流式
-    // 期间每个 token 都会把"上一轮"（内容早已定稿、只是还在尾部常驻）连同活跃轮一起
-    // 重投影；长回合里那是整表级的开销。活跃轮（`turn.to === items.length`）仍然不缓存，
-    // 它本来就是唯一在变的部分。
-    //
-    // 缓存的唯一副作用是行上烘焙了写入时的 `resident` 标记：新回合到来后同一轮会退出
-    // 尾部常驻，必须在命中时按当前 `turn.resident` 校正（见下面的分支）。
     const cacheable = Boolean(input.cache) && turn.to < items.length
     const version = cacheable ? turnVersion(items, turn.from, turn.to) : ''
     const cached = cacheable ? input.cache!.get(turn.key) : undefined
@@ -401,9 +326,6 @@ export function projectTranscript(input: ProjectionInput): ProjectionResult {
       cached.to === turn.to &&
       cached.version === version
     ) {
-      // 常驻标记随位置变化：缓存行不可原地改（它们同时被上一帧的渲染树引用），
-      // 只在标记真的不一致时复制这一轮的行，并把校正结果写回缓存 —— 否则下一帧又会
-      // 生成一批新对象，等于每帧让这一轮重渲染。校正后恢复纯引用复用。
       if (cached.rows.some(row => row.resident !== turn.resident)) {
         const corrected = cached.rows.map(row => ({ ...row, resident: turn.resident }))
         cached.rows = corrected
@@ -417,10 +339,8 @@ export function projectTranscript(input: ProjectionInput): ProjectionResult {
     const rowStart = rows.length
     const madeFolds = new Map<FoldKey, boolean>()
 
-    // 活跃 = **仍在运行** 且是最后一段（§4.7：不能只看位置，否则不带 token 的 done 会让它永远 running）
     const active = Boolean(input.running) && turn.to === items.length
     const foldable = hasFoldableSegment(items, turn.from, turn.to)
-    // 可折叠的回合默认展开；不可折叠的回合不生成头行（折起来也看得见全部内容）
     const turnOpen = !foldable || resolveOpen(folds, turn.key, true)
     const headAt = firstNonUserIndex(items, turn.from, turn.to)
     const groups = sliceToolGroups(items, turn.from, turn.to, turn.key)
@@ -454,13 +374,11 @@ export function projectTranscript(input: ProjectionInput): ProjectionResult {
         })
       }
 
-      // 用户消息永不隐藏
       if (!isUserText(item) && !turnOpen) continue
 
       const group = groupByIndex.get(i)
       if (group) {
         if (!groupOpen.has(group.key)) {
-          // 完成的回合里工具组默认收起（保留摘要），活跃回合默认展开
           const open = resolveOpen(folds, group.key, active)
           folds.set(group.key, open)
           madeFolds.set(group.key, open)

@@ -1,18 +1,5 @@
 package api
 
-// ── #10：MCP OAuth 授权的网关侧 ─────────────────────────────────────────────
-//
-// 分工：
-//   * Python（app/mcp/oauth.py + oauth_flow.py）持有 PKCE、token 交换与加密存储；
-//   * 网关负责**归属**与**浏览器可见的那一跳**：`state → 用户/插件` 的映射、
-//     公开回调端点、以及把 token 状态翻给前端。
-//
-// 两个概念必须分清（错误信息里也说清）：
-//   1. 「授权插件执行」（approved）——用户同意这台机器上运行该 server；
-//   2. 「OAuth 授权」（oauth）——server 的远端要求走 OAuth，需要浏览器同意一次。
-//
-// 回调端点**不能**要求 Bearer：浏览器从第三方跳回来时带不了请求头。它由一次性的
-// `state` 认证 —— `state` 只在这里生成、10 分钟过期、用后即删。
 
 import (
 	"encoding/json"
@@ -30,26 +17,15 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
-// PluginOAuth 是插件的 OAuth 客户端配置（插件级，不是全局配置）。
-//
-// 每个 MCP server 的授权服务器不同、client 注册也不同，所以这些字段属于插件条目。
-// ClientSecret 与 Env 同等按**敏感**对待：列表脱敏 + 计入审批摘要。
 type PluginOAuth struct {
 	ClientID string `json:"client_id,omitempty"`
-	// ClientSecret 仅供「机密客户端」使用；公共客户端（PKCE）留空。
 	ClientSecret string `json:"client_secret,omitempty"`
 	Scopes       string `json:"scopes,omitempty"`
-	// RedirectURI 一般留空（由 PUBLIC_BASE_URL 推导）；仅在反向代理改写路径时才需要。
 	RedirectURI string `json:"redirect_uri,omitempty"`
 }
 
-// oauthStateTTL 与 Python 侧 PENDING_TTL_SECONDS 对齐（10 分钟）。
 const oauthStateTTL = 10 * time.Minute
 
-// normalizePluginOAuth 把「四个字段全空」归并为 nil，并统一 trim / scope 归一化。
-//
-// 为什么归并成 nil：`plugins.json` 是长期存续的文件，前端每次保存若都回传一个
-// `{}`，文件里会堆满空对象；而归并后「有没有配 OAuth」在磁盘上只有一个表示。
 func normalizePluginOAuth(in *PluginOAuth) *PluginOAuth {
 	if in == nil {
 		return nil
@@ -66,12 +42,6 @@ func normalizePluginOAuth(in *PluginOAuth) *PluginOAuth {
 	return out
 }
 
-// validatePluginOAuth 校验 OAuth 配置与传输方式的组合。
-//
-// 规则：
-//   - OAuth 只对 http_sse 有意义（stdio 的本地进程不走远端授权）；
-//   - 没有 client_id 却有 client_secret / scopes，是"填了一半"的配置，写入时就说清楚；
-//   - redirect_uri 若手填，必须是 http/https 绝对地址（回调要靠浏览器打开）。
 func validatePluginOAuth(in *PluginOAuth, transport string) error {
 	o := normalizePluginOAuth(in)
 	if o == nil {
@@ -95,7 +65,6 @@ func validatePluginOAuth(in *PluginOAuth, transport string) error {
 	return nil
 }
 
-// oauthPendingEntry 是 `state` 与归属的映射。**不含 token 与 code_verifier**。
 type oauthPendingEntry struct {
 	UserID    string `json:"user_id"`
 	Name      string `json:"name"`
@@ -133,9 +102,6 @@ func (h *PluginHandler) writeOAuthStates(states map[string]oauthPendingEntry) er
 	return os.Rename(tmp, h.oauthStatePath())
 }
 
-// putOAuthStateFile / takeOAuthStateFile 是**文件后端**的实现，共用 h.mu（与
-// plugins.json 的读写同一把锁），顺带清理过期项：用户点了授权却不回跳是常态，
-// 不清会无限增长。多副本部署下由 Redis 后端替代（见 plugin_oauth_state.go）。
 func (h *PluginHandler) putOAuthStateFile(state string, entry oauthPendingEntry) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -168,8 +134,6 @@ func (h *PluginHandler) takeOAuthStateFile(state string) (oauthPendingEntry, boo
 	return entry, true
 }
 
-// oauthRedirectURI 推导回调地址。回调必须落在**本服务可达**的地址上：
-// 桌面默认 127.0.0.1，部署方可用 PUBLIC_BASE_URL 指定公网域名。
 func (h *PluginHandler) oauthRedirectURI(p MCPPlugin) string {
 	if p.OAuth != nil && strings.TrimSpace(p.OAuth.RedirectURI) != "" {
 		return strings.TrimSpace(p.OAuth.RedirectURI)
@@ -197,12 +161,8 @@ type pyOAuthStatusResp struct {
 	Expired    bool    `json:"expired"`
 }
 
-// BeginOAuth 生成授权 URL。前置条件是**执行已授权**：没同意运行这个 server 之前，
-// 不该先替它去第三方换凭据。
 func (h *PluginHandler) BeginOAuth(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
-	// 与 List/Install/Update 一致：authMW 正常会拦住未登录请求，但这里再挡一次 ——
-	// resolveUser 返回空串时 `userPluginPath` 会退化成 `unknown` 用户目录。
 	if userID == "" {
 		Unauthorized(w, ErrAuthRequired)
 		return
@@ -266,16 +226,9 @@ func (h *PluginHandler) BeginOAuth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存授权状态失败"})
 		return
 	}
-	// 不回传 state 的日志；前端只需要地址。
 	writeJSON(w, http.StatusOK, map[string]string{"authorize_url": out.AuthorizeURL})
 }
 
-// OAuthCallback 是**公开**端点（无 Bearer）：由一次性 state 认证。
-//
-// 返回一页**自包含 HTML**，而不是 302 回前端：桌面端用 `file://` 打开构建产物
-// （hash 路由），网关根路径在没有 `CHIRON_WEB_ROOT` 时根本没有页面可跳；跳过去
-// 只会让用户看到 404，还以为授权失败。这一页只陈述结果，用户回到应用后由前端
-// 轮询/刷新 `oauth/status` 拿到真实状态。
 func (h *PluginHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	state := strings.TrimSpace(r.URL.Query().Get("state"))
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
@@ -309,10 +262,6 @@ func (h *PluginHandler) OAuthCallback(w http.ResponseWriter, r *http.Request) {
 	writeOAuthResultPage(w, http.StatusOK, true, "「"+entry.Name+"」授权完成，可以关闭此页面并回到应用")
 }
 
-// writeOAuthResultPage 输出一个最小结果页。
-//
-// 所有动态内容过 `html.EscapeString`：`entry.Name` 来自用户配置的插件名，
-// 直接拼进 HTML 就是一个存储型 XSS。
 func writeOAuthResultPage(w http.ResponseWriter, status int, ok bool, msg string) {
 	title, color := "授权失败", "#d4380d"
 	if ok {
@@ -333,7 +282,6 @@ func writeOAuthResultPage(w http.ResponseWriter, status int, ok bool, msg string
 		`</div></body></html>`))
 }
 
-// OAuthStatus 返回授权状态（不含任何 token 字段）。
 func (h *PluginHandler) OAuthStatus(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
 	if userID == "" {
@@ -355,9 +303,6 @@ func (h *PluginHandler) OAuthStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// RevokeOAuth 撤销授权：引擎会先尽力在授权服务器上按 RFC 7009 撤销，再删本地 token。
-// 返回值里的 `remote` 区分三态（revoked / local_only / remote_failed）——
-// 远端失败时本地仍已删除，前端据此提示用户「第三方侧可能仍需手动撤销」。
 func (h *PluginHandler) RevokeOAuth(w http.ResponseWriter, r *http.Request) {
 	userID := h.resolveUser(r)
 	if userID == "" {
@@ -378,9 +323,6 @@ func (h *PluginHandler) RevokeOAuth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// oauthUpstreamMessage 把引擎错误翻成可展示的提示。
-// 用 `errors.As` 取 UpstreamError 的 body：那里面是 FastAPI 的 `{"detail": ...}`，
-// 正是用户需要看到的原因（例如"未发现授权服务器元数据"）。
 func oauthUpstreamMessage(err error) string {
 	var upstream *engine.UpstreamError
 	if errors.As(err, &upstream) {

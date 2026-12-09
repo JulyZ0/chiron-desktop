@@ -1,10 +1,3 @@
-/**
- * 人格（persona）API。
- *
- * 用户侧只读**启用**的列表（对话里的选择器）；管理侧维护完整人格库。
- * 注意：用户侧列表**不含** `system_prompt` —— 提示词由服务端在提交时按 id 解析，
- * 前端不持有文案（避免展示与生效文案漂移，也不把提示词暴露成可篡改的请求字段）。
- */
 import { api } from './index'
 
 export interface Persona {
@@ -46,7 +39,6 @@ function normalize(raw: unknown): Persona {
   }
 }
 
-/** 对话内可选人格（仅启用条目）。 */
 export async function listPersonas(): Promise<Persona[]> {
   const { data } = await api.get('/v1/personas')
   const list = data?.data?.personas
@@ -54,7 +46,6 @@ export async function listPersonas(): Promise<Persona[]> {
   return list.map(normalize).filter(p => p.id)
 }
 
-/** 管理台：完整人格库（含停用）。 */
 export async function listAdminPersonas(): Promise<Persona[]> {
   const { data } = await api.get('/v1/admin/personas')
   const list = data?.data?.personas

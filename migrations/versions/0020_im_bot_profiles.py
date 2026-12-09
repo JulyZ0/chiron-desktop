@@ -1,14 +1,3 @@
-"""IM 机器人行为 Profile（N15 精细化配置）。
-
-机器人连接只保留平台/凭据/owner/项目；行为配置落到一条 `agents` 行：
-`kind='im_bot'`、`visibility='private'`。这样模型、工具、技能、插件、知识库、
-人格与对话设置都能复用现有 Agent 数据面，而不会出现在「我的 Agent」列表里
-（现有列表只查 `kind IS NULL OR kind='chat'`）。
-
-`agent_id` 先允许为空：现有连接由应用侧懒回填（`EnsureProfile`），迁移不在 SQL
-里生成 UUID —— 这样迁移可重复执行，也不会在迁移失败时留下半套 Profile。
-"""
-
 from __future__ import annotations
 
 from alembic import op

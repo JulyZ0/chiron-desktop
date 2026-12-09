@@ -1,16 +1,3 @@
-"""把已确认的 GitHub Release 草稿公开。
-
-发布流程是「tag 出包 → 草稿 Release → 人工确认签名 → 公开」：desktop.yml 刻意
-保持 `draft: true`，因为未签名安装包不应自动对公众可见。本脚本只做最后一步，
-并且**默认 dry-run** —— 不加 `--yes` 不会改任何远端状态。
-
-用法：
-    python scripts/publish_release.py V0.1.261122.02
-    python scripts/publish_release.py V0.1.261122.02 --yes
-
-前置：本机已 `gh auth login`，且对仓库有 write 权限。
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -41,12 +28,8 @@ def main() -> int:
     data = json.loads(view.stdout or "{}")
     assets = [str(item.get("name") or "") for item in data.get("assets") or []]
     if "latest.yml" not in assets:
-        # 客户端在线升级读的是 releases/latest/download/latest.yml；缺了它，
-        # 即使 Release 公开，升级检查仍会 404。
         print("警告：该 Release 没有 latest.yml —— 客户端在线检查仍会 404。")
     if data.get("isPrerelease"):
-        # GitHub 的 /releases/latest 只认稳定版：预发布版本会让所有客户端
-        # （包括还不会回退到发布列表的旧版本）读 latest.yml 时 404。
         print(
             "警告：该 Release 仍是 pre-release —— /releases/latest 不会指向它，"
             "旧客户端检查更新会报 404。"

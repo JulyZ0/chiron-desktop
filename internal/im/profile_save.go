@@ -56,7 +56,6 @@ func (s *Store) SaveProfile(ctx context.Context, conn Connection, p Profile) (*P
 	return s.loadProfileByID(ctx, p.AgentID, conn.TenantID, conn.UserID)
 }
 
-// RequestPayload 把 Profile 转成机器人回合的 llm_config 与 context。
 func (p *Profile) RequestPayload(platform, messageID string) (map[string]any, map[string]any) {
 	llm := map[string]any{
 		"tools_mode": firstNonEmpty(p.ToolsMode, "ask"),

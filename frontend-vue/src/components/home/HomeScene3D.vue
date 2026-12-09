@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * Hero 3D 粒子背景（three.js）：
- * - 双层粒子场（外球壳 + 内近景晕），主色系渐变、加法混合、圆形光晕贴图
- * - 慢速自转 + 粒子正弦波动 + 鼠标视差（lerp 平滑）
- * - 性能：IntersectionObserver 懒启动、移动端降采样/降粒子数、
- *   prefers-reduced-motion 静态化、卸载时 dispose 全部 GPU 资源
- * - WebGL 不可用时静默渲染空（HomeView 的 CSS 渐变光晕兜底）
- */
 import { onMounted, onUnmounted, ref } from 'vue'
 import * as THREE from 'three'
 
@@ -39,7 +31,6 @@ function webglAvailable(): boolean {
   }
 }
 
-/** 圆形光晕贴图：Canvas 生成，无外部资源 */
 function makeGlowTexture(): THREE.Texture {
   const canvas = document.createElement('canvas')
   canvas.width = 64
@@ -56,7 +47,6 @@ function makeGlowTexture(): THREE.Texture {
   return new THREE.CanvasTexture(canvas)
 }
 
-/** 球壳随机点 + 主色系随机插值颜色 */
 function buildShell(count: number, rMin: number, rMax: number): { positions: Float32Array; colors: Float32Array } {
   const positions = new Float32Array(count * 3)
   const colors = new Float32Array(count * 3)
@@ -82,7 +72,6 @@ function buildScene(container: HTMLDivElement): boolean {
   try {
     return buildSceneUnsafe(container)
   } catch {
-    // WebGL 初始化/渲染异常：静默降级（HomeView CSS 光晕兜底），绝不外泄
     cleanupScene()
     return false
   }
@@ -114,7 +103,6 @@ function buildSceneUnsafe(container: HTMLDivElement): boolean {
 
   glowTexture = makeGlowTexture()
 
-  // 外层：大球壳（慢自转 + 波动）
   const outer = buildShell(outerCount, 9, 19)
   const outerGeo = new THREE.BufferGeometry()
   outerGeo.setAttribute('position', new THREE.BufferAttribute(outer.positions, 3))
@@ -132,7 +120,6 @@ function buildSceneUnsafe(container: HTMLDivElement): boolean {
   points = new THREE.Points(outerGeo, outerMat)
   scene.add(points)
 
-  // 内层：近景小晕（反向旋转，更亮）
   const inner = buildShell(innerCount, 3, 8)
   const innerGeo = new THREE.BufferGeometry()
   innerGeo.setAttribute('position', new THREE.BufferAttribute(inner.positions, 3))
@@ -150,7 +137,6 @@ function buildSceneUnsafe(container: HTMLDivElement): boolean {
   innerPoints = new THREE.Points(innerGeo, innerMat)
   scene.add(innerPoints)
 
-  // 波动相位（每粒子一个随机相位）
   basePositions = outer.positions.slice()
   phases = new Float32Array(outerCount)
   for (let i = 0; i < outerCount; i++) phases[i] = Math.random() * Math.PI * 2
@@ -184,14 +170,12 @@ function startLoop() {
       innerPoints.rotation.y = -t * 0.9
       innerPoints.rotation.x = Math.sin(t * 0.5) * 0.1
 
-      // 鼠标视差（lerp 平滑）
       mouseX += (targetX - mouseX) * 0.045
       mouseY += (targetY - mouseY) * 0.045
       points.rotation.y += mouseX * 0.08
       points.rotation.x += mouseY * 0.05
       innerPoints.rotation.y += mouseX * 0.05
 
-      // 外层粒子 z 轴波动（CPU 更新 attribute，顶点数小开销可忽略）
       const pos = points.geometry.attributes.position as THREE.BufferAttribute
       const arr = pos.array as Float32Array
       const base = basePositions as Float32Array
@@ -218,7 +202,6 @@ function onResize() {
   camera.updateProjectionMatrix()
 }
 
-/** 释放全部 GPU 资源（卸载与初始化失败共用） */
 function cleanupScene() {
   points?.geometry.dispose()
   innerPoints?.geometry.dispose()
@@ -243,7 +226,6 @@ onMounted(() => {
   ro = new ResizeObserver(onResize)
   ro.observe(container)
 
-  // 懒启动：进入视口才构建 WebGL 场景
   io = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {

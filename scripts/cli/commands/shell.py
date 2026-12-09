@@ -1,6 +1,3 @@
-"""
-交互式 Shell 命令（类似 django-admin shell）
-"""
 import code
 
 import typer
@@ -10,7 +7,6 @@ app = typer.Typer(help="交互式 Shell")
 
 @app.command("ipython")
 def ipython_shell():
-    """启动 IPython shell（如果可用）"""
     try:
         import IPython
         IPython.start_ipython(argv=[])
@@ -21,7 +17,6 @@ def ipython_shell():
 
 @app.command("python")
 def standard_shell():
-    """启动标准 Python 交互式 shell，预加载应用上下文"""
     typer.echo("加载 FastBlog 应用上下文...")
     namespace = {}
     try:
@@ -42,5 +37,4 @@ def standard_shell():
 
 @app.callback(invoke_without_command=True)
 def shell_default():
-    """默认启动标准 shell"""
     standard_shell()

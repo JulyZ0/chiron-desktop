@@ -1,29 +1,3 @@
-"""本地组件管理：安装、校验、启停（pageindex / langextract）。
-
-设计边界（与 ``frontend-vue/electron/components.cjs`` 对齐，见
-``desktop-local/app/components/``）：
-
-- **组件源由用户提供**，本模块不内置任何下载地址：``CHIRON_COMPONENT_BASE_URL``
-  指向一个本地目录（``<源>/<name>/manifest.json``）或一个 HTTP 基址
-  （``<基址>/<name>/manifest.json``）。未配置时安装返回 409
-  ``component_source_unconfigured``，绝不静默成功。
-- **安装只落到 data-dir 之下**：``<data-dir>/components/<name>/<version>``，全过程在
-  ``<data-dir>/components/.tmp`` 里的临时目录完成，校验通过后才 move 过去；失败不留残骸。
-- **路径穿越一律拒绝**：``..`` / 绝对路径 / 盘符 / symlink（zip 与 tar 都查）都在解压前
-  逐条目拦下，不靠 ``extractall`` 的默认行为。
-- **sha256 是硬要求**：每个待安装文件都必须有校验值（逐文件 ``sha256``，或单个归档配
-  顶层 ``sha256``）。缺校验值的 manifest 直接判为非法，不做"反正都是本地源"的例外。
-- **启动只 spawn ``entry``**：``.py`` 用解释器（``CHIRON_PYTHON`` 优先，否则当前 Python），
-  ``.js`` 用 node，其余按可执行文件直接执行；环境变量下发 ``CHIRON_DATA_DIR`` /
-  ``CHIRON_INFERENCE_PROXY`` 以及 ``CHIRON_COMPONENT_NAME`` / ``_VERSION`` / ``_PORT``
-  （端口由我们借一个空闲端口后告知组件，健康检查与 ``baseUrl`` 都基于它）。
-- **子进程输出写文件**（``<data-dir>/logs/components/<name>.log``），不读 PIPE：读不完的
-  PIPE 会写满缓冲把组件卡死，而组件日志不该进 core 的 stdout。
-
-本模块是**同步**实现（下载 / 解压 / spawn 都是阻塞调用），HTTP 层用
-``asyncio.to_thread`` 调用，避免把事件循环占住。
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -51,19 +25,14 @@ from urllib.parse import quote
 from app.components import manifest_signature
 from app.components.lockfile import ComponentDirLock
 
-# --------------------------------------------------------------------- 常量
-#: 组件源（契约名）；同义的 ``CHIRON_LOCAL_`` 前缀版本也认（config.py 的 env_prefix）
 ENV_BASE_URL = "CHIRON_COMPONENT_BASE_URL"
 ENV_BASE_URL_LOCAL = "CHIRON_LOCAL_COMPONENT_BASE_URL"
-#: 可选，指定启动 ``.py`` 组件用的解释器
 ENV_PYTHON = "CHIRON_PYTHON"
-#: 可选，指定启动 ``.js`` 组件用的运行时
 ENV_NODE = "CHIRON_NODE"
 
 MANIFEST_NAME = "manifest.json"
 INSTALLED_NAME = "installed.json"
 
-#: 组件名白名单之外的写法一律拒绝（同时也是路径穿越的第一道闸）
 NAME_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VERSION_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
 HEX_PATTERN = re.compile(r"^[0-9a-f]{64}$")
@@ -71,10 +40,8 @@ _DRIVE_PATTERN = re.compile(r"^[A-Za-z]:")
 
 ARCHIVE_SUFFIXES = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz2", ".tar.xz", ".txz")
 
-#: 单个文件 / 整包 / 解压总量的上限（本地组件够用，防止 tar bomb 撑爆磁盘）
 MAX_FILE_BYTES = 256 * 1024 * 1024
 MAX_TOTAL_BYTES = 1024 * 1024 * 1024
-#: 组件清单本身不该有这么大
 MAX_MANIFEST_BYTES = 1024 * 1024
 
 HTTP_TIMEOUT = 30.0
@@ -83,24 +50,15 @@ STOP_TIMEOUT = 5.0
 KILL_TIMEOUT = 3.0
 HEALTH_INTERVAL = 0.1
 
-#: 组件启动最多尝试几次（含首次）。组件自己 bind 端口，而 ``free_port()`` 只是借号
-#: （close 到子进程 bind 之间有竞态），所以“起步就退出 / 健康检查不过”时要换端口重试。
 PORT_ATTEMPTS = 2
 
-#: 进程监督：多久看一次"组件还活着吗"
 SUPERVISE_INTERVAL = 1.0
-#: 连续崩溃这么多次后放弃自动拉起（继续拉只会变成崩溃循环，把磁盘写满日志）
 MAX_CRASH_RESTARTS = 3
-#: 跑满这么久算"稳定"，崩溃计数清零 —— 否则一个每天崩一次的组件会被永久判死
 STABLE_UPTIME = 60.0
-#: 第 n 次重启前等多久（越崩越慢，给用户时间去停掉/卸载）
 RESTART_BACKOFF = (1.0, 2.0, 4.0)
 
-#: 读组件日志末尾多少字节（只为判断端口冲突与拼报错，不整份读）
 LOG_TAIL_BYTES = 4000
 
-#: 端口/地址被占用的特征串（大小写不敏感）；与
-#: ``frontend-vue/electron/defaults.cjs`` 的 ``PORT_CONFLICT_PATTERNS`` 保持一致。
 PORT_CONFLICT_PATTERNS = (
     "address already in use",
     "address in use",
@@ -117,25 +75,20 @@ PORT_CONFLICT_PATTERNS = (
 
 
 def is_port_conflict(text: object) -> bool:
-    """文本里是否像"端口/地址被占用"（空文本一律 False，不猜）。"""
     value = str(text or "").lower()
     if not value:
         return False
     return any(pattern in value for pattern in PORT_CONFLICT_PATTERNS)
 
 
-#: 本地组件只绑 loopback（与 core 一致，契约 §4）
 LOOPBACK_HOST = "127.0.0.1"
 
 
 def component_base_url(port: int) -> str:
-    """组件的 baseUrl 只在这里拼（调用方不再自己拼地址与端口）。"""
     return f"http://{LOOPBACK_HOST}:{int(port)}"
 
 
-# --------------------------------------------------------------------- 异常
 class ComponentError(Exception):
-    """组件操作的统一异常：``status`` / ``code`` 直接映射成 HTTP 响应。"""
 
     status = 500
     code = "component_error"
@@ -200,11 +153,6 @@ class StartFailedError(ComponentError):
     code = "component_start_failed"
 
     def __init__(self, message: str, *, retryable: bool = False, **extra: Any) -> None:
-        """``retryable=True``：换一个端口重试有望成功（进程提前退出 / 健康检查不过 / 端口被占）。
-
-        非可重试的失败（entry 不存在、命令不存在）不该白白重试：那只会把同一个错误
-        写两遍，还会多一次无意义的 spawn。
-        """
         super().__init__(message, **extra)
         self.retryable = retryable
 
@@ -214,23 +162,18 @@ class UnsupportedEntryError(ComponentError):
     code = "component_entry_unsupported"
 
 
-# --------------------------------------------------------------------- 规格
 @dataclass(frozen=True)
 class ComponentSpec:
-    """一个组件的静态元数据（不含任何安装状态）。"""
 
     name: str
     title: str
     description: str
-    #: manifest 没给 ``entry`` 时用的默认入口（空 = 必须由 manifest 提供）
     default_entry: str = ""
-    #: 启动时额外下发的环境变量（组件私有配置，``env.setdefault`` 语义）
     env: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class FileSpec:
-    """manifest 里的一个待安装文件。"""
 
     rel: str
     sha256: str
@@ -238,7 +181,6 @@ class FileSpec:
 
 @dataclass(frozen=True)
 class ComponentManifest:
-    """解析并校验过形状的 ``manifest.json``。"""
 
     name: str
     version: str
@@ -251,16 +193,13 @@ class ComponentManifest:
 
 
 def default_specs() -> tuple[ComponentSpec, ...]:
-    """默认组件表。函数内导入避免 ``__init__`` ↔ 子模块的循环。"""
     from app.components.langextract import COMPONENT as LANGEXTRACT
     from app.components.pageindex import COMPONENT as PAGEINDEX
 
     return (PAGEINDEX, LANGEXTRACT)
 
 
-# --------------------------------------------------------------------- 路径安全
 def safe_component_name(raw: str) -> str:
-    """组件名必须是白名单形态的小写标识符；``../x``、``a/b`` 一类直接拒绝。"""
     token = str(raw or "").strip()
     if not token:
         raise InvalidComponentNameError("组件名不能为空")
@@ -272,11 +211,6 @@ def safe_component_name(raw: str) -> str:
 
 
 def safe_relative(raw: str, what: str = "路径") -> str:
-    """把 manifest / 归档里的条目名规范成安全的相对 POSIX 路径。
-
-    拒绝：空、绝对路径、Windows 盘符、任何 ``..`` 段落。返回的是 ``/`` 分隔的相对路径，
-    可以直接与安装目录拼接。
-    """
     text = str(raw or "").strip()
     if not text:
         raise UnsafeEntryError(f"{what}为空")
@@ -298,7 +232,6 @@ def safe_relative(raw: str, what: str = "路径") -> str:
 
 
 def ensure_within(root: Path, target: Path) -> Path:
-    """确认 ``target`` 落在 ``root`` 内（解析 symlink 之后），返回解析后的路径。"""
     root_resolved = root.resolve()
     resolved = target.resolve()
     if resolved != root_resolved and root_resolved not in resolved.parents:
@@ -316,10 +249,6 @@ def is_archive(rel: str) -> bool:
 
 
 def free_port(*, exclude: Collection[int] = ()) -> int:
-    """借一个空闲 loopback 端口（只取号，不占坑）。
-
-    ``exclude`` 用来避开刚失败过的端口 —— 否则重试很可能又拿到同一个被占的号。
-    """
     blocked = {int(port) for port in exclude}
     port = 0
     for _ in range(20):
@@ -332,7 +261,6 @@ def free_port(*, exclude: Collection[int] = ()) -> int:
 
 
 def dir_size(root: Path) -> int:
-    """目录体积：跳过符号链接，读不到的条目忽略（不抛）。"""
     total = 0
     if not root.is_dir():
         return 0
@@ -346,7 +274,6 @@ def dir_size(root: Path) -> int:
     return total
 
 
-# --------------------------------------------------------------------- manifest
 def _normalize_digest(value: Any, what: str) -> str:
     text = str(value or "").strip().lower()
     if text.startswith("sha256:"):
@@ -378,11 +305,6 @@ def _parse_files(payload: Mapping[str, Any]) -> list[list[str]]:
 
 
 def _apply_top_level_digests(payload: Mapping[str, Any], entries: list[list[str]]) -> None:
-    """把 manifest 顶层 ``sha256`` 摊到各文件上。
-
-    - 字符串：只允许配合**单个** ``files`` 项（典型的"一个归档"场景）。
-    - 对象：``{"<rel>": "<hex>"}``，键必须是 ``files`` 里列出的文件。
-    """
     top = payload.get("sha256")
     if top is None:
         return
@@ -424,7 +346,6 @@ def _parse_args(payload: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def _parse_health(payload: Mapping[str, Any]) -> tuple[str, float]:
-    """``health`` 可以是 ``"/healthz"``、``{"path": "/healthz", "timeoutMs": 5000}`` 或 ``health_path``。"""
     raw = payload.get("health", payload.get("health_path"))
     if raw is None or raw == "":
         return "", DEFAULT_HEALTH_TIMEOUT
@@ -451,7 +372,6 @@ def _parse_health(payload: Mapping[str, Any]) -> tuple[str, float]:
 
 
 def parse_manifest(payload: Mapping[str, Any], expected_name: str) -> ComponentManifest:
-    """校验 ``manifest.json`` 的形状并补齐默认值；不合法一律抛 ``ManifestInvalidError``。"""
     if not isinstance(payload, Mapping):
         raise ManifestInvalidError("manifest.json 必须是 JSON 对象")
 
@@ -494,7 +414,6 @@ def parse_manifest(payload: Mapping[str, Any], expected_name: str) -> ComponentM
     )
 
 
-# --------------------------------------------------------------------- 组件源
 def _http_get(url: str, *, limit: int) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "chiron-local-components/1"})
     try:
@@ -516,7 +435,6 @@ def _http_get(url: str, *, limit: int) -> bytes:
 
 @dataclass(frozen=True)
 class ComponentSource:
-    """组件源：本地目录（``kind="dir"``）或 HTTP 基址（``kind="http"``）。"""
 
     kind: str
     location: str
@@ -544,7 +462,6 @@ class ComponentSource:
             "detail": "本地目录组件源" if available else f"组件源目录不存在：{root}",
         }
 
-    # --- 读取 ---
     def read_manifest(self, name: str) -> dict[str, Any]:
         raw = self._read(name, MANIFEST_NAME, limit=MAX_MANIFEST_BYTES)
         try:
@@ -583,7 +500,6 @@ def resolve_source(
     *,
     environ: Mapping[str, str] | None = None,
 ) -> ComponentSource | None:
-    """解析组件源；未配置返回 ``None``（调用方据此给 409）。"""
     env = os.environ if environ is None else environ
     value = ""
     for key in (ENV_BASE_URL, ENV_BASE_URL_LOCAL):
@@ -604,7 +520,6 @@ def resolve_source(
     return ComponentSource(kind="dir", location=str(Path(os.path.expandvars(value)).expanduser()))
 
 
-# --------------------------------------------------------------------- 解压
 def _extract_zip(archive: Path, dest: Path, budget: list[int]) -> None:
     try:
         with zipfile.ZipFile(archive) as zf:
@@ -654,7 +569,6 @@ def _extract_tar(archive: Path, dest: Path, budget: list[int]) -> None:
 
 
 def extract_archive(archive: Path, dest: Path) -> None:
-    """把 ``archive`` 解压到 ``dest``；逐条目校验路径与类型，不调用 ``extractall``。"""
     dest.mkdir(parents=True, exist_ok=True)
     lowered = archive.name.lower()
     budget = [0]
@@ -667,10 +581,8 @@ def extract_archive(archive: Path, dest: Path) -> None:
     raise ManifestInvalidError(f"不支持的归档格式：{archive.name}")
 
 
-# --------------------------------------------------------------------- 进程记录
 @dataclass
 class ProcessRecord:
-    """一个在跑的子进程（含日志句柄，停止时一并关掉）。"""
 
     name: str
     version: str
@@ -681,9 +593,7 @@ class ProcessRecord:
     started_at: str
     log_path: Path
     log_handle: Any
-    #: 主动停止中：监督线程看到这个标志就**不**拉起（用户点"停止"不该被自动重启打回去）
     stopping: bool = False
-    #: 本次启动的单调时钟起点，用于判断"跑够久了"从而清零崩溃计数
     started_mono: float = field(default_factory=time.monotonic)
 
     def alive(self) -> bool:
@@ -705,12 +615,11 @@ class ProcessRecord:
         }
 
     def terminate(self) -> None:
-        """SIGTERM → 等 → SIGKILL；句柄最后关。"""
         if self.alive():
             try:
                 self.child.terminate()
             except OSError:
-                pass  # 已经退出：下面 wait 会用 returncode 反映
+                pass
             try:
                 self.child.wait(timeout=STOP_TIMEOUT)
             except subprocess.TimeoutExpired:
@@ -721,16 +630,14 @@ class ProcessRecord:
                 try:
                     self.child.wait(timeout=KILL_TIMEOUT)
                 except subprocess.TimeoutExpired:
-                    pass  # 交给 OS 回收，不再无限等
+                    pass
         try:
             self.log_handle.close()
         except OSError:
             pass
 
 
-# --------------------------------------------------------------------- 管理器
 class ComponentManager:
-    """组件安装 / 启停的唯一入口（一个 core 进程一个实例，挂在 app.state 上）。"""
 
     def __init__(
         self,
@@ -760,22 +667,13 @@ class ComponentManager:
         self._source = source
         self._records: dict[str, ProcessRecord] = {}
         self._lock = threading.Lock()
-        # 已经撞过/起步失败过的端口：换端口重试时避开它们
         self._failed_ports: set[int] = set()
-        # --- 进程监督 ---
-        #: 用户期望保持运行的组件名。与 ``_records``（实际在跑的）分开：
-        #: ``record()`` 会把已退出的进程从 ``_records`` 里 pop 掉，若监督只盯 ``_records``，
-        #: 一次 ``list()`` 就能让崩溃的组件从视野里消失，永远不会被拉起。
         self._supervised: set[str] = set()
-        #: 每个组件连续崩溃次数（跑满 STABLE_UPTIME 清零）
         self._crash_counts: dict[str, int] = {}
-        #: 已放弃自动拉起的组件 → 放弃原因（暴露给 list/status，不静默）
         self._gave_up: dict[str, str] = {}
         self._supervisor: threading.Thread | None = None
-        #: 监督线程的停止信号；set 后线程在下一轮退出
         self._supervisor_stop = threading.Event()
 
-    # --- 路径 ---
     @property
     def component_root(self) -> Path:
         return self.data_dir / "components"
@@ -788,11 +686,6 @@ class ComponentManager:
         return self.data_dir / "logs" / "components"
 
     def dir_lock(self) -> ComponentDirLock:
-        """跨进程锁：包住会改动 ``<data-dir>/components`` 的操作（安装落位 / 卸载）。
-
-        只在**改目录**时拿它。启动 / 停止只动本进程的进程表，不需要也不该拿 ——
-        健康检查最长 20s，占着锁会让另一个实例的安装一直等到超时。
-        """
         return ComponentDirLock(self.component_root / ".lock")
 
     def specs(self) -> tuple[ComponentSpec, ...]:
@@ -805,7 +698,6 @@ class ComponentManager:
             raise UnknownComponentError(f"未知组件：{raw}（可选：{' / '.join(self._specs) or '无'}）")
         return spec
 
-    # --- 组件源 ---
     def source(self) -> ComponentSource | None:
         if self._source is None:
             self._source = resolve_source(self.settings, environ=self._env)
@@ -835,13 +727,7 @@ class ComponentManager:
             }
         return source.describe()
 
-    # --- 安装状态 ---
     def installed(self, name: str) -> dict[str, Any] | None:
-        """返回该组件当前生效的安装记录；未安装返回 ``None``。
-
-        识别两种来源：本模块写的 ``<version>/installed.json``，以及用户手工把
-        ``manifest.json`` 直接放进 ``<data-dir>/components/<name>``。
-        """
         token = safe_component_name(name)
         base = self.component_root / token
         if not base.is_dir():
@@ -904,7 +790,6 @@ class ComponentManager:
             }
         return None
 
-    # --- 运行状态 ---
     def record(self, name: str) -> ProcessRecord | None:
         token = safe_component_name(name)
         with self._lock:
@@ -918,7 +803,6 @@ class ComponentManager:
         return self.record(name) is not None
 
     def list(self) -> list[dict[str, Any]]:
-        """契约 §2 的 ``ComponentInfo[]``，另附 pid / baseUrl / dir 供诊断。"""
         items: list[dict[str, Any]] = []
         for spec in self._specs.values():
             installed = self.installed(spec.name)
@@ -937,7 +821,6 @@ class ComponentManager:
                     "dir": str(self.component_dir(spec.name)),
                     "pid": record.child.pid if record else None,
                     "baseUrl": record.base_url if record else "",
-                    # 监督状态：重启过几次、是否已放弃自动拉起（放弃原因不静默吞掉）
                     "restarts": self._crash_counts.get(spec.name, 0),
                     "supervisionGaveUp": self._gave_up.get(spec.name, ""),
                 }
@@ -951,20 +834,13 @@ class ComponentManager:
                 return item
         raise UnknownComponentError(f"未知组件：{name}")
 
-    # --- 安装 ---
     def install(self, name: str) -> dict[str, Any]:
-        """从组件源安装 ``name``：取 manifest → 下载 → 校验 → 解压 → 落位 → 写 installed.json。"""
         spec = self._spec(name)
         if self.is_running(spec.name):
             raise AlreadyRunningError(f"组件 {spec.name} 正在运行，请先停止再安装")
         source = self.require_source()
 
         raw_manifest = source.read_manifest(spec.name)
-        # H51：**先验签，再解析、再下载**。
-        #
-        # manifest 自带 sha256，但摘要与 manifest 同源 —— 换掉源的人顺手改摘要即可，
-        # 校验值只防传输损坏。组件会以用户身份长期运行，所以来源必须可验证：
-        # 签名不通过就在这里拒绝，一个字节都不落盘。
         manifest_signature.verify_manifest_signature(raw_manifest)
         manifest = parse_manifest(raw_manifest, spec.name)
 
@@ -1010,8 +886,6 @@ class ComponentManager:
                 )
 
             version_dir = self.component_dir(spec.name) / manifest.version
-            # 落位到清理旧版本这一段必须跨进程互斥：另一个 core 实例同时安装同一组件时，
-            # 两边都删/写 <components>/<name>/<version>，会互相覆盖。
             with self.dir_lock():
                 if version_dir.exists():
                     shutil.rmtree(version_dir)
@@ -1032,7 +906,6 @@ class ComponentManager:
                 (version_dir / INSTALLED_NAME).write_text(
                     json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
                 )
-                # 原样留一份 manifest：排查时不用回头翻组件源，手工探测也能认出“这是装过的”
                 (version_dir / MANIFEST_NAME).write_text(
                     json.dumps(dict(manifest.raw), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
                 )
@@ -1054,7 +927,6 @@ class ComponentManager:
         }
 
     def _prune_other_versions(self, name: str, keep_version: str) -> None:
-        """安装成功后清掉同组件的旧版本目录（只删本模块写的版本目录）。"""
         base = self.component_dir(name)
         if not base.is_dir():
             return
@@ -1062,20 +934,10 @@ class ComponentManager:
             if child.name == keep_version or not child.is_dir():
                 continue
             if not (child / INSTALLED_NAME).is_file():
-                continue  # 不是我们装的，不动
+                continue
             shutil.rmtree(child, ignore_errors=True)
 
-    # --- 启动 ---
     def start(self, name: str, *, health_timeout: float | None = None) -> dict[str, Any]:
-        """启动组件。端口一律现借（不写死），撞端口/起不来时换端口重试。
-
-        会换端口重试的两种情况（最多 ``PORT_ATTEMPTS`` 次，含首次）：
-          1. 子进程起步就退出（日志像"端口/地址被占用"时错误里会说明）；
-          2. 健康检查在超时内没过（组件可能正卡在 bind 重试上）。
-        不可重试的失败（未安装、entry 不支持、命令不存在）立即抛出，不白白重试。
-
-        最终失败时错误里带**每次尝试的真实原因**，不是一句笼统的"启动失败"。
-        """
         spec = self._spec(name)
         existing = self.record(spec.name)
         if existing is not None:
@@ -1105,19 +967,17 @@ class ComponentManager:
                 snapshot = self._start_once(spec, installed, entry, port, health_timeout, attempt)
             except ComponentError as exc:
                 last_error = exc
-                # 这个端口已经废了：记下来，下一次换一个
                 self._failed_ports.add(port)
                 failures.append(f"第 {attempt} 次（端口 {port}）：{exc}")
                 if not bool(getattr(exc, "retryable", False)) or attempt >= PORT_ATTEMPTS:
                     break
             else:
-                # 起来之后才登记"期望运行"：启动失败不该留下一个监督线程反复重试的死组件
                 with self._lock:
                     self._supervised.add(spec.name)
                     self._gave_up.pop(spec.name, None)
                 return snapshot
 
-        if last_error is None:  # 循环至少跑一次，这里只是让类型收窄
+        if last_error is None:
             raise StartFailedError(f"组件 {spec.name} 启动失败：没有可用的启动尝试")
         if len(failures) <= 1:
             raise last_error
@@ -1136,14 +996,12 @@ class ComponentManager:
         health_timeout: float | None,
         attempt: int,
     ) -> dict[str, Any]:
-        """一次启动尝试：spawn → 记状态 → 健康检查。失败时先收拾进程再抛。"""
         argv = self._command(entry, installed.get("args") or [])
         child_env = self._child_env(spec, installed["version"], port)
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log_path = self.log_dir / f"{spec.name}.log"
         handle = log_path.open("ab")
         if attempt > 1:
-            # 日志是 append 的：标一次边界，排查时能看出"这是换端口后的第二次尝试"
             handle.write(f"\n=== chiron: 第 {attempt}/{PORT_ATTEMPTS} 次启动（端口 {port}）===\n".encode())
             handle.flush()
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -1159,7 +1017,6 @@ class ComponentManager:
             )
         except OSError as exc:
             handle.close()
-            # 命令不存在 / 没权限：换端口救不回来
             raise StartFailedError(
                 f"组件 {spec.name} 启动失败（{argv[0]}）：{exc}", retryable=False
             ) from exc
@@ -1184,7 +1041,6 @@ class ComponentManager:
             try:
                 _wait_health(record, str(health["path"]), timeout)
             except ComponentError:
-                # 先收进程（关日志句柄）再抛：换端口重试不能留下在跑的旧组件
                 record.terminate()
                 with self._lock:
                     self._records.pop(spec.name, None)
@@ -1216,7 +1072,6 @@ class ComponentManager:
         return self._env.get(ENV_PYTHON) or sys.executable or "python"
 
     def _child_env(self, spec: ComponentSpec, version: str, port: int) -> dict[str, str]:
-        # 组件源地址不往下传：那是我们的配置，传下去只会让组件误以为自己是源
         env = {key: value for key, value in self._env.items() if key not in {ENV_BASE_URL, ENV_BASE_URL_LOCAL}}
         env["CHIRON_DATA_DIR"] = str(self.data_dir)
         if self.inference_proxy:
@@ -1229,13 +1084,7 @@ class ComponentManager:
             env.setdefault(key, value)
         return env
 
-    # --- 停止 ---
     def stop(self, name: str) -> dict[str, Any]:
-        """终止组件进程。没在跑时返回 ``stopped: False``（幂等，不报错）。
-
-        主动停止会**同时**注销"期望运行"并给记录打上 ``stopping`` 标记：监督线程看到它
-        就不会把进程再拉起来 —— 否则用户点"停止"后一秒组件又活了，停止形同虚设。
-        """
         spec = self._spec(name)
         record = self.record(spec.name)
         with self._lock:
@@ -1258,10 +1107,8 @@ class ComponentManager:
         }
 
     def stop_all(self) -> list[dict[str, Any]]:
-        """停掉所有组件（core 退出时调用，避免留孤儿进程）。"""
         with self._lock:
             names = list(self._records)
-            # 一次性清空"期望运行"：退出途中不该有组件被监督线程重新拉起
             self._supervised.clear()
         results = []
         for name in names:
@@ -1271,9 +1118,7 @@ class ComponentManager:
                 results.append({"name": name, "running": False, "stopped": False, "detail": str(exc)})
         return results
 
-    # --- 进程监督 ---
     def start_supervisor(self) -> None:
-        """启动监督线程（幂等）。core 起来时调用一次。"""
         with self._lock:
             if self._supervisor is not None and self._supervisor.is_alive():
                 return
@@ -1287,11 +1132,6 @@ class ComponentManager:
         thread.start()
 
     def stop_supervisor(self, *, timeout: float | None = None) -> bool:
-        """停监督线程，返回是否已停下。
-
-        必须在 ``stop_all()`` **之前**调用：反过来的话，stop_all 收掉进程后监督线程
-        会认为"组件崩了"，又把它们拉起来 —— 退出过程变成拉锯。
-        """
         with self._lock:
             thread = self._supervisor
             self._supervisor = None
@@ -1302,7 +1142,6 @@ class ComponentManager:
         return not thread.is_alive()
 
     def _supervise_loop(self) -> None:
-        # wait 而不是 sleep：停止信号一到就退出，不用等满一个间隔
         while not self._supervisor_stop.wait(SUPERVISE_INTERVAL):
             try:
                 self.supervise_once()
@@ -1310,10 +1149,6 @@ class ComponentManager:
                 continue
 
     def supervise_once(self) -> list[str]:
-        """检查一轮，返回这一轮成功重启的组件名。
-
-        单独暴露成同步方法：测试直接调它就能验证策略，不必等后台线程的节拍。
-        """
         with self._lock:
             names = sorted(self._supervised)
         restarted: list[str] = []
@@ -1322,21 +1157,19 @@ class ComponentManager:
                 if self._supervise_one(name):
                     restarted.append(name)
             except ComponentError:
-                continue  # 启动失败由计数兜底，下一轮再判是否已放弃
+                continue
         return restarted
 
     def _supervise_one(self, name: str) -> bool:
-        """单个组件的一轮检查：活着就（够久则清零计数），死了就按退避策略重启。"""
         with self._lock:
             if name not in self._supervised:
                 return False
             record = self._records.get(name)
             if record is not None and not record.alive():
-                # 已退出的进程不留在表里，否则 snapshot 会报 running=True
                 self._records.pop(name, None)
                 record = None
             if record is not None and record.stopping:
-                return False  # 正在主动停止：不拉起
+                return False
 
         if record is not None:
             if time.monotonic() - record.started_mono >= STABLE_UPTIME:
@@ -1344,9 +1177,8 @@ class ComponentManager:
                     self._crash_counts.pop(name, None)
             return False
 
-        # 进程没了 —— 判断还能不能再拉
         with self._lock:
-            if name not in self._supervised:  # 期间被 stop() 注销
+            if name not in self._supervised:
                 return False
             count = self._crash_counts.get(name, 0) + 1
             self._crash_counts[name] = count
@@ -1359,7 +1191,7 @@ class ComponentManager:
         if self._supervisor_stop.wait(delay):
             return False
         with self._lock:
-            if name not in self._supervised:  # 退避期间被停掉
+            if name not in self._supervised:
                 return False
         try:
             self.start(name)
@@ -1367,7 +1199,6 @@ class ComponentManager:
             return False
         return True
 
-    # --- 卸载 ---
     def remove(self, name: str) -> dict[str, Any]:
         spec = self._spec(name)
         if self.is_running(spec.name):
@@ -1376,8 +1207,6 @@ class ComponentManager:
         if not base.is_dir():
             raise NotInstalledError(f"组件 {spec.name} 未安装（{base} 不存在）")
         try:
-            # 与 install 共用同一把跨进程锁：卸载撞上另一个实例的安装时，
-            # 不加锁会出现「装了一半被删掉」或「删的时候目录正被写入」。
             with self.dir_lock():
                 shutil.rmtree(base)
         except OSError as exc:
@@ -1385,7 +1214,6 @@ class ComponentManager:
         return {"name": spec.name, "removed": True, "dir": str(base)}
 
 
-# --------------------------------------------------------------------- 健康检查
 def _http_ok(url: str, timeout: float) -> bool:
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:  # noqa: S310 —— 只探 loopback
@@ -1395,11 +1223,6 @@ def _http_ok(url: str, timeout: float) -> bool:
 
 
 def _wait_health(record: ProcessRecord, path: str, timeout: float) -> None:
-    """轮询组件的健康端点；进程中途退出立即失败，不白等到超时。
-
-    两种失败都标 ``retryable=True``：组件起步就退出、或健康检查超时，最常见的
-    原因就是它的端口被别人占了 —— 换一个端口往往就好了（见 ``ComponentManager.start``）。
-    """
     url = f"{record.base_url}{path}"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -1427,7 +1250,6 @@ def _wait_health(record: ProcessRecord, path: str, timeout: float) -> None:
 
 
 def _read_log_tail(path: Path, limit: int = LOG_TAIL_BYTES) -> str:
-    """读日志末尾一段（只为判断端口冲突与拼报错，不整份读、不抛）。"""
     try:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)

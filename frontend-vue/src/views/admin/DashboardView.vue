@@ -28,7 +28,6 @@ const themeStore = useThemeStore()
 const loading = ref(true)
 const error = ref('')
 
-// 快捷导航：三个监控页已合并为「运行时监控」，定时任务已拆为独立页面
 const navItems = [
   { label: t('admin.runtime_monitoring'), path: '/admin/monitor', icon: markRaw(ThunderboltOutlined), desc: t('admin.performance_queue_cache') },
   { label: t('common.provider_management'), path: '/admin/providers', icon: markRaw(KeyOutlined), desc: t('common.keys_and_rate_limiting') },
@@ -43,8 +42,6 @@ const stats = ref({
   latencyP99: 0,
 })
 
-// 并发连接趋势：由 /v1/admin/metrics 的 concurrent_connections 按采样间隔累积。
-// 此前这里是 7 个硬编码的零点且从不更新，趋势图恒为一条零线。
 const connectionHistory = ref<{ time: string; value: number }[]>([])
 const HISTORY_MAX = 20
 
@@ -55,7 +52,6 @@ function pushConnectionSample(value: number) {
   if (connectionHistory.value.length > HISTORY_MAX) connectionHistory.value.shift()
 }
 
-// ECharts 主题色：跟随设计系统（亮/暗）
 const chartColors = computed(() => {
   const isDark = themeStore.isDark
   return {
@@ -152,15 +148,8 @@ const alertColumns = [
 
 const alerts = ref<{ time: string; level: string; message: string }[]>([])
 
-/**
- * 新用户引导漏斗（P0-3 验收「完成率可查」）。
- *
- * `null` 表示还没拿到数据（或接口失败）—— 此时整张卡片不渲染，
- * 避免在管理首页放一个空的"完成率 0%"让人误以为引导完全无效。
- */
 const onboardingFunnel = ref<OnboardingFunnel | null>(null)
 
-/** 步骤名 → 可读标题。名字来自后端白名单，这里必须覆盖全部三项。 */
 function funnelStepLabel(step: string): string {
   switch (step) {
     case 'trial_credit': return t('chat.onboarding_step_trial_title')
@@ -170,7 +159,6 @@ function funnelStepLabel(step: string): string {
   }
 }
 
-/** 0–1 比例 → 百分比数字（保留一位小数），格式化放在显示层而不是后端 */
 function asPercent(rate: number): number {
   return Math.round(rate * 1000) / 10
 }
@@ -185,7 +173,6 @@ async function fetchDashboardData() {
       getOnboardingFunnel(),
     ])
 
-    // 指标与服务商状态是首页核心数据；漏斗单独失败不应拖垮其它内容。
     if (metricsRes.status === 'rejected' || keysRes.status === 'rejected') {
       error.value = t('errors.data_load_failed')
     }
@@ -208,7 +195,6 @@ async function fetchDashboardData() {
       }
     }
 
-    // 漏斗单独失败不影响其它指标：只在失败时保留上一次的值（或保持 null）。
     if (funnelRes.status === 'fulfilled') {
       onboardingFunnel.value = funnelRes.value
     }
@@ -219,7 +205,6 @@ async function fetchDashboardData() {
   }
 }
 
-// 趋势图需要多点采样：首次加载 + 每 30s 轮询，累积最近 HISTORY_MAX 个点。
 const POLL_INTERVAL_MS = 30_000
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -237,7 +222,6 @@ onUnmounted(() => {
 
 <template>
   <div class="dashboard">
-    <!-- 骨架屏（加载态） -->
     <PageSkeleton
       v-if="loading"
       variant="cards"
@@ -245,7 +229,6 @@ onUnmounted(() => {
       header
     />
 
-    <!-- 错误态 -->
     <AdminErrorState
       v-else-if="error"
       :message="error"
@@ -254,7 +237,6 @@ onUnmounted(() => {
     />
 
     <template v-else>
-      <!-- 快捷导航卡片 -->
       <div class="nav-grid">
         <div
           v-for="nav in navItems"
@@ -281,7 +263,6 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- 统计卡片 -->
       <div class="stats-grid">
         <Card
           class="stat-card"
@@ -361,7 +342,6 @@ onUnmounted(() => {
         </Card>
       </div>
 
-      <!-- 图表区域 -->
       <Row
         :gutter="16"
         class="charts-row"
@@ -408,7 +388,6 @@ onUnmounted(() => {
         </Col>
       </Row>
 
-      <!-- 新用户引导漏斗（P0-3 验收「完成率可查」）：只读统计，数据来自 user_onboarding -->
       <Card
         v-if="onboardingFunnel"
         class="chart-card onboarding-funnel-card"
@@ -440,7 +419,6 @@ onUnmounted(() => {
             />
           </Col>
         </Row>
-        <!-- 逐步：完成/跳过/待办。跳过单独显示，否则「跳过」会被误读成「完成」 -->
         <div class="funnel-steps">
           <div
             v-for="s in onboardingFunnel.steps"
@@ -464,7 +442,6 @@ onUnmounted(() => {
         </p>
       </Card>
 
-      <!-- 告警列表 -->
       <Card
         class="alert-card"
         :bordered="false"
@@ -495,7 +472,6 @@ onUnmounted(() => {
 <style scoped>
 .dashboard { display: flex; flex-direction: column; gap: 16px; }
 
-/* ── 快捷导航卡片网格 ── */
 .nav-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -550,7 +526,6 @@ onUnmounted(() => {
 }
 .nav-card:hover .nav-card-arrow { color: var(--primary); transform: translateX(2px); }
 
-/* ── 统计卡片 ── */
 .stats-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -571,7 +546,6 @@ onUnmounted(() => {
 .stat-icon { font-size: var(--fs-xl); color: var(--primary); margin-inline-end: 4px; }
 .stat-trend { font-size: var(--fs-xs); padding: 0 6px; border-radius: var(--radius-sm); margin-inline-start: 4px; }
 
-/* ── 图表卡片 ── */
 .charts-row { margin-bottom: 0 !important; }
 .chart-card {
   border-radius: var(--sig-radius-card) !important;
@@ -595,7 +569,6 @@ onUnmounted(() => {
 .chart-title-icon { color: var(--primary); font-size: var(--fs-md); }
 .chart-canvas { height: 280px; }
 
-/* ── 引导漏斗卡片 ── */
 .onboarding-funnel-card :deep(.ant-statistic-title) {
   font-size: var(--fs-xs);
   color: var(--text-secondary);
@@ -625,7 +598,6 @@ onUnmounted(() => {
   color: var(--primary);
   font-variant-numeric: tabular-nums;
 }
-/* 计数用次要色：完成率才是主角，三个计数是佐证 */
 .funnel-step-counts {
   font-size: var(--fs-xs);
   color: var(--text-secondary);
@@ -637,7 +609,6 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-/* ── 告警卡片 ── */
 .alert-card {
   border-radius: var(--sig-radius-card) !important;
   background: var(--bg-card) !important;
@@ -662,7 +633,6 @@ onUnmounted(() => {
   background: var(--bg-hover) !important;
 }
 
-/* 移动端：导航卡片两列 → 单列；统计/图表高度压缩 */
 @media (max-width: 768px) {
   .nav-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
   .chart-canvas { height: 220px; }

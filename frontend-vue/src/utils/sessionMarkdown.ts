@@ -1,15 +1,8 @@
 import { t } from '../i18n'
 
-/**
- * 把会话导出成 Markdown —— 用于「对话 → 知识库」的沉淀。
- *
- * 只取正文（`kind === 'text'`）：思考与工具卡片的运行细节对知识库没有价值，
- * 混进去只会污染检索结果。
- */
 
 import type { ChatItem, TextItem } from '../components/chat/chat-types'
 
-/** 界面上的角色名，导出后是给人读的文档，不用 'user'/'assistant' */
 const ROLE_HEADING: Record<TextItem['role'], string> = {
   user: t('admin.user'),
   assistant: t('common.assistant'),

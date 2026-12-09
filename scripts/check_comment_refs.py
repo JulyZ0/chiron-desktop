@@ -1,25 +1,4 @@
 #!/usr/bin/env python3
-"""代码注释里的文档引用守卫。
-
-## 为什么需要它
-
-注释里的 ``docs/xxx.md §N`` 是**软引用**：文档改名、删节、整篇删除时，编译器与测试
-都不会报错，只有下一个读者点进去才发现是死链。本仓已经发生过整批设计稿删除后，
-几十处注释仍在引用它们。这个脚本把"引用必须能落地"变成断言：
-
-1. 注释里出现的 ``docs/*.md`` 必须存在；
-2. 随引用写出的章节号（``§9.3`` / ``第 5 节``）必须在该文档的标题里出现过；
-3. 已删除的规划稿（带编号的方案/评审、roadmap 或 spec 的章节引用、vendor 下的
-   规划文档）不允许再出现在注释里 —— 它们没有替代品，只能把结论写进注释。
-
-## 边界
-
-* 只扫**代码注释与 Python docstring**；字符串字面量里的路径（测试夹具、示例内容）
-  不在此列 —— 它们不是引用。
-* 跳过 URL（如 ``https://github.com/.../docs/openai.md``）与占位路径
-  （``docs/a.md``、``docs/readme.md`` 等测试夹具）。
-* 章节号只在"引用与章节号位于同一条注释"时校验，避免跨行猜测。
-"""
 from __future__ import annotations
 
 import ast
@@ -40,7 +19,6 @@ SECTION_CN = re.compile(r"第\s*(\d+)\s*节")
 HEADING_SECTION = re.compile(r"^#{1,4}\s+(?:§\s*)?(\d+(?:\.\d+)*)(?:[.、\s]|$)")
 HEADING_SECTION_INLINE = re.compile(r"^#{1,4}\s+§\s*(\d+(?:\.\d+)*)")
 
-# 字符串/文档里出现的占位路径，不是真引用。
 SYNTHETIC_REFS = {
     "docs/a.md",
     "docs/b.md",
@@ -53,7 +31,6 @@ SYNTHETIC_REFS = {
     "docs/xxx.md",
 }
 
-# 已删除的规划稿：引用它们等于死链，必须把结论写进注释本身。
 STALE_PATTERNS = [
     (re.compile(r"(?:方案|评审)\s*0\d"), "已删除的设计稿引用（方案/评审 0X）"),
     (re.compile(r"方案\s*§"), "已删除的设计稿引用（方案 §）"),
@@ -78,7 +55,6 @@ def tracked_code_files() -> list[Path]:
 
 
 def python_comment_lines(text: str) -> dict[int, str]:
-    """注释 + docstring 的行号 → 文本。语法错误时退化为只看 `#`。"""
     lines: dict[int, str] = {}
     try:
         tree = ast.parse(text)
@@ -121,7 +97,6 @@ def python_comment_lines(text: str) -> dict[int, str]:
 
 
 def c_like_comment_lines(text: str) -> dict[int, str]:
-    """`//`、`/* */` 与 `<!-- -->` 的行号 → 文本（Vue/TS/Go 共用）。"""
     lines: dict[int, str] = {}
     in_block = False
     in_html = False
@@ -140,7 +115,6 @@ def c_like_comment_lines(text: str) -> dict[int, str]:
         if not starts:
             continue
         first = min(starts)
-        # `http://` 不是注释。
         if first > 0 and line[first - 1] == ":":
             first = line.find("//", first + 2)
             if first < 0:

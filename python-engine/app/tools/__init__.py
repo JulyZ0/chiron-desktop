@@ -1,33 +1,6 @@
-"""工具模块
-
-包含：
-- SystemToolClient / ToolDiscovery（兼容旧 Go 调用链）
-- 本地 Python 工具注册表（registry）与核心工具实现
-
-**这里是工具注册的唯一入口。** 每个自带 ``registry.register`` 的模块都必须在此导入 ——
-漏 import 就等于工具从未注册（历史缺陷：run_code / subagent / read_subagent_result /
-run_in_background / job_output / job_kill / persistent_shell 都曾因此不存在，而
-``modes.py`` 的清单仍然写着它们）。
-排查方法：``python -c "import app.tools; from app.tools.registry import registry; print(sorted(registry.list_names()))"``
-
-⚠️ 不要把注册清单复制到别处（``app/main.py`` 曾经另有一份、且两份都不完整，
-于是"哪些工具存在"取决于从哪个入口 import —— "注册 ≠ 可见"）。
-
-⚠️ **沙箱子进程的短路开关**（``CHIRON_TOOLS_SKIP_REGISTRY=1``）：上面那串注册 import 是
-**eager** 的，而 ``app/tools/_sandbox_worker.py`` 被 ``run_code`` 以 ``python -m
-app.tools._sandbox_worker`` 启动 ⇒ 解释器**先执行本文件** ⇒ 整条注册链（含
-``app.gateway.router`` → … → ``logfire``）会被拉进那个
-**env 已被 :func:`app.tools.sandbox.sandboxed_env` 清空**的子进程；``logfire`` 在 import
-期就调 ``Path.home()``，没有可用的 HOME 直接 ``RuntimeError``（CI 上 15 条 run_code 用例
-就是这么红的：子进程"起不来"，症状却是"守卫没生效"）。
-子进程真正需要的只有 ``code_guard`` 与 ``sandbox`` 两个纯标准库模块 ⇒ 由
-``sandboxed_env()`` 设置该变量短路注册表。**它只影响这类子进程**（3 个调用场景 ——
-run_code 子进程 / 插件命令 / 钩子命令 —— 都不需要工具注册表）。
-"""
-
 import os as _os
 
-if _os.environ.get("CHIRON_TOOLS_SKIP_REGISTRY") == "1":  # 见上方说明
+if _os.environ.get("CHIRON_TOOLS_SKIP_REGISTRY") == "1":
     __all__: list[str] = []
 else:
     import app.tools.archive  # noqa: F401 — read_archive（按 messages.id 长期召回原文）

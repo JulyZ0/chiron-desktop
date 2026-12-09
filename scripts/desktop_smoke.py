@@ -1,19 +1,4 @@
 #!/usr/bin/env python
-"""打包版本地栈冒烟（只读，不打印令牌）。
-
-在应用已启动、本地栈就绪后运行：
-
-    python scripts/desktop_smoke.py
-    python scripts/desktop_smoke.py --runtime-state "C:/Users/.../runtime-state.json"
-    python scripts/desktop_smoke.py --base-url http://127.0.0.1:18245
-
-它做三件事：
-1. 从 `local/runtime-state.json` 读本次运行的 gatewayPort（端口每次启动会变）；
-2. 用**仅回环可用**的 `POST /v1/auth/session` 换取 owner 会话；
-3. 依次探测健康、项目/会话、引擎池、保留期、邮件配置等只读端点。
-
-安全约定：token 只在内存里，不打印、不落盘。任何一步失败都以非零码退出。
-"""
 
 from __future__ import annotations
 
@@ -89,7 +74,6 @@ def main() -> int:
     token = ((body.get("data") or {}).get("token") or "") if code == 200 else ""
     ok &= expect("回环 owner 会话", code == 200 and bool(token), f"HTTP {code}")
     if not token:
-        # 后续全部需要鉴权；没有令牌就没有继续的意义，但也不打印响应体（可能含敏感信息）。
         print("无法取得回环会话：请确认应用已在本机启动且本地模式就绪。")
         return 1
 

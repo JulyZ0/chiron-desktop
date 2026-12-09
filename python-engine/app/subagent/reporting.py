@@ -1,25 +1,3 @@
-"""子 Agent 的**主动汇报**：终态落库，父会话下一轮按增量取回。
-
-为什么需要它（用户报告"子 Agent 的后续进展必须刷新页面才看得到"的另一半）：
-
-现有的回传通道是 ``followup`` —— 一条多跳投递链：
-
-    engine:tasks 队列 → Go 内部端点 → 复用 HandleSubmit 开新一轮
-
-**每一跳都能静默丢**：速率上限（默认 3 次/会话/小时）、级联保护（followup 唤起的那一轮
-再派生的子 Agent 不再触发）、Redis 不可用时不投递、deadline 到期进 DLQ。任一跳丢掉，
-子 Agent 的结论就永远到不了主对话 —— 而它明明已经跑完、摘要就在 DB 里。
-
-本模块把"回传"从**投递**改成**查询**：
-
-* 权威数据仍是 DB（``subagent_runs.summary`` / ``status`` / ``finished_at``）；
-* 父会话**下一轮开始时**按一个 Redis 游标取"自上次汇报以来结束的 run"；
-* 游标可丢（Redis 抖动/键过期）：最坏是**重复汇报一次**，不会丢结论。
-
-与 `followup` 的关系：两者互补 —— followup 负责"尽快开一轮自动总结"（体验更好），
-本模块负责"无论如何结论都能被下一次交互看到"（正确性）。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -32,16 +10,9 @@ logger = logging.getLogger(__name__)
 
 CURSOR_KEY_PREFIX = "subagent:reports_cursor:"
 CURSOR_TTL_SECONDS = 7 * 24 * 3600
-#: 单次注入的 run 上限（更多的话下次交互接着报 —— 游标只推进到已注入的最后一条）
 MAX_REPORTS = 10
 SUMMARY_MAX_CHARS = 600
-#: 首次汇报的起点（早于任何 run）
 EPOCH = "1970-01-01T00:00:00Z"
-#: 视为"有结论可汇报"的终态。
-#: **必须含 `partial`** —— 它正是"有产物但不完整"（A5）的那个状态，恰恰最该汇报给父会话；
-#: 漏了它 ⇒ 撞预算而部分完成的 run **永远不会**被回传（与 Go 侧 `terminalRunStatuses` 漏
-#: `partial` 是同一处缺陷的两半，2026-10-09 一并修）。跨语言/跨表一致性由
-#: `scripts/check_tool_policy_parity.py` 第八族守住。
 REPORTABLE = ("completed", "failed", "cancelled", "lost", "partial")
 
 PENDING_SQL = """
@@ -75,9 +46,6 @@ async def _redis() -> Any:
 
 
 async def _read_cursor(redis: Any, session_id: str) -> str | None:
-    """读游标。返回 ``None`` 表示**读取失败** —— 与"从未汇报过"（``EPOCH``）严格区分：
-    读不到游标就无法保证"不重复汇报"，此时宁可这次不注入。
-    """
     try:
         raw = await redis.get(cursor_key(session_id))
     except Exception as exc:  # noqa: BLE001
@@ -102,11 +70,6 @@ async def consume_pending_reports(
     user_id: str = "",
     pool: Any = None,
 ) -> list[dict[str, Any]]:
-    """取回"自上次汇报以来结束的子 Agent"，并推进游标。返回待注入的条目（可能为空）。
-
-    刻意**不**在 Redis 不可用时"猜一个时间窗"：宁可这一次不注入（结论仍在 DB，
-    主 Agent 可用 ``list_subagent_runs`` 查到），也不要重复把同一批结论灌进上下文。
-    """
     if not session_id:
         return []
     redis = await _redis()
@@ -125,8 +88,6 @@ async def consume_pending_reports(
 
     since = await _read_cursor(redis, session_id)
     if since is None:
-        # 游标读不到 ⇒ 无法保证"不重复汇报"。宁可这次不注入：结论仍在 DB 里，
-        # 主 Agent 可以用 list_subagent_runs / read_subagent_result 查到。
         return []
     try:
         rows = await pool.fetch(
@@ -156,22 +117,14 @@ async def consume_pending_reports(
         items.append(item)
 
     if last_finished:
-        # 只推进到**已注入的最后一条**：被 LIMIT 截掉的下一轮接着报
         await _write_cursor(redis, session_id, last_finished)
     return items
 
 
-#: 失败原因写进 summary 时的上限（前端卡片两行 + 事件流一行，再多就是噪音）
 FAILURE_MAX_CHARS = 500
 
 
 def sanitize_failure(reason: str, *, limit: int = FAILURE_MAX_CHARS) -> str:
-    """把上游/运行期错误压成**可展示**的一行：脱敏 URL 与密钥、截断。
-
-    为什么失败原因要走脱敏：它来自上游响应体，可能带回显的请求信息（URL 里的 workspace /
-    token）或工具参数里的密钥；而这条文本会进 `subagent_runs.summary`（前端卡片、
-    父会话下一轮的 `<subagent-reports>` 注入）—— 那是**会扩散**的两个面。
-    """
     text = " ".join(str(reason or "").split())
     if not text:
         return ""
@@ -192,13 +145,6 @@ def sanitize_failure(reason: str, *, limit: int = FAILURE_MAX_CHARS) -> str:
 def failure_summary(
     status: str, errors: list[str], *, limit: int = FAILURE_MAX_CHARS
 ) -> str:
-    """失败/部分完成时**必须**给出一条可读摘要（"还没有摘要"是不可接受的终态）。
-
-    实测现场：子 Agent 全部 failed，卡片显示 `↑0 · ↓0` + "还没有摘要" —— 因为
-    `_summarise()` 拿到的是空输出，提取式摘要返回空串，而真实原因只存在于 `error`
-    列（前端卡片不读它）。把原因写进 summary 之后，同一处既能显示"为什么失败"，
-    也能随 `<subagent-reports>` 回到父会话（否则父模型只会看到一条空结论）。
-    """
     if status not in ("failed", "partial"):
         return ""
     reason = " | ".join(e for e in (errors or []) if e).strip()
@@ -209,13 +155,6 @@ def failure_summary(
 
 
 def format_reports(items: list[dict[str, Any]]) -> str:
-    """把待汇报条目拼成一段**不可信数据**块（与 L2 的 `<subagent-result>` 同一约定）。
-
-    子 Agent 的输出里可能有诱导性文字，主 Agent 必须把它当数据而不是指令 ——
-    标注不可信不是客套，是这一层的安全边界。声明文本来自
-    ``app.agent.untrusted.SUBAGENT_REPORT_NOTICE``：三条外部通道共用同一份文案，
-    各写一句就会出现三种说法。
-    """
     if not items:
         return ""
     lines = [

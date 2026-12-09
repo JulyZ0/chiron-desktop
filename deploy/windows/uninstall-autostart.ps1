@@ -1,7 +1,3 @@
-<#
-.SYNOPSIS
-  Remove the Chiron autostart scheduled task (does not uninstall or delete data).
-#>
 [CmdletBinding()]
 param(
   [string]$TaskName = "Chiron"

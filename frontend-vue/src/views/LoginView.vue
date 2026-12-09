@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * Web 登录页（团队服务模式）。
- *
- * 桌面本地模式不会到这里：身份由网关按 OS 账户免口令下发。同一套产物被网关
- * 托管给浏览器时，这条路由就是唯一入口 —— 没有它，未登录访客只能看到一堆 401。
- *
- * 三个边界：
- *   · 不提供注册/找回入口（账号由管理员创建）；
- *   · 登录失败用页面内 Alert，不依赖全局 toast（全局拦截器会把 401 当"会话过期"）；
- *   · `redirect` 只接受站内相对路径，避免被拼成开放重定向。
- */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, Button, Card, Input, Segmented } from 'ant-design-vue'
@@ -25,7 +14,6 @@ const router = useRouter()
 const auth = useAuthStore()
 const device = useDeviceStore()
 
-/** 当前后端地址：远程模式下由主进程在建窗时注入 */
 const serverUrl = computed(() => API_URL || String(device.settings?.apiUrl || ''))
 
 async function openServerSetup() {
@@ -44,7 +32,6 @@ const modeOptions = computed(() => [
   { label: t('auth.login_with_api_key'), value: 'apikey' },
 ])
 
-/** 只接受站内绝对路径：`//evil.com` 与完整 URL 一律忽略。 */
 const redirect = computed(() => {
   const raw = route.query.redirect
   if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//')) return raw
@@ -90,7 +77,6 @@ async function submit() {
 }
 
 onMounted(async () => {
-  // 已有 cookie（刷新/新标签页）时不留在登录页。
   if (await auth.bootstrapSession()) goNext()
 })
 </script>

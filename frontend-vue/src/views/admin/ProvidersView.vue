@@ -1,12 +1,4 @@
 <script setup lang="ts">
-/**
- * API Key / 服务提供商管理。
- *
- * 「添加」入口按 Go 网关的服务提供商目录（GET /v1/admin/llm-providers）呈现：
- * 目录式选型（国际 / 国内 / 聚合网关 / 自托管）+ 自定义端点两段式，
- * 避免把提供商写成前端硬编码下拉（旧版仅 Anthropic / OpenAI / DeepSeek 三项）。
- * 目录 id 与 llm_provider_keys.provider、引擎 keyset(llm:keys:{id}) 同名。
- */
 import { ref, onMounted, computed } from 'vue'
 import { Card, Row, Col, Statistic, Modal, Form, FormItem, Input, InputPassword, InputNumber, Tag, Button, Spin, Empty, message } from 'ant-design-vue'
 import AdminPage from '@/components/admin/AdminPage.vue'
@@ -116,7 +108,6 @@ async function loadProviders() {
   try {
     providers.value = await listLlmProviders()
   } catch (err) {
-    // 目录拉取失败不阻断密钥管理：自定义模式仍可用
     catalogError.value = serverErrorMessage(err, t('errors.failed_to_load_provider_catalog'))
     message.error(catalogError.value)
   } finally {
@@ -124,7 +115,6 @@ async function loadProviders() {
   }
 }
 
-// ── 添加面板 ──
 
 function resetForm() {
   formData.value = { provider: '', key: '', remark: '', base_url: '' }
@@ -150,7 +140,6 @@ function setMode(mode: AddMode) {
 
 function chooseProvider(p: LlmProviderPreset) {
   formData.value.provider = p.id
-  // 端点预填生效值（目录默认或管理端覆盖），便于核对/改写
   formData.value.base_url = p.effective_base_url
 }
 
@@ -162,7 +151,6 @@ const keyPlaceholder = computed(() => {
     : 'sk-…'
 })
 
-/** 校验 provider id（与网关 validLLMProviderName 一致） */
 const PROVIDER_ID_RE = /^[a-z0-9._-]{1,64}$/
 
 function isValidBaseURL(value: string): boolean {
@@ -184,7 +172,6 @@ function buildBody(): { provider: string; key: string; remark: string; base_url?
       message.warning(t('common.please_enter_api_key'))
       return null
     }
-    // 本地/自托管端点无需真实 key：用占位值满足网关的必填校验
     key = 'local'
   }
 
@@ -193,7 +180,6 @@ function buildBody(): { provider: string; key: string; remark: string; base_url?
     message.warning(t('common.endpoint_must_be_an_http_s_address'))
     return null
   }
-  // 目录里没有默认端点的提供商（自建网关、本地推理等）必须手填，否则引擎无法注册
   if (addMode.value === 'catalog' && preset && !preset.base_url && !baseUrl) {
     message.warning(t('common.this_provider_has_no_default_endpoint_please_fill_in_the_base_url'))
     return null
@@ -204,7 +190,6 @@ function buildBody(): { provider: string; key: string; remark: string; base_url?
     key,
     remark: formData.value.remark.trim(),
   }
-  // 与目录默认/既有覆盖一致时不写覆盖，保持目录演进可继承
   if (baseUrl && baseUrl.replace(/\/+$/, '') !== (preset?.effective_base_url ?? '').replace(/\/+$/, '')) {
     body.base_url = baseUrl
   }
@@ -234,7 +219,6 @@ async function handleAdd() {
   }
 }
 
-/** 只为目录内 provider 保存端点覆盖（不动 Key），供已配置提供商改端点 */
 async function handleSaveBaseURL() {
   const preset = selectedProvider.value
   if (!preset) return
@@ -255,15 +239,7 @@ async function handleSaveBaseURL() {
   }
 }
 
-/**
- * M27：改分配权重（smooth WRR 的比例）。`0` = 不参与选择但保留状态（灰度摘流量）。
- *
- * 成功时不弹提示：输入框的值本身变了就是反馈，多一个 toast 只是噪声；**失败必须提示** ——
- * 那时显示的值与实际值不一致，不提示就是在骗人。
- */
 async function handleWeightChange(row: ApiKey, raw: number | string | null) {
-  // InputNumber 的 change 给的是 ValueType（可能带 string）⇒ 在这里收窄，别把类型转换
-  // 散到 template 里去。
   const weight = typeof raw === 'number' ? raw : null
   if (weight === null || weight === row.weight) return
   try {
@@ -328,7 +304,6 @@ onMounted(() => {
       :spinning="loading"
     >
       <Card class="admin-provider-stats">
-        <!-- 统计卡片 -->
         <Row :gutter="16">
           <Col :span="6">
             <Statistic
@@ -400,7 +375,6 @@ onMounted(() => {
               </Tag>
             </template>
             <template v-else-if="column.dataIndex === 'weight'">
-              <!-- M27：分配权重（smooth WRR 的比例）。0 = 不参与选择但保留状态（灰度摘流量）。 -->
               <InputNumber
                 :value="record.weight"
                 :min="0"
@@ -432,7 +406,6 @@ onMounted(() => {
       </Card>
     </Spin>
 
-    <!-- 添加服务提供商 -->
     <Modal
       v-model:visible="showAddModal"
       :title="$t('common.add_provider')"
@@ -463,7 +436,6 @@ onMounted(() => {
       </div>
 
       <Spin :spinning="providersLoading">
-        <!-- 目录模式 -->
         <template v-if="addMode === 'catalog'">
           <template v-if="catalogGroups.length">
             <div
@@ -517,7 +489,6 @@ onMounted(() => {
           </div>
         </template>
 
-        <!-- 自定义模式 -->
         <template v-else>
           <div class="provider-custom-note">
             {{ $t('common.custom_provider_connects_via_openai_compatible_protocol_by_default_choose_custom_anthropic_protocol_from_the_catalog_if_you_need_the_anthropic_protocol') }}
@@ -536,7 +507,6 @@ onMounted(() => {
           </Form>
         </template>
 
-        <!-- 选中 provider 后的凭证与端点 -->
         <Form
           v-if="addMode === 'catalog' && selectedProvider"
           :model="formData"
@@ -637,7 +607,6 @@ onMounted(() => {
   color: var(--text-tertiary, #8c8c8c);
 }
 
-/* ── 添加服务提供商面板 ── */
 .provider-mode {
   display: flex;
   align-items: center;
@@ -731,12 +700,10 @@ onMounted(() => {
   color: var(--text-tertiary, #8c8c8c);
 }
 
-/* 移动端：统计四列改两列 */
 @media (max-width: 640px) {
   .admin-provider-stats :deep(.ant-col) { flex: 0 0 50%; max-width: 50%; margin-bottom: 12px; }
 }
 
-/* 窄屏：按钮提高触控高度 */
 @media (max-width: 576px) {
   .admin-page-actions :deep(.ant-btn) { min-height: 40px; }
 }

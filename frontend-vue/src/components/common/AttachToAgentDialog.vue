@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * 把某个工作台资源装配到 Agent：选目标 Agent → 直接写回它的 kb_id / skills / plugins。
- *
- * 与「在对话中使用」的区别：这里是**持久绑定** —— 装完后每次派发该 Agent 都会带上它，
- * 而不是只在这一次对话生效。
- *
- * 只改目标字段：`PUT /v1/agents/{id}` 在 Go 侧是动态 SET（internal/api/agents.go），
- * 因此不会覆盖 Agent 的提示词/工具/模型等其它配置；非属主会被后端的 AND user_id 拒绝。
- */
 import { computed, ref, watch } from 'vue'
 import { Modal, Select, message } from 'ant-design-vue'
 import { listAgents, updateAgent } from '../../api'
@@ -18,11 +9,8 @@ type AttachKind = 'kb' | 'skill' | 'plugin' | 'workflow'
 
 const props = defineProps<{
   open: boolean
-  /** 被装配的资源类型：知识库（单值覆盖）/ 技能、插件、工作流（数组追加） */
   kind: AttachKind
-  /** 资源标识：kb / workflow 用 id；skill / plugin 用名字（与 Agent 对应列的存储形态一致） */
   value: string
-  /** 展示名 */
   label: string
 }>()
 
@@ -31,7 +19,6 @@ const emit = defineEmits<{
   (e: 'attached', agentId: string): void
 }>()
 
-/** 类型 → 展示名（标题与提示共用，避免两处各写一份三元表达式） */
 const SUBJECT_LABEL = computed<Record<AttachKind, string>>(() => ({
   kb: t('knowledge.knowledge_base'),
   skill: t('agent.skill'),
@@ -55,7 +42,6 @@ const saving = ref(false)
 
 const options = computed(() => agents.value.map(a => ({ value: a.id, label: a.name })))
 
-/** 取目标 Agent 上该类绑定的当前值（各类的存放位置不同） */
 function boundList(target: AgentOption): string[] {
   if (props.kind === 'kb') return target.kb_id ? [target.kb_id] : []
   if (props.kind === 'skill') return target.skills || []
@@ -63,7 +49,6 @@ function boundList(target: AgentOption): string[] {
   return target.plugins || []
 }
 
-/** 目标 Agent 是否已经绑定了这项资源（给用户一个"别重复装"的提示） */
 const alreadyBound = computed(() => {
   const target = agents.value.find(a => a.id === agentId.value)
   return target ? boundList(target).includes(props.value) : false
@@ -93,10 +78,8 @@ async function attach() {
   saving.value = true
   try {
     if (props.kind === 'kb') {
-      // 知识库是单值：直接覆盖（Agent 只有一个"默认知识库"）
       await updateAgent(target.id, { kb_id: props.value })
     } else {
-      // 技能 / 插件 / 工作流是数组：追加并去重，不覆盖已绑定的其它项
       const next = Array.from(new Set([...boundList(target), props.value]))
       const field = props.kind === 'skill'
         ? 'skills'
@@ -109,8 +92,6 @@ async function attach() {
     emit('attached', target.id)
     emit('update:open', false)
   } catch (e) {
-    // 非属主会被后端拒绝（UPDATE ... AND user_id = 当前用户）：把原因带出来，
-    // 否则用户只会看到“失败”而不知道是权限问题
     const err = e as {
       response?: { data?: { message?: unknown; detail?: unknown; error?: unknown } }
       message?: unknown

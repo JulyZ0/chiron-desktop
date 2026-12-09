@@ -4,10 +4,6 @@ import (
 	"context"
 )
 
-// sendApproval 在支持卡片的渠道上发按钮，其余渠道退回文本命令。
-//
-// 卡片回调由适配器转成一条受控的 `/approve <id>` / `/deny <id>` 入站消息，
-// 因此 Runtime 不需要为每个平台单独实现回调协议。
 func (r *Runtime) sendApproval(ctx context.Context, st *connState, msg InboundMessage, text, short string) error {
 	if st.adapter.Platform() == PlatformQQ {
 		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)

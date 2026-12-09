@@ -9,12 +9,6 @@ import { useMonitorOverview } from '@/composables/useMonitorOverview'
 import { getEngines, type EngineInstance } from '@/api/admin'
 import { UNKNOWN, fmtDuration, fmtMB, fmtMs, fmtNum, fmtPct, seriesOf } from './format'
 
-/**
- * 「性能」面板 —— 全部数字来自 GET /v1/admin/monitor/overview 的 performance 区块。
- *
- * 口径都写在卡片副标题里（时间窗、样本量、来源），因为这一页最常见的误读是
- * 把「近 15 分钟」当成「进程启动以来」，或者把「无样本」当成「延迟为 0」。
- */
 const { t } = useI18n()
 const { overview, loading } = useMonitorOverview()
 
@@ -34,13 +28,11 @@ const sampleNote = computed(() => {
 const engine = computed(() => perf.value?.engine ?? null)
 const pool = computed(() => perf.value?.db_pool ?? null)
 
-// 引擎池逐实例快照：与 overview 分开取（Redis 注册表，采集失败只影响这张表）。
 const engines = ref<EngineInstance[]>([])
 async function loadEngines() {
   try {
     engines.value = (await getEngines()) ?? []
   } catch {
-    // 注册表不可用与"没有存活实例"不同，但都退化成空表 + 文案，不打断整个面板。
     engines.value = []
   }
 }

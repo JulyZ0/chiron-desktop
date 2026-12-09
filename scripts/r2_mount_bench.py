@@ -1,21 +1,4 @@
 #!/usr/bin/env python
-"""R2 决策门：对 rclone/WinFsp 挂载目录跑文件基准（团队主机上执行）。
-
-前置：团队主机已安装 rclone + WinFsp，并已把 client 项目挂到某个盘符/目录
-（rclone mount 的挂载点）。脚本只在该目录下创建临时子目录做写测试，结束时删除。
-
-    python scripts/r2_mount_bench.py --root R:\\project
-
-判定阈值（PRD §8）：单文件读 P95 <= 50ms、写 P95 <= 150ms，且 git 可用
-（`git -C <root> rev-parse --is-inside-work-tree`）。rename/delete 的实际生效与
-10 分钟稳定性仍需人工/上层联调确认，本脚本只覆盖 I/O 数字、rename/delete 时延
-与 git 基本可用性。
-
-退出码：0 = 通过；1 = 未通过（有错误或超阈值）；2 = 参数/环境不具备。
-
-本文件同时是可复用模块：`run_bench()` 返回报告（不打印），`evaluate()` 给出
-门禁结论。统一验收入口 `scripts/team_acceptance.py` 直接调用它，避免两套口径。
-"""
 
 from __future__ import annotations
 
@@ -65,7 +48,6 @@ def _metric(values: list[float]) -> dict:
 
 
 def _git_probe(root: str, timeout: float = 30.0) -> dict:
-    """git 可用性：能在挂载目录里识别出工作树（只读命令，不改仓库）。"""
     start = time.perf_counter()
     result = {"available": False, "ms": None, "error": ""}
     try:
@@ -95,7 +77,6 @@ def run_bench(
     skip_git: bool = False,
     git_timeout: float = 30.0,
 ) -> dict:
-    """在 root 下跑一轮 I/O 基准，返回报告（含 verdict）。不打印、不抛异常。"""
     root = os.path.abspath(root)
     if not os.path.isdir(root):
         return {
@@ -128,7 +109,6 @@ def run_bench(
             write_ms.append(elapsed)
             files_paths.append(path)
 
-        # 列表/重复读：模拟一次回合前 walk/read 的热路径。
         for _ in range(max(1, rounds)):
             elapsed, _ = timed(lambda: len(os.listdir(bench_dir)))
             list_ms.append(elapsed)
@@ -136,7 +116,6 @@ def run_bench(
                 elapsed, _ = timed(lambda p=path: _read(p))
                 read_ms.append(elapsed)
 
-        # rename/delete 必须真的生效，否则"写成功"只是缓存假象。
         for i, path in enumerate(files_paths[: min(20, len(files_paths))]):
             new_path = path + ".renamed"
             elapsed, _ = timed(lambda a=path, b=new_path: os.replace(a, b))
@@ -177,7 +156,6 @@ def evaluate(
     read_p95_ms: float = DEFAULT_READ_P95_MS,
     write_p95_ms: float = DEFAULT_WRITE_P95_MS,
 ) -> dict:
-    """把报告折成门禁结论。每条理由都能直接贴进验收记录。"""
     reasons: list[str] = []
     read = report.get("read") or {}
     write = report.get("write") or {}

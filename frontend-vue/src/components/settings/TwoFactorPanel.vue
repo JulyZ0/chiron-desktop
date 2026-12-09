@@ -1,26 +1,4 @@
 <script setup lang="ts">
-/**
- * 两步验证（TOTP，可选）—— 设置页面板。
- *
- * ## 它解决什么
- *
- * 本地模式解锁只需 Windows 账户密码。共用工作站上，「你登录了 Windows、人走开、
- * 屏幕没锁」时旁人可以直接解锁。开启后解锁还要求一个验证器应用生成的 6 位码。
- *
- * ## 为什么默认关闭
- *
- * 单人独占的家用机上它是纯摩擦（每次解锁都要掏手机）。所以由用户显式开启，
- * 而不是替所有人做这个决定。
- *
- * ## 三条必须讲清楚的 UI 事实（都是"事后才发现就晚了"的）
- *
- * 1. **恢复码只显示一次**。验证器丢失时它是唯一出路，所以启用成功后必须停下来
- *    让用户抄写 —— 不能用一个 toast 打发。
- * 2. **密钥不回显、不可再查看**。它由主进程用 safeStorage 加密落盘，这里只拿得到
- *    "开没开 / 还剩几个恢复码"。
- * 3. **停用/重新生成要验密码**。否则旁人拿到未锁的窗口就能把第二因素关掉 ——
- *    那样这道防线等于不存在。
- */
 import { copyTextOrThrow } from '../../utils/clipboard'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
@@ -37,10 +15,8 @@ const loading = ref(false)
 const busy = ref(false)
 const enrollConfirming = ref(false)
 const status = ref<TwoFactorStatus | null>(null)
-/** 外壳不支持这些 IPC（老 preload） */
 const unsupported = ref(false)
 
-// ── 启用流程：begin → 扫码/抄密钥 → 回填验证码 → confirm → 显示恢复码 ──
 
 const enrollOpen = ref(false)
 const enrollSecret = ref('')
@@ -48,15 +24,12 @@ const enrollQr = ref('')
 const enrollToken = ref('')
 const enrollError = ref('')
 
-/** 启用成功后展示的恢复码（唯一一次） */
 const recoveryCodes = ref<string[]>([])
 const recoveryOpen = ref(false)
 const copied = ref(false)
 
-// ── 停用 / 重新生成：都要密码 ──
 
 const passwordOpen = ref(false)
-/** 'disable' | 'regenerate' */
 const passwordAction = ref<'disable' | 'regenerate'>('disable')
 const passwordInput = ref('')
 const passwordError = ref('')
@@ -128,13 +101,9 @@ async function startEnroll() {
       if (!started.secret) return
     }
     enrollSecret.value = started.secret || ''
-    // 二维码只是"少打字"的便利：画不出来就退化成手动输入密钥，不影响功能
     enrollQr.value = ''
     if (started.otpauth) {
       try {
-        // 颜色在**生成时**指定，而不是靠外层 CSS 兜白底：二维码的深/浅对比是扫码的
-        // 物理前提，深色主题下若让背景跟随 `--bg-card`，扫码会直接失败。让 SVG 自带
-        // 白底 + 纯黑码，任何主题下都保持同样的可扫性。
         enrollQr.value = await QRCode.toString(started.otpauth, {
           type: 'svg',
           margin: 1,
@@ -142,7 +111,6 @@ async function startEnroll() {
           color: { dark: '#000000', light: '#ffffff' },
         })
       } catch {
-        /* 画不出来就走手动输入 */
       }
     }
     if (!mounted || generation !== enrollGeneration) {
@@ -191,7 +159,6 @@ async function copyRecovery() {
     copied.value = true
     message.success(t('settings.two_factor_recovery_copied'))
   } catch {
-    // 剪贴板不可用（权限被拒）：让用户手动选中抄写，不算失败
     message.warning(t('settings.two_factor_recovery_copy'))
   }
 }
@@ -201,7 +168,6 @@ function closeRecovery() {
   clearRecovery()
 }
 
-/** 停用 / 重新生成都先要密码 —— 见模块头第 3 条 */
 function askPassword(action: 'disable' | 'regenerate') {
   passwordAction.value = action
   clearPassword()
@@ -302,7 +268,6 @@ onMounted(() => {
         >{{ $t('settings.two_factor_recovery_left', { n: status.recoveryCodesLeft }) }}</span>
       </div>
 
-      <!-- 恢复码用完是**必须提醒**的状态：验证器一丢就再也进不来 -->
       <a-alert
         v-if="enabled && status && status.recoveryCodesLeft === 0"
         type="error"
@@ -341,7 +306,6 @@ onMounted(() => {
       </div>
     </a-spin>
 
-    <!-- 启用：二维码 + 手动密钥 + 回填验证码 -->
     <a-modal
       v-model:open="enrollOpen"
       :title="$t('settings.two_factor_enable')"
@@ -355,7 +319,6 @@ onMounted(() => {
       <p class="tfa-modal-hint">
         {{ $t('settings.two_factor_scan_hint') }}
       </p>
-      <!-- 二维码是便利而非前提：svg 来自本地生成，不含外部资源 -->
       <div
         v-if="enrollQr"
         class="tfa-qr"
@@ -415,7 +378,6 @@ onMounted(() => {
       </div>
     </a-modal>
 
-    <!-- 恢复码：只显示这一次 -->
     <a-modal
       v-model:open="recoveryOpen"
       :title="$t('settings.two_factor_recovery_title')"
@@ -455,7 +417,6 @@ onMounted(() => {
       </div>
     </a-modal>
 
-    <!-- 停用 / 重新生成：验密码 -->
     <a-modal
       v-model:open="passwordOpen"
       :title="$t('settings.two_factor_password_prompt')"
@@ -556,7 +517,6 @@ onMounted(() => {
 
 .tfa-modal-hint--muted { color: var(--text-tertiary); }
 
-/* 二维码：本地生成的 svg，限宽避免弹窗被撑开 */
 .tfa-qr {
   display: flex;
   justify-content: center;
@@ -567,8 +527,6 @@ onMounted(() => {
   width: 180px;
   height: 180px;
   border-radius: var(--radius-sm);
-  /* 白底由 SVG 自带（生成时指定配色，见 startEnroll）——不在这里写死色值：
-     那会同时违反主题 token 契约，也会把"扫码对比度"这件事变成一个可被主题覆盖的样式。 */
 }
 
 .tfa-secret {

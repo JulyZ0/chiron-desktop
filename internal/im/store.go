@@ -11,14 +11,12 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
-// SQLDB 是 store 需要的最小数据库面。生产环境是 *db.DBManager，单测用内存替身。
 type SQLDB interface {
 	FetchOne(ctx context.Context, sql string, args ...interface{}) (map[string]interface{}, error)
 	FetchAll(ctx context.Context, sql string, args ...interface{}) ([]map[string]interface{}, error)
 	Execute(ctx context.Context, sql string, args ...interface{}) (int64, error)
 }
 
-// Secret 是连接凭据解密后的结构。字段按平台使用，空字段忽略。
 type Secret struct {
 	AppSecret         string `json:"app_secret,omitempty"`
 	VerificationToken string `json:"verification_token,omitempty"`
@@ -27,15 +25,10 @@ type Secret struct {
 	Token             string `json:"token,omitempty"`
 	BaseURL           string `json:"base_url,omitempty"`
 	AccountID         string `json:"account_id,omitempty"`
-	// WebhookURL / SignSecret 用于钉钉自定义机器人（Webhook 模式）。
-	//
-	// 放在 Secret 而不是 Config：webhook 地址里的 access_token 本身就是凭据，
-	// 列表接口只回 has_secret，不把它暴露给任何读接口。
 	WebhookURL string `json:"webhook_url,omitempty"`
 	SignSecret string `json:"sign_secret,omitempty"`
 }
 
-// ConnectionConfig 是非敏感配置（会出现在列表接口里）。
 type ConnectionConfig struct {
 	AppID          string   `json:"app_id,omitempty"`
 	Mode           string   `json:"mode,omitempty"`
@@ -51,7 +44,6 @@ type ConnectionConfig struct {
 	WebhookPort    int      `json:"webhook_port,omitempty"`
 }
 
-// Connection 是一行 im_bot_connections。
 type Connection struct {
 	ID               string
 	TenantID         int16
@@ -73,7 +65,6 @@ type Connection struct {
 	UpdatedAt        time.Time
 }
 
-// Chat 是一行 im_bot_chats。
 type Chat struct {
 	ConnectionID string
 	TenantID     int16
@@ -181,10 +172,6 @@ func (s *Store) InsertConnection(ctx context.Context, c Connection) error {
 	if err != nil {
 		return err
 	}
-	// agent_id 在插入时**必然为空**：Profile 是插入之后由 EnsureProfile 建好再回填的。
-	// 它带外键 `im_bot_connections_agent_id_fkey`，而 PostgreSQL 里空串不是 NULL ——
-	// 直接写 $9 会触发 23503（飞书扫码 "保存连接失败: ... agent_id_fkey"、钉钉
-	// "connection already exists or is invalid" 都是这一处）。空值必须显式转 NULL。
 	_, err = s.db.Execute(ctx, `
 		INSERT INTO im_bot_connections
 		  (id, tenant_id, user_id, provider, domain, label, enabled, status,
@@ -325,9 +312,6 @@ const chatSelect = `
 
 func connectionFromRow(row map[string]interface{}) Connection {
 	var cfg ConnectionConfig
-	// pgx v5 的 jsonb 默认扫描成 map[string]interface{}，不是 string/[]byte。
-	// 只按 stringOf 会得到 "map[app_id:...]"，json.Unmarshal 失败后 Config 归零 ——
-	// 表现就是"保存时能连、重启后 app_id is empty"。
 	switch raw := row["config"].(type) {
 	case map[string]interface{}:
 		if data, err := json.Marshal(raw); err == nil {

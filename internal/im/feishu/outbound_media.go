@@ -26,9 +26,6 @@ type outboundMedia struct {
 	data []byte
 }
 
-// loadOutboundMedia validates and reads every requested item before any remote
-// message is sent. This keeps local policy failures from producing a successful
-// text message followed by a retryable /send error.
 func (a *adapter) loadOutboundMedia(refs []string) ([]outboundMedia, error) {
 	media := make([]outboundMedia, 0, len(refs))
 	totalBytes := 0
@@ -77,9 +74,6 @@ func (a *adapter) sendOneMedia(ctx context.Context, msg bot.OutboundMessage, med
 	return a.sendSDKContent(ctx, msg, larkim.MsgTypeFile, string(content))
 }
 
-// readOutboundFile reads a bare filename from exactly one configured root.
-// os.Root pins each root directory and prevents symlink traversal outside it;
-// the selected file is then sized and read through the same open handle.
 func (a *adapter) readOutboundFile(ref string) ([]byte, string, error) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" {

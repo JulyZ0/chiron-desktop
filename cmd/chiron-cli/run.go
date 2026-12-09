@@ -10,8 +10,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// runCmd 是 headless 非交互入口（批 F）：
-// 复用网关既有的 /submit + /events(SSE)，把一次 agent 回合跑完并把结果交给 CI/脚本。
 var runCmd = &cobra.Command{
 	Use:   "run",
 	Short: "Run a headless (non-interactive) agent turn",
@@ -65,8 +63,6 @@ func init() {
 		"What to do when the agent asks a question: fail|default")
 }
 
-// exitCodeError 让 run 命令把 cli 的退出码带出 RunE，
-// 由 main 统一 os.Exit(code) —— 而不是让 cobra 一律退出 1。
 type exitCodeError struct{ code int }
 
 func (e *exitCodeError) Error() string { return fmt.Sprintf("exit status %d", e.code) }

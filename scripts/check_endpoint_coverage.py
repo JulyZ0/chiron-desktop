@@ -1,18 +1,3 @@
-"""网关路由的引擎依赖统计：给"本地模式端点覆盖率"提供可复测的数字。
-
-只读源码，不启动任何进程。用法：
-
-    python scripts/check_endpoint_coverage.py
-
-判据（刻意保守，宁可少算"依赖引擎"）：
-1) 该行直接出现 ``pythonClient``；
-2) 该行用了 ``newProxy(...)`` 产出的转发器（graphP/kbP/chatP/...）；
-3) 该行调用了 ``ForwardRequest``。
-
-这些路由在 python-engine 缺席时统一回 ``python engine not available``，
-因此"依赖引擎的比例"就是"本地模式下不可用的比例"。
-"""
-
 from __future__ import annotations
 
 import json

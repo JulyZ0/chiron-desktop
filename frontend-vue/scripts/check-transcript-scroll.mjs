@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-/**
- * transcript 滚动**单写者**守卫（契约见 frontend-vue/src/components/chat/MessageList.vue）。
- *
- * 契约原文：分页 prepend、流式追加、折叠、跳转**都只提交"意图"**，由 `transcriptViewport`
- * 写滚动位置 —— **"别处直接写 `scrollTop` 一律视为缺陷"**。
- *
- * **为什么需要机械门禁**：这条契约此前**已经被破坏过 3 处**（`ChatView.vue` 里直接写
- * `.message-list` 的 `scrollTop`），而没有任何检查能发现 —— 破坏方式很隐蔽：它绕过的不是
- * 渲染，而是 `transcriptViewport` 的**输入租约**（用户正读历史时被抢走位置）与
- * **writer provenance**（程序写入没登记为 pending，下一个 scroll 事件会被误判成用户滚动）。
- * 靠"看代码"发现不了，只能靠**枚举**。
- *
- * 口径（与仓库既有清单式守卫同构）：枚举 `src/**` 下所有 `scrollTop` **赋值**，逐条归类：
- *   - `SANCTIONED`     —— 单写者本人（`transcriptViewport.ts`）；
- *   - `NOT_TRANSCRIPT` —— 写的是**别的**滚动容器（自带理由）；
- *   - `EXEMPT`         —— 测试等不参与运行时；
- * 未归类即失败。**注释里的字样先剥掉**，避免把说明文字判成代码。
- */
 
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, posix } from 'node:path'
@@ -24,12 +6,10 @@ import { join, relative, posix } from 'node:path'
 const ROOT = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')
 const SRC = join(ROOT, 'src')
 
-/** 单写者：契约里唯一允许写**消息列表** scrollTop 的模块。 */
 const SANCTIONED = {
   'components/chat/transcriptViewport.ts': '契约 §1.1 的唯一写者',
 }
 
-/** 写的是别的滚动容器（不是 transcript）—— 每条都必须写明是哪个容器。 */
 const NOT_TRANSCRIPT = {
   'components/AgentCollabPanel.vue': 'Agent 协作日志自己的 logContainer',
   'components/chat/ReasoningBlock.vue': '思考块自己的滚动框',
@@ -55,7 +35,6 @@ function walk(dir) {
   return out
 }
 
-/** 去掉行注释与块注释（只用于**判定**，不改变源码）。 */
 function stripComments(text) {
   return text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1')
 }

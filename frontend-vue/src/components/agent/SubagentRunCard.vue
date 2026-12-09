@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * 子 Agent 的**时间线卡片**（每个 run 一张）。
- *
- * 为什么不是表格行：子 Agent 的阅读顺序是「谁 → 在干什么 → 花了多少 → 要不要我处理」，
- * 而表格把前两件事压进固定列宽，摘要只能截断成半句话。卡片把摘要与最近输出各占一行，
- * 状态用左侧时间线圆点表达，失败整张高亮 —— 扫一眼就知道卡在哪。
- *
- * 三条硬约束：
- *  1. **纯展示**：不发请求、不持有计时器。耗时由父组件传入的统一 `now` 计算 ——
- *     每张卡自己 setInterval 会在 20 个 run 时变成 20 条定时器。
- *  2. **键盘可达**：整卡可 Tab → Enter/Space 选中；子按钮各自是 <button>。
- *  3. **不整表重渲染**：父组件按 run_id 复用本组件，事件更新只改 props。
- */
 import { computed } from 'vue'
 import { Tag } from 'ant-design-vue'
 import { DownOutlined, RightOutlined } from '@ant-design/icons-vue'
@@ -24,19 +11,12 @@ const props = withDefaults(defineProps<{
   run: SubagentRunView
   depth?: number
   selected?: boolean
-  /** 直接子节点数（>0 才显示折叠箭头） */
   childCount?: number
-  /** 该 run 的子树是否被折叠 */
   collapsed?: boolean
-  /** 最近一段实时输出（未终态时显示） */
   liveTail?: string
-  /** 待处理（审批 / 提问）数量 */
   pending?: number
-  /** 正在请求取消 */
   cancelling?: boolean
-  /** 正在请求重跑（按钮禁用，避免连点派出多个作业） */
   rerunning?: boolean
-  /** 统一时钟（毫秒）：只在有活跃 run 时由父组件每秒推进 */
   now?: number
 }>(), {
   depth: 1,
@@ -55,7 +35,6 @@ const emit = defineEmits<{
   (e: 'toggle'): void
   (e: 'stop'): void
   (e: 'pending'): void
-  /** 「重试」：父组件先尝试**真实重跑**（POST rerun），失败再回退到放回输入框 */
   (e: 'rerun'): void
 }>()
 
@@ -63,7 +42,6 @@ const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'killed', 'stopped
 
 const terminal = computed(() => TERMINAL.has(String(props.run.status)))
 const failed = computed(() => String(props.run.status) === 'failed')
-/** 部分完成：有产物但不完整（撞上 wall/token 预算的典型终态）—— 同样值得重跑 */
 const partial = computed(() => String(props.run.status) === 'partial')
 
 const STATUS_COLOR: Record<string, string> = {
@@ -80,14 +58,6 @@ const STATUS_COLOR: Record<string, string> = {
 
 const statusColor = computed(() => STATUS_COLOR[String(props.run.status)] || 'default')
 const name = computed(() => props.run.profile || props.run.run_id)
-/**
- * 卡片摘要。
- *
- * **失败的 run 必须有可读摘要**：引擎会在失败时把上游原因写进 `summary`
- * （`app/subagent/reporting.py::failure_summary`），但历史行 / 运行期缓存里可能只有
- * `error`（Redis 缓存的 run 不带 summary）。此时回落到 `error`，而不是显示
- * "还没有摘要" —— 用户要的是"为什么 failed"，不是一句"没有摘要"。
- */
 const summary = computed(() => {
   const text = (props.run.summary || '').trim()
   if (text) return text
@@ -95,7 +65,6 @@ const summary = computed(() => {
   return ''
 })
 
-/** 已运行时长：只有活跃 run 且拿到 created_at 时才算（终态没有结束时间，宁可不显示） */
 const elapsedSec = computed(() => {
   if (terminal.value || !props.now || !props.run.created_at) return 0
   const start = new Date(props.run.created_at).getTime()
@@ -110,20 +79,12 @@ const usage = computed(() => ({
   steps: props.run.usage?.steps || 0,
 }))
 
-/**
- * 是否撞上**预算墙**（卡片高亮 + 「预算超限」标记）。
- *
- * 依据只有后端给的权威结论（`budget_exceeded`）与引擎的终态证据（`partial` +
- * `budget_exceeded:<轴>`）：上限来自部署环境（`SUBAGENT_MAX_*`），前端看不到 ——
- * 拿一个写死的默认值去比 usage 会在高上限部署里误报、低上限部署里漏报。
- */
 const budgetExceeded = computed(() => {
   if (props.run.budget_exceeded === true) return true
   if (String(props.run.status) === 'partial') return true
   return String(props.run.error || '').startsWith('budget_exceeded')
 })
 
-/** 缩进封顶：深层嵌套只留 3 档视觉差异，再深就靠折叠箭头说明层级 */
 const indent = computed(() => 8 + Math.min(props.depth - 1, 3) * 14)
 
 function onKeydown(e: KeyboardEvent) {
@@ -140,7 +101,6 @@ function onKeydown(e: KeyboardEvent) {
     :style="{ marginInlineStart: `${indent}px` }"
     :aria-current="selected ? 'true' : undefined"
   >
-    <!-- 左侧时间线：圆点颜色 = 状态；活跃时呼吸，失败时红 -->
     <span
       class="rail"
       aria-hidden="true"
@@ -193,7 +153,6 @@ function onKeydown(e: KeyboardEvent) {
         >
           ↑{{ usage.input }} · ↓{{ usage.output }}<template v-if="usage.steps"> · {{ usage.steps }}</template>
         </span>
-        <!-- 预算超限：贴着 budget 数字出现 —— 那个数字为什么这么大，答案就在旁边 -->
         <Tag
           v-if="budgetExceeded"
           color="warning"
@@ -204,7 +163,6 @@ function onKeydown(e: KeyboardEvent) {
         </Tag>
 
         <span class="card-actions">
-          <!-- 待处理徽标：不点开这张卡也能看见（审批/提问在等） -->
           <button
             v-if="pending"
             type="button"
@@ -223,9 +181,6 @@ function onKeydown(e: KeyboardEvent) {
           >
             {{ $t('agent.subagent_card_view') }}
           </button>
-          <!-- 失败重试：先**真的重跑**（后端 POST rerun，按原任务再派一次）；
-               重跑被拒（409 非终态/无原任务、404 不属于本会话）时，父组件回退到
-               "放回输入框"，由用户确认后重新发起 —— 不做假重发。 -->
           <button
             v-if="failed || partial"
             type="button"
@@ -264,7 +219,6 @@ function onKeydown(e: KeyboardEvent) {
         {{ $t('agent.subagent_card_empty_summary') }}
       </p>
 
-      <!-- 最近输出：活跃时是"它现在在做什么"，失败时是失败原因（同一处，换个语气） -->
       <p
         v-if="liveTail"
         class="card-tail"
@@ -315,14 +269,12 @@ function onKeydown(e: KeyboardEvent) {
   border-color: var(--error);
   background: var(--error-bg);
 }
-/* 预算超限：与 failed 分开配色 —— 它不是"出错"，而是"钱用完了"，用户的下一步动作不同 */
 .run-card.budget-hit {
   border-color: var(--warning);
   background: var(--warning-bg, var(--bg-card));
 }
 .run-card:focus-within { box-shadow: 0 0 0 var(--focus-ring-width) var(--focus-ring-glow); }
 
-/* 时间线：一条竖线 + 状态圆点。竖线用伪元素画，不额外占 DOM */
 .rail {
   position: relative;
   flex: none;
@@ -375,7 +327,6 @@ function onKeydown(e: KeyboardEvent) {
 .twisty:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); }
 .twisty.placeholder { cursor: default; }
 
-/* 名字本身是按钮：整卡可键盘选中，而点击别的按钮不会误触 */
 .run-name {
   min-width: 0;
   max-width: 160px;

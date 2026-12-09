@@ -1,19 +1,5 @@
 package api
 
-// ── 设备文件桥（S1，只读）──
-//
-// 远程/团队模式下，项目文件在**用户设备**上；引擎与网关却跑在服务端。这里提供一条
-// 由桌面端主动外连的 WebSocket 隧道：
-//
-//	远端 ProjectFS ──► deviceHub ──► /ws/device-fs ──► Electron 主进程 ──► 本机磁盘
-//
-// 设计约束：
-//   - 只读：v1 只有 canonicalize/stat/list/read；写与 git 在 S2。
-//   - 身份：复用登录 token 的鉴权/撤销口径换取一次性票据，device_id 由客户端上报并只在该
-//     用户/租户内生效；跨用户不可见。
-//   - 服务端不信任客户端路径：所有 op 都带 root，由**客户端**做包含校验（路径语义
-//     属于客户端 OS），服务端只负责把结果转给 ProjectFS。
-//   - 单实例：连接表在进程内。多副本路由在 S3 引擎池时改 Redis pub/sub（TODO）。
 
 import (
 	"context"
@@ -39,28 +25,19 @@ var errDeviceOffline = errors.New("device_offline")
 const (
 	deviceFSProtocolVersion = 1
 	deviceOpTimeout         = 15 * time.Second
-	deviceReadMaxBytes      = 8 << 20 // 8MiB：WebDAV 整文件读取的上限
+	deviceReadMaxBytes      = 8 << 20
 	deviceReadDeadline      = 90 * time.Second
 	deviceHeartbeatInterval = 30 * time.Second
 	deviceWriteTimeout      = 10 * time.Second
-	// deviceDisconnectedMsg 是连接被替换/断开时回给在途请求的文案。
-	// callConn 会把它映射回 errDeviceOffline，调用方据此走"设备离线"分支，
-	// 而不是当成设备返回的业务错误。
 	deviceDisconnectedMsg = "device disconnected"
 )
 
-// deviceFSTimings 把连接层的时间参数集中到一处。
-//
-// 生产默认值保持"心跳间隔是读超时的 1/3"：30s 的 ping 让空闲连接不被 NAT/代理掐断，
-// 90s 读超时则保证真正掉线在三倍心跳内被发现。测试可以把 hub 的时间参数缩到毫秒级，
-// 用来验证"超过读超时仍在线""大 op 期间不被误判离线"这类长时间行为，而不改生产默认。
 type deviceFSTimings struct {
 	readDeadline time.Duration
 	heartbeat    time.Duration
 	writeTimeout time.Duration
 }
 
-// withDefaults 给零值补生产默认值：测试只覆盖关心的那几项，其余仍是线上行为。
 func (t deviceFSTimings) withDefaults() deviceFSTimings {
 	if t.readDeadline <= 0 {
 		t.readDeadline = deviceReadDeadline
@@ -80,10 +57,6 @@ type deviceStat struct {
 	Mode  string `json:"mode,omitempty"`
 }
 
-// deviceMeta 是设备侧文件元数据（可选字段，旧设备代理不会返回）。
-//
-// 只用 mtime/mode：ACL 与硬链接要设备代理配合读安全描述符/建链接，跨机器语义
-// 也不成立，留待 S3 的逐操作 ProjectFS。缺省为零值表示"设备没提供"。
 type deviceMeta struct {
 	MtimeNS int64 `json:"mtime_ns,omitempty"`
 	Mode    int   `json:"mode,omitempty"`
@@ -98,7 +71,7 @@ type deviceEntry struct {
 
 type deviceOpRequest struct {
 	ID           string `json:"id"`
-	Op           string `json:"op"` // canonicalize | stat | list | read | walk | hash | write | mkdir | remove | rename | setmeta | git
+	Op           string `json:"op"`
 	Root         string `json:"root,omitempty"`
 	Path         string `json:"path,omitempty"`
 	To           string `json:"to,omitempty"`
@@ -106,12 +79,8 @@ type deviceOpRequest struct {
 	Offset       int64  `json:"offset,omitempty"`
 	DataB64      string `json:"data_b64,omitempty"`
 	ExpectedHash string `json:"expected_hash,omitempty"`
-	// Meta 用于 setmeta（只改 mtime/mode，不动内容）与 write 的附带元数据。
-	// 旧设备代理不认识 setmeta 会返回 OK=false —— 服务端只记 debug 日志。
 	Meta *deviceMeta `json:"meta,omitempty"`
-	// Args 只用于 git op：由服务端构造，设备端不解释其语义，只负责在项目根内执行。
 	Args []string `json:"args,omitempty"`
-	// TimeoutMS 是 git op 的执行上限（毫秒）；缺省/越界时设备端用自己的默认值。
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 }
 
@@ -129,7 +98,6 @@ type deviceOpResponse struct {
 	Truncated bool          `json:"truncated,omitempty"`
 	Entries   []deviceEntry `json:"entries,omitempty"`
 	Hash      string        `json:"hash,omitempty"`
-	// git op 的结果：非零 Code 不是传输错误（"不是仓库"等语义由调用方解释）。
 	Code   int    `json:"code,omitempty"`
 	Stdout string `json:"stdout,omitempty"`
 	Stderr string `json:"stderr,omitempty"`
@@ -154,8 +122,6 @@ func (c *deviceConn) close() {
 		_ = c.ws.Close()
 		c.pendMu.Lock()
 		for id, ch := range c.pending {
-			// 通道容量是 1，但读循环可能已经塞过一条（先删除再发送，理论上不会同时出现）；
-			// 用 select 兜一层，保证 close 不会因为没人收而阻塞住整个 hub。
 			select {
 			case ch <- deviceOpResponse{ID: id, OK: false, Error: deviceDisconnectedMsg}:
 			default:
@@ -167,7 +133,6 @@ func (c *deviceConn) close() {
 	})
 }
 
-// pendingCount 只给测试/诊断用：连接断开后这里必须回到 0。
 func (c *deviceConn) pendingCount() int {
 	c.pendMu.Lock()
 	defer c.pendMu.Unlock()
@@ -177,10 +142,8 @@ func (c *deviceConn) pendingCount() int {
 type deviceHub struct {
 	mu    sync.Mutex
 	conns map[string]*deviceConn
-	// timings 是连接层时间参数；零值走生产默认（见 deviceFSTimings.withDefaults）。
 	timings deviceFSTimings
 
-	// 多副本路由（R4）：连接在哪个网关实例上，请求就经 Redis 转给那个实例。
 	rdb        db.RedisClient
 	instanceID string
 	routeOnce  sync.Once
@@ -211,12 +174,10 @@ func newDeviceHub() *deviceHub {
 	}
 }
 
-// timing 返回补全过默认值的时间参数（hub 由测试直接构造时也能安全使用）。
 func (h *deviceHub) timing() deviceFSTimings {
 	return h.timings.withDefaults()
 }
 
-// deviceHubSingleton 进程内共享：项目创建/@引用与 WS 处理必须看到同一张连接表。
 var deviceHubSingleton = newDeviceHub()
 
 const deviceOwnerTTL = 5 * time.Minute
@@ -230,13 +191,6 @@ func deviceInstanceID() string {
 	return fmt.Sprintf("%s-%d", strings.NewReplacer(":", "-", " ", "-").Replace(host), os.Getpid())
 }
 
-// StartDeviceFSRouting 启用跨网关副本的设备路由（R4）。
-//
-// 连接只在持有它的实例上；其它实例发请求时用 Redis：
-//
-//	owner 键记录连接归属；req:<owner> 转发；resp:<from> 回包。
-//
-// 没有 Redis 时保持单实例行为。
 func StartDeviceFSRouting(ctx context.Context, rdb db.RedisClient) {
 	h := deviceHubSingleton
 	if rdb == nil {
@@ -365,7 +319,6 @@ func (h *deviceHub) register(conn *deviceConn) {
 	h.conns[key] = conn
 	h.mu.Unlock()
 	if old != nil && old != conn {
-		// 同一设备重连：旧连接必须让位，否则请求会随机落在死连接上。
 		slog.Info("device fs: replacing existing connection", "user", conn.user, "device", conn.device)
 		old.close()
 	}
@@ -382,8 +335,6 @@ func (h *deviceHub) unregister(conn *deviceConn) {
 	}
 	h.mu.Unlock()
 	conn.close()
-	// 只释放自己拥有的 owner 键：重连时新连接可能已经抢先写入，
-	// 老连接的收尾不能把新归属删掉。
 	if current {
 		h.releaseOwner(conn)
 	}
@@ -396,7 +347,6 @@ func (h *deviceHub) lookup(tenant, user, device string) (*deviceConn, bool) {
 	return c, ok
 }
 
-// Online 给 UI/创建项目做"设备是否在线"判断。
 func (h *deviceHub) Online(tenant, user, device string) bool {
 	_, ok := h.lookup(tenant, user, device)
 	return ok
@@ -410,10 +360,6 @@ func newDeviceOpID() string {
 	return hex.EncodeToString(b[:])
 }
 
-// deviceCallTimeout 是单次 op 的等待上限。
-//
-// 缺省 15s 够文件读写用；git 可能跑得更久（大仓库 status），请求里带 TimeoutMS 时
-// 在它之上留 2s 余量，否则设备还在跑、网关已经放弃，回包会被当成超时丢弃。
 func deviceCallTimeout(req deviceOpRequest) time.Duration {
 	d := deviceOpTimeout
 	if req.TimeoutMS > 0 {
@@ -424,7 +370,6 @@ func deviceCallTimeout(req deviceOpRequest) time.Duration {
 	return d
 }
 
-// Call 向指定设备发送一次操作；本实例没有连接时经 Redis 转给持有连接的副本。
 func (h *deviceHub) Call(ctx context.Context, tenant, user, device string, req deviceOpRequest) (deviceOpResponse, error) {
 	if conn, ok := h.lookup(tenant, user, device); ok {
 		return h.callConn(ctx, conn, req)
@@ -432,23 +377,10 @@ func (h *deviceHub) Call(ctx context.Context, tenant, user, device string, req d
 	return h.callRemote(ctx, tenant, user, device, req)
 }
 
-// 浏览器 WebSocket 不会主动发送协议 ping，服务端必须主动探活。
-//
-// 保活链路：这里发 ping → 客户端协议栈自动回 pong → PongHandler 续期读超时。
-// 因此 deadline 只在"真的没有任何入站帧（含 pong）"时才会到期，空闲连接和
-// 正在跑大 walk/read 的连接都不会被误判离线。
-// monitorDeviceTicketRevocation 在**不持有 token** 的前提下实现"撤销即断开"。
-//
-// 判定用用户级代次（`tokenRevokedByEpoch`）：票据把 user 钉住了，撤销一个用户的会话
-// 就该让他名下所有设备桥一起断（否则被撤销的凭据仍能通过设备读本机文件）。
-// 间隔沿用 `wsAuthRevalidateInterval`，与其它 WebSocket 撤销监控同源。
 func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func() {
 	if conn == nil || conn.ws == nil {
 		return func() {}
 	}
-	// 登记进同一张表：撤销广播（`handleWebSocketEpochEvent` / 黑名单）遍历它来关连接。
-	// 不登记的话"撤销后连接不断"—— 表现为被撤销的凭据仍能通过设备读本机文件。
-	// `jti` 留空：票据没有 jti 语义（一次性、≤60s），登出黑名单不该按票据匹配。
 	entry := &wsAuthConnection{
 		userID:       ticket.user,
 		issuedAtUnix: ticket.issuedAt.Unix(),
@@ -473,11 +405,6 @@ func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func()
 				revoked, err := tokenRevokedByEpoch(checkCtx, ticket.user, issuedAt, true)
 				stop()
 				if err != nil {
-					// **fail-close**：读不到撤销状态就当作"可能已撤销"。
-					//
-					// 与 HTTP 侧同一取舍（`evaluateSessionRevocation` 在存储不可用时也返回
-					// 401 而不是放行）：这台桥能读用户本机文件，宁可让用户在存储抖动时重连，
-					// 也不能让"已撤销但仍在线"这条缝存在。客户端收到 4401 会停止重连。
 					slog.Warn("device fs revocation check failed (fail-close)",
 						"device", ticket.device, "error", err)
 					closeWebSocketForAuth(conn.ws)
@@ -485,15 +412,12 @@ func monitorDeviceTicketRevocation(conn *deviceConn, ticket deviceTicket) func()
 				}
 				if revoked {
 					slog.Warn("device fs connection closed: session revoked", "device", ticket.device)
-					// 4401 语义（ClosePolicyViolation 的相邻取值由客户端按 4401/4403 识别）：
-					// 这里复用共享的关连接实现（closeWebSocketForAuth），保持撤销语义一致。
 					closeWebSocketForAuth(conn.ws)
 					return
 				}
 			}
 		}
 	}()
-	// stop 必须是**屏障**：返回后不得再有一次 `db.Redis` 读取。
 	return func() {
 		cancel()
 		<-stopped
@@ -544,8 +468,6 @@ func (h *deviceHub) callConn(ctx context.Context, conn *deviceConn, req deviceOp
 		conn.close()
 		return deviceOpResponse{}, errDeviceOffline
 	}
-	// 请求发出时也续期一次：设备正在跑大 op（walk/git）时，这段时间里只有心跳 pong
-	// 能刷新 deadline，提前续期可以让"请求刚发出就被判掉线"的边界窗口消失。
 	_ = conn.ws.SetReadDeadline(time.Now().Add(timing.readDeadline))
 
 	timer := time.NewTimer(deviceCallTimeout(req))
@@ -562,7 +484,6 @@ func (h *deviceHub) callConn(ctx context.Context, conn *deviceConn, req deviceOp
 			if resp.Error == "" {
 				resp.Error = "device_fs_error"
 			}
-			// 连接被关闭/替换时排空的 pending 也走离线语义，调用方才能正确降级。
 			if resp.Error == deviceDisconnectedMsg || resp.Error == errDeviceOffline.Error() {
 				return resp, errDeviceOffline
 			}
@@ -572,10 +493,6 @@ func (h *deviceHub) callConn(ctx context.Context, conn *deviceConn, req deviceOp
 	}
 }
 
-// callRemote 把 op 发给持有设备连接的网关副本，并等待它的回包。
-//
-// 连接归属由 `device:fs:owner:*` 记录；请求走 `req:<owner>`，回包走 `resp:<本实例>`。
-// Redis 不可用/归属缺失时按离线处理 —— 不猜、不重试到别的实例。
 func (h *deviceHub) callRemote(ctx context.Context, tenant, user, device string, req deviceOpRequest) (deviceOpResponse, error) {
 	if h.rdb == nil || h.instanceID == "" {
 		return deviceOpResponse{}, errDeviceOffline
@@ -624,17 +541,8 @@ var deviceFSUpgrader = websocket.Upgrader{
 	CheckOrigin:     checkWebSocketOrigin,
 }
 
-// DeviceFSHandler 是 /ws/device-fs 的入口（桌面端主动外连）。
 func DeviceFSHandler(hub *deviceHub, tickets *deviceTicketStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// H46：**只认票据**。
-		//
-		// 旧实现从 query 里取 `token` + `device_id`：token 会进代理日志/Referer/崩溃上报，
-		// 而 `device_id` 只是一句"我很确信"，任何拿到同一用户 token 的进程都能自称是那台
-		// 已批准目录的设备。现在凭据只能是一次性票据（`POST /v1/device-fs/ticket` 换），
-		// 票据里已经钉住 tenant/user/device/公钥指纹。
-		//
-		// 带 `token=` 的旧客户端一律 401：这条"兼容路径"正是缺陷本身，不能留。
 		if r.URL.Query().Get("token") != "" {
 			slog.Warn("device fs rejected a legacy query-token connection")
 			JSON(w, http.StatusUnauthorized, APIResponse{
@@ -653,7 +561,6 @@ func DeviceFSHandler(hub *deviceHub, tickets *deviceTicketStore) http.HandlerFun
 		}
 		ticket, ok := tickets.consume(ticketValue)
 		if !ok {
-			// 过期/已用/伪造统一处理：不要告诉调用方是哪一种（省得被用来试探）。
 			JSON(w, http.StatusUnauthorized, APIResponse{
 				Success: false, Code: CodeAuthRequired,
 				Error: "device ticket is invalid or expired",
@@ -667,11 +574,6 @@ func DeviceFSHandler(hub *deviceHub, tickets *deviceTicketStore) http.HandlerFun
 			slog.Warn("device fs upgrade failed", "error", err)
 			return
 		}
-		// H46：不再持有 token，但**撤销仍要生效**（与 HTTP 一致）。
-		//
-		// 旧实现每 `wsAuthRevalidateInterval` 拿 token 重验一次；票据模型下没有 token，
-		// 于是改为只看**用户级代次**：`tokenRevokedByEpoch` 对 (user) 判断"撤销是否晚于
-		// 本票据签发"。撤销后关闭连接（4401），客户端据此停止重连。
 		dc := &deviceConn{
 			tenant:  ticket.tenant,
 			user:    claims.UserID,
@@ -704,12 +606,8 @@ func DeviceFSHandler(hub *deviceHub, tickets *deviceTicketStore) http.HandlerFun
 		for {
 			_, data, err := conn.ReadMessage()
 			if err != nil {
-				// 读到错误（对端关闭 / 读超时 / hub 主动替换连接）即认为连接已死：
-				// unregister 会排空 pending，把在途请求全部落成"设备离线"。
 				return
 			}
-			// 任何入站消息都算活跃：大 walk/read 的连续回包、设备主动的其它帧
-			// 都会续期，只有真正静默（连 pong 都没有）才会走到上面的超时分支。
 			_ = conn.SetReadDeadline(time.Now().Add(timing.readDeadline))
 			var resp deviceOpResponse
 			if json.Unmarshal(data, &resp) != nil || resp.ID == "" {

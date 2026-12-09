@@ -1,12 +1,3 @@
-"""jobs — 后台任务（对应 deepseek-harness dsh-tool-jobs）
-
-run_in_background 将命令作为 tool_job 投递到 engine:tasks 队列（跨实例消费组），
-立即返回 job_id；任意引擎实例的 worker 执行（job_runner.execute_tool_job），
-结果写 Redis，job_output 跨实例可查，job_kill 可靠终止子进程。
-
-多实例语义：任务执行/结果/取消均不依赖发起实例（Redis 共享）；Redis 不可用时
-降级为本进程 asyncio task（单实例语义，兼容旧行为）。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -25,22 +16,18 @@ logger = logging.getLogger(__name__)
 TASK_STREAM = rkey("engine:tasks")
 _JOB_TTL_HOURS = 24
 
-# 本地降级路径（Redis 不可用）用
 _jobs: dict[str, asyncio.Task[Any]] = {}
 _job_created_at: dict[str, float] = {}
-#: 本地作业的会话/命令：Redis 不可用时 job_list 仍能按会话恢复列表。
 _job_sessions: dict[str, str] = {}
 _job_commands: dict[str, str] = {}
 _cleanup_started = False
 
 
 def index_key(session_id: str) -> str:
-    """会话 → 作业索引（Redis ZSET，score=创建时间）。"""
     return rkey(f"job:index:{session_id or 'default'}")
 
 
 async def _index_job(redis: Any, job_id: str, session_id: str, command: str) -> None:
-    """把作业写进会话索引与 meta；失败只记日志，不影响命令执行。"""
     from app.tools.job_runner import JOB_RESULT_TTL, meta_key
 
     now = time.time()
@@ -68,16 +55,12 @@ async def _get_redis() -> Any:
     return await get_redis()
 
 
-# ── 远程（队列）路径 ─────────────────────────────────────────────
 
 def _job_id() -> str:
     return f"job_{uuid.uuid4().hex[:10]}"
 
 
 async def _enqueue_tool_job(job_id: str, command: str, shell_key: str) -> bool:
-    """投递 tool_job 到 engine:tasks；Redis 不可用/失败返回 False（调用方降级本地执行）。"""
-    # 身份随载荷一起投递：队列 worker 在**另一个任务**里执行，contextvars 不会跟过去 ——
-    # 不带上就永远答不出"谁发起的这条后台命令"，而那正是 exec_audit 存在的理由。
     from app.tools.context import get_session_id, get_tenant_id, get_user_id
 
     identity = {
@@ -104,14 +87,11 @@ async def _enqueue_tool_job(job_id: str, command: str, shell_key: str) -> bool:
         "retry_count": "0",
         "trace_id": "",
         "priority": "0",
-        # 幂等键 = job_id:命令执行成功后重投同一 job 不再重复执行(副作用幂等);
-        # 失败仍可重试(claim 只拒绝 completed)。
         "idempotency_key": f"tool_job:{job_id}",
         "deadline": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 3600)),
     }
     try:
         await redis.xadd(TASK_STREAM, msg, maxlen=100000)
-        # meta + 会话索引：job_output 区分 running/unknown，job_list 恢复列表。
         await _index_job(redis, job_id, shell_key, command)
         return True
     except Exception as exc:  # noqa: BLE001
@@ -122,7 +102,6 @@ async def _enqueue_tool_job(job_id: str, command: str, shell_key: str) -> bool:
 async def _local_run(
     job_id: str, command: str, session_id: str = ""
 ) -> asyncio.Task[Any]:
-    """Redis 不可用时的本地降级执行（单实例语义）。"""
     from app.tools.job_runner import execute_tool_job
 
     task = asyncio.create_task(execute_tool_job(None, job_id, command))
@@ -134,16 +113,8 @@ async def _local_run(
     return task
 
 
-# ── 工具接口 ─────────────────────────────────────────────────────
 
 async def run_in_background(command: str) -> dict[str, Any]:
-    """Run *command* in the background; returns a job id.
-
-    **no_retention 下拒绝**：结果要写 Redis（24h）并经 followup 回注会话，这两步都会把
-    命令输出留存下来 —— 隐私位是请求作用域的 contextvar，队列 worker 在另一个任务里
-    看不到它，旧实现因此**静默绕过**了"不落库"的合规承诺。宁可明确拒绝、让用户改前台
-    执行，也不做一半（把输出写进库再声称没留存）。
-    """
     if not command.strip():
         return {"error": "command is required"}
     from app.middleware.privacy_middleware import is_no_retention
@@ -161,7 +132,6 @@ async def run_in_background(command: str) -> dict[str, Any]:
 
     ok = await _enqueue_tool_job(job_id, command, shell_key)
     if not ok:
-        # 队列/Redis 不可达：本进程执行（与旧版一致；job_output/job_kill 走本地表）
         await _local_run(job_id, command, shell_key)
 
     return {
@@ -172,11 +142,6 @@ async def run_in_background(command: str) -> dict[str, Any]:
 
 
 async def job_output(job_id: str) -> dict[str, Any]:
-    """Return the background job's result if finished, or its status.
-
-    优先读 Redis 结果/元数据（跨实例可见）；Redis 不可用回查本地降级任务。
-    """
-    # 1) 远程（Redis）结果
     try:
         redis = await _get_redis()
     except Exception:  # noqa: BLE001
@@ -199,13 +164,10 @@ async def job_output(job_id: str) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             logger.warning("job_output redis query failed: %s", exc)
 
-    # 2) 本地降级任务
     task = _jobs.get(job_id)
     if task is None:
         return {"error": f"unknown job: {job_id}"}
     if task.done():
-        # 保留到 TTL 清理：job_list / UI 需要能回看刚结束的作业；
-        # 这里 pop 会让"轮询一次 job_output 后作业就从列表里消失"。
         try:
             result = task.result()
         except asyncio.CancelledError:
@@ -221,18 +183,13 @@ async def job_output(job_id: str) -> dict[str, Any]:
 
 
 async def job_kill(job_id: str) -> dict[str, Any]:
-    """Cancel a running background job（可靠终止其子进程）。"""
-    # 1) 本地降级任务：直接 cancel（execute_tool_job 捕获 CancelledError 会 kill 子进程）
     task = _jobs.get(job_id)
     if task is not None:
         if task.done():
-            # 已完成的任务不能被“取消”：返回明确错误，而不是伪造一个 cancelled 终态。
             return {"error": f"job already finished: {job_id}"}
         task.cancel()
-        # 同样保留到 TTL：取消后 job_list/job_output 仍应看到 cancelled 终态。
         return {"job_id": job_id, "status": "cancelled"}
 
-    # 2) 远程任务：置 Redis kill 标志，worker watcher 轮询后 kill 子进程
     try:
         redis = await _get_redis()
     except Exception:  # noqa: BLE001
@@ -240,15 +197,9 @@ async def job_kill(job_id: str) -> dict[str, Any]:
     if redis is not None:
         from app.tools.job_runner import JOB_KILL_TTL, kill_key, meta_key, result_key
 
-        # 先确认这个 job 真的存在。少了这一步，任意 job_id 都会走到下面、写一个 kill 标志
-        # 然后返回 "cancelled" —— 调用方（和模型）会以为取消成功了，实际只是往一个没人读的
-        # key 写了 1。job 是否存在以 job:meta:{id} 为准（worker 起任务时写入，
-        # 见 job_runner._write_meta）。
         try:
             if not await redis.exists(meta_key(job_id)):
                 return {"error": f"unknown job: {job_id}"}
-            # 终态作业再写 kill 标志只会留下一个没人读的 key；明确拒绝，避免
-            # 调用方把“已经完成”误读成“刚刚取消成功”。
             if await redis.exists(result_key(job_id)):
                 return {"error": f"job already finished: {job_id}"}
             meta_status = _decode(await redis.hget(meta_key(job_id), "status"))
@@ -275,7 +226,6 @@ def _decode(value: Any) -> str:
 
 
 async def job_session_id(job_id: str) -> str:
-    """作业归属的会话 id；查不到返回空串（内部 API 用它做归属校验）。"""
     local = _job_sessions.get(job_id)
     if local:
         return local
@@ -294,11 +244,6 @@ async def job_session_id(job_id: str) -> str:
 
 
 async def _list_jobs(session_id: str, limit: int = 20) -> dict[str, Any]:
-    """列出某会话的后台作业（最新在前）。
-
-    优先走 Redis 索引；Redis 不可用时回退本地降级表。返回的是**摘要**：
-    输出截到 4KB，避免一个 `yes` 作业把列表接口打爆；完整输出仍由 job_output 取。
-    """
     limit = max(1, min(int(limit or 20), 100))
     sid = session_id or "default"
     jobs: list[dict[str, Any]] = []
@@ -344,7 +289,6 @@ async def _list_jobs(session_id: str, limit: int = 20) -> dict[str, Any]:
         except Exception as exc:  # noqa: BLE001
             logger.warning("job_list redis query failed: %s", exc)
 
-    # 本地降级
     for job_id, task in list(_jobs.items()):
         if _job_sessions.get(job_id) != sid:
             continue
@@ -378,20 +322,17 @@ async def _list_jobs(session_id: str, limit: int = 20) -> dict[str, Any]:
 
 
 async def job_list(limit: int = 20) -> dict[str, Any]:
-    """List background jobs started in the current session, newest first."""
     return await _list_jobs(get_session_id() or "default", limit)
 
 
-# ── 本地降级任务的清理循环（仅本进程 _jobs；远程任务由 Redis TTL 回收）──
 
 async def _start_cleanup_loop() -> None:
-    """Periodically remove stale completed local tasks to prevent memory leaks."""
     global _cleanup_started
     if _cleanup_started:
         return
     _cleanup_started = True
     while True:
-        await asyncio.sleep(3600)  # every hour
+        await asyncio.sleep(3600)
         now = time.monotonic()
         stale_ids = []
         for job_id, task in list(_jobs.items()):
@@ -439,7 +380,6 @@ registry.register(
         "required": ["job_id"],
     },
     handler=job_output,
-    # G15：只读作业缓冲；job_kill 有副作用，故不声明。
     concurrency_safe=True,
 )
 

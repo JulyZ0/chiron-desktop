@@ -1,31 +1,3 @@
-"""还原点：查询与回滚（内部端点，沿用 ``/v1/system/isolation`` 的凭据校验）。
-
-## 为什么回滚放在引擎侧
-
-回滚要动的是**用户磁盘上的工作区**：把一批文件改回快照里的内容、删掉快照之后
-新增的文件、清掉因此变空的目录。这件事只有引擎能做对，因为：
-
-* 快照的 CAS blob 存在引擎自己算出的 ``checkpoint_state_dir()`` 里；
-* ``git_checkpoint.restore()`` 的两阶段落地（先全部取到临时目录，再逐个落地）
-  是**唯一**被实测验证过的实现，网关侧另写一份必然与它行为不一致。
-
-网关的职责只是鉴权与转发，前端只需要给一个 ``checkpoint_id``。
-
-## 归属与路径都由可信调用方确定
-
-请求体通常只有 ``checkpoint_id``（以及可选的路径子集与 ``allow_delete``）。
-本地项目根从数据库取；client 项目的设备 Windows 路径不能直接在服务端使用，因此
-网关在完成 tenant/user 归属校验后可传可信的 ``root``（实际服务端镜像）。该字段
-只接受内部令牌调用，外部客户端不能借它指定任意写目录。
-
-## ``allow_delete`` 默认 False
-
-这是 ``git_checkpoint`` 的既有契约（D5：可配置，但默认禁止删除）。
-"回滚"在用户心里的默认含义常常是"把改过的文件改回去"，而不是"删掉我之后新建
-的文件"。默认不删、并在响应的 ``skipped_removed`` 里如实列出"这些没有删"，
-比自作主张删掉更安全，也让用户能带着知情再点一次。
-"""
-
 from __future__ import annotations
 
 import json
@@ -47,11 +19,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/v1/checkpoints", tags=["checkpoints"])
 
-#: ``paths`` 的上限。逐文件回滚是给人用的，上千条只可能是脚本出了错。
 MAX_RESTORE_PATHS = 2000
 
-#: 随 index 操作返回的补丁上限。超过时只回报大小、不下发内容 ——
-#: 一个把整个仓库暂存进去的用户不该让响应变成几十 MB。
 MAX_INDEX_PATCH_BYTES = 2 * 1024 * 1024
 
 
@@ -88,7 +57,6 @@ class RestoreRequest(BaseModel):
 
 
 def _as_int(value: object) -> int:
-    """把 DB 里取回的计数转成 int；``None``/不可解析按 0（不抛，DB 驱动可能是 Decimal/str）。"""
     try:
         return int(cast(Any, value))
     except (TypeError, ValueError):
@@ -96,12 +64,6 @@ def _as_int(value: object) -> int:
 
 
 def _git_config(raw: object) -> dict[str, str]:
-    """把库里的 ``git_config`` 规整成 ``{key: value}``。
-
-    asyncpg 的 jsonb 一般已解码成 dict；老驱动/测试替身可能给字符串或 None。
-    任何无法解析的形状都退回空字典 —— 回滚不该因为一项"记录配置"而失败，
-    缺了它只是退回升级前的行为（按当前配置解释 EOL）。
-    """
     if isinstance(raw, Mapping):
         return {str(k): str(v) for k, v in raw.items() if str(k) and v is not None}
     if isinstance(raw, (str, bytes)):
@@ -115,11 +77,6 @@ def _git_config(raw: object) -> dict[str, str]:
 
 
 def _fs_metadata_of(rows: list[dict[str, Any]]) -> list[gc.FsMetadata]:
-    """把 ``checkpoint_fs_metadata`` 行还原成引擎类型；坏行跳过。
-
-    ``ads_manifest`` 是 jsonb，按 ``::text`` 取回再解析；解析失败只丢这一项的流
-    信息，文件内容与 mtime 仍然生效。
-    """
     out: list[gc.FsMetadata] = []
     for row in rows:
         path = str(row.get("path") or "")
@@ -161,8 +118,6 @@ def _split_paths(paths: list[str] | None) -> list[str] | None:
             status_code=400,
             detail=f"too many paths (max {MAX_RESTORE_PATHS})",
         )
-    # 拒绝绝对路径与上跳：``restore`` 内部是 ``root / path``，绝对路径会让它写到
-    # 工作区之外。这不是可以靠调用方自律的事。
     out: list[str] = []
     for raw in paths:
         p = raw.replace("\\", "/").strip()
@@ -176,7 +131,6 @@ def _split_paths(paths: list[str] | None) -> list[str] | None:
 
 @router.post("/restore")
 async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str, Any]:
-    """把一个还原点重新应用到工作区。"""
     _verify_gateway_key(request)
 
     from app.db_client import get_db_client
@@ -199,7 +153,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
     if not row:
         raise HTTPException(status_code=404, detail="checkpoint not found")
     if str(row.get("state") or "ok") != "ok":
-        # 状态不是 ok 的快照本身就没完整写出来，拿它回滚会得到半截工作区。
         raise HTTPException(
             status_code=409,
             detail=f"checkpoint state is {row.get('state')!r}, not 'ok'",
@@ -241,8 +194,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
         if str(r.get("path") or "")
     }
 
-    # 文件系统元数据（空目录/mtime/硬链接/ADS）。表在迁移 0022 才出现；
-    # 老库/测试替身读不到时按"没有元数据"处理，不能让整个回滚 500。
     try:
         fs_rows = await db.fetch_all(
             """SELECT path, kind, COALESCE(mode,0) AS mode, COALESCE(size,0) AS size,
@@ -266,10 +217,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
 
     restore_paths = _split_paths(body.paths)
     shadow = cs.shadow_git_dir(root, state_dir)
-    # 回滚意图：写在动手之前。它唯一的用途场景是**进程被杀/断电**——那种情况下
-    # `finally` 不会执行，记录留在磁盘上，下次启动 `pending_restore_intent()` 就能
-    # 发现"上次回滚没走完"，提示用户核对工作区（可能一半旧一半新）。
-    # 正常返回与可捕获异常都会走到 `finally`，那时回滚已有结论，记录该清掉。
     cs.begin_restore_intent(
         state_dir,
         checkpoint_id=str(body.checkpoint_id),
@@ -282,17 +229,11 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
             plain = False
         except gc.GitError:
             current_is_git = False
-            # 只有确实创建过影子仓库的普通目录才能走 CAS 恢复；真实 Git 仓库
-            # 若因 git 缺失/损坏而解析失败，绝不能退化成"只恢复未跟踪文件"。
             if not (shadow / "HEAD").exists():
                 raise
             plain = True
 
-        # 创建时的后端优先：普通目录后来 `git init` 之后，旧快照仍在影子仓库里，
-        # 不能因为现在有 `.git` 就跑去新仓库找 tree。
         if backend == "plain":
-            # 普通目录的恢复完全由 DB 清单 + 全局 CAS 承载，不依赖影子仓库的
-            # commit/ref：项目目录被移动后仍能恢复（影子 ref 只是预览/审计锚点）。
             plain = True
         elif backend == "git":
             if not current_is_git:
@@ -311,8 +252,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                     detail="checkpoint belongs to a different repository (project was moved or re-initialized)",
                 )
         else:
-            # 旧数据没有 backend：git 优先；若 commit 在新仓库里不存在（普通目录
-            # 后来 git init 的老快照），再退回影子仓库。
             plain = not current_is_git
             commit_sha = str(row.get("commit_sha") or "")
             if not plain and commit_sha:
@@ -326,8 +265,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                     if shadow_exists.returncode == 0:
                         plain = True
 
-        # 回滚前自动留一个“回滚前”还原点：误点回滚后仍能从这里回来。
-        # 只对**整点回滚**做（paths/allow_delete 的后续动作不重复建点，避免噪音）。
         pre_restore: dict[str, Any] | None = None
         if session_id and body.paths is None and not body.allow_delete and not body.skip_backup:
             try:
@@ -340,7 +277,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                     state_dir=state_dir,
                 )
                 if pre_rec is not None and pre_rec.succeeded:
-                    # 尽力上报；网关不可用时回滚仍继续（fail-open）。
                     reported = await checkpoint_hooks.report_checkpoint(
                         pre_rec, session_id=session_id
                     )
@@ -355,7 +291,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
             except Exception as exc:  # noqa: BLE001 — 备份失败不能阻断回滚
                 logger.warning("pre-restore checkpoint failed id=%s: %s", body.checkpoint_id, exc)
 
-        # 暂存区在回滚后不会自动更新；记录受影响的暂存路径，前端据此警告。
         staged_before: set[str] = set()
         if not plain:
             try:
@@ -364,10 +299,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
                 staged_before = set()
 
         if plain:
-            # 普通目录的**整个快照**就是这份清单（没有 git 树）。清单短于建点时
-            # 上报的文件数，说明 `checkpoint_untracked` 没落全（上报被截断/写库失败）。
-            # 此时恢复只会写出其中一部分，却仍然返回 ``ok=True`` —— 用户看到"回滚成功"
-            # 而工作区只回来一半。宁可明确失败，也不假成功。
             expected = _as_int(row.get("file_count"))
             if expected > len(untracked):
                 raise HTTPException(
@@ -416,13 +347,8 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
         logger.warning("checkpoint restore io failed id=%s: %s", body.checkpoint_id, exc)
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     finally:
-        # 走到这里说明回滚已有结论（成功或可捕获的失败），记录该清掉。
-        # 只有进程被杀/断电这类 `finally` 不执行的情况才会留下记录——那正是
-        # 启动时 `pending_restore_intent()` 要发现的东西。
         cs.finish_restore_intent(state_dir)
 
-    # 记账：回滚成功才记 ``applied_at``，让时间线能标出"这个点被用过"。
-    # 失败**不记** —— 记了会让用户以为它已经生效。
     if result.ok:
         try:
             await db.execute(
@@ -436,9 +362,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
     affected = set(result.written) | set(result.added) | set(result.deleted)
     index_stale = sorted(staged_before & affected)
 
-    # 影子基线失效（P2/C3）：`gc.restore()` 只写工作区、**不动 HEAD**，而影子的漂移
-    # 检测看的是 HEAD/branch —— 于是回滚之后影子检测不到任何变化，用户点「应用」只会
-    # 看到一堆"文件冲突"。这里显式标记，让 status 能直说原因、apply 能给出重建/丢弃。
     shadow_stale: dict[str, Any] | None = None
     if result.ok and affected:
         try:
@@ -467,24 +390,14 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
         "skipped_removed": list(result.skipped_removed),
         "protected_removed": list(result.protected_removed),
         "sparse_skipped": list(result.sparse_skipped),
-        # 项目未信任的自定义 filter 被中和（不执行仓库里的脚本）；文件仍按 blob 落盘。
         "filters_neutralized": list(result.filters_neutralized),
-        # 快照里的空目录（git 不跟踪）与元数据恢复情况。
         "metadata_dirs": list(result.metadata_dirs),
         "metadata_failed": [{"path": p, "error": e} for p, e in result.metadata_failed],
-        # 本机没有、通过 git lfs fetch 懒加载后恢复成功的路径。
         "lfs_fetched": list(result.lfs_fetched),
         "unsupported": list(result.unsupported),
-        # 回滚不会更新 .git/index：这些路径回滚前有暂存改动，之后直接提交会
-        # 提交回滚前的旧内容。前端必须显示出来，而不是让用户误以为工作区=暂存区。
         "index_stale": index_stale,
-        # 回滚前自动创建的还原点（整点回滚时）。客户端项目回写失败时，网关
-        # 用它把服务端镜像恢复到回滚前，避免"失败的回滚"在下次同步时才生效。
         "pre_restore": pre_restore,
-        # 该项目若开着影子，回滚已让它的基线失效（非空时前端要提示"重建/丢弃影子"）。
         "shadow_stale": shadow_stale,
-        # 逐路径冲突预检：回滚**会覆盖哪些用户手改**。非空时前端必须先弹确认，
-        # 而不是等用户发现自己的改动没了才追问。
         "conflicts": [
             {"path": v.path, "kind": v.kind, "risky": v.risky, "detail": v.detail}
             for v in result.verdicts
@@ -496,12 +409,6 @@ async def restore_checkpoint(request: Request, body: RestoreRequest) -> dict[str
 
 @router.post("/index")
 async def checkpoint_index(request: Request, body: IndexRequest) -> dict[str, Any]:
-    """把回滚后"过期"的暂存区同步到工作区（``stage``）或退回 HEAD（``reset``）。
-
-    回滚只写工作区、不动 ``.git/index``。被覆盖的路径如果本来有暂存改动，用户之后
-    直接 ``git commit`` 会提交**回滚前**的内容。这里按用户选择修正索引，并在改动前
-    把旧暂存内容导出成补丁 —— 反悔时能 ``git apply --cached`` 装回去。
-    """
     _verify_gateway_key(request)
 
     mode = (body.mode or "").strip().lower()
@@ -545,10 +452,8 @@ async def checkpoint_index(request: Request, body: IndexRequest) -> dict[str, An
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     try:
-        # 先备份再改：补丁生成失败时**不动**索引（否则用户丢了暂存内容又没有备份）。
         patch = gc.index_patch(root, paths)
         truncated = len(patch) > MAX_INDEX_PATCH_BYTES
-        # 无论大小都落盘：超过内联上限时前端仍能凭 patch_sha 下载。
         patch_sha = cm.put_patch(
             checkpoint_hooks.checkpoint_state_dir() / "patches",
             body.checkpoint_id,
@@ -565,9 +470,7 @@ async def checkpoint_index(request: Request, body: IndexRequest) -> dict[str, An
         "done": done,
         "failed": [{"path": p, "error": e} for p, e in failed],
         "patch_bytes": len(patch),
-        # 超限时不下发内容，只告诉用户补丁多大；前端据此提示"补丁过大，未下载"。
         "patch_truncated": truncated,
-        # 服务端留存的摘要：内联内容超限时用它走 /patch 端点下载。
         "patch_sha": patch_sha,
         "patch_text": "" if truncated else patch.decode("utf-8", errors="replace"),
     }
@@ -580,7 +483,6 @@ class PatchRequest(BaseModel):
 
 @router.post("/patch")
 async def checkpoint_patch(request: Request, body: PatchRequest) -> dict[str, Any]:
-    """取回改索引前导出的暂存补丁（按 checkpoint 归属校验后由网关调用）。"""
     _verify_gateway_key(request)
     data = cm.get_patch(
         checkpoint_hooks.checkpoint_state_dir() / "patches",

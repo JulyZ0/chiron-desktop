@@ -1,12 +1,5 @@
 package api
 
-// session_title.go —— 会话首轮结束后的主题化自动命名。
-//
-// 为什么在网关侧触发：只有这里同时知道“这一轮结束了”“首条用户消息是什么”“首轮
-// 助手回复是什么”，并且能把结果写回 `sessions`（引擎不持有会话表的写权限）。
-//
-// 为什么是异步：标题是增强，不是对话正确性的一部分。模型慢/不可用时绝不能拖住
-// `turn_done` 或让用户等一个标题；失败就保留原标题。
 
 import (
 	"context"
@@ -18,16 +11,11 @@ import (
 )
 
 const (
-	// 与 session.truncateTitle 同口径：首行、最多 120 rune。
 	autoTitleCompareRunes = 120
 	autoTitleInputRunes   = 2000
 	autoTitleTimeout      = 20 * time.Second
 )
 
-// maybeGenerateTitle 只在“会话仍是默认/首条消息截断标题”时生成一次主题名。
-//
-// 判定用标题相等而不是新增列：用户手动改名后标题通常不再等于首条消息截断值；
-// 即使恰好相等，写入仍是 CAS（oldTitle 必须仍匹配），不会覆盖生成期间的手动改名。
 func (h *SubmitHandler) maybeGenerateTitle(parent context.Context, sessionID, userID, firstUserMessage, model string) {
 	if h == nil || h.sessionMgr == nil || h.python == nil || sessionID == "" {
 		return
@@ -81,7 +69,6 @@ func (h *SubmitHandler) maybeGenerateTitle(parent context.Context, sessionID, us
 	}
 }
 
-// autoTitleEligible：标题仍是我们自己写的“占位/首条消息截断”才允许覆盖。
 func autoTitleEligible(title, firstUserMessage string) bool {
 	switch strings.TrimSpace(title) {
 	case "", "新对话", "New Chat", "New conversation", "New chat":

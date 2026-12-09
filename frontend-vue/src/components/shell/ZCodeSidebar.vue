@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * ZCode 式左侧栏外壳。
- *
- * 只负责「导航容器 + 底部账户」；项目树直接复用 sessionmap/ProjectSidebar，
- * 避免把项目/会话的取数逻辑再写一遍。真正的新建/切换仍由 ChatView 处理，
- * 这里只转发事件，保证 activeSessionId、项目标签与工作台状态只有一份事实源。
- */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

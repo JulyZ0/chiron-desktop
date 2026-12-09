@@ -38,12 +38,10 @@ func init() {
 	dbCmd.AddCommand(dbStatusCmd)
 }
 
-// getDSN 读取 POSTGRES_DSN，优先从环境变量获取
 func getDSN() string {
 	if dsn := os.Getenv("POSTGRES_DSN"); dsn != "" {
 		return dsn
 	}
-	// 从 config 加载（config 会读取 .env 和环境变量）
 	cfg := config.LoadAllowUnconfigured()
 	if cfg != nil && cfg.PostgresDSN != "" {
 		return cfg.PostgresDSN
@@ -51,7 +49,6 @@ func getDSN() string {
 	return ""
 }
 
-// sanitizeDSN 隐藏连接串中的密码，避免打印泄漏
 func sanitizeDSN(dsn string) string {
 	const marker = "://"
 	i := 0
@@ -59,7 +56,6 @@ func sanitizeDSN(dsn string) string {
 		i = idx + len(marker)
 	}
 	rest := dsn[i:]
-	// 密码可能含 @，host 前的最后一个 @ 才是 userinfo 分隔
 	at := strings.LastIndex(rest, "@")
 	if at < 0 {
 		return dsn
@@ -90,7 +86,6 @@ func runDBStatus(cmd *cobra.Command, args []string) error {
 	fmt.Printf("DSN:       %s\n", sanitizeDSN(dsn))
 	fmt.Printf("Connected: yes\n")
 
-	// 迁移版本以 alembic_version 为唯一事实源（Go 侧旧的 schema_migrations 已废弃）
 	var revision string
 	if err := db.Pool.QueryRow(ctx, `SELECT version_num FROM alembic_version`).Scan(&revision); err != nil {
 		fmt.Println("Migrations: (alembic_version 不存在或为空 —— 数据库尚未迁移)")

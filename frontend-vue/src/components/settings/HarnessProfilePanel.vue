@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * 租户 / 用户级 harness 塑形配置（P1-④ 批 B）。
- *
- * * `scope="user"` —— 写自己的（`/v1/settings/harness-profiles`，鉴权只需登录）；
- * * `scope="tenant"` —— 租户级默认（`/v1/admin/settings/harness-profiles`，需 PermPolicyManage）。
- *
- * **这不是普通偏好项**：配置会被追加到 system prompt 的末尾，直接改变模型行为。
- * 因此页面上必须**显著告知**（`Alert` 常驻，不是 tooltip）—— 见下面的 harley_warning_*。
- */
 import { computed, onMounted, ref } from 'vue'
 import { Button, Empty, Input, Popconfirm, Switch, Tag, message } from 'ant-design-vue'
 import { DeleteOutlined, PlusOutlined } from '@ant-design/icons-vue'
@@ -96,7 +87,6 @@ onMounted(load)
 
 <template>
   <div class="harness-panel">
-    <!-- 告知：常驻 Alert，不是 tooltip —— 这是会改变模型行为的配置 -->
     <a-alert
       type="warning"
       show-icon
@@ -196,7 +186,6 @@ onMounted(load)
 .harness-item { padding: 10px 0; border-bottom: 1px dashed var(--border-color, #f0f0f0); }
 .harness-item-head { display: flex; align-items: center; gap: 8px; }
 .harness-item-actions { margin-inline-start: auto; display: flex; gap: 12px; }
-/* 语义化按钮而非 <a>：键盘可聚焦（check-a11y 的 clickable-nonsemantic 契约） */
 .link-btn {
   background: none;
   border: none;

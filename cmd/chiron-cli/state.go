@@ -57,7 +57,6 @@ func saveState(s *State) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal state to JSON: %w", err)
 	}
-	// Write the JSON to a temporary file and rename it to the state file
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
 		return fmt.Errorf("failed to write state to %s: %w", tmp, err)

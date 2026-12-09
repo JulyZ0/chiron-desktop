@@ -1,35 +1,3 @@
-"""许可证收口守卫（LIC-1）：扫描生产依赖清单，报告阻断 / 未知许可证。
-
-**为什么需要它**：`THIRD_PARTY_NOTICES.md` 是人工维护的清单，它能说明"现在有什么"，
-但挡不住"新增依赖时顺手引入一个 GPL/AGPL/SSPL/Commons Clause，而没人发现"。这个脚本把
-清单变成可执行门禁：每个生产依赖都必须能落到一条许可证证据上。
-
-扫描范围（生产依赖，不含 dev/test extras）：
-* `go.mod`
-* `python-engine/requirements.txt`
-* `pageindex-service/requirements.txt`
-* `desktop-local/pyproject.toml`（只取 `[project].dependencies`）
-* `bundled/zcode-plugins/manifest.json`
-
-证据来源（按顺序）：
-* Go：本机 `tmp/go-licenses.txt`（CSV：package,url,license）
-* Python：本机 `tmp/python-licenses.json`（`pip-licenses --format=json`），
-  否则退回当前解释器已安装包的 metadata（`importlib.metadata`）。
-* 插件：`manifest.json` 自己的 `license` / `license_status` / `blocked_reason`。
-
-判定：
-* **BLOCKED**：命中 GPL / AGPL / SSPL / Commons Clause / Proprietary，退出 1；
-* **UNKNOWN**：许可证字段为空、`UNKNOWN`、`NOASSERTION`、`OTHER` 等，退出 1；
-* **SKIP**：没有证据（证据文件缺失、包不在证据里、未安装且无 metadata），退出 **2**
-  —— "没查"不等于"通过"，所以不能当 0 处理；
-* **EXCLUDED**：manifest 明确标记 blocked 且 `path=null`（不打包），只展示不计数；
-* **OK**：有证据且未命中阻断规则。
-
-用法：
-    python scripts/check_licenses.py            # 人类可读报告
-    python scripts/check_licenses.py --json     # 机器可读（退出码语义不变）
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -58,11 +26,6 @@ OVERRIDES_FILE = pathlib.Path("licenses/overrides.json")
 
 
 def load_overrides(root: pathlib.Path) -> dict[str, dict[str, str]]:
-    """人工确认过的许可证映射（测试专用依赖 / 未安装但已核对的包）。
-
-    只允许放**已核对上游 LICENSE** 的条目；新增条目必须在 `licenses/README.md`
-    写明来源与核对日期，否则等同把 SKIP 偷改成 OK。
-    """
     path = root / OVERRIDES_FILE
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -77,7 +40,6 @@ def load_overrides(root: pathlib.Path) -> dict[str, dict[str, str]]:
 OVERRIDES = load_overrides(REPO)
 
 
-#: `\bGPL` 不会误伤 `LGPL` / `AGPL`（前一个字符是单词字符，没有词边界）。
 BLOCKED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("AGPL", re.compile(r"\bAGPL(?:[- ]?v?[0-9](?:\.[0-9])?)?\b", re.IGNORECASE)),
     ("SSPL", re.compile(r"\bSSPL(?:[- ]?v?[0-9](?:\.[0-9])?)?\b", re.IGNORECASE)),
@@ -86,7 +48,6 @@ BLOCKED_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Proprietary", re.compile(r"\bProprietary\b", re.IGNORECASE)),
 )
 
-#: 这些值等于"没有可用结论"，按 UNKNOWN 处理，而不是放行。
 UNKNOWN_VALUES = {"", "unknown", "noassertion", "other", "none", "n/a"}
 
 REQUIREMENT_RE = re.compile(
@@ -109,12 +70,10 @@ class Finding:
 
 
 def canonical(name: str) -> str:
-    """PEP 503 归一：`PyJWT` / `py_jwt` / `py-jwt` 是同一个包。"""
     return re.sub(r"[-_.]+", "-", name or "").strip().lower()
 
 
 def evaluate_license(value: Any) -> tuple[str, str]:
-    """返回 ``(status, reason)``；只有 OK 与 BLOCKED/UNKNOWN 两种结论。"""
     text = "" if value is None else str(value).strip()
     if not text:
         return "UNKNOWN", "许可证字段为空"
@@ -127,7 +86,6 @@ def evaluate_license(value: Any) -> tuple[str, str]:
     return "OK", text
 
 
-# ── Go ────────────────────────────────────────────────────────────────────
 
 
 def parse_go_mod(path: pathlib.Path) -> list[tuple[str, str]]:
@@ -248,14 +206,13 @@ def check_go(root: pathlib.Path) -> list[Finding]:
     return findings
 
 
-# ── Python ────────────────────────────────────────────────────────────────
 
 
 def parse_requirement(line: str) -> tuple[str, str] | None:
     text = line.split("#", 1)[0].strip()
     if not text or text.startswith("-"):
         return None
-    text = text.split(";", 1)[0].strip()  # 环境 marker
+    text = text.split(";", 1)[0].strip()
     if not text:
         return None
     match = REQUIREMENT_RE.match(text)
@@ -298,7 +255,6 @@ def load_python_evidence(root: pathlib.Path) -> dict[str, list[dict[str, Any]]] 
 
 
 def installed_metadata() -> dict[str, list[dict[str, str]]]:
-    """当前解释器里已安装包的许可证 metadata（JSON 证据缺失时的兜底）。"""
     index: dict[str, list[dict[str, str]]] = {}
     for distribution in importlib_metadata.distributions():
         try:
@@ -392,7 +348,6 @@ def check_python_manifest(
     return findings
 
 
-# ── Bundled plugins ───────────────────────────────────────────────────────
 
 
 def check_plugins(root: pathlib.Path) -> list[Finding]:
@@ -449,7 +404,6 @@ def check_plugins(root: pathlib.Path) -> list[Finding]:
     return findings
 
 
-# ── 报告 ──────────────────────────────────────────────────────────────────
 
 
 def render_text(findings: list[Finding]) -> None:

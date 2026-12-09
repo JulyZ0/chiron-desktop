@@ -1,4 +1,3 @@
-# Prometheus 指标中间件
 from __future__ import annotations
 
 import time
@@ -11,7 +10,6 @@ from app.observability.metrics import HTTP_REQUEST_DURATION, HTTP_REQUESTS, INST
 
 
 class MetricsMiddleware(BaseHTTPMiddleware):
-    """采集 HTTP 请求指标"""
 
     async def dispatch(
         self, request: Request, call_next: RequestResponseEndpoint
@@ -29,7 +27,6 @@ class MetricsMiddleware(BaseHTTPMiddleware):
             elapsed = time.monotonic() - start
             path = request.url.path
             method = request.method
-            # 对长路径归一化（避免高基数）
             if len(path) > 60:
                 path = path[:60] + "..."
             HTTP_REQUESTS.labels(method=method, path=path, status=str(status)).inc()

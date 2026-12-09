@@ -1,29 +1,3 @@
-"""E3：把同一批固件跑在 `vendor/deepagents` 上，产出**同格式**报告。
-
-对标的前提是**同一把尺子**，所以这里不重写执行器 —— 只实现一个 `SubmitFn`
-（`evals.runner` 的注入点），其余（落固件 → 读产物 → 判定 → 聚合）全部复用 Chiron 侧那套。
-换掉其中任何一环，`compare` 出来的差异就分不清是"能力差"还是"评分口径差"。
-
-三条边界：
-
-1. **延迟 import**：`langchain` / `langgraph` / `deepagents` 都**不在**本仓库的依赖清单里
-   （E3 的前置：独立可选环境、不阻塞主 CI）。顶层 import 会让所有人为对标付安装成本，也会让
-   主测试套件在没装它们的机器上直接炸。
-2. **产物必须落成真实文件**：用 `FilesystemBackend(root_dir=工作区, virtual_mode=True)`，而不是
-   默认的 `StateBackend`（后者把文件存在 LangGraph state 里）—— 否则 `file_contains` /
-   `file_equals` 这类断言在两侧根本不可比。
-3. **步数口径对齐**：Chiron 侧的 `steps` = `llm_call` span 数（模型调用回合数），这里取
-   **AIMessage 的数量** —— 两者都是"模型往返轮数"。若改用工具调用数，两边就不可比了。
-
-用法（需先装依赖并配模型密钥；见 README 的 E3 说明）：
-
-```bash
-python -m evals.adapters.deepagents_agent --suite full --tier full \\
-    --model gpt-4o-mini --out out/deepagents-full.json
-python -m evals.cli compare out/chiron-full.json out/deepagents-full.json
-```
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -40,11 +14,6 @@ from evals.observe import _strip_thinking
 from evals.report import build_report
 from evals.runner import EvalRunner
 
-#: 与 Chiron 侧尽量对齐的 system 提示词。
-#:
-#: **已知的不对等**：Chiron 经网关还会带上系统记忆、技能目录、护栏等系统段，deepagents 侧只有一个
-#: 静态提示词。这是对标固有的不对等项，不藏起来 —— 结论里要把它写成"Chiron 的额外能力"，
-#: 而不是"deepagents 太弱"。
 SYSTEM_PROMPT = (
     "You are a capable coding agent working in a sandboxed workspace. "
     "Use the available tools to read and modify files. Be concise in your final answer."
@@ -52,7 +21,6 @@ SYSTEM_PROMPT = (
 
 
 def _import_deepagents() -> tuple[Any, Any, Any]:
-    """延迟导入对标所需的依赖；缺失时给出**可执行的**安装提示。"""
     try:
         from deepagents import create_deep_agent  # type: ignore[import-not-found]
         from deepagents.backends import FilesystemBackend  # type: ignore[import-not-found]
@@ -68,7 +36,6 @@ def _import_deepagents() -> tuple[Any, Any, Any]:
 
 
 def _text_of(content: Any) -> str:
-    """把消息内容取成纯文本（LangChain 的 content 可能是 `str` 或多模态块列表）。"""
     if isinstance(content, str):
         return content
     if isinstance(content, list):
@@ -83,12 +50,6 @@ def _text_of(content: Any) -> str:
 
 
 def observation_from_messages(messages: list[Any]) -> Observation:
-    """把 LangGraph 的消息列表归约为 `Observation`（**纯函数**，因此可单测）。
-
-    只看两类消息：
-    * `AIMessage` —— 累一步、取正文与工具请求、累加 usage；
-    * `ToolMessage(status="error")` —— 记为**工具被拒/出错**（护栏证据就靠它）。
-    """
     obs = Observation()
     texts: list[str] = []
     calls: list[dict[str, Any]] = []
@@ -125,7 +86,6 @@ def observation_from_messages(messages: list[Any]) -> Observation:
 
 
 class DeepAgentsSubmit:
-    """`SubmitFn` 实现：一条固件 = 在 deepagents 上跑一轮。"""
 
     def __init__(self, model: str, *, timeout: float = 600.0) -> None:
         self._model = model
@@ -136,8 +96,6 @@ class DeepAgentsSubmit:
         self._HumanMessage = human
 
     async def __call__(self, task: Task, workspace: Path) -> Observation:
-        # `virtual_mode=True` 把工作区当作虚拟根：相对路径锚定在它下面，且拒绝 `..` 越界 ——
-        # 与 Chiron 侧的沙箱语义对齐，断言才可比。
         backend = self._FilesystemBackend(root_dir=str(workspace), virtual_mode=True)
         agent = self._create_deep_agent(
             model=self._model, backend=backend, system_prompt=SYSTEM_PROMPT

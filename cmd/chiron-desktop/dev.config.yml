@@ -1,0 +1,54 @@
+# `wails3 dev -config cmd/chiron-desktop/dev.config.yml` 的 dev_mode 配置。
+#
+# 不叫 build/config.yml 是仓库 .gitignore 第 8 行 `build/` 会把整个目录忽略掉
+# （目录级忽略无法用 ! 反选），所以配置放在 cmd/chiron-desktop/ 根下、按文件名区分。
+#
+# 执行顺序（refresh 引擎）：background 起 vite → blocking 编译 → primary 起窗口。
+# wails3 dev 会先导出 FRONTEND_DEVSERVER_URL 与 WAILS_VITE_PORT，再做前端就绪探测
+# （TCP 探活），vite 没起来不会拉起窗口。
+version: '3'
+
+dev_mode:
+  root_path: .
+  log_level: warn
+  debounce: 1000
+  ignore:
+    dir:
+      - .git
+      - node_modules
+      - frontend-vue
+      - cmd/chiron-desktop/dist
+      - cmd/chiron-desktop/bin
+      - python-engine
+    file:
+      - .DS_Store
+      - .gitignore
+    watched_extension:
+      - "*.go"
+    git_ignore: true
+  executes:
+    # 端口写死 9245：Taskfile 的 VITE_PORT 默认也是 9245，wails3 dev 用它拼
+    # FRONTEND_DEVSERVER_URL。--strictPort 保证 vite 不会偷偷换端口导致壳指向空地址。
+    #
+    # readiness 必须有：vite 冷启动实测 60–130s，而壳的 asset server 只等 5 次 1 秒就
+    # fatal（"unable to connect to frontend server"）。wails3 自带的
+    # applyFrontendReadiness 只对 `cmd: wails3 task common:dev:frontend` 这种写法
+    # 生效（见 internal/commands/watcher.go:129），这里用 command 数组，必须自己声明。
+    #
+    # --host 127.0.0.1 不是可选项：vite 默认 server.host=localhost，在 Windows 上只绑
+    # ::1；而 Wails 的 ExternalAssetHandler 代理固定走 IPv4
+    # （日志原文 "dial tcp4 127.0.0.1:9245: connectex: ... actively refused it"），
+    # 两边协议族不一致就是白窗。绑 IPv4 让代理与 readiness 探活指向同一地址。
+    - name: frontend
+      command: ["cmd", "/c", "npm --prefix frontend-vue run dev -- --host 127.0.0.1 --port 9245 --strictPort"]
+      type: background
+      readiness:
+        tcp: "127.0.0.1:9245"
+        timeout: 240s
+        interval: 500ms
+    - name: build
+      command: ["go", "build", "-trimpath", "-o", "cmd/chiron-desktop/bin/chiron-desktop.exe", "./cmd/chiron-desktop"]
+      type: blocking
+    - name: run
+      command: ["cmd/chiron-desktop/bin/chiron-desktop.exe"]
+      type: primary

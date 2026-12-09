@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 设置 →「版本」。
- *
- * 只做三件事：显示当前版本、检查官方发布清单、下载并拉起安装包。
- * 在线升级由桌面壳完成（`desktop:check-update` / `desktop:install-update`），
- * 安装包会先按发布清单校验 SHA-512 再执行；Web 端没有这条通道，直接说明。
- */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Button, Progress, Tag, message } from 'ant-design-vue'
 import { CloudDownloadOutlined, ReloadOutlined } from '@ant-design/icons-vue'
@@ -25,7 +18,6 @@ const checking = ref(false)
 const installing = ref(false)
 const result = ref<UpdateCheckResult | null>(null)
 const checkedOnce = ref(false)
-// 后台升级任务由主进程持有；这里只订阅进度，关掉/重开设置页不会中断下载。
 const job = ref<UpdateJobStatus | null>(null)
 let pollTimer: ReturnType<typeof setInterval> | null = null
 
@@ -81,7 +73,6 @@ function startPolling() {
   }, 1500)
 }
 
-/** 打开面板/重开设置页时恢复视图：下载中则继续轮询，暂停则展示"继续下载"。 */
 async function syncJob() {
   const status = await device.getUpdateStatus?.()
   if (!status) return

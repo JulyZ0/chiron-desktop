@@ -1,26 +1,4 @@
 #!/usr/bin/env python3
-"""Chiron 初始化助手（scripts/init.py）。
-
-Chiron 没有安装向导：所有部署参数都在 .env / 环境变量里，数据库 schema 由迁移负责，
-系统管理员是「第一个通过 /register 注册的账号」。本脚本把这些手工步骤收拢成一条命令：
-
-  1) 生成部署级主密钥 APP_SECRET（可选一并生成 JWT_SECRET / INTERNAL_TOKEN）
-  2) 配置 PostgreSQL / Redis 连接串，并做 TCP / 驱动连通性自检
-  3) 安全写回 .env：保留其它配置项与注释，写前自动备份
-  4) 可选执行数据库迁移（alembic upgrade head）
-
-用法::
-
-    python scripts/init.py                          # 交互式向导
-    python scripts/init.py --check                  # 只做自检（排障 / CI）
-    python scripts/init.py --set POSTGRES_DSN=postgresql://user:pwd@localhost:5432/chiron
-    python scripts/init.py --set REDIS_ADDR=localhost:6379 --migrate
-    python scripts/init.py --env-file ./deploy/.env --check
-    python scripts/init.py --rotate-app-secret      # 轮换主密钥（危险，见向导提示）
-
-注意：APP_SECRET 用于加密后台「系统设置」中的敏感项（LLM/S3/支付密钥、redis/pg 密码）。
-轮换它会令既有密文无法解密，只能回到后台重新录入。
-"""
 
 from __future__ import annotations
 
@@ -44,7 +22,6 @@ MIN_SECRET_LEN = 32
 KEY_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 
 
-# ───────────────────────────── 输出 ─────────────────────────────
 
 def info(msg: str) -> None:
     print(msg)
@@ -69,7 +46,6 @@ def banner(title: str) -> None:
     print("=" * 72)
 
 
-# ─────────────────────────── .env 读写 ───────────────────────────
 
 def read_env_lines(path: Path) -> list[str]:
     if not path.exists():
@@ -101,7 +77,6 @@ def format_value(value: str) -> str:
 
 
 def upsert(lines: list[str], key: str, value: str) -> list[str]:
-    """替换首个出现的 KEY= 行（丢弃重复键），不存在则追加到末尾。"""
     new_line = f"{key}={format_value(value)}"
     out: list[str] = []
     seen = False
@@ -114,7 +89,6 @@ def upsert(lines: list[str], key: str, value: str) -> list[str]:
             continue
         out.append(line)
     if not seen:
-        # 仅当上一行是注释时才留一个空行；连续新增的键保持紧凑。
         if out and out[-1].lstrip().startswith("#"):
             out.append("")
         out.append(new_line)
@@ -150,7 +124,6 @@ def mask(value: str, keep: int = 4) -> str:
 
 
 def mask_dsn(dsn: str) -> str:
-    """隐藏连接串密码。"""
     try:
         parts = urlsplit(dsn)
     except ValueError:
@@ -161,7 +134,6 @@ def mask_dsn(dsn: str) -> str:
     return parts._replace(netloc=netloc).geturl()
 
 
-# ─────────────────────────── 连通性自检 ───────────────────────────
 
 def tcp_check(host: str, port: int, timeout: float = 3.0) -> tuple[bool, str]:
     try:
@@ -210,7 +182,6 @@ def check_postgres(dsn: str) -> bool:
 
 
 def _try_postgres_driver(dsn: str) -> bool | None:
-    """返回 True=连上, False=连接失败, None=没有可用驱动。"""
     for module in ("psycopg", "psycopg2"):
         try:
             mod = __import__(module)
@@ -245,7 +216,6 @@ def check_redis(env: dict[str, str]) -> bool:
     return True
 
 
-# ─────────────────────────── 数据库迁移 ───────────────────────────
 
 def run_migrations(dsn: str, env_path: Path = DEFAULT_ENV_PATH) -> bool:
     env = os.environ.copy()
@@ -289,7 +259,6 @@ def prompt_password(text: str) -> str:
         return input(text + ": ")
 
 
-# ─────────────────────────── 向导 ───────────────────────────
 
 def show_status(env: dict[str, str]) -> None:
     banner("当前状态")
@@ -449,14 +418,6 @@ def _validate_before_save(env: dict[str, str]) -> bool:
 
 
 def _is_elevated() -> bool:
-    """当前进程是否持有提权（管理员）令牌。仅 Windows 有意义。
-
-    刻意在这里重写一份而不 import run.py：run.py 在模块级执行 `load_env_file()`
-    并注册 SERVICES，import 它就等于把启动脚本的副作用拖进初始化助手。
-    argtypes 必须显式声明 —— `ctypes.windll` 默认按 int 传参，64 位下 HANDLE 被
-    截断成 32 位，`OpenProcessToken` 会返回 ERROR_INVALID_HANDLE(6)，
-    看起来像权限不足，实际是类型声明错。
-    """
     if sys.platform != "win32":
         return False
     try:
@@ -479,14 +440,14 @@ def _is_elevated() -> bool:
 
         token = wintypes.HANDLE()
         if not adv.OpenProcessToken(
-            k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)  # TOKEN_QUERY
+            k32.GetCurrentProcess(), 0x0008, ctypes.byref(token)
         ):
             return False
         try:
             elevated = wintypes.DWORD()
             size = wintypes.DWORD()
             if not adv.GetTokenInformation(
-                token, 20, ctypes.byref(elevated),  # TokenElevation
+                token, 20, ctypes.byref(elevated),
                 ctypes.sizeof(elevated), ctypes.byref(size),
             ):
                 return False
@@ -498,13 +459,6 @@ def _is_elevated() -> bool:
 
 
 def _isolation_notice() -> None:
-    """说明 Windows 执行隔离实际能用到哪一档。
-
-    放在自检里而不是只写文档：`restricted` 档（受限令牌 + 独立桌面）需要
-    `SeIncreaseQuotaPrivilege`，该特权只授予提权令牌 —— 未提权时引擎会静默降级到
-    `low_il`。初始化助手是用户配置部署参数的环节，在这里说清前置条件，
-    才不至于让 .env 里写着的档位与实际跑的档位长期不一致。
-    """
     if sys.platform != "win32":
         return
     if _is_elevated():
@@ -527,7 +481,6 @@ def _next_steps() -> None:
     info("   启动探测失败会**拒绝启动**（fail-closed）；或设 DEGRADED_MODE=true 允许回退。")
 
 
-# ─────────────────────────── CLI ───────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -583,7 +536,6 @@ def main(argv: list[str] | None = None) -> int:
         ok(f"{key} 已更新")
         changed = True
 
-    # 缺失密钥自动补齐（非 --check 场景）
     if not args.check:
         env = parse_env(lines)
         for key in ("APP_SECRET", "JWT_SECRET", "INTERNAL_TOKEN"):

@@ -1,17 +1,4 @@
 <script setup lang="ts">
-/**
- * 属性面板（Windows「属性」对话框的对应物）。
- *
- * 字段由 `properties.buildPropertyRows()` 生成（纯函数，有单测）—— 这里只负责
- * 渲染与"复制到剪贴板"这一个副作用。
- *
- * 两个刻意的设计：
- *
- * 1. **长值单行省略 + 悬停看全 + 一键复制**。路径与 URL 是这条面板最常用的内容，
- *    而它们必然很长；换行显示会把面板撑成一大坨，反而更难读。
- * 2. **底部动作与右键菜单共用同一套动作名**（`PROPERTY_ACTIONS`），可用性仍由
- *    `menuModel` 求值 —— 否则"菜单里灰着、属性面板里能点"这类漂移迟早出现。
- */
 import { copyTextOrThrow } from '../../utils/clipboard'
 import { computed } from 'vue'
 import { Button, Tooltip, message, type TooltipProps } from 'ant-design-vue'
@@ -23,9 +10,7 @@ import { entryOf, type MenuAction, type MenuModel } from './menuModel'
 import { LABEL_KEYS } from './menuModel'
 
 const props = defineProps<{
-  /** 要展示的资产 */
   source: PropertySource
-  /** 菜单模型（与右键菜单同一份，保证可用性判断一致） */
   model: MenuModel
 }>()
 
@@ -35,17 +20,10 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-/** 时间统一走 `utils/datetime`，与项目其他页面同格式（不渲染原始 ISO 串）。 */
 const rows = computed(() =>
   buildPropertyRows(props.source, (value) => formatDateTime(value, '—')),
 )
 
-/**
- * 底部动作的可执行性。
- *
- * 直接复用 `entryOf` + `disabledReason`：与右键菜单逐字同一判断，
- * 避免两处条件各写一遍后漂移。
- */
 const actions = computed(() =>
   PROPERTY_ACTIONS.map((action) => {
     const entry = entryOf(props.model, action)
@@ -58,13 +36,6 @@ const actions = computed(() =>
   }),
 )
 
-/**
- * 复制到剪贴板。
- *
- * 失败要提示而不是静默：非安全上下文（http 局域网访问）里 `navigator.clipboard`
- * **根本不存在**，而桌面端的页面权限/焦点限制也会让它抛错。静默失败会让用户以为
- * 复制成功了，粘贴出旧内容 —— 降级链在 `utils/clipboard` 里，这里只负责如实反馈。
- */
 async function copyValue(value: string): Promise<void> {
   try {
     await copyTextOrThrow(value)
@@ -74,7 +45,6 @@ async function copyValue(value: string): Promise<void> {
   }
 }
 
-/** 禁用原因作为 tooltip（与菜单一致：只灰不解释等于让用户猜）。 */
 function tooltipOf(reason: string): TooltipProps['title'] {
   return reason || undefined
 }
@@ -178,7 +148,6 @@ function tooltipOf(reason: string): TooltipProps['title'] {
   word-break: break-word;
 }
 
-/* 长值单行省略：换行会把面板撑成一大坨，反而更难读 */
 .props-text.is-truncated {
   overflow: hidden;
   text-overflow: ellipsis;

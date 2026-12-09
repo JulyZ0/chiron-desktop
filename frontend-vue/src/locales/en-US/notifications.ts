@@ -1,26 +1,3 @@
-/**
- * Notification center.
- *
- * ## Only events this repository actually produces
- *
- * The previous version copied four event kinds from the SaaS branch (payment
- * succeeded / package expiring / quota changed / member invited) plus migration
- * `0011` — but nothing here produces them: there is no payment, no package, no
- * quota management. The account-menu entry pointed at a page that never existed,
- * so "Notifications" was a guaranteed 404.
- *
- * The server (`internal/api/notifications.go`: the `notifications` table and its
- * two writers) produces exactly the two kinds below. Adding a kind requires all
- * three locale files, because the server stores `kind` + `payload`, never the
- * rendered text.
- *
- * ## In-app notifications cannot be turned off
- *
- * Hence there is no "disable notifications" switch, only "mark as read". The
- * former `prefs_*` (email preference) group is gone along with the email
- * channel — this repository has no mail path, so leaving it in would send users
- * looking for a setting that does not exist.
- */
 export default {
   title: 'Notifications',
   subtitle: 'Failed sub-agents and share takedowns show up here.',
@@ -46,15 +23,11 @@ export default {
   cleared: 'Cleared {n} notifications',
   nothing_to_delete: 'Nothing to clear',
 
-  // Event kinds: category labels in the list and the filter basis.
-  // One-to-one with NotifSubagentFailed / NotifShareRevoked in notifications.go.
   kind: {
     subagent_failed: 'Sub-agent failed',
     share_revoked: 'Share revoked',
   },
 
-  // Body templates, rendered against the *current* UI language, so historical
-  // notifications follow a language switch too.
   body: {
     subagent_failed: 'Sub-task "{profile}" failed ({status}). Error code: {error_code}.',
     subagent_failed_anonymous: 'A sub-task failed ({status}). Error code: {error_code}.',

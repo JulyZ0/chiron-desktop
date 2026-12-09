@@ -1,22 +1,9 @@
 <script setup lang="ts">
-/**
- * 计划审批卡：用户点头之前，`executing` 阶段的写操作一律被拒。
- *
- * 与 `ApprovalCard.vue` 同一分工 —— **纯展示**：不发请求、不判断"能不能放行"，
- * 只 emit `approve` / `reject`。审批的并发语义（revision CAS、409 换稿）归调用方，
- * 放行语义归 host。卡片自己再判一次，就会长出第二份不一致的结论。
- *
- * 为什么把 diff 摆在正文上方而不是折叠起来：
- * 修订后旧批准自动失效（后端 revision+1 且 approved=false），用户此刻要回答的是
- * 「这几行改动我同不同意」。把改动藏进折叠区，等于把"批准新稿"退化成"再点一次按钮"。
- * 只在**确实有 diff**（改稿响应）时才出现；首次提交的计划没有 diff，直接看正文。
- */
 import { computed, ref } from 'vue'
 import type { Plan, PlanDiff } from '../../api/plan'
 
 const props = defineProps<{
   plan: Plan
-  /** 仅改稿响应带；首次提交的计划为 undefined。 */
   diff?: PlanDiff
   busy?: boolean
   error?: string
@@ -30,7 +17,6 @@ const emit = defineEmits<{
 const showContent = ref(!props.diff)
 const hasDiff = computed(() => !!props.diff && props.diff.lines.length > 0)
 
-/** 行内前缀：same 不打前缀，add 用 `+`、del 用 `-`，与 diff 阅读习惯一致。 */
 function prefixOf(kind: string): string {
   return kind === 'add' ? '+' : kind === 'del' ? '-' : ' '
 }

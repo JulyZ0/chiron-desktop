@@ -1,10 +1,3 @@
-// Package feishu 实现飞书自建应用 Bot 适配器。
-// 参考 Hermes Agent 的 feishu adapter：
-// - 长连接 WebSocket（默认）或 Webhook 模式
-// - @mention gating
-// - open_id / user_id / union_id 映射
-// - 消息去重
-// - interactive card 审批/问答
 package feishu
 
 import (
@@ -36,14 +29,12 @@ import (
 	larkws "github.com/larksuite/oapi-sdk-go/v3/ws"
 )
 
-// textContent 飞书消息文本内容结构。
 type textContent struct {
 	Text string `json:"text"`
 }
 
 const feishuPendingReactionEmoji = "OnIt"
 
-// feishuEvent 飞书事件结构。
 type feishuEvent struct {
 	Schema string          `json:"schema"`
 	Header feishuHeader    `json:"header"`
@@ -94,7 +85,6 @@ func webhookMentionRefs(mentions []feishuMention) []mentionRef {
 	return refs
 }
 
-// adapter 飞书适配器实现。
 type adapter struct {
 	cfg      config.FeishuBotConfig
 	logger   *slog.Logger
@@ -103,19 +93,18 @@ type adapter struct {
 	client   *lark.Client
 	wsClient *larkws.Client
 
-	// fetchResource 覆盖消息资源下载（测试注入）；nil 时用 sdkFetchResource。
 	fetchResource func(ctx context.Context, messageID, key, typ string) ([]byte, string, error)
 
-	clientMu sync.Mutex // 保护 client 懒初始化
+	clientMu sync.Mutex
 
 	seenMu sync.Mutex
-	seen   map[string]bool // 消息去重
+	seen   map[string]bool
 
 	botMu sync.Mutex
-	botID string // bot 自身 open_id，用于群聊 @ 门控与占位符剔除
+	botID string
 
 	nameMu sync.Mutex
-	names  map[string]nameCacheEntry // open_id -> 显示名缓存
+	names  map[string]nameCacheEntry
 }
 
 type nameCacheEntry struct {
@@ -128,7 +117,6 @@ const (
 	userNameFallbackCacheTTL = 5 * time.Minute
 )
 
-// New 创建飞书 Bot 适配器。
 func New(cfg config.FeishuBotConfig, logger *slog.Logger) bot.Adapter {
 	return &adapter{
 		cfg:    cfg,
@@ -151,9 +139,6 @@ func (a *adapter) Start(ctx context.Context) error {
 
 	switch mode {
 	case "webhook":
-		// Webhook mode exposes a public HTTP endpoint; without a verification
-		// token verificationTokenValid accepts every caller, so fail closed
-		// rather than let anyone drive the agent.
 		if strings.TrimSpace(a.cfg.VerificationToken) == "" {
 			return fmt.Errorf("feishu: webhook mode needs verification_token set — refusing to expose an unauthenticated event endpoint")
 		}
@@ -164,8 +149,6 @@ func (a *adapter) Start(ctx context.Context) error {
 		}
 		go a.runWebSocket(ctx)
 	}
-	// bot open_id 用于把群聊 @ 门控收紧为“必须 @ 本 bot”；拉取失败只降级为
-	// 旧行为（任意 @ 放行），不阻塞启动。
 	go a.fetchBotOpenID(ctx)
 	return nil
 }
@@ -204,8 +187,6 @@ func (a *adapter) fetchBotOpenID(ctx context.Context) {
 	a.logger.Info("feishu bot identity resolved", "open_id", logHash(payload.Bot.OpenID))
 }
 
-// resolveUserName 把 open_id 解析为显示名（1 小时缓存）。缺少 contact 权限或
-// 调用失败时回退 open_id 本身，并短暂缓存回退值避免每条消息都打一次 API。
 func (a *adapter) resolveUserName(ctx context.Context, openID string) string {
 	openID = strings.TrimSpace(openID)
 	if openID == "" {
@@ -276,7 +257,6 @@ func (a *adapter) Messages() <-chan bot.InboundMessage {
 }
 
 func (a *adapter) appSecret() (string, error) {
-	// 设置页保存的连接直接带解密后的 secret；AppSecretEnv 只用于无头/旧配置。
 	if v := strings.TrimSpace(a.cfg.AppSecret); v != "" {
 		return v, nil
 	}
@@ -287,7 +267,6 @@ func (a *adapter) appSecret() (string, error) {
 	return secret, nil
 }
 
-// runWebSocket 启动飞书 WebSocket 长连接。
 func (a *adapter) runWebSocket(ctx context.Context) {
 	secret, err := a.appSecret()
 	if err != nil {
@@ -310,9 +289,6 @@ func (a *adapter) runWebSocket(ctx context.Context) {
 		}
 		client := larkws.NewClient(a.cfg.AppID, secret, opts...)
 		a.wsClient = client
-		// client.Start blocks; run it off-loop so cancellation closes the client
-		// immediately rather than waiting for Start to notice ctx. RunWithRetry
-		// handles the reconnect backoff.
 		errCh := make(chan error, 1)
 		go func() { errCh <- client.Start(ctx) }()
 		select {
@@ -569,7 +545,6 @@ func logHash(id string) string {
 func (a *adapter) handleMessage(ctx context.Context, msg feishuMsgEvent) {
 	mentions := webhookMentionRefs(msg.Mentions)
 
-	// @mention gating：仅在群聊中检查是否 @了 bot
 	chatType := bot.ChatDM
 	if msg.ChatType == "group" || msg.ChatType == "topic_group" {
 		chatType = bot.ChatGroup
@@ -619,18 +594,11 @@ func (a *adapter) handleMessage(ctx context.Context, msg feishuMsgEvent) {
 	}
 }
 
-// SendText sends an interactive card with markdown content to a Feishu/Lark chat_id using the SDK.
-// It is used by the desktop settings panel as an actual connection test.
 func SendText(ctx context.Context, cfg config.FeishuBotConfig, chatID, text string) (bot.SendResult, error) {
 	a := &adapter{cfg: cfg, logger: slog.Default().With("platform", "feishu")}
 	return a.sendMessage(ctx, bot.OutboundMessage{ChatID: chatID, Text: text})
 }
 
-// sendMessage 使用飞书/Lark SDK 以 Interactive Card (JSON 2.0) 发送消息。
-// Card 内嵌 markdown 元素，支持 CommonMark 标准语法。
-// 当卡片体积超过 30KB 限制（如大段代码），自动降级为纯文本消息。
-// MediaURLs are bare filenames staged in an operator-configured outbound media
-// root. URL fetching and arbitrary-path reads are intentionally unsupported.
 func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot.SendResult, error) {
 	if msg.Card != nil {
 		return a.sendCard(ctx, msg)
@@ -673,10 +641,6 @@ func (a *adapter) sendRenderedText(ctx context.Context, msg bot.OutboundMessage)
 func buildMarkdownCard(content string) (string, error) {
 	card := map[string]any{
 		"schema": "2.0",
-		// update_multi marks the card as a shared card that can be patched for
-		// all recipients after sending; without it Im.Message.Patch (used by
-		// EditMessage for streaming) is rejected, which would collapse
-		// streaming into a flood of new messages. See references/desktop-ui.
 		"config": map[string]any{
 			"update_multi": true,
 		},
@@ -726,10 +690,6 @@ func isReplyFallbackError(err error) bool {
 	return errors.As(err, &apiErr) && apiErr.op == "reply" && apiErr.code == feishuReplyRecalledCode
 }
 
-// sdkClient lazily builds the shared lark client. It is called concurrently —
-// the fetchBotOpenID goroutine, per-message resolveUserName, and per-resource
-// downloads all race on first use at startup — so the check-and-build is guarded
-// by clientMu (a bare a.client read/write would data-race, tripping -race).
 func (a *adapter) sdkClient() (*lark.Client, error) {
 	a.clientMu.Lock()
 	defer a.clientMu.Unlock()
@@ -761,9 +721,6 @@ func (a *adapter) sendSDKContent(ctx context.Context, msg bot.OutboundMessage, m
 	if chatID == "" {
 		return bot.SendResult{}, fmt.Errorf("feishu chat_id is empty")
 	}
-	// 带触发消息 ID 时用 Reply 引用回复：话题群里回复会落到对应话题，
-	// 普通群里带引用上下文。只有飞书明确返回“消息已撤回”时才回退普通
-	// 发送；传输错误的提交结果不确定，回退 Create 可能产生重复消息。
 	if replyTo := strings.TrimSpace(msg.ReplyToMsgID); replyTo != "" {
 		result, err := a.replySDKContent(ctx, replyTo, msgType, content)
 		if err == nil {
@@ -774,8 +731,6 @@ func (a *adapter) sendSDKContent(ctx context.Context, msg bot.OutboundMessage, m
 		}
 		a.logger.Warn("feishu reply failed; falling back to create", "message", logHash(replyTo), "err", err)
 	}
-	// Stable across retries so a retry after a post-commit connection drop does
-	// not send a duplicate visible message (Feishu dedups on uuid).
 	uuid := newIdempotencyKey()
 	var result bot.SendResult
 	err = withTransientRetry(ctx, a.logger, "create message", func(ctx context.Context) error {
@@ -889,7 +844,6 @@ func (a *adapter) AddPendingReaction(ctx context.Context, messageID string) (fun
 	return cleanup, nil
 }
 
-// sendCard 发送 interactive card 消息（用于审批/问答）。
 func (a *adapter) sendCard(ctx context.Context, msg bot.OutboundMessage) (bot.SendResult, error) {
 	card := msg.Card
 
@@ -946,7 +900,6 @@ func feishuCodeError(code int, msg string) string {
 	return fmt.Sprintf("%s (code %d)", msg, code)
 }
 
-// runWebhook 启动飞书 Webhook 模式。
 func (a *adapter) runWebhook(ctx context.Context) {
 	port := a.cfg.WebhookPort
 	if port == 0 {

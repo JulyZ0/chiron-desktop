@@ -17,7 +17,6 @@ const (
 	wsAuthDefaultRevalidateWait = 15 * time.Second
 )
 
-// Missing or unavailable notifications fall back to bounded revalidation.
 var wsAuthRevalidateInterval = wsAuthDefaultRevalidateWait
 
 const wsAuthEpochEventType = "epoch_revoked"
@@ -97,10 +96,6 @@ func handleWebSocketEpochEvent(userID string, epoch int64) {
 	if userID == "" || epoch <= 0 {
 		return
 	}
-	// 主动断开刻意比握手判定更**严格**（握手用 epoch > iat，这里用 iat <= epoch）：
-	// 纪元精度是秒，撤销那一秒内签发的 token 无法与新登录区分。握手侧容忍这一秒
-	// 是因为改密响应里新发的 token 就落在这秒内；断开侧宁可多断一条在连会话，
-	// 也不能让"撤销时刻已经在线的会话"复活 —— 重连会重新走握手判定。
 	wsAuthConnections.Range(func(key, _ any) bool {
 		entry := key.(*wsAuthConnection)
 		if entry.userID == userID && entry.issuedAtUnix <= epoch {

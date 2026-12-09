@@ -1,12 +1,3 @@
-"""`python -m app.isolation` —— 查看/撤销执行隔离。
-
-    python -m app.isolation status     # 当前档位、实际生效档位、各机制可用性
-    python -m app.isolation revoke     # 撤销本方案创建的一切（删 AppContainer profile）
-
-刻意做成独立命令而不是塞进 `run.py`：撤销是**安全动作**，应当能在不启动整套服务
-的情况下立刻执行。
-"""
-
 from __future__ import annotations
 
 import argparse

@@ -9,17 +9,14 @@ import (
 	"time"
 )
 
-// ── Duration Histogram ──
 
-// Histogram tracks duration percentiles (p50/p95/p99) for operations.
-// Uses a fixed-size ring buffer to avoid slice reallocations on every Record call.
 type Histogram struct {
 	mu    sync.Mutex
 	name  string
 	data  []time.Duration
-	pos   int // next write position
-	count int // number of samples recorded (up to max)
-	max   int // capacity
+	pos   int
+	count int
+	max   int
 }
 
 func NewHistogram(name string, maxSamples int) *Histogram {
@@ -30,7 +27,6 @@ func NewHistogram(name string, maxSamples int) *Histogram {
 	}
 }
 
-// Record adds a duration to the histogram. O(1) with ring buffer.
 func (h *Histogram) Record(d time.Duration) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -41,16 +37,13 @@ func (h *Histogram) Record(d time.Duration) {
 	}
 }
 
-// Snapshot returns current histogram statistics. Copies data out for sorting.
 func (h *Histogram) Snapshot() map[string]interface{} {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.count == 0 {
 		return map[string]interface{}{"name": h.name, "count": 0}
 	}
-	// Copy valid samples for sorting
 	sorted := make([]time.Duration, h.count)
-	// Data is written in a ring; the valid window is from pos-count to pos (mod max)
 	start := h.pos - h.count
 	if start < 0 {
 		start += h.max
@@ -75,7 +68,6 @@ var (
 	RequestHistogram = NewHistogram("request", 1000)
 )
 
-// Metrics holds simple counters for monitoring.
 type Metrics struct {
 	RequestsTotal      atomic.Int64
 	RequestsActive     atomic.Int64
@@ -153,7 +145,6 @@ func DecWebSocketConn() {
 var extraStatsMu sync.RWMutex
 var extraStatsFuncs []func() map[string]interface{}
 
-// RegisterExtraStats 允许外部包注册额外的统计信息提供者（如 DB 连接池、缓存等）。
 func RegisterExtraStats(fn func() map[string]interface{}) {
 	extraStatsMu.Lock()
 	defer extraStatsMu.Unlock()
@@ -177,7 +168,6 @@ func Snapshot() map[string]interface{} {
 		"started_at":          Global.StartTime.Format(time.RFC3339),
 	}
 	
-	// Add Go runtime metrics
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	snap["go_goroutines"] = runtime.NumGoroutine()
@@ -202,38 +192,33 @@ func Init() {
 	slog.Info("monitor initialized", "started_at", Global.StartTime.Format(time.RFC3339))
 }
 
-// ── Per-session cost tracking (in-memory) ──
 
 var (
 	costMu           sync.Mutex
 	costBySession    = make(map[string]*SessionCostWithTTL)
 	maxSessionCosts  = 10000
-	sessionCostRing  = make([]string, 10000) // ring buffer for FIFO eviction
-	sessionCostHead  = 0                     // next eviction position
-	sessionCostCount = 0                     // number of entries in ring
-	sessionCostTTL   = 30 * time.Minute      // TTL for session cost entries
+	sessionCostRing  = make([]string, 10000)
+	sessionCostHead  = 0
+	sessionCostCount = 0
+	sessionCostTTL   = 30 * time.Minute
 )
 
-// SessionCostWithTTL wraps SessionCost with an expiry time.
 type SessionCostWithTTL struct {
 	SessionCost
 	ExpiresAt time.Time
 }
 
-// SessionCost tracks token usage for a session.
 type SessionCost struct {
 	InputTokens  int `json:"input_tokens"`
 	OutputTokens int `json:"output_tokens"`
 	TotalCalls   int `json:"total_calls"`
 }
 
-// RecordSessionUsage records LLM token usage for a session.
 func RecordSessionUsage(sessionID string, inputTokens, outputTokens int) {
 	costMu.Lock()
 	defer costMu.Unlock()
 	s, ok := costBySession[sessionID]
 	if !ok || time.Now().After(s.ExpiresAt) {
-		// Evict oldest if at capacity
 		if len(costBySession) >= maxSessionCosts {
 			oldest := sessionCostRing[sessionCostHead]
 			delete(costBySession, oldest)
@@ -245,12 +230,10 @@ func RecordSessionUsage(sessionID string, inputTokens, outputTokens int) {
 			ExpiresAt:   time.Now().Add(sessionCostTTL),
 		}
 		costBySession[sessionID] = s
-		// Add to ring buffer at tail
 		tail := (sessionCostHead + sessionCostCount) % maxSessionCosts
 		sessionCostRing[tail] = sessionID
 		sessionCostCount++
 	} else {
-		// Refresh TTL on active session
 		s.ExpiresAt = time.Now().Add(sessionCostTTL)
 	}
 	s.InputTokens += inputTokens
@@ -258,7 +241,6 @@ func RecordSessionUsage(sessionID string, inputTokens, outputTokens int) {
 	s.TotalCalls++
 }
 
-// GetSessionCost returns a snapshot of the cost info for a session.
 func GetSessionCost(sessionID string) SessionCost {
 	costMu.Lock()
 	defer costMu.Unlock()
@@ -268,7 +250,6 @@ func GetSessionCost(sessionID string) SessionCost {
 	return SessionCost{}
 }
 
-// AllSessionCosts returns snapshots of all non-expired tracked session costs.
 func AllSessionCosts() map[string]SessionCost {
 	costMu.Lock()
 	defer costMu.Unlock()
@@ -284,7 +265,6 @@ func AllSessionCosts() map[string]SessionCost {
 	return result
 }
 
-// SnapshotSessionCosts returns a JSON-safe summary of all session costs.
 func SnapshotSessionCosts() []map[string]interface{} {
 	all := AllSessionCosts()
 	result := make([]map[string]interface{}, 0, len(all))

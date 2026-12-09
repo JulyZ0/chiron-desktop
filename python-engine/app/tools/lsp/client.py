@@ -1,26 +1,3 @@
-"""LSP 的 **JSON-RPC over stdio** 客户端（最小实现）。
-
-## 为什么不复用 `app/mcp/client.py`
-
-MCP 的 stdio 传输是**按行**分帧（一行一个 JSON），LSP 规定的是
-``Content-Length: N\\r\\n\\r\\n`` + N 字节消息体。两者不能共用读循环：
-
-* 用行分隔读 LSP 流 → 读到的是 `Content-Length: 123` 这一行，不是消息；
-* 用长度头读 MCP 流 → 头根本不存在，直接卡死。
-
-所以这里只共用**结构**（读循环 + id 表 + 挂起未来 + 后台任务集合），
-分帧与错误形态按 LSP 自己的规矩写。
-
-## 边界（刻意不做的事）
-
-* **不做 `Content-Type` 校验**：头里的 `Content-Type` 是可选且常被服务器写成
-  `application/vscode-jsonrpc; charset=utf-8`，校验它只会制造无谓的兼容问题。
-* **不做请求重放/自动重连**：LSP 的请求带位置与文档版本，重放会答非所问；
-  进程没了就是会话没了（`session.py` 负责重建）。
-* **不做 `$/cancelRequest`**：请求超时在本项目里的语义是"这个进程坏了，杀掉重建"
-  （见 `session.py`），发取消通知来解决超时没有意义。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -32,24 +9,20 @@ from typing import Any, Protocol
 
 logger = logging.getLogger(__name__)
 
-#: 单条消息体的上限。`Content-Length` 是**对端**给的：一个坏掉/被喂了脏数据的
-#: 语言服务器声明 `Content-Length: 999999999999` 会让 `readexactly` 直接吃掉几个 G
-#: 内存（等于一条 OOM 级的拒绝服务）。所以在读消息体**之前**就拒绝。
 MAX_CONTENT_LENGTH = 8 * 1024 * 1024
 
 CONTENT_LENGTH = "content-length"
 
 
 class LspProtocolError(RuntimeError):
-    """对端发的不是合法 LSP 分帧/JSON-RPC（可读消息，不泄露整段原始字节）。"""
+    pass
 
 
 class LspTransportError(RuntimeError):
-    """管道层面的失败（写不进去、读不到）。"""
+    pass
 
 
 class LspRpcError(RuntimeError):
-    """服务器返回的 `error` 对象（归一后的形态）。"""
 
     def __init__(
         self,
@@ -67,36 +40,29 @@ class LspRpcError(RuntimeError):
 
 
 class LspTimeoutError(TimeoutError):
-    """请求超时。继承 `TimeoutError`：上层按 `TimeoutError` 兜底的地方不需要改。"""
+    pass
 
 
 class Writer(Protocol):
-    """`asyncio.StreamWriter` 的最小接口（测试用内存替身实现同样两个方法）。"""
 
     def write(self, data: bytes) -> None: ...
 
     async def drain(self) -> None: ...
 
 
-# ---------------------------------------------------------------------------
-# 分帧
-# ---------------------------------------------------------------------------
 
 
 def encode_message(message: Mapping[str, Any]) -> bytes:
-    """`dict` → `Content-Length` 头 + JSON 消息体。"""
     body = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     return b"Content-Length: %d\r\n\r\n" % len(body) + body
 
 
 async def read_headers(reader: asyncio.StreamReader) -> dict[str, str] | None:
-    """读消息头；对端正常关闭（第一条就是 EOF）时返回 None。"""
     headers: dict[str, str] = {}
     while True:
         try:
             line = await reader.readline()
         except ValueError as exc:
-            # StreamReader 的行长度上限（默认 64KiB）被打爆 —— 头不可能这么长
             raise LspProtocolError(f"消息头过长或不合法：{exc}") from None
         if line == b"":
             if not headers:
@@ -113,7 +79,6 @@ async def read_headers(reader: asyncio.StreamReader) -> dict[str, str] | None:
 def parse_content_length(
     headers: Mapping[str, str], max_content_length: int = MAX_CONTENT_LENGTH
 ) -> int:
-    """校验并取回消息体长度（缺头/非整数/越界都在这里拒绝）。"""
     raw = headers.get(CONTENT_LENGTH)
     if raw is None:
         raise LspProtocolError("消息头缺少 Content-Length")
@@ -136,7 +101,6 @@ async def read_message(
     *,
     max_content_length: int = MAX_CONTENT_LENGTH,
 ) -> dict[str, Any] | None:
-    """读一条消息；EOF 返回 None，分帧/JSON 不合法抛 `LspProtocolError`。"""
     headers = await read_headers(reader)
     if headers is None:
         return None
@@ -156,18 +120,9 @@ async def read_message(
     return message
 
 
-# ---------------------------------------------------------------------------
-# 客户端
-# ---------------------------------------------------------------------------
 
 
 def _normalize_error(error: Any, request_id: int) -> LspRpcError:
-    """把 `error` 的三种真实形态（对象 / 字符串 / 其它）归一成同一个异常。
-
-    JSON-RPC 规定 `error` 是 `{code, message, data}` 对象，但真实服务器会回
-    `"error": "boom"`（早期实现）、`{"message": ...}`（漏 code）、甚至 `{"error": null}`。
-    不归一的话上层只能 `str(exc)` 拿到 `'NoneType' object is not subscriptable`。
-    """
     if isinstance(error, dict):
         code = error.get("code")
         message = error.get("message")
@@ -187,12 +142,6 @@ NotificationHandler = Callable[[dict[str, Any]], Any]
 
 
 class JsonRpcClient:
-    """一条 stdio 连接上的 JSON-RPC 会话（读循环 + id 配对 + 写锁）。
-
-    并发语义：**写侧串行**（一把写锁，避免两条消息的头/体交错），**请求本身可以
-    并发**（JSON-RPC 的 id 就是为此存在）。会话级的"并发上限 1"在 `session.py`
-    里另有一把锁 —— 那是语言服务器的状态约束，不是协议约束。
-    """
 
     def __init__(
         self,
@@ -219,10 +168,8 @@ class JsonRpcClient:
         self.last_protocol_error = ""
         self.request_count = 0
 
-    # ── 生命周期 ────────────────────────────────────────────────
 
     def start(self) -> None:
-        """起读循环。必须由创建者调用一次（客户端不拥有传输，不自己连）。"""
         if self._reader_task is None:
             self._reader_task = asyncio.create_task(self._read_loop())
 
@@ -252,10 +199,8 @@ class JsonRpcClient:
 
     @property
     def pending(self) -> int:
-        """挂起中的请求数（用例断言"超时/关闭后没有泄漏"）。"""
         return len(self._pending)
 
-    # ── 发送 ────────────────────────────────────────────────────
 
     async def notify(self, method: str, params: Mapping[str, Any] | None = None) -> None:
         message: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -270,7 +215,6 @@ class JsonRpcClient:
         *,
         timeout: float | None = None,
     ) -> Any:
-        """发一条请求并等它的响应（按 id 配对，不按到达顺序）。"""
         if not method:
             raise ValueError("method 不能为空")
         limit = self._request_timeout if timeout is None else timeout
@@ -289,9 +233,6 @@ class JsonRpcClient:
             await self._write(message)
             return await asyncio.wait_for(asyncio.shield(future), timeout=limit)
         except TimeoutError as exc:
-            # 超时是**会话级**故障（见 session.py），这里只负责清账 + 抛可读异常。
-            # 必须显式摘掉挂起表项：不摘的话它会一直留到会话关闭，
-            # 挂起表随超时次数增长，而且关闭时还会给一个"没人等的未来"设异常。
             self._pending.pop(request_id, None)
             future.cancel()
             raise LspTimeoutError(
@@ -316,7 +257,6 @@ class JsonRpcClient:
         if self._closed:
             raise ConnectionError(f"{self._name} 连接已关闭")
 
-    # ── 读循环与分派 ────────────────────────────────────────────
 
     async def _read_loop(self) -> None:
         try:
@@ -326,8 +266,6 @@ class JsonRpcClient:
                         self._reader, max_content_length=self._max_content_length
                     )
                 except LspProtocolError as exc:
-                    # 分帧仍然完好（消息体按长度吃掉了），因此只丢这条、继续读。
-                    # 若在这里结束任务，一次坏消息就会让**之后所有**请求超时。
                     self.last_protocol_error = str(exc)
                     logger.warning("%s：丢弃一条不合法消息：%s", self._name, exc)
                     continue
@@ -357,7 +295,6 @@ class JsonRpcClient:
             return
         future = self._pending.pop(request_id, None)
         if future is None or future.done():
-            # 超时后才到的迟到响应：丢掉即可（未来已经没人等它）
             logger.debug("%s：忽略迟到/未知的响应 id=%r", self._name, request_id)
             return
         has_result = "result" in message
@@ -378,8 +315,6 @@ class JsonRpcClient:
         if handler is None:
             logger.debug("%s：忽略通知 %s", self._name, method)
             return
-        # 交给处理器的是 **params**（不是整条消息）：通知的语义全在 params 里，
-        # 让每个处理器各自 `message["params"]` 只会让漏取参数成为常态 bug。
         params = message.get("params")
         payload = params if isinstance(params, dict) else {}
         try:
@@ -391,7 +326,6 @@ class JsonRpcClient:
             self._spawn(_await_silently(result, label=method))
 
     async def _handle_server_request(self, message: dict[str, Any]) -> None:
-        """服务器反向请求。**必须回应**，否则对端会一直等（表现为"启动后没动静"）。"""
         request_id = message.get("id")
         response: dict[str, Any] = {"jsonrpc": "2.0", "id": request_id}
         try:
@@ -415,13 +349,6 @@ class JsonRpcClient:
 
     @staticmethod
     def _default_server_response(message: dict[str, Any]) -> dict[str, Any]:
-        """没有自定义处理器时的最小应答集。
-
-        `workspace/configuration` 回一组 null：**不能**回 `-32601`，因为多数服务器
-        把它当启动的必经步骤，收到错误会直接放弃初始化（表现为"initialize 成功、
-        但之后什么都不推"）。其余能力协商类请求回 null 即可（我们一个都不声明，
-        服务器会退化成"不开这些特性"）。
-        """
         method = message.get("method")
         if method == "workspace/configuration":
             params = message.get("params") or {}
@@ -444,7 +371,6 @@ class JsonRpcClient:
         task.add_done_callback(self._background.discard)
 
     def _fail_pending(self, error: BaseException) -> None:
-        """让所有等待者立刻拿到失败原因（而不是各自等到超时）。"""
         pending, self._pending = self._pending, {}
         for future in pending.values():
             if not future.done():
@@ -452,7 +378,6 @@ class JsonRpcClient:
 
 
 async def _await_silently(awaitable: Awaitable[Any], *, label: str) -> None:
-    """跑一个后台通知协程；失败只记日志（读循环不因它中断）。"""
     try:
         await awaitable
     except asyncio.CancelledError:

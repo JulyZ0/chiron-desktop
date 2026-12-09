@@ -1,31 +1,4 @@
 <script setup lang="ts">
-/**
- * 运行模式 / 本机数据 —— 设置页「运行模式」标签页的内容。
- *
- * 两种形态（契约 docs/desktop-local/contracts.md）：
- *   · 本地：内置数据库、网关与引擎随桌面壳在本机运行；
- *   · 远程：桌面壳只运行界面，全部 `/v1` 请求发往服务地址，业务在服务端执行。
- * 切换入口是「打开连接设置」——在本地模式下它同样必须是可用的（见 shared.cjs
- * resolveStartupWindow 的 forceSetup）。
- *
- * ## 清空数据为什么要三重确认
- *
- * 这一步会删掉会话、知识库、记忆、上传文件与整个 PG 数据目录，且不可恢复。
- * 误触的代价是用户全部长期数据，所以：
- *
- *   1. 勾选「我已了解」—— 拦住连点两下
- *   2. 手打确认词 —— 拦住不看文案的机械点击
- *   3. Windows Hello（主进程做）—— 拦住"别人替你点"
- *
- * 前两道在渲染进程（防误触），第三道在主进程（防冒用）。**不能互相替代**：
- * 渲染进程说"确认过了"不算数，一个被注入的页面同样能调那个 IPC，
- * 所以身份核验必须在主进程、在真正动手之前完成。
- *
- * ## 渲染进程不删任何东西
- *
- * 所有清理（停后端 → 清分区存储 → 清 token → 删 userData/local → 重启）
- * 都在主进程的 `wipe-data.cjs` 里，这里只收集用户的确认。
- */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -45,21 +18,15 @@ const { t } = useI18n()
 const device = useDeviceStore()
 const auth = useAuthStore()
 
-/** 确认词：与「切换模式」时代同一个思路 —— 要手打，不是点两下 */
 const CONFIRM_WORD = 'DELETE'
 
 const modalOpen = ref(false)
 const confirmText = ref('')
 const acknowledged = ref(false)
-/** 主进程正在执行（含 Hello 弹窗的时间，可能十几秒） */
 const busy = ref(false)
-/** 本机是否有可用的 Windows Hello；false 时改验账户密码 */
 const helloAvailable = ref(true)
-/** 账户密码：只在 Hello 不可用时需要，用完立即清空 */
 const password = ref('')
-/** Hello 不可用时，密码成了必填项 */
 const passwordRequired = computed(() => !helloAvailable.value)
-/** 验证不可用时主进程带回的真实数据目录；拿到之前用文案里的占位路径 */
 const wipeDataDir = ref('')
 
 const confirmOk = computed(
@@ -71,27 +38,23 @@ const confirmOk = computed(
 )
 
 function openWipe() {
-  // 每次打开都复位：上一次的输入绝不能残留成"已确认"的默认状态
   confirmText.value = ''
   acknowledged.value = false
   password.value = ''
   modalOpen.value = true
-  // 提前探测：不可用时立刻把密码框摆出来，别等两次确认后才说"还需要密码"
   void device.checkHelloAvailability().then(ok => { helloAvailable.value = ok })
 }
 
 function closeWipe() {
-  if (busy.value) return // 清理进行中不允许关掉，避免用户以为取消了
+  if (busy.value) return
   modalOpen.value = false
 }
 
-/** 打开连接设置页：填服务地址 = 切换/回到远程模式；页面里也能切回本地 */
 async function openConnection() {
   const ok = await device.openConnectionSetup()
   if (!ok) message.warning(t('settings.run_mode_setup_unsupported'))
 }
 
-/** 远程模式的服务地址（来自主进程注入的设备设置快照） */
 const serverAddress = computed(() => String(device.settings?.apiUrl || ''))
 const testing = ref(false)
 
@@ -114,11 +77,6 @@ async function testConnection() {
   }
 }
 
-// ── 当前运行状态：远程模式下到底谁在干活、现在通不通 ──
-//
-// 用户报"远程服务时不清楚应用的工作状态"：只给一段说明文字不够，必须把
-// **真实探测结果**摆出来 —— 连接是否可用、服务端各组件的健康态、本机只运行
-// 界面、数据在哪、以谁的身份登录。全部取自当前模式实际使用的 API，不另造数据源。
 type StatusKind = 'idle' | 'checking' | 'ok' | 'fail'
 
 const isRemote = computed(() => device.mode === 'cloud')
@@ -143,7 +101,6 @@ async function loadBrowserStatus() {
 }
 const modelCount = ref<number | null>(null)
 
-// ── 团队挂载依赖（rclone/WinFsp，仅服务端主机按需安装）──
 const depsStatus = ref<MountDepsStatus | null>(null)
 const depsBusy = ref<MountDepName | ''>('')
 
@@ -151,8 +108,6 @@ async function loadMountDeps() {
   depsStatus.value = await device.getMountDepsStatus()
 }
 
-// WinFsp 是"启动 MSI 后由用户在 UAC/安装向导里完成"的：启动瞬间查一次必然是未安装。
-// 安装期间轮询状态，装完自动变成已安装；窗口重新获得焦点时也刷新一次（覆盖手动安装）。
 let depsPoll: ReturnType<typeof setInterval> | null = null
 function stopDepsPoll() {
   if (depsPoll) {
@@ -194,7 +149,6 @@ async function installMountDep(name: MountDepName) {
   }
 }
 
-/** 当前模式实际使用的服务地址：远程取配置，本地取注入的本机基址 */
 const activeEndpoint = computed(() => {
   const remote = serverAddress.value.trim()
   if (isRemote.value) return remote
@@ -221,12 +175,6 @@ const componentRows = computed(() => {
   ]
 })
 
-/**
- * 执行位置：回答"agent 循环、工具、文件到底在哪跑"。
- *
- * 这不是推测，而是由运行模式决定的硬事实：远程模式不启动本机后端，引擎与
- * 工具都在服务地址那台主机上；桌面端只渲染界面并转发请求。
- */
 const execRows = computed(() => [
   {
     label: t('settings.run_status_agent_loop'),
@@ -265,13 +213,6 @@ const checkedAtLabel = computed(() =>
   statusCheckedAt.value ? statusCheckedAt.value.toLocaleTimeString() : '',
 )
 
-/**
- * 探一次当前模式的真实状态。
- *
- * 用 `/v1/system/components` 而不是只 ping `/health`：它同时证明「网络通、
- * 鉴权过、依赖在」，并直接回 PG/Redis/引擎/网关 的逐项健康态。远程模式下
- * 这些值描述的是服务地址那台主机；本地模式下就是本机内置栈。
- */
 async function refreshStatus() {
   if (statusKind.value === 'checking') return
   statusKind.value = 'checking'
@@ -295,7 +236,6 @@ async function refreshStatus() {
   }
 }
 
-/** 模型数是"能不能干活"的直接证据；取不到就显示 —，不猜。 */
 async function loadModelCount() {
   try {
     const { data } = await api.get('/v1/models', { timeout: 6000 })
@@ -314,14 +254,10 @@ async function submit() {
     const result = await device.wipeLocalData(password.value)
     if (result.ok) {
       modalOpen.value = false
-      // 成功时主进程会 relaunch，这条提示多半只是一闪而过；
-      // 但反过来（先重启再提示）必然提示不到，所以顺序不能换。
       message.success(t('settings.run_mode_wipe_done'))
       return
     }
-    // 失败要能区分原因：身份没过不该报成"清空失败"
     if (result.reason === 'needs-password') {
-      // 主进程要求密码：切到密码模式再让用户填，不用重开弹窗
       helloAvailable.value = false
       message.info(t('settings.run_mode_wipe_need_password'))
     } else if (result.reason === 'bad-credential') {
@@ -330,10 +266,7 @@ async function submit() {
     } else if (result.reason === 'account-issue') {
       message.error(result.message || t('settings.run_mode_wipe_account_issue'))
     } else if (result.reason === 'verification-unavailable') {
-      // 记下主进程给的**真实**路径：硬编码 %APPDATA% 在改了数据目录的机器上会指错地方
       wipeDataDir.value = result.dataDir || ''
-      // 环境原因：断网 / 域控不可达。重试同一个密码不会有不同结果，
-      // 所以不能只回一句"请稍后重试" —— 要么联网后再来，要么用下面的手动清除。
       message.warning(t('settings.run_mode_wipe_verify_unavailable'))
     } else if (result.reason === 'denied') {
       message.warning(t('settings.run_mode_wipe_hello_failed'))
@@ -345,7 +278,6 @@ async function submit() {
   } catch {
     message.error(t('settings.run_mode_wipe_failed'))
   } finally {
-    // 失败时复位，否则用户没法重试；成功时应用会重启，复位也无副作用
     busy.value = false
   }
 }
@@ -368,7 +300,6 @@ onUnmounted(() => {
 
 <template>
   <div class="run-mode-panel">
-    <!-- ── 运行形态：本地随包后端，或连接远程服务 ── -->
     <div class="mode-block">
       <div class="mode-block-title">
         {{ $t('settings.run_mode') }}
@@ -401,7 +332,6 @@ onUnmounted(() => {
       </p>
     </div>
 
-    <!-- ── 运行状态：谁在跑 agent、工具与文件在哪、现在通不通 ── -->
     <div class="mode-block">
       <div class="mode-block-title status-title">
         <span>{{ $t('settings.run_status_title') }}</span>
@@ -436,8 +366,6 @@ onUnmounted(() => {
         </span>
       </div>
 
-      <!-- 浏览器组件：只有内置 Chromium 与应用内嵌视图的 CDP。外部浏览器不作为后端
-           （它不受本进程控制，隔离与禁网都无法生效）。 -->
       <div
         v-if="browserStatus"
         class="status-components"
@@ -489,7 +417,6 @@ onUnmounted(() => {
       </p>
     </div>
 
-    <!-- ── 团队挂载依赖：只装在服务端主机，按需下载并校验 ── -->
     <div v-if="device.isDesktop && depsStatus" class="mode-block">
       <div class="mode-block-title status-title">
         <span>{{ $t('settings.mount_deps_title') }}</span>
@@ -537,7 +464,6 @@ onUnmounted(() => {
       </template>
     </div>
 
-    <!-- ── 清空本机数据：唯一的破坏性动作 ── -->
     <div class="mode-block mode-danger-block">
       <div class="mode-block-title">
         {{ $t('settings.run_mode_wipe_title') }}
@@ -590,12 +516,10 @@ onUnmounted(() => {
         <li>{{ $t('settings.run_mode_wipe_clear_cache') }}</li>
       </ul>
 
-      <!-- 第一道：勾选知情 -->
       <a-checkbox v-model:checked="acknowledged" class="mode-ack">
         {{ $t('settings.run_mode_wipe_ack') }}
       </a-checkbox>
 
-      <!-- 第二道：手打确认词 -->
       <div class="mode-confirm">
         <div class="mode-confirm-label">
           {{ $t('settings.run_mode_wipe_confirm_hint', { word: CONFIRM_WORD }) }}
@@ -607,7 +531,6 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- 第三道：身份验证。Hello 可用 → 执行时弹窗；不可用 → 必须输账户密码 -->
       <div v-if="helloAvailable" class="mode-hello-hint">
         <p class="mode-hint">
           {{ $t('settings.run_mode_wipe_hello_hint') }}
@@ -626,8 +549,6 @@ onUnmounted(() => {
         <p class="mode-hint mode-hello-hint">
           {{ $t('settings.run_mode_wipe_password_hint') }}
         </p>
-        <!-- 断网/隔离环境下密码验证本身可能不可用；这时必须给一条可执行的退路，
-             否则用户就被锁在"清不了数据"里 -->
         <p class="mode-hint mode-hello-hint">
           {{ $t('settings.run_mode_wipe_offline_hint') }}
         </p>
@@ -667,7 +588,6 @@ onUnmounted(() => {
   color: var(--text-primary);
 }
 
-/* ── 运行状态 ── */
 .status-title {
   display: flex;
   align-items: center;

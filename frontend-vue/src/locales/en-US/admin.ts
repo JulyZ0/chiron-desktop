@@ -1,9 +1,3 @@
-/**
- * admin 域文案（管理后台页面）。
- *
- * 含 {占位符} 的文案**必须**登记在域文件里：vue-i18n 在 key 不存在时
- * 会原样返回 key 并跳过插值，界面上就会显示成 `{name}（已配置 Key）`。
- */
 export default {
   table_label: 'Data table',
   providers: {
@@ -15,7 +9,6 @@ export default {
     base_url: 'Base URL',
     empty: 'No provider keys',
     empty_hint: 'Add a provider key to manage its status, endpoint, and traffic weight here.',
-    /** {name} = provider name */
     configuredName: '{name} (Key configured)',
   },
   keyCategories: {
@@ -268,7 +261,6 @@ export default {
   redis_latency: "Redis latency",
   userinfo_endpoint_override: "Userinfo endpoint override",
   user_3: "🧑 User",
-  // ── D1: system diagnostics ──
   diagnostics: "Diagnostics",
   diagnostics_desc: "Check configuration and dependencies to answer “configured but not taking effect”.",
   diagnostics_empty: "No diagnostics to show.",
@@ -281,7 +273,6 @@ export default {
   diag_category_config: "Configuration hygiene",
   diag_category_capability: "Capability availability",
   diag_category_other: "Other",
-  // ── P0-1: aggregated checklist (schema / tables / knowledge / checkpoints / deps) ──
   diag_summary_title: "What actually works",
   diag_summary_desc: "See at a glance which pieces are configured but not taking effect; each row carries a fix.",
   diag_summary_unavailable: "Failed to load the diagnostic checklist",
@@ -289,14 +280,12 @@ export default {
   diag_sum_status_ok: "OK",
   diag_sum_status_warn: "Suspicious",
   diag_sum_status_error: "Broken",
-  // unknown is not "broken": it means "cannot see" (engine/DB down) — the opposite response.
   diag_sum_status_unknown: "Unknown",
   diag_sum_key_schema: "Schema version",
   diag_sum_key_tables: "Required tables",
   diag_sum_key_knowledge: "Knowledge service",
   diag_sum_key_checkpoints: "Checkpoint protection",
   diag_sum_key_deps: "Python dependency channel",
-  // ── LLM circuit breakers: readings and manual recovery ──
   breaker_title: "LLM circuit breakers",
   breaker_desc: "Per-provider breaker state; chat and embeddings are two independent tables.",
   breaker_col_provider: "Provider",
@@ -315,7 +304,6 @@ export default {
   breaker_state_half_open: "Half-open",
   breaker_state_open: "Open",
   breaker_state_unknown: "Unknown",
-  // ── D3: usage catalog ──
   usage_catalog: "Usage catalog",
   usage_catalog_desc: "Token and cost breakdown by day / model / user — quota usage answers “how much is left”, this answers “where it went”.",
   usage_total: "Total",
@@ -327,7 +315,6 @@ export default {
   usage_group_day: "Date",
   usage_group_model: "Model",
   usage_group_user: "User",
-  // ── Invoice review (P1-2, admin side) ──
   invoice_review: "Invoice review",
   invoice_review_desc: "Requests submitted by users. Only pending ones are shown by default; a decision cannot be undone — approving means the invoice has actually been issued offline.",
   invoice_review_filter_pending: "Pending",
@@ -353,7 +340,6 @@ export default {
   invoice_status_pending: "Pending",
   invoice_status_approved: "Approved",
   invoice_status_rejected: "Rejected",
-  // ── New-user onboarding funnel (P0-3 acceptance: completion rate must be queryable) ──
   onboarding_funnel_title: "New-user onboarding completion",
   onboarding_funnel_entered: "Entered guide",
   onboarding_funnel_finished: "Finished flow",
@@ -362,7 +348,6 @@ export default {
   onboarding_funnel_skipped: "Skipped",
   onboarding_funnel_pending: "Pending",
   onboarding_funnel_empty: "No user has entered the guide yet — this only covers accounts registered after the feature shipped.",
-  // ── Package catalog management (P2-2c) ──
   packages_admin_title: "Package catalog",
   packages_admin_desc: "Packages configured here appear on the user's Packages tab and affect real charges. Changing a price does not alter entitlements already sold — those were snapshotted at purchase.",
   packages_admin_new: "New package",
@@ -399,7 +384,6 @@ export default {
   packages_admin_restored_msg: "Package restored",
   packages_admin_required_hint: "Fill in the name and valid days, and make sure code, price and credits are valid",
   packages_admin_disable_hint: "Once disabled it disappears for users; entitlements already sold are unaffected.",
-  // ── Resource market external sources (admin) ──
   market: {
     page_title: "Resource market · External sources",
     page_desc: "External sources decide where the market pulls content from beyond the built-in catalog. Everything is off by default: this machine only starts fetching third-party URLs once you enable it.",
@@ -442,7 +426,6 @@ export default {
   share_untitled: "(untitled conversation)",
   share_load_failed: "Failed to load shares",
   share_revoke_failed: "Failed to revoke the share",
-  // ── P1-8 share ops: view stats / bulk revoke ──
   share_col_views_24h: "Views (24h)",
   share_col_views_total: "Views (total)",
   share_col_last_viewed: "Last viewed",
@@ -459,7 +442,6 @@ export default {
   share_bulk_done: "Revoked {n} shares",
   share_bulk_partial: "{n} could not be revoked (already revoked or in another tenant)",
   share_bulk_failed: "Failed to revoke the selected shares",
-  // ── Service page: who can reach this machine ──
   userAdmin: {
     page_title: "User management",
     page_desc: "Create and manage team accounts here. Initial passwords are shown once; users must change them on first sign-in.",
@@ -561,9 +543,6 @@ export default {
     save_failed: "Failed to save service settings",
     refresh: "Refresh",
   },
-  // ── Knowledge page: local mode vs external pageindex service ──
-  // Two things this page must never blur: ① saved ≠ adopted by the engine;
-  // ② in local mode the address is not yours to set here.
   knowledge: {
     page_title: "Knowledge base",
     page_desc: "Decides who performs indexing and retrieval: the built-in service on this machine, or a pageindex service you point to.",
@@ -598,7 +577,6 @@ export default {
     saved_mode: "Mode",
     saved_url: "Service address",
   },
-  // ── Python dependency management (pip packages) ──
   deps_title: "Python dependencies",
   deps_desc: "Inspect, search, install and uninstall pip packages in the engine interpreter. Installing changes the runtime shared by the whole machine — review before running.",
   deps_python_version: "Python {version}",
@@ -643,14 +621,12 @@ export default {
   deps_load_failed: "Failed to read installed packages",
   deps_action_failed: "Action failed. Please try again",
 
-  // ── Install confirmation ──
   deps_install_confirm_title: "Confirm dependency install",
   deps_install_confirm_ok: "Install",
   deps_install_confirm_spec: "pip install will run with this requirement:",
   deps_install_confirm_warning: "This changes the engine's own runtime (shared by the whole machine). Installed or upgraded packages may affect other features, and a restart is needed for everything to take effect.",
   deps_install_confirm_snapshot: "A snapshot is taken automatically before it runs, so you can roll back if something breaks.",
 
-  // ── Snapshots and rollback ──
   deps_snapshot_title: "Snapshots and rollback",
   deps_snapshot_desc: "A snapshot is taken automatically before every install / uninstall / restore; you can also create one manually. Only the latest {retention} are kept (older ones are pruned).",
   deps_snapshot_create: "Create snapshot",
@@ -676,13 +652,11 @@ export default {
   deps_restore_missing: "Will install (missing now, {count})",
   deps_restore_changed: "Will change version ({count})",
 
-  // ── Post-change restart prompt & conflict preflight ──
   deps_restart_banner: "Dependencies changed — restart the engine to apply",
   deps_restart_banner_desc: "Install / uninstall / restore only rewrites site-packages on disk; modules already loaded in the engine process are still the old versions. Restart the Python engine (desktop: quit and reopen the app; server: restart the engine process) before relying on the change.",
   deps_restart_banner_ack: "Restarted — refresh",
   deps_conflict_title: "Dependency conflict detected — the action was rejected",
   deps_snapshot_storage_file: "Database unavailable: snapshots have fallen back to local files, and another engine replica may not see this history.",
-  // ── Runtime monitor (performance / queue / cache) ──
   monitor_status_ok: "Complete",
   monitor_status_partial: "Partially available",
   monitor_status_unavailable: "Unavailable",
@@ -794,7 +768,6 @@ export default {
   monitor_redis_hit_trend: "Redis hit-rate trend",
   monitor_llm_hit_trend: "LLM hit-rate trend",
 
-  // Persona management (successor to user-level "behavior shaping")
   persona_title: "Personas",
   persona_hint: "Manage personas selectable in chat. If none is selected, the default persona applies (none = no injection).",
   persona_add: "New persona",

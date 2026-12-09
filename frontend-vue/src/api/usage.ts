@@ -1,4 +1,3 @@
-/** F12：当前用户的日费用预算读数（只读；管理端配额是唯一写入口）。 */
 import { api } from './index'
 
 export interface UsageBudget {
@@ -19,7 +18,6 @@ export async function getUsageBudget(): Promise<UsageBudget> {
   }
 }
 
-/** N13：成本建议（只读；绝不自动切换模型）。 */
 export interface RoutingSuggestion {
   model: string
   provider: string

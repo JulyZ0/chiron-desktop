@@ -1,8 +1,3 @@
-# GenAI 语义的模型调用 span（R9）。
-#
-# 只记录**元数据**：provider / 模型 / token / finish_reason / 租户。提示词与模型输出
-# 一律不写入 span —— 队友接 Langfuse 时默认不该看到用户对话内容（需要时由采样/脱敏策略
-# 单独决定）。没有配置 OTLP 时 OpenTelemetry 返回 no-op tracer，这里零开销。
 from __future__ import annotations
 
 from typing import Any
@@ -19,7 +14,6 @@ def _tracer() -> Any:
 def start_model_span(
     *, model: str, provider: str = "", tenant_id: int = 0, stream: bool = False
 ) -> Any:
-    """开始一个 `chat` span。属性名遵循 OTel GenAI 语义约定（gen_ai.*）。"""
     span = _tracer().start_span(f"chat {model or 'unknown'}")
     try:
         span.set_attribute("gen_ai.operation.name", "chat")

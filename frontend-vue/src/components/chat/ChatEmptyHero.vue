@@ -1,19 +1,4 @@
 <script setup lang="ts">
-/**
- * 空会话首屏：问候 + 每日一言。
- *
- * 曾经这里是四张「代码生成 / 创意写作 / 数据分析 / 项目计划」建议卡。它们的问题是
- * **每次打开都一模一样**：不认人、不认时间，也不回答"我现在该做什么"。现在换成
- * 三件更轻、但更属于"此刻"的信息：
- *
- *   1. 按**设备当前时间**分段的问候（凌晨 / 早上 / 上午 / 中午 / 下午 / 傍晚 / 晚上），
- *      带上用户的展示名；
- *   2. 换行、缩小字号的「每日一言」——按本地日期取模，同一天稳定、第二天自动换；
- *   3. 两者各有独立的视觉处理：问候是渐变墨色的主标题，每日一言是带引号的玻璃胶囊。
- *
- * 问候只依赖本地时间，不发任何网络请求；每日一言是本地文案（三语言各一份），
- * 不引外部服务，离线可用。
- */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
@@ -22,7 +7,6 @@ import { pickDailyQuote } from '../../utils/dailyQuote'
 const { t } = useI18n()
 const auth = useAuthStore()
 
-/** 当前时间：每 5 分钟刷新一次。跨过整点/分段边界时问候语要跟着换。 */
 const now = ref(new Date())
 let timer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
@@ -34,7 +18,6 @@ onUnmounted(() => {
   if (timer) clearInterval(timer)
 })
 
-/** 展示名：昵称 → 姓名 → 邮箱前缀。取不到就只显示问候语，不编一个"用户"。 */
 const displayName = computed(() => {
   const user = auth.user
   return (
@@ -45,10 +28,6 @@ const displayName = computed(() => {
   )
 })
 
-/**
- * 时段 → 问候 key。分段刻意按**生活感**而不是整点平均切：
- * 5 点前是"夜深了"（不是"凌晨好"），5–9 是早上，20 点后归晚上。
- */
 function greetingKey(hour: number): string {
   if (hour < 5) return 'chat.greeting_late'
   if (hour < 9) return 'chat.greeting_early'
@@ -67,12 +46,6 @@ const greetingLine = computed(() => {
     : greeting.value
 })
 
-/**
- * 每日一言：文案按换行分隔存在 locale 里（一行即可维护，不必为每句建一个 key）。
- * 取模用**本地日期**序号 —— 同一台机器同一天稳定，跨天自动换；不依赖时区偏移。
- */
-// 用换行分隔，不用 `|`：vue-i18n 把 `|` 当复数分隔符，`t()` 不带 n 时只会返回
-// 其中一条 —— 于是"每日一言"永远显示同一句。换行不是 i18n 语法字符。
 const quotes = computed(() =>
   t('chat.daily_quotes')
     .split('\n')
@@ -119,8 +92,6 @@ const quote = computed(() => pickDailyQuote(quotes.value, now.value))
   justify-content: center;
   overflow: hidden;
 }
-/* 背景光晕：品牌色的极淡椭圆，给渐变标题一个"浮在光里"的底。静态，不做循环动画
-   （动效 token 的循环档只有脉冲/旋转，长周期漂浮会被棘轮判为硬编码时长）。 */
 .hero-aurora {
   position: absolute;
   inset: -30% -10% auto -10%;
@@ -139,8 +110,6 @@ const quote = computed(() => pickDailyQuote(quotes.value, now.value))
   animation: hero-rise var(--dur-slow) var(--ease-out) both;
 }
 
-/* ── 问候：衬线主标题 + 渐变墨色 ──
-   渐变从正文色过渡到品牌色/强调色，不靠字号堆砌存在感；悬停时整段微微提亮。 */
 .hero-greeting {
   margin: 0;
   font-family: var(--font-serif);
@@ -169,8 +138,6 @@ const quote = computed(() => pickDailyQuote(quotes.value, now.value))
   background-position: 100% 50%;
 }
 
-/* ── 每日一言：换行 + 小字号 + 玻璃胶囊 ──
-   引号用强调色、正文用次级文字色；边框是一层极淡的品牌色渐变，与上面的光晕呼应。 */
 .hero-quote {
   display: inline-flex;
   align-items: baseline;

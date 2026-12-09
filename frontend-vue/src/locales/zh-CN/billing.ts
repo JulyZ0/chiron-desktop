@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   budget_scope_user: "个人",
   budget_scope_tenant: "团队",
@@ -56,9 +55,6 @@ export default {
   usage_provider_missing: "有 {n} 个模型查不到厂商归属（历史记录写入时未记录，也未在模型目录中找到），因此留空而不是猜测。",
   usage_provider_missing_tooltip: "该模型的厂商归属未记录，且按模型名在模型目录/价格表中查不到；系统不会按名字前缀猜测。",
 
-  // ── 零 token 记录的来源分类（P1-7）──
-  // 口径：只按 turn/run 的终态判定，判不了归"无法判定"。不要在这里加入任何
-  // "看起来像"的推断（例如"失败多半是超时"），它会被当成事实读。
   zero_token_hint: "本区间有 {n} 条记录没有 token 明细（调用确实发生过，只是没拿到用量），按终态区分来源：",
   zero_token_failed: "失败：{n} 条",
   zero_token_failed_desc: "轮次或后台 run 以失败结束，用量没能结算。",
@@ -69,12 +65,10 @@ export default {
   zero_token_unknown: "无法判定：{n} 条",
   zero_token_unknown_desc: "缺少对应的轮次/run 记录或仍在进行中，无法判定来源；不按猜测归类。",
 
-  // ── 明细导出（P1-7）──
   usage_export_csv: "导出 CSV",
   usage_export_started: "正在下载近 {days} 天的明细 CSV",
   usage_export_failed: "导出失败",
 
-  // ── provider 归属回填（P1-7）──
   provider_backfill_action: "回填厂商",
   provider_backfill_title: "回填厂商归属",
   provider_backfill_preview: "近 {days} 天有 {models} 个模型可以按模型名回填厂商，共 {rows} 行记录。",

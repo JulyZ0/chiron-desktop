@@ -1,33 +1,4 @@
 <script setup lang="ts">
-/**
- * 本地模式的锁屏。
- *
- * ## 为什么要有一个"锁屏"，而不是"登出"
- *
- * 本地模式的身份来自 OS 账户（一个 Windows 用户 = 一个应用用户），网关按本机
- * 回环来源**免口令**签发会话。也就是说：能坐到这台机器前的人，就自动是这个账户
- * 的主人。共用工作站上这不够 —— 登录 Windows 后人走开、屏幕没锁，回来的是另一个人。
- *
- * 而"登出"在本地模式没有语义：身份来自 OS，销毁会话既没必要（重建得出来），
- * 又危险（重建失败就把用户锁在门外，正是用户报的"点退出登录整个系统不可用"）。
- * 所以「退出登录」的正确落地是**锁定**：挡住界面，直到用该账户的凭据证明
- * "还是同一个人"。
- *
- * ## 这是加固，不是访问控制
- *
- * token 仍在内存里，锁定挡的是"旁人直接操作这个窗口"。真正的隔离靠 OS 账户本身
- * （数据目录按账户 ACL 隔离，见 data-dir-acl.cjs）。所以它**不持久化**：刷新或重启
- * 即解锁 —— 那时人已经重新经过了 OS 登录，再要他输一次密码只是骚扰。
- *
- * ## 为什么在 window 捕获阶段吞键盘
- *
- * 全屏遮罩能挡住鼠标，挡不住键盘：聊天页在 window 上注册了一串快捷键（停止生成、
- * 打开面板、切换会话…）。只画遮罩的话，旁人一个快捷键就能触达后台逻辑，视觉上却
- * 看不到发生了什么 —— 比不锁更糟（用户会以为状态没变）。
- *
- * 所以除了密码输入框内的按键，其余一律在**捕获阶段**吞掉。用捕获而不是冒泡：
- * 冒泡阶段时业务监听器已经先执行完了。
- */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../../stores/auth'
@@ -38,44 +9,22 @@ const auth = useAuthStore()
 const device = useDeviceStore()
 
 const password = ref('')
-/** 第二因素：6 位 TOTP 或恢复码。启用 2FA 后才需要。 */
 const secondFactor = ref('')
 const submitting = ref(false)
 const errorText = ref('')
-/**
- * 是否已进入"要验证码"那一步。
- *
- * 主进程返回 `needs-second-factor` 时置真 —— 它意味着**密码已经对了**，只是还差
- * 第二因素。这样界面能把两句提示分开："密码不对"与"验证码不对"是两条不同的行动
- * 指引，混成一句会让人反复重试同一个输入。
- */
 const needSecondFactor = ref(false)
 const inputRef = ref<HTMLInputElement | null>(null)
 const secondInputRef = ref<HTMLInputElement | null>(null)
-/** 被动锁定订阅的退订函数（未订阅时是空函数，调用无副作用） */
 let unsubscribeAutoLock: () => void = () => {}
 
-/** 正在验证的账户：`DOMAIN\username`，让用户知道要输哪一个账户的密码 */
 const account = computed(() => device.osAccount || '')
 const canSubmit = computed(() => {
   if (submitting.value) return false
   if (password.value.length === 0) return false
-  // 进入第二因素那一步后，密码已经验证过了，只等码
   if (needSecondFactor.value && secondFactor.value.trim().length === 0) return false
   return true
 })
 
-/**
- * 把主进程的结构化结果翻译成一句能照做的话。
- *
- * 三类必须分开（见 `LockVerifyResult`）：
- *   · `bad-credential` —— 密码错，重试有意义；
- *   · `account-issue` —— 账户过期/禁用/需改密码，重试也没用；
- *   · `verification-unavailable` / `unsupported` —— 环境不具备，用户没错。
- * 混成一句"验证失败"会让用户反复试一个正确的密码。
- *
- * 第二因素同理：`replayed`（刚用过，等 30 秒）与 `mismatch`（码不对）不能合并。
- */
 function describeFailure(reason: string | undefined, detail: string | undefined): string {
   switch (reason) {
     case 'bad-credential':
@@ -106,13 +55,11 @@ async function submit() {
   try {
     const result = await auth.unlock(password.value, secondFactor.value.trim())
     if (result.ok) {
-      // 明文立刻清掉：解锁成功后没有任何理由继续留着它们
       password.value = ''
       secondFactor.value = ''
       needSecondFactor.value = false
       return
     }
-    // 进入第二因素那一步：密码已对，保留密码（用户不必重输），清空验证码并聚焦
     if (result.reason === 'needs-second-factor') {
       needSecondFactor.value = true
       secondFactor.value = ''
@@ -122,13 +69,11 @@ async function submit() {
     }
     errorText.value = describeFailure(result.reason, result.message)
     if (needSecondFactor.value) {
-      // 码错：只清验证码，密码保留 —— 否则用户要为一个输错的 6 位数重打整串密码
       secondFactor.value = ''
       await nextTick()
       secondInputRef.value?.focus()
       return
     }
-    // 密码阶段失败：清空并重新聚焦
     password.value = ''
     await nextTick()
     inputRef.value?.focus()
@@ -137,15 +82,6 @@ async function submit() {
   }
 }
 
-/**
- * 捕获阶段吞掉键盘：除本组件的输入框内按键外，任何快捷键都不该触达业务逻辑。
- *
- * **必须先判断是否真的锁着**：本组件在 `App.vue` 里是常驻挂载的（锁屏要能在
- * 任何页面立刻盖上来，不能等路由切换），`onMounted` 里的监听也因此从应用启动
- * 的第一秒就生效。少了这道判断，未锁定时它会吞掉**全站每一个按键** ——
- * 表现是所有输入框（设置页的验证码、搜索框、聊天输入框…）都打不进字，
- * 而遮罩并没有出现，用户完全看不出是锁屏干的。
- */
 function swallowKeys(event: KeyboardEvent) {
   if (!auth.locked) return
   const target = event.target as Node | null
@@ -160,8 +96,6 @@ onMounted(() => {
   window.addEventListener('keydown', swallowKeys, true)
   void device.ensureReady()
   void nextTick(() => inputRef.value?.focus())
-  // 被动锁定：系统锁屏 / 休眠 / 恢复时主进程推一条信号（仅在已启用 2FA 时）。
-  // 挂在这里而不是 App.vue，是因为锁屏组件本来就是常驻单例，卸载才该退订。
   unsubscribeAutoLock = device.subscribeAutoLock(() => auth.lock())
 })
 
@@ -170,7 +104,6 @@ onUnmounted(() => {
   unsubscribeAutoLock()
 })
 
-// 重新锁定时清掉上次的残影（错误文案 / 残留密码）
 watch(
   () => auth.locked,
   (locked) => {
@@ -229,8 +162,6 @@ watch(
           >
         </label>
 
-        <!-- 第二因素：只在该账户启用了 2FA 时出现（主进程回 needs-second-factor）。
-             此时密码已经验过，用户只需补一个验证码 —— 所以密码框保留、不清空。 -->
         <template v-if="needSecondFactor">
           <p class="lock-hint lock-hint--second">
             {{ t('auth.lock_second_factor_hint') }}
@@ -279,9 +210,6 @@ watch(
 </template>
 
 <style scoped>
-/* 层级：`--z-takeover`（2000）是全站最高的语义层。
-   锁屏必须盖住一切 —— 包括 Super-agent 接管遮罩，否则"接管中锁屏"会出现
-   两层遮罩叠着、下面那层还能被点到。 */
 .lock-overlay {
   position: fixed;
   inset: 0;
@@ -291,7 +219,6 @@ watch(
   justify-content: center;
   padding: 24px;
   background: var(--bg-page);
-  /* 不许点透：这是"挡"，不是"提示" */
   cursor: not-allowed;
 }
 
@@ -320,8 +247,6 @@ watch(
   color: var(--text-secondary);
 }
 
-/* 第二因素的说明比首屏提示更靠下，且需要与上方密码框拉开距离，
-   否则两段文字会挤在一起看不出"这是第二步"。 */
 .lock-hint--second {
   margin-block-start: 14px;
   color: var(--text-tertiary);

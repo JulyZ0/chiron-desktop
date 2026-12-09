@@ -1,10 +1,3 @@
-// Package weixin 实现微信 iLink Bot 适配器。
-// 参考 Hermes Agent 的 weixin adapter：
-// - getupdates 长轮询
-// - sendmessage / sendtyping
-// - context_token 持久化
-// - 二维码登录
-// - DM allowlist（默认只对 allowlist 内用户开放 DM；群聊默认关闭）
 package weixin
 
 import (
@@ -48,7 +41,6 @@ const (
 	weixinMsgTypeBot    = 2
 	weixinMsgStateDone  = 2
 
-	// maxWeixinMediaBytes 与 IM 网关/引擎的入站附件上限一致。
 	maxWeixinMediaBytes = 20 * 1024 * 1024
 
 	weixinHTTPTimeout = 30 * time.Second
@@ -56,7 +48,6 @@ const (
 
 var weixinHTTPClient = &http.Client{Timeout: weixinHTTPTimeout}
 
-// ilinkUpdate 微信 iLink getupdates 返回的更新消息。
 type ilinkUpdate struct {
 	UpdateID   int64  `json:"update_id"`
 	UpdateType string `json:"update_type"`
@@ -70,20 +61,16 @@ type ilinkUpdate struct {
 		} `json:"from"`
 		Text      string `json:"text"`
 		Timestamp int64  `json:"timestamp"`
-		// Mentioned / AtUsers 是部分 iLink 版本携带的结构化 @ 标记；
-		// 缺失时适配器退化为检查正文是否包含 "@"。
 		Mentioned bool     `json:"mentioned"`
 		AtUsers   []string `json:"at_users"`
 	} `json:"message"`
 }
 
-// ilinkItem 是 iLink 消息 item_list 的一项（文本 / 图片 / 文件）。
 type ilinkItem struct {
 	Type     int `json:"type"`
 	TextItem struct {
 		Text string `json:"text"`
 	} `json:"text_item"`
-	// 不同 iLink 版本把媒体字段放在顶层或 *_item 子对象里，这里都接住。
 	URL       string          `json:"url"`
 	FileName  string          `json:"file_name"`
 	ImageItem *ilinkMediaItem `json:"image_item"`
@@ -107,7 +94,6 @@ type ilinkMessage struct {
 	ChatRoomID   string      `json:"chat_room_id"`
 	ContextToken string      `json:"context_token"`
 	MsgType      int         `json:"msg_type"`
-	// Mentioned / AtUsers 见 ilinkUpdate.Message 的同名字段。
 	Mentioned bool        `json:"mentioned"`
 	AtUsers   []string    `json:"at_users"`
 	ItemList  []ilinkItem `json:"item_list"`
@@ -145,7 +131,6 @@ func (s *ilinkString) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("ilink string: expected string or number, got %s", string(data))
 }
 
-// adapter 微信适配器实现。
 type adapter struct {
 	cfg    config.WeixinBotConfig
 	logger *slog.Logger
@@ -159,16 +144,13 @@ type adapter struct {
 	pollReadyOnce sync.Once
 	lastPollLog   time.Time
 
-	// fetchMedia 覆盖入站附件下载（测试注入）；nil 时用 fetchWeixinMedia。
 	fetchMedia func(ctx context.Context, url string) ([]byte, string, error)
 }
 
-// New 创建微信 Bot 适配器。
 var weixinDataRoot string
 
 func dataRoot() string { return weixinDataRoot }
 
-// SetDataRoot 由设置页/登录流程注入 Chiron 的数据目录，避免适配器依赖 Reasonix 的用户目录。
 func SetDataRoot(root string) { weixinDataRoot = root }
 
 func New(cfg config.WeixinBotConfig, logger *slog.Logger) bot.Adapter {
@@ -217,14 +199,11 @@ func (a *adapter) Messages() <-chan bot.InboundMessage {
 	return a.msgCh
 }
 
-// SendText sends one plain text message to a saved Weixin iLink conversation.
-// It is used by desktop settings as an actual connection test.
 func SendText(ctx context.Context, cfg config.WeixinBotConfig, chatID, text string) (bot.SendResult, error) {
 	a := &adapter{cfg: cfg, logger: slog.Default().With("platform", "weixin"), contextTokens: make(map[string]string)}
 	return a.sendMessage(ctx, bot.OutboundMessage{ChatID: chatID, Text: text})
 }
 
-// token 从环境变量获取微信 token。
 func (a *adapter) token() string {
 	if token := strings.TrimSpace(a.cfg.Token); token != "" {
 		return token
@@ -247,7 +226,6 @@ func (a *adapter) tokenMissingError() error {
 	return fmt.Errorf("weixin token is not configured; complete QR login in settings first")
 }
 
-// apiBase 返回 API base URL。
 func (a *adapter) apiBase() string {
 	if a.cfg.APIBase != "" {
 		return a.cfg.APIBase
@@ -364,9 +342,7 @@ func ilinkGET(ctx context.Context, baseURL, endpoint string) (map[string]any, er
 	return out, nil
 }
 
-// pollLoop 长轮询获取更新。
 func (a *adapter) pollLoop(ctx context.Context) {
-	// 启动时短暂等待让登录完成
 	if !bot.SleepCtx(ctx, 2*time.Second) {
 		return
 	}
@@ -389,7 +365,6 @@ func (a *adapter) pollLoop(ctx context.Context) {
 			a.handleUpdate(upd)
 		}
 
-		// 没有更新时短暂等待
 		if len(updates) == 0 {
 			if !bot.SleepCtx(ctx, 500*time.Millisecond) {
 				return
@@ -398,7 +373,6 @@ func (a *adapter) pollLoop(ctx context.Context) {
 	}
 }
 
-// getUpdates 调用微信 iLink getupdates API。
 func (a *adapter) getUpdates(ctx context.Context) ([]ilinkUpdate, error) {
 	tok := a.token()
 	if tok == "" {
@@ -479,7 +453,6 @@ func (a *adapter) logPollHealth(result ilinkResponse) {
 		"timeout_ms", result.LongpollingTimeoutMs)
 }
 
-// handleUpdate 处理单条微信更新消息。
 func (a *adapter) handleUpdate(upd ilinkUpdate) {
 	if upd.UpdateType != "message" {
 		a.logger.Info("weixin update ignored", "reason", "non_message", "update_type", upd.UpdateType)
@@ -537,7 +510,6 @@ func (a *adapter) handleIlinkMessage(m ilinkMessage) {
 		text = stripLeadingWeixinMention(text)
 	}
 	if unsupported && text == "" && len(media) == 0 {
-		// 平台只给了无法识别的非文本项：给用户一条可读提示，而不是静默丢弃。
 		text = "[收到一条暂不支持的微信消息类型]"
 	}
 	if text == "" && len(media) == 0 {
@@ -565,8 +537,6 @@ func (a *adapter) handleIlinkMessage(m ilinkMessage) {
 	}
 }
 
-// weixinMentioned 判断群聊消息是否 @ 了机器人。iLink 没有统一的 @ 列表，
-// 因此优先用结构化字段，缺失时退化为正文包含 "@"。
 func weixinMentioned(mentioned bool, atUsers []string, text string) bool {
 	if mentioned || len(atUsers) > 0 {
 		return true
@@ -574,8 +544,6 @@ func weixinMentioned(mentioned bool, atUsers []string, text string) bool {
 	return strings.Contains(text, "@")
 }
 
-// stripLeadingWeixinMention 去掉群聊正文开头的 "@xxx"（机器人昵称未知，
-// 只剥离第一个 @词元）。
 func stripLeadingWeixinMention(text string) string {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "@") {
@@ -606,8 +574,6 @@ func extractIlinkText(items []ilinkItem) string {
 	return strings.TrimSpace(strings.Join(out, "\n"))
 }
 
-// parseIlinkItems 把 item_list 拆成文本与统一的 InboundMedia 通道。
-// 返回 unsupported=true 表示出现了既无文本也无下载地址的项（调用方给出提示）。
 func (a *adapter) parseIlinkItems(items []ilinkItem) (string, []bot.InboundMedia, bool) {
 	text := extractIlinkText(items)
 	media := make([]bot.InboundMedia, 0)
@@ -648,7 +614,6 @@ func ilinkItemMedia(item ilinkItem) (string, string) {
 	return strings.TrimSpace(item.URL), strings.TrimSpace(item.FileName)
 }
 
-// deferredMedia 构造延迟下载的入站媒体；失败时保留可读 FailureText。
 func (a *adapter) deferredMedia(rawURL, name string, isImage bool, failureText string) bot.InboundMedia {
 	mimeType := ""
 	if isImage {
@@ -673,7 +638,6 @@ func (a *adapter) deferredMedia(rawURL, name string, isImage bool, failureText s
 	}
 }
 
-// fetchWeixinMedia 下载 iLink 附件 URL。只允许 HTTPS。
 func fetchWeixinMedia(ctx context.Context, rawURL string) ([]byte, string, error) {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil {
@@ -743,7 +707,6 @@ func firstNonEmptyString(vals ...string) string {
 	return ""
 }
 
-// sendMessage 使用微信 iLink sendmessage API 发送消息。
 func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot.SendResult, error) {
 	tok := a.token()
 	if tok == "" {
@@ -805,7 +768,6 @@ func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot
 	return bot.SendResult{MessageID: string(result.MessageID)}, nil
 }
 
-// sendTyping 发送"正在输入"状态。
 func (a *adapter) sendTyping(ctx context.Context, chatID string) error {
 	tok := a.token()
 	if tok == "" {

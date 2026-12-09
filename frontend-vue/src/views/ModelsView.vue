@@ -1,19 +1,4 @@
 <script setup lang="ts">
-/**
- * 模型配置：决定 `/chat` 的模型下拉里**能选到什么**。
- *
- * 背景：`/v1/models` 只返回 `llm_models` 里 `enabled` 的行，而这些行平时靠**模型发现**
- * （按 provider 的 keyset 实时拉取 /models 写入）维护。一旦发现不成功（provider 不提供
- * /models、UA 被拦、网络不通），下拉就是空的 —— 此前前端又没有任何配置入口，
- * 于是"切不了模型"。本页提供三件事：
- *   1. 看到当前有哪些模型行（含被禁用的）；
- *   2. 启用/禁用、改上下文窗口、删除；
- *   3. **手动添加**模型（发现失败时的兜底），或点「重新发现」让后端再拉一次。
- *
- * 2026-10-22 增强：分组（provider → 名称前缀）+ 折叠 + 批量开关。
- * 动因是聚合型 provider（openrouter / siliconflow / 本地 ollama）一个 provider 下挂着
- * 几百个模型，平铺列表里"把某一族全部关掉"要点几百次；现在一次勾选、一次提交。
- */
 import { computed, onMounted, ref, watch } from 'vue'
 import { Button, Checkbox, Input, InputNumber, Modal, Popconfirm, Select, Switch, Tag, message } from 'ant-design-vue'
 import { DeleteOutlined, DownOutlined, PlusOutlined, ReloadOutlined, RightOutlined, SearchOutlined } from '@ant-design/icons-vue'
@@ -47,8 +32,6 @@ const addOpen = ref(false)
 const saving = ref(false)
 const draft = ref({ provider: '', name: '', display_name: '', context_window: 0 })
 
-// ── 折叠状态（持久化）──
-// 存抽象键而不是索引：模型发现会随时增删行，按下标记折叠态会错位。
 const COLLAPSE_STORAGE_KEY = 'modelsView:collapsed:v1'
 const collapsed = ref<Set<string>>(readCollapsed())
 
@@ -66,13 +49,10 @@ watch(collapsed, (next) => {
   try {
     localStorage.setItem(COLLAPSE_STORAGE_KEY, JSON.stringify([...next]))
   } catch {
-    // 隐私模式 / 配额满：折叠态存不下不影响使用，静默降级为"本次会话内有效"
   }
 })
 
-// ── 选择状态 ──
 const selectedIds = ref<Set<string>>(new Set())
-/** 正在提交的方向；空串表示没有批量操作在跑（两个按钮据此各显示各的 loading） */
 const batchPending = ref<'' | 'enable' | 'disable'>('')
 
 const filtered = computed(() => {
@@ -85,7 +65,6 @@ const filtered = computed(() => {
 const groups = computed(() => groupModelsByProvider(filtered.value))
 const enabledCount = computed(() => models.value.filter(m => m.enabled).length)
 
-/** 搜索时**忽略**折叠状态：命中的组却因折叠而看不见，会被当成"没搜到" */
 const searching = computed(() => keyword.value.trim() !== '')
 function isHidden(key: string): boolean {
   return !searching.value && collapsed.value.has(key)
@@ -106,7 +85,6 @@ function collapseAll() {
   const keys: string[] = []
   for (const g of groups.value) {
     keys.push(g.key)
-    // 只有一个子组时不渲染子组标题，也就无所谓它的折叠态
     if (g.subgroups.length > 1) for (const s of g.subgroups) keys.push(s.key)
   }
   collapsed.value = new Set(keys)
@@ -116,7 +94,6 @@ function idsOf(items: AdminModel[]): string[] {
   return items.map(m => m.id)
 }
 
-/** 三态：全选 / 部分选中 / 全不选。空集合一律当"未选"，避免空组显示成已全选 */
 function selectState(ids: string[]): { checked: boolean; indeterminate: boolean } {
   if (!ids.length) return { checked: false, indeterminate: false }
   let hit = 0
@@ -133,7 +110,6 @@ function setSelection(ids: string[], selected: boolean) {
   selectedIds.value = next
 }
 
-/** 反选：这一批里已选的去掉、没选的加上（组内取补） */
 function invertSelection(ids: string[]) {
   const next = new Set(selectedIds.value)
   for (const id of ids) {
@@ -147,10 +123,6 @@ function clearSelection() {
   selectedIds.value = new Set()
 }
 
-/**
- * 分组视图：把复选框的三态在 computed 里算好，避免模板里对每个组重复扫描一遍
- * （几百行 × 每次重渲染 × 每组两次调用）。
- */
 const groupViews = computed(() => groups.value.map(g => ({
   ...g,
   state: selectState(idsOf(g.models)),
@@ -168,8 +140,6 @@ async function load() {
   error.value = false
   try {
     models.value = await listAdminModels()
-    // 选中集里可能留着一批已经不存在（被重新发现清掉、或别处删除）的 id，
-    // 它们会悄悄把"已选 N 项"顶高、还会混进批量请求里，这里顺手剔掉。
     const alive = new Set(models.value.map(m => m.id))
     if ([...selectedIds.value].some(id => !alive.has(id))) {
       selectedIds.value = new Set([...selectedIds.value].filter(id => alive.has(id)))
@@ -190,7 +160,6 @@ async function loadProviders() {
   }
 }
 
-/** 「重新发现」：先打一次 /v1/models（后端按 keyset 实时拉取并写回 llm_models），再刷新列表 */
 async function rediscover() {
   loading.value = true
   try {
@@ -218,12 +187,6 @@ async function toggleEnabled(m: AdminModel, value: boolean) {
   }
 }
 
-/**
- * 批量启用/禁用：一次请求、一条 UPDATE。
- *
- * 成功后只**就地改写**本地行的 enabled，不整表重拉 —— 重拉会连折叠态之外的
- * 滚动位置、正在编辑的上下文窗口输入框一起冲掉。
- */
 async function applyBatch(enabled: boolean) {
   const ids = [...selectedIds.value]
   if (!ids.length || batchPending.value) return
@@ -269,9 +232,6 @@ async function add() {
       name: name.trim(),
       display_name: display_name.trim() || name.trim(),
       enabled: true,
-      // 只有管理员真填了才传：不传 ⇒ 后端当"未知"存 0，
-      // 等 provider 上报真实窗口后再由模型发现纠正。此前这里兜底 128000，
-      // 于是每个手动添加的模型都带着一个凭空的分母。
       ...(context_window > 0 ? { context_window } : {}),
     })
     addOpen.value = false
@@ -631,7 +591,6 @@ onMounted(async () => {
 .mv-actions { display: flex; align-items: center; gap: 8px; }
 .mv-search { width: 220px; }
 
-/* 批量操作条：贴在表头之上，选中的是"当前筛选结果" */
 .mv-toolbar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   padding: 8px 10px; margin-bottom: 8px;
@@ -641,7 +600,6 @@ onMounted(async () => {
 .mv-picked { font-size: var(--fs-sm); color: var(--text-tertiary); }
 .mv-grow { flex: 1; }
 
-/* 行 = CSS grid：分组后每组各自成块，用 grid 而不是多个 <table> 才能保持列对齐 */
 .mv-row {
   display: grid;
   grid-template-columns: 32px minmax(160px, 1fr) minmax(120px, 1fr) 150px 68px 44px;
@@ -654,8 +612,6 @@ onMounted(async () => {
 .mv-row-head { color: var(--text-tertiary); font-size: var(--fs-sm); font-weight: var(--fw-medium); border-bottom: var(--hairline-width) solid var(--border-subtle); }
 .mv-name { font-family: var(--font-mono, monospace); overflow-wrap: anywhere; }
 .mv-display { color: var(--text-secondary); overflow-wrap: anywhere; }
-/* 失活行（CDS v2 §2.2）：文字降级，而行内的开关/输入框仍保持满亮度 ——
-   它们是"为什么这行是灰的"的操作入口。 */
 .mv-row.row-dimmed .mv-name,
 .mv-row.row-dimmed .mv-display { color: var(--text-tertiary); }
 .mv-op { display: flex; justify-content: flex-end; }
@@ -670,8 +626,6 @@ onMounted(async () => {
   padding: 2px 10px 2px 22px;
   border-bottom: var(--hairline-width) solid var(--border-subtle);
 }
-/* 组头里唯一可点的元素：折叠开关。用 <button> 而不是给 div 绑 @click，
-   键盘才能聚焦（见 scripts/check-a11y.mjs 的 R1）。 */
 .mv-toggle {
   display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
   padding: 4px 0; margin: 0;

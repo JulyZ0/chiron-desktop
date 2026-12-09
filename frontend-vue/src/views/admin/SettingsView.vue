@@ -157,7 +157,6 @@ function errorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : t('errors.unknown_error')
 }
 
-/** 只覆盖后端契约里已有的键，未返回的键继续使用本地默认值。 */
 function mergeConfig<T extends object>(target: T, saved: Record<string, unknown>): void {
   const writable = target as Record<string, unknown>
   for (const key of Object.keys(target)) {
@@ -217,7 +216,6 @@ async function loadData(): Promise<void> {
   cacheBaseline.value = clone(cacheConfig.value)
 }
 
-/** 每个 Tab 只加载一次；失败后可显式重试，切换离开再回来不会重复请求。 */
 async function loadTab(tab: SettingsTabKey, retry = false): Promise<void> {
   if (loadedTabs.value.has(tab) || tabLoading[tab] || (attemptedTabs.value.has(tab) && !retry)) return
   attemptedTabs.value = new Set([...attemptedTabs.value, tab])
@@ -349,7 +347,6 @@ async function saveMail(): Promise<void> {
       reply_to: snapshot.reply_to,
       base_url: snapshot.base_url,
       timeout_seconds: snapshot.timeout_seconds,
-      // 空串表示保持服务端密钥，绝不能作为默认值随表单提交。
       ...(snapshot.password ? { password: snapshot.password } : {}),
       ...(snapshot.api_key ? { api_key: snapshot.api_key } : {}),
     }

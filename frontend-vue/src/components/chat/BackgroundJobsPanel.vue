@@ -1,13 +1,4 @@
 <script setup lang="ts">
-/**
- * 后台任务面板：列出当前会话的 `run_in_background` 作业，实时更新状态，
- * 支持展开完整输出与终止。
- *
- * 数据来源有两条：
- *  - `job.started` / `job.settled` SSE 事件负责“状态变化立刻可见”；
- *  - `GET /v1/jobs?session_id=` 负责刷新后的恢复与命令/输出预览。
- * 两者都按会话隔离，面板只读当前会话。
- */
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Button, Empty, Modal, Spin, message } from 'ant-design-vue'

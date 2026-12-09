@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 从媒体库选择文件 —— agent/对话侧的媒体库联动入口。
- *
- * 数据源：GET /v1/media（与「媒体库」页面同一份 media_assets 数据）。
- * 选中后换取短时效签名 URL，并转换为 ChatAttachment 交给输入框发送。
- */
 import { ref, computed, watch } from 'vue'
 import { Modal, Input, Select, Table, Empty, Spin, message } from 'ant-design-vue'
 import { api, resolveMediaUrl } from '../../api'
@@ -14,7 +8,6 @@ import type { ChatAttachment } from './chat-types'
 
 import { useI18n } from 'vue-i18n'
 
-// H64：与 MessageItem 同一份策略（selfOrigin + 显式配置的对象存储 origin）。
 const ATTACHMENT_URL_POLICY = {
   selfOrigin: typeof window !== 'undefined' ? window.location?.origin : '',
   trustedOrigins: String(import.meta.env.VITE_MEDIA_TRUSTED_ORIGINS || '')
@@ -98,17 +91,12 @@ async function handleOk() {
   try {
     const attachments: ChatAttachment[] = []
     for (const r of picked) {
-      // 私有对象需换取短时效签名 URL；解析失败时回退原 file_url
       let url = r.file_url
       try {
         const signed = await resolveMediaUrl({ id: r.id, file_url: r.file_url })
         if (signed) url = signed
       } catch {
-        // 静默：保留原 URL
       }
-      // H64：写进附件前再校验一次来源与协议。渲染侧（MessageItem）也会校验，
-      // 这里是**同一条策略的第二个入口** —— 附件对象还会被复制/转存/发到别处，
-      // 脏 URL 不该在数据结构里流通。
       url = sanitizeAttachmentUrl(url, ATTACHMENT_URL_POLICY)
       const mime = r.mime_type || ''
       attachments.push({

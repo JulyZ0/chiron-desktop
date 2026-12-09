@@ -22,7 +22,6 @@ func init() {
 	statusCmd.Flags().StringVarP(&statusAddr, "addr", "a", "http://localhost:8080", "Service address")
 }
 
-// ServiceStatus represents the status response from a Chiron service.
 type ServiceStatus struct {
 	Status   string            `json:"status"`
 	Version  string            `json:"version"`
@@ -45,7 +44,6 @@ func runStatus(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to decode response: %w", err)
 	}
 
-	// Print status
 	fmt.Printf("chiron Service Status\n")
 	fmt.Printf("=====================\n")
 	fmt.Printf("Status:    %s\n", status.Status)

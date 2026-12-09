@@ -6,12 +6,6 @@ import { Alert, Tag } from 'ant-design-vue'
 import type { MonitorSectionMeta } from '@/api/admin'
 import { fmtDateTime } from './format'
 
-/**
- * 区块体检条：状态 + 采集口径 + 具体失败组件。
- *
- * 为什么把 errors 摊开显示而不是只写"部分数据不可用"：排障的人需要立刻知道
- * 是 redis 还是 postgres 还是引擎，处置完全不同（重启组件 / 改配置 / 等引擎起来）。
- */
 const props = defineProps<{ meta: MonitorSectionMeta }>()
 
 const { t } = useI18n()

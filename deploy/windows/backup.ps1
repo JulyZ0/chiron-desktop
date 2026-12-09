@@ -1,18 +1,3 @@
-<#
-.SYNOPSIS
-  Consistent offline backup of Chiron desktop data.
-
-.DESCRIPTION
-  The data directory (%APPDATA%\gh_JulyZ0_chiron) contains embedded
-  PostgreSQL/Redis data, config, logs and components. Copying PGDATA while the
-  app is running yields a corrupt snapshot, so this script refuses by default
-  when Chiron is running. Use -Force only inside a maintenance window (the DB
-  will need crash recovery after restore).
-
-  APP_SECRET / KMS_KEK_KEYS are not included (or must not be relied on from the
-  data dir). Escrow them separately, otherwise encrypted settings and provider
-  keys cannot be decrypted after restore.
-#>
 [CmdletBinding()]
 param(
   [string]$BackupDir = (Join-Path $env:USERPROFILE "ChironBackups"),

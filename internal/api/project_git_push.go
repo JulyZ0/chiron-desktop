@@ -1,18 +1,3 @@
-// project_git_push.go —— 受控 push（N8）。
-//
-// ## 边界
-//
-// 只做**人触发、当前分支、无 force、无 tag/delete** 的 push。分支与远端都由服务端
-// 从仓库里读，请求体只能选 `remote` 名与 `credential_id` —— 客户端不能指定 URL、
-// 分支或 refspec。凭据只在服务端解密，交给受控的 git 子进程。
-//
-// ## 为什么不能复用 gitWrite
-//
-// `gitWrite` 的 env 是固定白名单，且 `gitEnv()` 会主动剥掉 `GIT_ASKPASS` /
-// `GIT_SSH_COMMAND`；push 需要这两个，但只允许本文件构造。除此之外，仓库自带的
-// `.git/config` 还能指定 `credential.helper`、`core.sshCommand`、`http.sslVerify=false`
-// —— 这些在 push 场景下都可能把凭据交给别的程序或明文发出去。这里逐项用 `-c` 覆写，
-// 并把远端 URL 也换成服务端解析出的、无 userinfo 的地址。
 package api
 
 import (
@@ -39,7 +24,6 @@ import (
 
 const (
 	gitPushTimeout = 120 * time.Second
-	// push 比 commit 慢一个量级（网络 + 远端钩子），锁必须覆盖整段。
 	gitPushLockTTL = 10 * time.Minute
 )
 
@@ -72,17 +56,12 @@ func (h *ProjectGitDeliveryHandler) RegisterRoutes(mux *http.ServeMux, authMW, r
 	h.RegisterPRRoutes(mux, authMW, rlMW)
 }
 
-// ── 远端 ──
 
 type gitRemoteInfo struct {
 	Name string `json:"name"`
 	URL  string `json:"url"`
 	Host string `json:"host"`
-	// Scheme 是 https / ssh；不支持的远端不会出现在可推送列表里，但仍然返回，
-	// 让界面能解释"为什么这个 remote 不能推"。
 	Scheme string `json:"scheme"`
-	// EmbeddedCredentials 表示 URL 里带了 userinfo（可能含密码）。push 会拒绝，
-	// 界面需要提示用户清理 git config。
 	EmbeddedCredentials bool `json:"embedded_credentials"`
 }
 
@@ -124,7 +103,6 @@ func listGitRemotes(ctx context.Context, root string) ([]gitRemoteInfo, error) {
 	return remotes, nil
 }
 
-// ── push ──
 
 type projectGitPushRequest struct {
 	Remote       string `json:"remote"`
@@ -147,7 +125,6 @@ func (h *ProjectGitDeliveryHandler) Push(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if claims.APIKey {
-		// push 是"把代码写到外部"的高风险动作，必须交互式会话。
 		Forbidden(w, "git push requires interactive login")
 		return
 	}
@@ -225,7 +202,6 @@ func (h *ProjectGitDeliveryHandler) Push(w http.ResponseWriter, r *http.Request)
 			reason = "git push failed"
 		}
 		auditGitPush(r, claims, loc.ID, remote, branch, credID, target.Host, false, reason)
-		// 不把 git 的原始 stderr 整段回给页面：里面可能有远端返回的凭证提示。
 		JSONWithCode(w, http.StatusConflict, CodeGitPushFailed, nil, reason)
 		return
 	}
@@ -296,7 +272,6 @@ func (h *ProjectGitDeliveryHandler) touchCredential(ctx context.Context, credID 
 		credID, smTenantID(claims), claims.UserID)
 }
 
-// ── 计划 ──
 
 type gitPushPlan struct {
 	args    []string
@@ -312,11 +287,6 @@ func buildPushPlan(
 	if err != nil {
 		return gitPushPlan{}, err
 	}
-	// 用 -c 覆写 remote URL：仓库里可能带 userinfo（含密码），直接 push 会把
-	// 它交给远端；这里换成服务端解析出的、无 userinfo 的地址。
-	//
-	// SSH 还要把**凭据里的用户名**放回 URL（GitHub/GitLab 要求 `git@`）：
-	// parseGitRemoteURL 刻意剥掉 userinfo，避免把仓库里的密码带出去。
 	safeURL := target.SanitizedURL
 	if target.Scheme == "ssh" && cred.Username != "" {
 		safeURL = "ssh://" + url.User(cred.Username).String() + "@" + target.Host + "/" + target.Path
@@ -329,9 +299,6 @@ func buildPushPlan(
 
 	env := map[string]string{
 		"GIT_TERMINAL_PROMPT": "0",
-		// 不读用户全局/系统 git 配置：全局 credential.helper、url.*.insteadOf、
-		// http.* 都可能在 push 时执行程序或改写目标。仓库本地配置仍需读（remote
-		// 定义在那里），所以只隔离 global/system 两层。
 		"GIT_CONFIG_GLOBAL": os.DevNull,
 		"GIT_CONFIG_SYSTEM": os.DevNull,
 	}
@@ -352,8 +319,6 @@ func buildPushPlan(
 		return gitPushPlan{args: args, env: env, cleanup: cleanup}, nil
 	}
 
-	// SSH：临时目录 0700，私钥 0600；带 passphrase 时先在内存里解出来再写临时文件，
-	// 避免依赖 ssh 的 askpass（Windows OpenSSH 对 SSH_ASKPASS 支持不一致）。
 	tmpDir, err := os.MkdirTemp("", "chiron-push-")
 	if err != nil {
 		return gitPushPlan{}, err
@@ -390,7 +355,6 @@ func buildPushPlan(
 	return gitPushPlan{args: args, env: env, cleanup: cleanup}, nil
 }
 
-// gitPushOverrides 在 N5 写覆盖之上补齐 push 专属的配置隔离。
 func gitPushOverrides(ctx context.Context, root string) ([]string, error) {
 	overrides, err := gitWriteOverrides(ctx, root)
 	if err != nil {
@@ -406,8 +370,6 @@ func gitPushOverrides(ctx context.Context, root string) ([]string, error) {
 		"-c", "protocol.https.allow=always",
 		"-c", "protocol.ssh.allow=always",
 	)
-	// 仓库本地配置里任何 credential.* / http.* / protocol.* / core.sshCommand /
-	// core.askPass 都可能改写上述默认；逐项用空值覆写（-c 优先级高于仓库 config）。
 	for _, key := range localGitConfigKeys(ctx, root, `^(credential|http|protocol)\.`) {
 		overrides = append(overrides, "-c", key+"=")
 	}
@@ -436,7 +398,6 @@ func localGitConfigKeys(ctx context.Context, root, pattern string) []string {
 	return keys
 }
 
-// gitAskpassCommand 返回可执行文件路径；测试可替换。
 var gitAskpassCommand = func() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -445,7 +406,6 @@ var gitAskpassCommand = func() (string, error) {
 	return exe, nil
 }
 
-// ── 远端 URL 解析 ──
 
 type gitRemoteTarget struct {
 	Scheme              string
@@ -486,7 +446,6 @@ func currentGitBranch(ctx context.Context, root string) (string, error) {
 	if branch == "" || branch == "HEAD" {
 		return "", errGitDetachedHead
 	}
-	// 分支名最终会进 argv；用 git 自己的校验挡住以 `-` 开头/含控制字符的名字。
 	if _, err := gitRead(ctx, root, "check-ref-format", "--branch", branch); err != nil {
 		return "", fmt.Errorf("%w: invalid branch name", errGitDetachedHead)
 	}
@@ -540,7 +499,6 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 		}
 		host = authority
 	default:
-		// scp-like: [user@]host:path
 		colon := strings.Index(raw, ":")
 		if colon <= 0 {
 			return gitRemoteTarget{}, fmt.Errorf("%w: not an https/ssh remote", errGitRemoteInvalid)
@@ -568,7 +526,6 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 	}
 	embedded := false
 	if userinfo != "" {
-		// 用户名本身不泄露秘密；但 `user:pass@` 一定是需要清理的。
 		if strings.Contains(userinfo, ":") {
 			embedded = true
 		}
@@ -576,8 +533,6 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 	if embedded {
 		return gitRemoteTarget{}, errGitEmbeddedCreds
 	}
-	// 重建一个**无 userinfo** 的 URL；https 保留原样即可（没有 userinfo），
-	// ssh 用 `ssh://host/path` 形式，用户名由凭据承担。
 	sanitized := raw
 	if scheme == "ssh" && strings.HasPrefix(lower, "ssh://") {
 		sanitized = "ssh://" + host + "/" + repoPath
@@ -593,7 +548,6 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 
 func sanitizeRemoteForDisplay(raw string) string {
 	if at := strings.LastIndex(raw, "@"); at >= 0 {
-		// 只保留 host 之后的部分，隐去 userinfo（可能含密码）。
 		return raw[at+1:]
 	}
 	return raw
@@ -622,7 +576,6 @@ func containsString(list []string, value string) bool {
 	return false
 }
 
-// ── 脱敏 ──
 
 func pemEncode(block *pem.Block) []byte {
 	return pem.EncodeToMemory(block)
@@ -642,7 +595,6 @@ func redactGitOutput(raw string, secret gitCredentialSecret) string {
 	out = regexp.MustCompile(`(?i)(gh[pousr]_[A-Za-z0-9]{16,}|glpat-[A-Za-z0-9_-]{16,})`).ReplaceAllString(out, "***")
 	out = regexp.MustCompile(`(?i)(authorization:\s*)(\S+)`).ReplaceAllString(out, "$1***")
 	out = regexp.MustCompile(`(?i)(https?://)([^/@\s]+)@`).ReplaceAllString(out, "$1***@")
-	// 只留最后 4KB：远端可能回一大段提示；错误原因通常在末尾。
 	if len(out) > 4096 {
 		out = out[len(out)-4096:]
 	}

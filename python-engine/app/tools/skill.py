@@ -1,19 +1,3 @@
-"""Skill tools (skill_list / skill_install / skill_generate / skill_discover) 注册到本地工具注册表。
-
-实现对标 Go `internal/skill/tools.go`，使用磁盘 SkillStore 作为后端。
-
-## 多租户 / 用户级隔离 + 租户共享层
-
-- 运行时工具链从 app.tools.context（contextvars，AgentRuntime 注入）读取
-  user_id / tenant_id，按与 API 层（app/api/skills.py）相同的规则构造 store：
-  查找执行沿 `data/skills/{tenant_id}/{user_id}/` → `data/skills/{tenant_id}/_shared/`
-  （租户共享层）→ `data/skills/_shared/`（全局共享）三级，取第一个命中
-  （SkillStore.get 内部实现，见 app/skill/store.py）；写（install/generate）默认
-  user 私有目录。无身份（未登录 / 系统任务）→ `data/skills/_shared/`。
-- 函数签名保持兼容：调用方不传身份时行为与历史一致（共享目录）。
-- 身份段非法（路径穿越）时回退共享目录并告警，避免工具调用中断。
-"""
-
 from __future__ import annotations
 
 import json
@@ -29,18 +13,10 @@ from app.tools.registry import registry
 logger = logging.getLogger(__name__)
 
 _skill_root = os.getenv("SKILL_STORE_PATH", os.path.join(".", "data", "skills"))
-#: 无显式 root → 按身份解析；模块加载时无上下文，即为共享目录（含旧目录迁移）。
-#:
-#: **必须惰性构造**：`SkillStore.__init__` 会 `mkdir` 存储根，而这里的默认根是
-#: **相对 cwd** 的 `./data/skills`。打包态的引擎源码在 `Program Files\Chiron\resources\
-#: python-engine`（只读），模块级构造于是把"导入 app 包"这一步变成一次写盘 ——
-#: 结果是 `import app.tools` 直接抛 `PermissionError: [WinError 5] 'data'`，
-#: 表现为"依赖装完了但引擎仍然无法导入"（真机事故）。导入期不碰磁盘是硬约束。
 _store: SkillStore | None = None
 
 
 def _shared_store() -> SkillStore:
-    """共享（无身份）store：首次真正用到时才构造，构造时才会 mkdir 存储根。"""
     global _store
     if _store is None:
         _store = SkillStore()
@@ -48,11 +24,6 @@ def _shared_store() -> SkillStore:
 
 
 def _get_store() -> SkillStore:
-    """按当前运行上下文解析身份 store；无身份 → 全局共享目录（模块级 _store）。
-
-    有身份时构造带 tenant/user 的 store：读/执行沿 user → 租户 _shared →
-    全局 _shared 查找（skill_run 依赖此找到团队共享技能），写默认 user 私有目录。
-    """
     from app.tools.context import get_tenant_id_int, get_user_id
 
     uid = get_user_id()
@@ -61,7 +32,6 @@ def _get_store() -> SkillStore:
         try:
             return SkillStore(tenant_id=tid, user_id=uid)
         except ValueError as e:
-            # 身份段非法（路径穿越防护失败）→ 回退共享目录，不中断工具调用
             logger.warning(
                 "skill store: invalid identity from context, fallback to shared: %s", e
             )
@@ -84,37 +54,20 @@ async def skill_list() -> dict[str, Any]:
     payload = []
     for s in skills:
         item = s.to_dict()
-        item["source"] = s.scope  # user/tenant/shared，标记团队共享技能
+        item["source"] = s.scope
         payload.append(item)
     return {
         "output": "\n".join(lines),
         "count": len(skills),
         "skills": payload,
-        # D5：把"这次加载遇到的问题"一并回传 —— 技能目录注入会把它汇总成
-        # `<skill_load_warnings>` 给模型看（否则坏技能只留在日志里，模型与用户都看不到）。
         "load_warnings": store.last_warnings,
     }
 
 
-#: 远程技能定义的体积上限（1MB）。install 与 discover **共用**同一入口，避免策略漂移。
 _SKILL_FETCH_MAX_BYTES = 1_048_576
 
 
 async def _fetch_skill_json(url: str) -> Any:
-    """从 URL 取回技能 JSON —— **install 与 discover 的唯一取回入口**。
-
-    A1 修复：此前只有 `skill_install` 做了 SSRF 校验与体积上限，`skill_discover`
-    却直接 `httpx.get(url)` —— 同一个参数两种判定，等于留了一条无校验的出网通道
-    （`skill_discover("http://169.254.169.254/latest/meta-data/")` 可打云元数据）。
-    收敛到同一入口后，两处的策略不可能再漂移。
-
-    局限（已修）：体积上限原先是**完整读取之后**判断的 —— 那只拦住"解析"，拦不住下行流量与内存
-    （一个 1GB 的响应照样会被整段收下）。现改为**流式**：边收边计数，越过上限**立即中止并关闭响应**。
-
-    Raises:
-        ValueError: SSRF 校验不通过（由 `assert_safe_url` 抛出）。
-        RuntimeError: 响应**在读取过程中**越过体积上限。
-    """
     from app.config import settings
     from app.tools.ssrf import assert_safe_url
 
@@ -131,7 +84,6 @@ async def _fetch_skill_json(url: str) -> Any:
                 total += len(chunk)
                 if total > _SKILL_FETCH_MAX_BYTES:
                     msg = f"remote skill payload too large (max {_SKILL_FETCH_MAX_BYTES} bytes)"
-                    # 直接抛出：`async with` 退出时会关闭响应，不再继续拉取剩余字节
                     raise RuntimeError(msg)
                 chunks.append(chunk)
     return json.loads(b"".join(chunks))
@@ -145,7 +97,7 @@ async def skill_install(
 
     try:
         if inline:
-            if len(inline) > 1_048_576:  # S5: 大小上限 1MB
+            if len(inline) > 1_048_576:
                 return {"error": "inline skill definition too large (max 1MB)"}
             data = json.loads(inline)
         elif file:
@@ -156,7 +108,6 @@ async def skill_install(
                 return {"error": "skill file too large (max 1MB)"}
             data = json.loads(safe_file.read_text(encoding="utf-8"))
         else:
-            # A1：SSRF 校验与体积上限收敛到 _fetch_skill_json（与 skill_discover 同源）
             payload = await _fetch_skill_json(url)
             if not isinstance(payload, dict):
                 return {"error": "remote skill definition must be a JSON object"}
@@ -166,7 +117,6 @@ async def skill_install(
     except Exception as e:
         return {"error": f"failed to load skill definition: {e}"}
 
-    # S5: 必填字段与 name 校验（防注入路径/覆盖平台保留名）
     name = data.get("name", "")
     if not name or not isinstance(name, str):
         return {"error": "skill name is required"}
@@ -197,13 +147,6 @@ async def skill_install(
 async def skill_generate(
     description: str, install: bool = False, name: str = ""
 ) -> dict[str, Any]:
-    """用 LLM 生成一份技能（D4）；`install=True` 时落盘为**目录型**技能（`SKILL.md`）。
-
-    校验不通过一律**拒绝**并给出原因（不执行、不静默落盘）；无 LLM 时明确报错。
-
-    实现委托给 `app/skill/generate.py` —— HTTP 端点 `/v1/skills/generate` 走的是同一条路径，
-    此前两份各自"拼 SkillDef"的假生成属于双实现漂移风险。
-    """
     from app.skill.generate import generate_skill_md
 
     outcome = await generate_skill_md(
@@ -235,8 +178,6 @@ async def skill_discover(url: str = "") -> dict[str, Any]:
 
     if url:
         try:
-            # A1：与 skill_install 共用同一取回入口（SSRF 校验 + 体积上限）。
-            # 此前这里是裸 httpx.get，是本项要修的缺陷。
             payload = await _fetch_skill_json(url)
             if not isinstance(payload, list):
                 return {"error": "remote skill catalog must be a JSON array"}
@@ -281,14 +222,6 @@ async def skill_discover(url: str = "") -> dict[str, Any]:
 
 
 async def skill_run(name: str, params: str | dict[str, Any] = "{}") -> dict[str, Any]:
-    """执行一个已安装的技能。
-
-    支持四种 exec 类型：
-    - prompt：渲染模板后调用 LLM 生成结果
-    - python：渲染代码后在工具沙箱（run_code，AST 静态检查 + tools 命名空间）中执行
-    - shell：渲染命令后在 sandbox（逃逸拦截 + 环境清理）中执行
-    - http：渲染 URL 后经 SSRF 防护抓取内容
-    """
     skill = _get_store().get(name)
     if not skill:
         return {"error": f"Skill not found: {name}"}
@@ -322,7 +255,6 @@ async def skill_run(name: str, params: str | dict[str, Any] = "{}") -> dict[str,
 def _render_template(
     source: str, params: dict[str, Any], parameters: list[dict[str, Any]]
 ) -> str:
-    """渲染模板：先注入参数默认值，再替换 {key} 占位符。"""
     merged: dict[str, Any] = {}
     for p in parameters or []:
         if "default" in p:
@@ -335,7 +267,6 @@ def _render_template(
 
 
 async def _run_prompt_skill(skill: SkillDef, params: dict[str, Any]) -> str:
-    """prompt 技能：渲染模板 → LLM 生成。"""
     from app.main import get_gateway
 
     try:
@@ -355,7 +286,6 @@ async def _run_prompt_skill(skill: SkillDef, params: dict[str, Any]) -> str:
 
 
 async def _run_python_skill(skill: SkillDef, params: dict[str, Any]) -> str:
-    """python 技能：渲染代码后在工具沙箱中执行（复用 run_code 的 AST 检查与 tools 命名空间）。"""
     from app.tools.run_code import run_code
 
     code = _render_template(skill.source, params, skill.parameters)
@@ -370,7 +300,6 @@ async def _run_python_skill(skill: SkillDef, params: dict[str, Any]) -> str:
 
 
 async def _run_shell_skill(skill: SkillDef, params: dict[str, Any]) -> str:
-    """shell 技能：渲染命令后在 sandbox 中执行（逃逸拦截 + 环境清理）。"""
     from app.tools.sandbox import run_in_sandbox
 
     command = _render_template(skill.source, params, skill.parameters)
@@ -388,7 +317,6 @@ async def _run_shell_skill(skill: SkillDef, params: dict[str, Any]) -> str:
 
 
 async def _run_http_skill(skill: SkillDef, params: dict[str, Any]) -> str:
-    """http 技能：渲染 URL 后经 SSRF 防护抓取内容。"""
     from app.config import settings
     from app.tools.ssrf import fetch_url_safe
 
@@ -408,7 +336,6 @@ registry.register(
     description="List all installed skills with their descriptions and versions.",
     parameters={"type": "object", "properties": {}},
     handler=skill_list,
-    # G15：只读技能清单；同文件的 skill_run 会真的执行技能，故不声明。
     concurrency_safe=True,
 )
 
@@ -462,7 +389,6 @@ registry.register(
         },
     },
     handler=skill_discover,
-    # G15：只读技能发现 ⇒ 可并发。
     concurrency_safe=True,
 )
 

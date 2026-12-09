@@ -1,20 +1,4 @@
 <script setup lang="ts">
-/**
- * 后台「分享管理」。
- *
- * 与用户态 `/v1/shares` 的区别：那个按 `user_id` 过滤（"我分享出去的"），
- * 这个按租户列出**所有用户**的有效分享 —— 运营处置场景（会话里带了不该公开的
- * 内容、被举报、员工离职）需要看见并直接掐断，而不必先知道是哪个会话。
- *
- * 只列有效分享：已撤销 / 已过期的链接点开就是 410，停在列表里没有处置价值。
- *
- * 本页新增两件事（P1-8 分享运营）：
- *  1. **访问统计**：24h / 累计 / 最近访问 + 详情面板里的 7 天迷你趋势图。
- *     趋势图用内联 SVG polyline 画，不引图表库 —— 为一张 40px 高的折线引入
- *     一个几百 KB 的依赖不划算，且它的坐标全是纯计算，没有交互需求。
- *  2. **批量撤销**：多选 + 就地二次确认（不是一行一个的 Modal 轰炸）。撤销一批
- *     链接是一次处置动作，服务端也只记一条汇总审计。
- */
 import { computed, onMounted, ref } from 'vue'
 import { Button, Checkbox, Empty, Input, Tag, message } from 'ant-design-vue'
 import type { TableColumnsType } from 'ant-design-vue'
@@ -42,12 +26,10 @@ const revokingId = ref('')
 const items = ref<AdminShareItem[]>([])
 const keyword = ref('')
 
-/** 批量撤销：选中项 + 二次确认 + 执行中。 */
 const selectedKeys = ref<string[]>([])
 const bulkConfirming = ref(false)
 const bulkRunning = ref(false)
 
-/** 详情面板（侧滑）。null = 关闭。 */
 const detail = ref<AdminShareItem | null>(null)
 
 const filtered = computed(() => {
@@ -63,12 +45,6 @@ const emptyText = computed(() =>
     ? t('admin.share_no_results')
     : t('admin.share_empty'))
 
-/**
- * 选中项里**仍然存在**的那部分。
- *
- * 列表会因刷新/撤销而变短，antd 的 rowSelection 不会自动裁掉已消失的 key ——
- * 不裁剪的话"已选 5 项"里可能混着 3 条已经不存在的分享，批量撤销会白白失败。
- */
 const selectedVisible = computed(() => {
   const alive = new Set(items.value.map(it => it.share_id))
   return selectedKeys.value.filter(id => alive.has(id))
@@ -82,23 +58,14 @@ const rowSelection = computed(() => ({
 }))
 
 function shareUrl(item: AdminShareItem): string {
-  // 服务端的 url 是权威值（桌面端 file:// 下 origin 不可用）；拿不到时按 origin 兜底。
   return resolveShareUrl(item.url, window.location.origin, item.share_id)
 }
 
-/** 时间列走统一入口：`toLocaleString()` 跟的是操作系统 locale，不是界面语言。 */
 function formatTime(value: string | null | undefined): string {
   if (!value) return '—'
   return formatDateTime(value, '—')
 }
 
-/**
- * 迷你趋势图的 polyline 坐标。
- *
- * 固定 viewBox（不按容器宽度重算）：面板宽度会变，按像素画反而会让折线在小屏上
- * 失真；这里用 160×36 的逻辑坐标 + `preserveAspectRatio="none"` 拉伸。
- * 全零时给一条贴底的直线（而不是空白）——"这 7 天没人看"本身是信息。
- */
 function sparkPoints(values: number[], width = 160, height = 36, pad = 3): string {
   if (!values.length) return ''
   const max = Math.max(1, ...values)
@@ -114,7 +81,6 @@ function sparkPoints(values: number[], width = 160, height = 36, pad = 3): strin
 
 const detailDaily = computed(() => detail.value?.daily ?? [])
 
-// 必须 computed：`t()` 在 setup 顶层只求值一次，切语言后表头会停在旧语言。
 const columns = computed<TableColumnsType>(() => [
   { title: t('admin.share_col_title'), dataIndex: 'title', key: 'title', ellipsis: true },
   { title: t('admin.share_col_owner'), dataIndex: 'user_email', key: 'user_email', width: 200, ellipsis: true },
@@ -132,7 +98,6 @@ async function load() {
   loadError.value = ''
   try {
     items.value = await listAdminShares()
-    // 选中集合以列表为准：刷新后不存在的 id 不该继续占着"已选 N 项"
     selectedKeys.value = selectedVisible.value
   } catch (err) {
     loadError.value = serverErrorMessage(err, t('admin.share_load_failed'))
@@ -142,10 +107,6 @@ async function load() {
   }
 }
 
-/**
- * Table 的 `#bodyCell` 把每行交成 `Record<string, any>`，不是我们的行类型。
- * 这里收敛成最小断言，免得在两个 handler 里各写一遍 as。
- */
 function asShare(record: Record<string, unknown>): AdminShareItem {
   return record as unknown as AdminShareItem
 }
@@ -170,8 +131,6 @@ async function revoke(record: Record<string, unknown>) {
   try {
     await revokeAdminShare(item.share_id)
     message.success(t('common.sharing_canceled'))
-    // 本地摘掉即可：重新拉全表会让"刚撤掉的那条"有一瞬间还在，
-    // 也白白多一次跨表查询。
     items.value = items.value.filter(it => it.share_id !== item.share_id)
     selectedKeys.value = selectedVisible.value
     if (detail.value?.share_id === item.share_id) detail.value = null
@@ -190,7 +149,6 @@ function closeDetail() {
   detail.value = null
 }
 
-/** 第一步：打开就地确认（不是立刻发请求）。 */
 function askBulkRevoke() {
   if (!selectedVisible.value.length || bulkRunning.value) return
   bulkConfirming.value = true
@@ -200,12 +158,6 @@ function cancelBulkRevoke() {
   bulkConfirming.value = false
 }
 
-/**
- * 第二步：确认后执行。
- *
- * 逐条的结果都在响应里：`revoked_ids` 从列表摘掉，`failed` 只提示数量 —— 失败的
- * 原因（不存在 / 不属于本租户 / 已被撤销）对运营是同一种处置结论，无需逐个展示。
- */
 async function confirmBulkRevoke() {
   const ids = [...selectedVisible.value]
   if (!ids.length || bulkRunning.value) {
@@ -220,7 +172,6 @@ async function confirmBulkRevoke() {
     selectedKeys.value = []
     bulkConfirming.value = false
     if (res.failed?.length) {
-      // 部分失败不是"操作失败"：已经撤掉的那些照样生效，只是有 n 条没撤成
       message.warning(t('admin.share_bulk_partial', { n: res.failed.length }))
     } else {
       message.success(t('admin.share_bulk_done', { n: res.revoked }))
@@ -255,7 +206,6 @@ onMounted(load)
       </div>
     </template>
 
-      <!-- 批量操作条：只在有选中时出现，避免常驻一个禁用的按钮干扰视线 -->
       <div
         v-if="selectedVisible.length"
         class="share-bulk"
@@ -272,7 +222,6 @@ onMounted(load)
             {{ $t('admin.share_bulk_revoke') }}
           </Button>
         </template>
-        <!-- 二次确认就地展开：撤销会让已发出的公开链接立刻 410，一步误点代价太高 -->
         <template v-else>
           <span class="share-bulk-confirm-text">
             {{ $t('admin.share_bulk_confirm_text', { n: selectedVisible.length }) }}
@@ -367,7 +316,6 @@ onMounted(load)
         </template>
       </AdminTable>
 
-    <!-- 详情：自绘侧滑面板（不用 antd Drawer 是为了单测能直接找到节点，也少一层 teleport） -->
     <div
       v-if="detail"
       class="share-detail-mask"

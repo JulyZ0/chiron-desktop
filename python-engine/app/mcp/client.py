@@ -1,5 +1,3 @@
-"""Multi-server MCP client for stdio and HTTP SSE transports."""
-
 from __future__ import annotations
 
 import asyncio
@@ -14,18 +12,12 @@ from typing import Any, TypeGuard, cast
 
 import httpx
 
-#: 本端 initialize 首选的规范版本。2025-06-18 起 accrues elicitation / structured output，
-#: 但握手形状与 2025-03-26 相同，所以协商失败也不会退化成另一套消息格式。
 MCP_PROTOCOL_VERSION = "2025-06-18"
-#: 本端能读的全部版本（新→旧）。server 回其中任何一个都继续跑那个版本。
 SUPPORTED_PROTOCOL_VERSIONS = (MCP_PROTOCOL_VERSION, "2025-03-26", "2024-11-05")
-#: server 完全不答 protocolVersion 时的落点：早于该字段的老 server，按最老可读规范跑。
 MCP_FALLBACK_PROTOCOL_VERSION = SUPPORTED_PROTOCOL_VERSIONS[-1]
-#: 单次列举最多翻多少页（server 给坏 cursor 时不至于无限循环）。
 MCP_MAX_LIST_PAGES = 50
 MCP_REQUEST_TIMEOUT = 30.0
 MCP_CANCEL_TIMEOUT = 1.0
-#: 反向请求方法名（server → client）。
 SAMPLING_METHOD = "sampling/createMessage"
 ELICITATION_METHOD = "elicitation/create"
 RequestId = int | str
@@ -35,11 +27,10 @@ logger = logging.getLogger(__name__)
 
 
 class MCPProtocolError(RuntimeError):
-    """The peer violated the JSON-RPC/MCP message contract."""
+    pass
 
 
 class MCPError(RuntimeError):
-    """A JSON-RPC error response with its wire identity preserved."""
 
     def __init__(self, error: dict[str, Any], request_id: RequestId):
         self.code = error.get("code")
@@ -49,17 +40,11 @@ class MCPError(RuntimeError):
 
 
 class MCPRequestCancelledError(RuntimeError):
-    """The MCP server cancelled a pending client request."""
+    pass
 
 
 class MCPElicitationUnavailableError(RuntimeError):
-    """没有人能回答一次 ``elicitation/create``。
-
-    声明了 ``elicitation`` 能力，但宿主侧（GUI/CLI 的表单、或经网关转发的提问通道）
-    没有接上：本端回一个**合法的** ``{"action": "decline"}`` 而不是 -32601。理由：
-    协议里 decline 是 server 必须处理的一个正常结果（它可以退化成用默认值继续），
-    而 method-not-found 意味着"客户端不支持这个能力" —— 那与我们声明的能力自相矛盾。
-    """
+    pass
 
 
 def _valid_request_id(value: Any) -> TypeGuard[RequestId]:
@@ -73,17 +58,6 @@ def _result_dict(value: Any) -> dict[str, Any]:
 
 
 def negotiate_protocol_version(reply: Any) -> str:
-    """读 server 的 initialize 答复，返回本次会话实际使用的版本。
-
-    三条分支各有其理由：
-
-    * **空/缺字段** = 早于 ``protocolVersion`` 的老 server。协议要求客户端按自己
-      能读的最老规范继续，而不是把一个能用的连接掐掉 —— 老 server 恰恰是最不
-      该被拒绝的那一类（它们不会因为版本号而改变消息形状）。
-    * **在支持列表里** = 双方达成了共识，原样采用（老版本 server 继续用它的）。
-    * **别的字符串** = 双方对消息格式没有共识。这里仍按协议断开：猜一个版本去读
-      一个自称不懂的消息，比连不上更难排查。
-    """
     if reply is None or reply == "":
         return MCP_FALLBACK_PROTOCOL_VERSION
     if not isinstance(reply, str):
@@ -94,7 +68,6 @@ def negotiate_protocol_version(reply: Any) -> str:
 
 
 def _is_private_ip(host: str) -> bool:
-    """Check if a host resolves to a private/reserved IP address (SSRF protection)."""
     try:
         addr = ipaddress.ip_address(host)
         return addr.is_private or addr.is_loopback or addr.is_link_local
@@ -118,24 +91,19 @@ def _is_private_ip(host: str) -> bool:
 
 @dataclass
 class ServerDef:
-    """MCP server configuration."""
 
     name: str
     command: str
     args: list[str] = field(default_factory=list)
     env: dict[str, str] = field(default_factory=dict)
-    transport: str = "stdio"  # "stdio" | "http_sse"
-    url: str = ""  # HTTP SSE endpoint URL (used when transport="http_sse")
-    #: Engine-direct connections require an explicit read-only declaration.
+    transport: str = "stdio"
+    url: str = ""
     read_only: bool = False
-    #: Server-local tool names excluded at both registration and call time.
     deny_tools: frozenset[str] = frozenset()
-    #: Trusted built-ins skip the user command allowlist, not path validation.
     builtin: bool = False
 
 
 def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> None:
-    """Only the isolated broker role may connect directly to a non-read-only server."""
     from app.isolation_policy import policy_from_context
 
     policy = policy_from_context()
@@ -144,9 +112,6 @@ def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> Non
             f"MCP server '{server.name}' is blocked because the session network policy "
             f"is {policy.network.value} (source={policy.source_network})."
         )
-    # 凭证隔离：非只读 server 握着用户配置的凭据（API key / 外部账号），
-    # 而 `credential=isolated` 的承诺就是"Agent 不接触用户凭据"。
-    # broker 是凭据的持有者，放行（它本来就不把凭据交给 Agent）。
     if role == "broker":
         return
     if policy.isolated_credentials and not server.read_only:
@@ -166,7 +131,6 @@ def assert_server_connectable(server: ServerDef, *, role: str = "engine") -> Non
 
 @dataclass
 class MCPResource:
-    """A readable resource exposed by an MCP server (``resources/list``)."""
 
     server_name: str
     uri: str
@@ -177,7 +141,6 @@ class MCPResource:
 
 @dataclass
 class MCPResourceTemplate:
-    """A templated resource uri (``resources/templates/list``)."""
 
     server_name: str
     uri_template: str
@@ -188,40 +151,32 @@ class MCPResourceTemplate:
 
 @dataclass
 class MCPPrompt:
-    """A prompt template exposed by an MCP server (``prompts/list``)."""
 
-    #: Namespaced: ``{server_name}__{prompt_name}`` — 与工具同为「不可撞名」口径。
     name: str
     server_name: str
-    #: 原始 prompt 名（``prompts/get`` 要的是这个）。
     local_name: str
     description: str = ""
-    #: 声明的参数（``{name, description, required}``），保持 server 的顺序。
     arguments: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
 class MCPTool:
-    """A tool provided by an MCP server."""
 
-    name: str  # Namespaced: {server_name}_{tool_name}
+    name: str
     description: str
     input_schema: dict[str, Any]
     server_name: str
-    local_name: str  # Original tool name on the server
-    #: Raw MCP annotations are retained so call-time policy can inspect every hint.
+    local_name: str
     annotations: dict[str, Any] = field(default_factory=dict)
 
 
 def is_tool_denied(server: ServerDef, local_name: str) -> bool:
-    """Match deny rules against both bare and server-prefixed local names."""
     prefix = f"{server.name}_"
     bare = local_name[len(prefix) :] if local_name.startswith(prefix) else local_name
     return local_name in server.deny_tools or bare in server.deny_tools
 
 
 def is_tool_destructive(tool: MCPTool) -> bool:
-    """Missing, malformed, or contradictory safety hints are destructive."""
     annotations = tool.annotations or {}
     if annotations.get("destructiveHint") is True:
         return True
@@ -231,16 +186,12 @@ def is_tool_destructive(tool: MCPTool) -> bool:
 
 
 class HTTPSSEConnection:
-    """Connection to an MCP server over HTTP SSE transport."""
 
     def __init__(self, url: str, name: str, *, access_token: str = ""):
         self.url = url.rstrip("/")
         self.name = name
-        #: OAuth 的 bearer token（为空表示该 server 不需要授权）。
-        #: 由 `_connect_http_sse` 从 `app.mcp.oauth` 取来注入，本类不碰存储。
         self._access_token = access_token
         self.protocol_version: str | None = None
-        #: server 在 initialize 里自述的能力（见 _server_capabilities）。
         self.server_capabilities: dict[str, Any] = {}
         self._req_id = 0
         self._lock = asyncio.Lock()
@@ -261,7 +212,6 @@ class HTTPSSEConnection:
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
         if self._access_token:
-            # 就绪即带：每次请求都重读 self._access_token，刷新后无需重建连接。
             headers["Authorization"] = f"Bearer {self._access_token}"
         if self._session_id:
             headers["Mcp-Session-Id"] = self._session_id
@@ -295,7 +245,6 @@ class HTTPSSEConnection:
         *,
         timeout: float = MCP_REQUEST_TIMEOUT,
     ) -> dict[str, Any]:
-        """Send a JSON-RPC request via HTTP POST and validate its response identity."""
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         self._req_id += 1
@@ -355,7 +304,6 @@ class HTTPSSEConnection:
 
 
 class ServerConnection:
-    """A single stdio MCP process with one reader and ID-keyed pending requests."""
 
     def __init__(
         self,
@@ -370,7 +318,6 @@ class ServerConnection:
         self.proc = proc
         self.name = name
         self.protocol_version: str | None = None
-        #: server 在 initialize 里自述的能力（见 _server_capabilities）。
         self.server_capabilities: dict[str, Any] = {}
         self._job = job
         self._req_id = 0
@@ -380,9 +327,6 @@ class ServerConnection:
         self._stderr = cast("asyncio.StreamReader", proc.stderr)
         self._notification_handler = notification_handler
         self._request_handler = request_handler
-        #: 可选的 ``elicitation/create`` 专用处理器：接了它就表明宿主真能把表单
-        #: 举到人面前（GUI / CLI / 经网关的提问通道）。未接时回 ``decline``（见
-        #: `MCPElicitationUnavailable`）。
         self._elicitation_handler = elicitation_handler
         self._pending: dict[RequestId, asyncio.Future[dict[str, Any]]] = {}
         self._handler_tasks: set[asyncio.Task[None]] = set()
@@ -512,8 +456,6 @@ class ServerConnection:
                     result = await result
                 response["result"] = _result_dict(result)
         except MCPElicitationUnavailableError as exc:
-            # 声明了 elicitation 却没人能回答：回一个**合法**的 decline，而不是错误。
-            # server 据此能用默认值继续（协议允许的正常结果），method-not-found 则不能。
             logger.info("MCP %s: elicitation declined (%s)", self.name, exc)
             response.pop("result", None)
             response["result"] = {"action": "decline"}
@@ -549,7 +491,6 @@ class ServerConnection:
         *,
         timeout: float = MCP_REQUEST_TIMEOUT,
     ) -> dict[str, Any]:
-        """Send one request; notifications and other responses never consume its result."""
         if timeout <= 0:
             raise ValueError("timeout must be positive")
         self._ensure_open()
@@ -634,29 +575,12 @@ async def _initialize_connection(
     )
     version = negotiate_protocol_version(result.get("protocolVersion"))
     conn.protocol_version = version
-    # server 自述的能力：prompts/resources 「有才问」的判据（见 _negotiate_server_capabilities）。
     conn.server_capabilities = _server_capabilities(result.get("capabilities"))
     await conn.send_notification("notifications/initialized")
     return version
 
 
 def client_capabilities(conn: ServerConnection | HTTPSSEConnection) -> dict[str, Any]:
-    """本端在 ``initialize`` 里声明的能力。
-
-    只声明**真的接得住**的那几项：
-
-    * ``sampling`` / ``elicitation`` 都是 server → client 的反向请求。它们只有在
-      这条连接确实挂了 ``request_handler`` 时才有意义 —— 声明了却回 -32601，比不声明
-      更糟（server 会按声明去用，然后拿到一个它无法处理的错误）。HTTP SSE 传输没有
-      反向请求通道（服务端只能同步回响应），所以那种连接上永远不声明这两项。
-    * ``roots`` 同理：Chiron 没有向 server 公布工作区根的实现，声明一个空的 roots
-      列表会让 server 以为"客户端有根但都没给"。
-    * ``elicitation`` 的形态跟随 2025-06-18：``{"form": {}}`` 表示支持表单式提问；
-      ``url`` 模式需要宿主能开浏览器并回跳，本端还没有，所以不声明。
-
-    协议版本的差异（2025-06-18 之后 ``elicitation`` 才存在）由 server 侧自行忽略未知
-    能力键 —— initialize 的能力表是"我支持什么"，不是"必须使用什么"。
-    """
     capabilities: dict[str, Any] = {}
     if isinstance(conn, ServerConnection) and conn._request_handler is not None:  # noqa: SLF001
         capabilities["sampling"] = {}
@@ -665,19 +589,12 @@ def client_capabilities(conn: ServerConnection | HTTPSSEConnection) -> dict[str,
 
 
 def _server_capabilities(raw: Any) -> dict[str, Any]:
-    """规范化 server 在 initialize 答复里的 ``capabilities``（坏形状按"没声明"处理）。
-
-    按"没声明就当作不支持"处理是唯一安全的方向：据此决定**要不要**发
-    ``prompts/list`` / ``resources/list``。反过来（当作支持去问）会在只有工具的
-    server 上得到 -32601，那属于自找的噪音。
-    """
     if not isinstance(raw, dict):
         return {}
     return {str(k): v for k, v in raw.items() if isinstance(k, str)}
 
 
 class MCPClient:
-    """Manages connections to multiple MCP servers and their tools."""
 
     def __init__(
         self,
@@ -691,9 +608,6 @@ class MCPClient:
     ):
         self._role = role
         self._servers = servers
-        #: 读 OAuth token 归谁（空 = 不查 OAuth，HTTP server 只能靠 URL 里的凭据）。
-        #: 故意做成构造参数而不是全局：同一个进程会给多个用户连同一个 server，
-        #: 凭据必须按用户隔离，不能靠"当前上下文"猜。
         self._oauth_user_id = oauth_user_id
         self._conns: dict[str, ServerConnection | HTTPSSEConnection] = {}
         self._tools: list[MCPTool] = []
@@ -705,7 +619,6 @@ class MCPClient:
         self._elicitation_handler = elicitation_handler
 
     async def start(self) -> None:
-        """Connect to all configured MCP servers and discover their tools."""
         for server in self._servers:
             try:
                 from app.mcp.credential_projection import collect_secrets, register_secrets
@@ -713,7 +626,6 @@ class MCPClient:
                 register_secrets(collect_secrets(server))
                 await self._connect_server(server)
             except Exception as e:
-                # Connection errors can contain credentials from URLs or environment values.
                 from app.mcp.credential_projection import collect_secrets, redact, safe_label
 
                 logger.error(
@@ -724,7 +636,6 @@ class MCPClient:
                 raise
 
     async def _connect_server(self, server: ServerDef) -> None:
-        """Apply the direct-connection guard before selecting a transport."""
         assert_server_connectable(server, role=self._role)
         if server.transport == "http_sse":
             await self._connect_http_sse(server)
@@ -734,12 +645,8 @@ class MCPClient:
             raise ValueError(f"Unsupported MCP transport: {server.transport}")
 
     async def _connect_http_sse(self, server: ServerDef) -> None:
-        """Connect to an MCP server via HTTP SSE."""
         if not server.url:
             raise ValueError("HTTP SSE transport requires 'url' in ServerDef")
-        # OAuth：有授权就带 Bearer。取不到 token 不是错误 —— 不带 Authorization
-        # 让 server 回 401，用户据 WWW-Authenticate 去授权；直接失败会把
-        # "还没授权"和"server 挂了"混成同一个错误。
         token = ""
         if self._oauth_user_id:
             from app.mcp.oauth import access_token
@@ -763,8 +670,6 @@ class MCPClient:
         logger.info("MCP server %s connected (HTTP SSE): %d tools", server.name, len(raw_tools))
 
     async def _connect_stdio(self, server: ServerDef) -> None:
-        """Connect to an MCP server via stdio (subprocess)."""
-        # User-configured commands require the administrator allowlist.
         from app.tools.ssrf import _command_path_ok, command_allowed
 
         if server.builtin:
@@ -777,7 +682,6 @@ class MCPClient:
                 f"MCP server command {server.command!r} not allowed: add its basename to the "
                 "plugin command allowlist in admin settings (takes effect immediately, no restart)"
             )
-        # Never inherit engine credentials into a third-party stdio process.
         from app.mcp.credential_projection import project_stdio_env
         from app.tools.sandbox import sandboxed_env
 
@@ -795,14 +699,11 @@ class MCPClient:
                 env=env,
             )
         except OSError as exc:
-            # 拉起插件进程失败同样要留痕（谁、哪个插件、哪个命令、为什么失败）
             record_plugin(plugin=server.name, action="spawn", success=False, error=str(exc))
             raise
-        # The connection owns the Job Object so process-tree cleanup survives until close.
         from app.isolation import COMMAND_LIMITS, attach_job
 
         job = attach_job(proc, COMMAND_LIMITS, label=f"mcp:{server.name}")
-        # 成功拉起：这是"某租户在某会话里让宿主机起了一个插件进程"的事实记录
         record_plugin(plugin=server.name, action="spawn", success=True)
         conn = ServerConnection(
             proc,
@@ -825,7 +726,6 @@ class MCPClient:
         logger.info("MCP server %s connected (stdio): %d tools", server.name, len(raw_tools))
 
     def _register_tools(self, server: ServerDef, raw_tools: list[dict[str, Any]]) -> None:
-        """Register non-denied tools, preserving local names and raw annotations."""
         prefix = f"{server.name}_"
         for i, t in enumerate(raw_tools):
             local_name = t.get("name", f"unnamed_{i}")
@@ -850,22 +750,6 @@ class MCPClient:
     async def _discover_prompts_and_resources(
         self, server: ServerDef, conn: ServerConnection | HTTPSSEConnection
     ) -> None:
-        """按 server 自述的能力补拉 prompts / resources（没声明就不问）。
-
-        为什么单独一步、而不是塞进 ``tools/list`` 之后：这三类能力各有自己的 list
-        方法，协议里也没有「一次拿全」的调用。统一放在这里调度，好处是**只有一处**
-        决定「什么条件下问哪一条」—— 否则 HTTP SSE 与 stdio 两条连接路径会各自漂移，
-        实际就发生过：stdio 分支根本没调它，于是 stdio 插件永远看不到自己的 prompt
-        与资源。
-
-        **失败一律降级，不断连**：能力表说「我有 prompts」，真去问仍可能拿到
-        ``-32601``（实现不全的 server）或超时。只要工具能用，它仍是可用的 server；
-        为一条辅助能力把整条连接拆掉得不偿失 —— 记一条 warning 继续。
-
-        判据是 server 在 ``initialize`` 答复里**自述**的能力（见
-        :func:`_server_capabilities`），不是"猜它应该有"：对只提供工具的 server
-        发 ``prompts/list`` 只会换回一个 -32601，那属于自找的噪音。
-        """
         caps = getattr(conn, "server_capabilities", None) or {}
         if "prompts" in caps:
             try:
@@ -888,12 +772,6 @@ class MCPClient:
                 logger.debug("MCP %s: resources/templates/list failed: %s", server.name, exc)
 
     def _register_prompts(self, server: ServerDef, raw: list[Any]) -> None:
-        """登记 prompt 模板。
-
-        命名用 ``{server}__{prompt}``（双下划线）与工具的单下划线区分开：工具名要按
-        provider 的 ``^[a-zA-Z0-9_-]{1,64}$`` 规则走，prompt 没有这个限制，用双下划线
-        可以让「这个名字是 prompt 还是 tool」一眼可辨。
-        """
         for i, p in enumerate(raw):
             if not isinstance(p, dict):
                 continue
@@ -911,13 +789,11 @@ class MCPClient:
             logger.info("MCP prompt discovered: %s (%s)", prompt.name, server.name)
 
     def _register_resources(self, server: ServerDef, raw: list[Any]) -> None:
-        """登记可读资源（``resources/list``）。"""
         for i, r in enumerate(raw):
             if not isinstance(r, dict):
                 continue
             uri = str(r.get("uri") or "")
             if not uri:
-                # 没有 uri 的资源无法读，登记了也只是个点不动的条目。
                 continue
             resource = MCPResource(
                 server_name=server.name,
@@ -930,12 +806,6 @@ class MCPClient:
             logger.info("MCP resource discovered: %s (%s)", resource.uri, server.name)
 
     def _register_resource_templates(self, server: ServerDef, raw: list[Any]) -> None:
-        """登记资源模板（``resources/templates/list``）。
-
-        模板不是"现在就能读的资源"，而是"按 uri 填参数后能读"。所以单独一栏，
-        不和 :attr:`_resources` 混在一起 —— 混在一起会让调用方以为可以直接 ``read``
-        一个还带着 ``{path}`` 占位符的 uri。
-        """
         for i, r in enumerate(raw):
             if not isinstance(r, dict):
                 continue
@@ -955,11 +825,6 @@ class MCPClient:
             )
 
     async def read_resource(self, uri: str, *, timeout: float = MCP_REQUEST_TIMEOUT) -> dict[str, Any]:
-        """读一个资源（``resources/read``）。
-
-        按 uri 找到所属 server 再发请求：资源 uri 是 server 域内的标识，本端拿到的
-        只是个字符串，不带 server 名（与工具不同，工具在登记时就被加了前缀）。
-        """
         for resource in self._resources:
             if resource.uri != uri:
                 continue
@@ -979,7 +844,6 @@ class MCPClient:
         *,
         timeout: float = MCP_REQUEST_TIMEOUT,
     ) -> dict[str, Any]:
-        """取一个 prompt 模板（``prompts/get``），``name`` 用**带前缀**的本地名。"""
         for prompt in self._prompts:
             if prompt.name != name:
                 continue
@@ -1018,7 +882,6 @@ class MCPClient:
         *,
         timeout: float = MCP_REQUEST_TIMEOUT,
     ) -> dict[str, Any]:
-        """Recheck deny/destructive policy at call time, then propagate timeout/cancellation."""
         for tool in self._tools:
             if tool.name != tool_name:
                 continue
@@ -1026,7 +889,6 @@ class MCPClient:
             if server is None:
                 return {"error": f"MCP server {tool.server_name} not configured"}
 
-            # 第二道：deny 策略复查（配置可能在注册之后改严）
             if is_tool_denied(server, tool.local_name):
                 logger.warning(
                     "MCP tool call refused: %s (denied by %s policy)", tool.local_name, server.name
@@ -1036,7 +898,6 @@ class MCPClient:
                     "denied": True,
                 }
 
-            # 第二道：只读 server 与破坏性自述矛盾 ⇒ 拒绝并留痕
             if server.read_only and is_tool_destructive(tool):
                 annotations = tool.annotations or {}
                 if annotations.get("destructiveHint") is True:
@@ -1053,7 +914,6 @@ class MCPClient:
                         ),
                         "denied": True,
                     }
-                # 只是"没说"，不是"说会写"：放行但标注，交上游处置
                 logger.info(
                     "MCP tool %s/%s has no readOnlyHint; proceeding with annotation flag",
                     server.name,
@@ -1071,7 +931,6 @@ class MCPClient:
         return {"error": f"Tool {tool_name} not found on any MCP server"}
 
     def annotations_for(self, tool_name: str) -> dict[str, Any]:
-        """Expose the engine's destructive inference without altering protocol results."""
         for tool in self._tools:
             if tool.name != tool_name:
                 continue
@@ -1084,18 +943,15 @@ class MCPClient:
         return {}
 
     async def close(self) -> None:
-        """Shut down all MCP server connections."""
         for name, conn in self._conns.items():
             try:
                 await conn.close()
             except Exception as e:
-                # Server definitions are unavailable here, so log only the exception type.
                 logger.warning("Error closing MCP server %s: %s", name, type(e).__name__)
         self._conns.clear()
 
 
 async def load_mcp_config(config_path: str) -> list[ServerDef]:
-    """Load MCP server definitions from a JSON config file."""
     from pathlib import Path
 
     p = Path(config_path)

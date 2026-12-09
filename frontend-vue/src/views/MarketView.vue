@@ -1,25 +1,4 @@
 <script setup lang="ts">
-/**
- * 资源市场（/market）。
- *
- * 页面结构是「源 → 类型 → 条目」三级，顺序不能颠倒：
- *  1) **源是最外层 Tab** —— `(source, id)` 才是条目主键。同名条目在不同源是不同东西，
- *     把多源条目混排会让用户不知道自己装的是哪一个。内置源恒排第一且默认选中：
- *     它随二进制发布、不需要联网，是外部源全挂时页面仍有内容的底线。
- *  2) 四类资源用分段控件（agent / skill / knowledge / mcp），切换只改查询参数，不切路由。
- *  3) 条目卡片必须能一眼看出「从哪来、有没有签名、装没装」—— 这三件事决定了用户接下来
- *     要不要点安装。
- *
- * 两个产品口径直接写在交互里：
- *  - **签名不强制**：`signed === false` 只显示徽标 + 一句提醒，安装按钮照样可用。
- *    内置条目同样 `signed === false`，但**不显示**未签名警示 —— 它随二进制发布，
- *    签名没有额外信息量（见 internal/market/catalog.go 的 Item.Signed 注释）。
- *  - **装完默认禁用**：外部源条目装成功 ≠ 可用。后端返回 `enabled: false` 时必须明确告诉
- *    用户「去对应页面启用」，否则会被当成装坏了。
- *
- * 凭据只走内存：`requires.env` 的值存在组件内的 `detailEnv`，只随安装请求提交一次，
- * 不进 localStorage、不写任何持久化层。
- */
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   Alert, Button, Drawer, Input, Modal, Pagination, Segmented, Select, TabPane, Tabs, Tag, message,
@@ -54,7 +33,6 @@ import { hasMessage } from '../i18n'
 import { useI18n } from 'vue-i18n'
 const { t: tr } = useI18n()
 
-// ── 状态 ──
 
 const loading = ref(true)
 const loadFailed = ref(false)
@@ -66,48 +44,27 @@ const total = ref(0)
 const page = ref(1)
 const pageSize = ref(12)
 
-/** 当前选中的源。默认内置源 —— 它是唯一「不依赖网络」的分组。 */
 const activeSource = ref<string>(BUILTIN_SOURCE_ID)
-/** 当前类型；`all` 不传给后端（后端把空 kind 当"全部"）。 */
 const activeKind = ref<MarketKind | 'all'>('all')
 const searchQuery = ref('')
 const tagFilter = ref<string | undefined>(undefined)
 const tagOptions = ref<string[]>([])
 
-/** 已安装条目：`source/kind/id` → 安装记录（含 enabled，决定卡片上的标签）。 */
 const installedMap = ref<Map<string, MarketInstalledItem>>(new Map())
 
-/** 告警条的关闭状态：同一 (source, reason) 只显示一次，关掉后本轮不再冒出来。 */
 const dismissedWarnings = ref<Set<string>>(new Set())
 
-/** 正在安装/卸载的条目 key —— 只让被点的那张卡片转圈。 */
 const installingKey = ref('')
 
-/** 正在启用/停用的条目 key（与安装分开：两条动作可以并行发生但按钮各自转圈）。 */
 const togglingKey = ref('')
 
-// ── 详情抽屉 ──
 
 const detailOpen = ref(false)
 const detailLoading = ref(false)
 const detailItem = ref<MarketItem | null>(null)
-/**
- * `requires.env` 的值：**只在内存里**。
- * 不写 localStorage、不进 store、不在组件间传递 —— 凭据落盘与"用户以为填过"都是事故。
- */
 const detailEnv = reactive<Record<string, string>>({})
 
-// ── 派生 ──
 
-/**
- * 源 Tab 的数据。
- *
- * 本仓 ant-design-vue 4.2.6 的 `ATabs` **不读** `items` / `tabs` 这类 prop：
- * 它在 render 里无条件用 `slots.default` 里的 `TabPane` 覆盖 `tabs`
- * （`es/tabs/src/Tabs.js` 的 `ATabs.setup` → `"tabs": tabs`）。
- * 所以源 Tab 必须写成 `<TabPane>` 子元素；传 prop 不会报错，只会被当普通 attribute
- * 挂到根节点上、**一个 tab 都不渲染**，属于最难查的静默失效。
- */
 const sourceTabs = computed(() =>
   sources.value.map(s => ({
     key: s.id,
@@ -134,7 +91,6 @@ const visibleWarnings = computed(() =>
 
 const isEmpty = computed(() => !loading.value && !loadFailed.value && items.value.length === 0)
 
-// ── 取数 ──
 
 async function loadCatalog() {
   loading.value = true
@@ -148,18 +104,15 @@ async function loadCatalog() {
       page: page.value,
       page_size: pageSize.value,
     })
-    // 内置源恒排第一：后端顺序可能是配置顺序，排序口径属于前端产品约定
     sources.value = sortSourcesWithBuiltinFirst(res.sources)
     items.value = res.items
     total.value = res.total
     warnings.value = res.warnings
 
-    // 当前选中的源消失了（被删/被停用且不返回）→ 回到第一项，避免空 Tab 卡死
     if (sources.value.length && !sources.value.some(s => s.id === activeSource.value)) {
       activeSource.value = sources.value[0].id
     }
 
-    // 标签选项随当前结果收敛；已选值始终保留，否则清空筛选后下拉里找不到自己
     const nextTags = new Set<string>()
     for (const it of res.items) for (const tag of it.tags ?? []) nextTags.add(tag)
     if (tagFilter.value) nextTags.add(tagFilter.value)
@@ -181,7 +134,6 @@ async function loadInstalled() {
     for (const it of list) next.set(marketItemKey(it), it)
     installedMap.value = next
   } catch {
-    // 已装列表拉取失败只影响「已安装」标签，不拖垮市场目录本身
     installedMap.value = new Map()
   }
 }
@@ -196,7 +148,6 @@ onMounted(() => {
   void loadInstalled()
 })
 
-// 搜索防抖：不加防抖会每敲一个字符打一次目录请求（外部源还会被真的去抓）
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 function onSearch() {
   if (searchTimer) clearTimeout(searchTimer)
@@ -209,13 +160,11 @@ onUnmounted(() => {
   if (searchTimer) clearTimeout(searchTimer)
 })
 
-// ── 交互：筛选 ──
 
 function onSourceChange(key: string | number) {
   const next = String(key)
   if (next === activeSource.value) return
   activeSource.value = next
-  // 换源等于换一批条目：页码与告警的关闭状态都不该带过去
   page.value = 1
   dismissedWarnings.value = new Set()
   void loadCatalog()
@@ -244,13 +193,11 @@ function dismissWarning(w: MarketWarning) {
   dismissedWarnings.value = next
 }
 
-// ── 展示辅助 ──
 
 function sourceOf(id: string): MarketSource | undefined {
   return sources.value.find(s => s.id === id)
 }
 
-/** 源名：内置源用本地化固定名，外部源用后端给的 name（可重名，故旁边始终有类型徽标）。 */
 function sourceLabel(id: string): string {
   if (id === BUILTIN_SOURCE_ID) return tr('market.source.builtin')
   return sourceOf(id)?.name || id
@@ -261,12 +208,6 @@ function sourceTypeLabel(id: string): string {
   return tr(`market.source.type_${type}`)
 }
 
-/**
- * 是否显示「未签名」警示。
- *
- * 内置条目 `signed === false` 是**正常状态**（随二进制发布，没有发布方签名这个概念），
- * 给它挂未签名徽标会让首屏每个条目都带一条警告 —— 警报疲劳之后真的未签名条目也被忽略。
- */
 function isUnsigned(it: MarketItem): boolean {
   return !it.signed && it.source !== BUILTIN_SOURCE_ID
 }
@@ -279,15 +220,6 @@ function installedEnabled(it: { source: string; kind: MarketKind; id: string }):
   return installedMap.value.get(marketItemKey(it))?.enabled === true
 }
 
-/**
- * 「权限需求」的可读摘要（H75：启用前要让用户看清这条内容要什么）。
- *
- * 只列**需求**、不列凭据值：`requires.env` 里是键名，值由用户在表单里填、只在内存。
- * 三类需求分开说，因为它们对应不同的下一步动作：
- *   - env     → 要在安装/设置里提供凭据；
- *   - model   → 需要一个可用的模型；
- *   - approval→ 要先去插件页逐条授权（外部 mcp 还有用户级总开关）。
- */
 function permissionSummary(it: MarketItem): string {
   const parts: string[] = []
   const envKeys = it.requires?.env ?? []
@@ -308,14 +240,6 @@ function permissionSummary(it: MarketItem): string {
   return parts.join(' · ')
 }
 
-/**
- * 告警文案。`reason` 是稳定机器码，一律本地化 —— 后端 `detail` 里带 URL 和英文异常，
- * 直接展示等于把内部实现甩给用户。
- *
- * 需要 `{n}` 的原因码（条目被截断、未签名计数）从 detail 里取第一个数字；
- * 取不到就退回通用文案 —— vue-i18n 缺参会把 `{n}` 原样渲染出来（`market.unsigned_badge`
- * 那种半成品体验必须避免）。
- */
 const REASONS_NEEDING_N = new Set(['unsigned_items', 'items_truncated'])
 
 function warningText(w: MarketWarning): string {
@@ -330,26 +254,17 @@ function warningText(w: MarketWarning): string {
   return hasMessage(key) ? tr(key, params) : tr('market.warn.generic', { source })
 }
 
-// ── 详情抽屉 ──
 
 function resetDetailEnv() {
   for (const key of Object.keys(detailEnv)) delete detailEnv[key]
 }
 
-/** 合集条目声明会导入的一份文档（`payload.documents[]`）。 */
 interface CollectionDocument {
   name?: string
   url?: string
   file_type?: string
 }
 
-/**
- * 详情抽屉要列的「合集包含的文档」。
- *
- * 只在**内容就在 payload 里**的条目上展示：外部条目的 payload 只是目录自称的
- * 展示信息，真正安装取的是 manifest。拿目录里的清单来展示，会出现"看到要装 3 份、
- * 实际装了 2 份"这种用户无法自证的不一致 —— 宁可不展示。
- */
 const collectionDocuments = computed<CollectionDocument[]>(() => {
   const it = detailItem.value
   if (!it || it.kind !== 'knowledge' || it.manifest_url) return []
@@ -365,7 +280,6 @@ async function openDetail(it: MarketItem) {
   resetDetailEnv()
   for (const key of it.requires?.env ?? []) detailEnv[key] = ''
 
-  // 抽屉里的字段以单条详情为准（列表可能被分页裁剪或来自旧快照）
   detailLoading.value = true
   try {
     const detail = await getMarketItem(it.source, it.id)
@@ -374,10 +288,7 @@ async function openDetail(it: MarketItem) {
     for (const key of detail.item.requires?.env ?? []) {
       if (detailEnv[key] === undefined) detailEnv[key] = ''
     }
-    // 详情自带的 warnings 与目录级告警有重叠：不覆盖页面顶部的告警条，
-    // 否则打开一次抽屉就把「某个源整体挂了」这条信息从页面上抹掉。
   } catch {
-    // 详情拉取失败不关闭抽屉：列表里那份数据足以展示名称/描述，只是可能不是最新的
   } finally {
     detailLoading.value = false
   }
@@ -389,9 +300,7 @@ function closeDetail() {
   resetDetailEnv()
 }
 
-// ── 安装 / 卸载 ──
 
-/** 需要填凭据的条目：先让用户把值填了，否则装上去一定跑不起来。 */
 function askInstall(it: MarketItem) {
   if (it.requires?.env?.length) {
     void openDetail(it)
@@ -403,7 +312,6 @@ function askInstall(it: MarketItem) {
 function confirmInstall(it: MarketItem, env: Record<string, string>) {
   Modal.confirm({
     title: tr('market.install_confirm_title', { name: it.name }),
-    // F13：安装前把"这条内容要什么权限"逐项摆出来（详情页已有摘要，确认框不该只剩一句泛化提示）。
     content: `${tr('market.install_confirm_hint')}
 ${tr('market.install_confirm_permissions', { summary: permissionSummary(it) })}`,
     okText: tr('market.install'),
@@ -423,7 +331,6 @@ async function doInstall(it: MarketItem, env: Record<string, string>) {
       return
     }
     message.success(tr('market.install_success', { name: it.name }))
-    // 装成功 ≠ 可用：外部源条目默认禁用，必须告诉用户去哪启用
     if (res.enabled === false) message.warning(tr('market.installed_disabled_hint'))
     if (res.requires_approval) message.info(tr('market.detail.requires_approval'))
   } catch (e) {
@@ -456,22 +363,13 @@ async function doUninstall(it: MarketItem) {
   }
 }
 
-/** 抽屉里的安装：把当前表单里的凭据一起提交。 */
 function installFromDetail() {
   const it = detailItem.value
   if (!it) return
   confirmInstall(it, { ...detailEnv })
 }
 
-// ── 启用 / 停用（H75：装完 inert，显式信任才可用）──
 
-/**
- * 启用前先确认。
- *
- * 为什么要一次显式确认：启用意味着这条内容**开始被注入/执行/连接**，
- * 而它来自外部源。确认文案必须说清"启用前会重新校验完整性 + 检查插件授权"，
- * 否则用户会以为"启用"只是把徽标从灰变绿。
- */
 function askEnable(it: { source: string; kind: MarketKind; id: string; name: string }) {
   Modal.confirm({
     title: tr('market.enable_confirm_title', { name: it.name }),
@@ -535,7 +433,6 @@ async function doToggle(
       </Button>
     </div>
 
-    <!-- 非致命告警：单源失败不能让整页变红，但也不能静默 -->
     <div
       v-if="visibleWarnings.length"
       class="market-warnings"
@@ -551,15 +448,12 @@ async function doToggle(
       />
     </div>
 
-    <!-- 源 Tab：内置源恒排第一且默认选中。必须写成 TabPane 子元素（见 sourceTabs 注释） -->
     <Tabs
       v-if="sourceTabs.length"
       :active-key="activeSource"
       class="source-tabs"
       @change="onSourceChange(($event as any))"
     >
-      <!-- 面板内容在 Tabs 之外渲染：换源只改查询参数，不需要为每个源复制一份 DOM。
-           但 TabPane 子元素仍是必需的 —— ATabs 只从 slots 里收集 tab。 -->
       <TabPane
         v-for="s in sourceTabs"
         :key="s.key"
@@ -567,7 +461,6 @@ async function doToggle(
       />
     </Tabs>
 
-    <!-- 当前源的可观测性：坏掉的源要能说清是「停用」「拉取失败」还是「用的是旧快照」 -->
     <div
       v-if="activeSourceInfo"
       class="source-status"
@@ -712,7 +605,6 @@ async function doToggle(
           </Tag>
         </div>
 
-        <!-- 未签名只提醒，不阻止安装 -->
         <p
           v-if="isUnsigned(it)"
           class="unsigned-hint"
@@ -720,7 +612,6 @@ async function doToggle(
           {{ $t('market.unsigned_hint') }}
         </p>
 
-        <!-- 装完 inert（H75）：外部内容必须由用户显式启用才可注入/执行/连接 -->
         <p
           v-if="isInstalled(it) && !installedEnabled(it)"
           class="quarantine-hint"
@@ -748,7 +639,6 @@ async function doToggle(
             {{ $t('market.install') }}
           </Button>
           <template v-else>
-            <!-- 装完 inert：未启用的条目只给「启用」，已启用的给「停用」（H75） -->
             <Button
               v-if="!installedEnabled(it)"
               type="primary"
@@ -796,7 +686,6 @@ async function doToggle(
       />
     </div>
 
-    <!-- 详情抽屉 -->
     <Drawer
       :open="detailOpen"
       :width="420"
@@ -886,7 +775,6 @@ async function doToggle(
           </div>
         </div>
 
-        <!-- 合集清单：装之前就让用户看到会导入哪些文档 -->
         <div
           v-if="collectionDocuments.length"
           class="detail-section"
@@ -934,7 +822,6 @@ async function doToggle(
           />
         </div>
 
-        <!-- 凭据：值只在本组件内存里，随安装请求提交一次 -->
         <div
           v-if="detailItem.requires?.env?.length"
           class="detail-section"
@@ -957,7 +844,6 @@ async function doToggle(
           </p>
         </div>
 
-        <!-- 来源与权限需求：启用前用户要能一眼看清"这是谁给的、需要什么"（H75） -->
         <div
           class="detail-section"
           data-testid="market-detail-permissions"
@@ -1027,8 +913,6 @@ async function doToggle(
 </template>
 
 <style scoped>
-/* 与工作台其它页（技能/插件/知识库/Agent）同一套容器口径：居中 + 1080 上限。
-   原先这里是全宽铺满，卡片在高分辨率下被拉成很宽的一条，反而不好扫读。 */
 .market-view {
   display: flex;
   flex-direction: column;
@@ -1148,7 +1032,6 @@ async function doToggle(
   line-height: 1.5;
 }
 
-/* 装完 inert 的提示：与"未签名"同一视觉层级（提醒，不是错误） */
 .quarantine-hint {
   margin: 0;
   font-size: var(--fs-xs);
@@ -1170,7 +1053,6 @@ async function doToggle(
   justify-content: flex-end;
 }
 
-/* ── 抽屉 ── */
 .detail-body {
   display: flex;
   flex-direction: column;
@@ -1217,7 +1099,6 @@ async function doToggle(
 }
 .detail-tag { margin-inline-end: 4px; }
 
-/* 合集文档清单：装之前要能看清"会导入哪几份"。 */
 .collection-list {
   margin: 0;
   padding-inline-start: 18px;
@@ -1268,7 +1149,6 @@ async function doToggle(
   margin-top: 8px;
 }
 
-/* 与技能/插件页同一套断点，避免市场页在窄屏上比邻居更挤或多出横向滚动。 */
 @media (max-width: 768px) {
   .market-view { padding: 20px 16px 48px; }
   .market-toolbar { flex-direction: column; align-items: stretch; }

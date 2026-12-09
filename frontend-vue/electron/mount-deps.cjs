@@ -1,16 +1,4 @@
 'use strict'
-/**
- * 团队模式挂载依赖（rclone / WinFsp）—— 服务端按需管理。
- *
- * 不随安装包分发；首次启用挂载时由管理员触发：
- *   - rclone：固定版本 zip → 下载/离线放置 → SHA256 校验 → 解压到 <userData>/deps
- *   - WinFsp：固定版本 msi → 下载/离线放置 → SHA256 校验 → shell.openPath（UAC 由系统弹）
- *
- * 约束：
- *   - 版本与 SHA256 钉死，取不到校验值/校验失败一律拒绝；
- *   - 不静默安装驱动；WinFsp 必须用户确认 UAC；
- *   - 只允许 win32-x64；其它平台返回不适用。
- */
 
 const fs = require('node:fs')
 const fsp = fs.promises
@@ -56,16 +44,11 @@ function run(cmd, args, timeoutMs = 120000) {
   })
 }
 
-// WinFsp 的 MSI 卸载项键名是 **GUID**（实测 `{6C5B526B-...}`，DisplayName
-// "WinFsp 2026"），并不存在固定的 `...\Uninstall\WinFsp`。此前按固定键名查
-// DisplayVersion，安装成功后仍永远判"未安装"。
-// 两个 hive 都要看：x64 安装器写 WOW6432Node，某些版本/策略可能写原生视图。
 const UNINSTALL_ROOTS = [
   'HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
   'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall',
 ]
 
-/** 从 `reg query <key>` 的输出里取（DisplayName, DisplayVersion）。 */
 function parseWinFspUninstall(stdout) {
   const name = String(stdout || '').match(/^\s*DisplayName\s+REG_\w+\s+(.+?)\s*$/im)
   if (!name || !/^WinFsp/i.test(name[1].trim())) return null
@@ -73,7 +56,6 @@ function parseWinFspUninstall(stdout) {
   return { name: name[1].trim(), version: ver ? ver[1].trim() : '' }
 }
 
-/** 在卸载根下按"数据里含 WinFsp"找候选键（可能命中多个，逐个校验 DisplayName）。 */
 async function findWinFspCandidateKeys() {
   const keys = []
   for (const root of UNINSTALL_ROOTS) {
@@ -125,7 +107,6 @@ function createMountDeps({ app, net, shell, log = () => {}, platform = process.p
       out.rclone.installed = st.isFile() && st.size > 0
       if (out.rclone.installed) out.rclone.path = exe
     } catch {
-      /* 未安装 */
     }
     const ver = await winfspInstalledVersion()
     out.winfsp.installed = Boolean(ver)
@@ -166,14 +147,12 @@ function createMountDeps({ app, net, shell, log = () => {}, platform = process.p
     await fsp.mkdir(staging, { recursive: true })
     await downloadVerified(dep, zip)
 
-    // Windows 自带 bsdtar，可解 zip；失败再退 PowerShell Expand-Archive。
     let r = await run('tar', ['-xf', zip, '-C', unpack])
     if (!r.ok) {
       await fsp.mkdir(unpack, { recursive: true })
       r = await run('powershell', ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${unpack.replace(/'/g, "''")}' -Force`])
       if (!r.ok) throw new Error(`extract failed: ${r.stderr || r.error?.message || 'unknown'}`)
     }
-    // zip 内有一层 rclone-v...-windows-amd64/ 目录，找到 rclone.exe 所在目录。
     const found = findFile(unpack, dep.exe)
     if (!found) throw new Error('rclone.exe not found in archive')
     await fsp.mkdir(dir, { recursive: true })

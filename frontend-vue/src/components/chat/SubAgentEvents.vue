@@ -1,5 +1,4 @@
 <script setup lang="ts">
-/** 原始 subagent.* 事件流（未按语义分组），排查「到底发生了什么」时用。 */
 import type { SubagentEvent } from '../../api/subagent'
 
 defineProps<{ events: SubagentEvent[] }>()

@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 知识库设置 — provider 二选一（自托管 / PageIndex Cloud）。
- *
- * 这是本轮重构新增的页面：旧实现没有"用哪套检索引擎"这个概念（wiki 与 rag 是知识库类型），
- * 现在每个用户必须选一个 —— 自托管用部署方配置的模型与共享索引目录，Cloud 用用户自己的
- * PageIndex API key。切换前必须先清空使用另一种 provider 的知识库（后端会返回 409）。
- */
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { Alert, Button, Input, Radio, Spin, Tag, message } from 'ant-design-vue'
@@ -35,9 +28,7 @@ const verifyResult = ref<{ ok: boolean; detail: string } | null>(null)
 const selfhosted = computed(() => settings.value?.providers.find(p => p.name === 'selfhosted'))
 const cloud = computed(() => settings.value?.providers.find(p => p.name === 'cloud'))
 const cloudConfigured = computed(() => settings.value?.cloud_key_configured ?? false)
-// 内置检索服务（pageindex-service）的实际地址：连不上时用户至少能对照自己连的是哪个端口
 const serviceUrl = computed(() => settings.value?.service_url || '')
-// 当前生效的 provider 不可用时的可读原因（后端已给出面向用户的话术）
 const providerProblem = computed(() => {
   const active = settings.value?.provider
   if (!active) return ''
@@ -45,7 +36,6 @@ const providerProblem = computed(() => {
   if (!option || option.available) return ''
   return option.detail || ''
 })
-// 没有显式保存过选择、但内置服务可用 → 走的是默认自托管（"默认"与"已选定"要能区分）
 const usingDefaultProvider = computed(
   () => Boolean(settings.value?.provider) && settings.value?.provider_selected === false,
 )
@@ -55,7 +45,6 @@ async function load() {
   try {
     const data = await getKnowledgeSettings()
     settings.value = data
-    // 未选择时默认停在自托管上，但不替用户保存 —— "默认值"与"已选定"必须可区分
     provider.value = (data.provider || 'selfhosted') as ProviderName
   } catch (e) {
     message.error(serverErrorDetail(e, t('errors.failed_to_load')))
@@ -125,8 +114,6 @@ onMounted(load)
         class="page-alert"
       />
 
-      <!-- 内置检索服务连不上：把后端给出的可读原因原样展示（含实际地址），
-           而不是让用户对着一句「操作失败」猜。 -->
       <Alert
         v-if="providerProblem"
         type="warning"

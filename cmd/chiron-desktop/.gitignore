@@ -1,0 +1,4 @@
+# dist 是 `task sync-assets` 从 frontend-vue/dist 复制来的嵌入资源，产物不入库。
+# 规则写在这里而不是根 .gitignore，是为了让 P1 骨架的边界只动 cmd/chiron-desktop/**。
+dist/
+bin/

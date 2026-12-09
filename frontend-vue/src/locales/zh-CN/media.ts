@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   unavailable_gone: "文件已不存在",
   unavailable_unauthorized: "无权访问该文件",
@@ -41,8 +40,6 @@ export default {
   image_viewer: "图片查看器",
   image_generation: "图片生成",
   drag_files_here_or_click_to_select: "拖拽文件到此处，或点击选择",
-  // 媒体页整页拖拽：与上传弹窗里的那句区分开 —— 这里的落点是**当前所在目录**，
-  // 拖文件夹进来还会按目录结构自动建好子目录。
   drop_release_to_upload_files_and_folders: "松开即可上传文件与文件夹",
   drop_uploading_progress: "正在上传 {done}/{total}",
   drop_into_current_folder: "文件会落在当前所在目录，文件夹结构会自动保留",
@@ -60,9 +57,6 @@ export default {
   new_folder: "新建文件夹",
   no_downloadable_files_in_the_selected_items: "选中的项目中没有可下载的文件",
   audio: "音频",
-  // 语音输入：录音在本机，转写由**本机引擎的 faster-whisper** 完成，音频不出这台机器。
-  // 旧文案写的是"浏览器本地转写"，那是 Web Speech API 时代的说法 —— 实际识别发生在
-  // Google 在线服务，桌面包里根本走不通。
   voice_input_transcribed_locally_by_the_engine_audio_never_leaves_this_machine: "语音输入（本机引擎转写，音频不出这台机器）",
   no_files_yet: "暂无文件",
   this_run_did_not_write_any_files: "这次运行没有写入任何文件",

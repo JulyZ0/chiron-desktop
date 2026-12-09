@@ -13,14 +13,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// invite.go —— 管理员生成一次性邀请链接，受邀人用链接设置自己的密码。
-//
-// 与「临时密码只展示一次」相比，邀请链接不容易经聊天工具外传：token 只存 sha256
-// 摘要、24 小时过期、用后即焚，且要求 HTTPS 页面输入。邮件通道（SMTP）仍后置。
 
 const inviteTokenTTL = 24 * time.Hour
 
-// CreateUserInvite POST /v1/admin/users/{id}/invite
 func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
 	if claims == nil {
@@ -37,7 +32,6 @@ func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) 
 		BadRequest(w, "user is not active")
 		return
 	}
-	// 与重置密码同一套"谁能管谁"：不能给自己发、不能绕开 owner 保护。
 	if err := ensureCanManage(r.Context(), claims, target, "reset_password"); err != nil {
 		Forbidden(w, err.Error())
 		return
@@ -52,7 +46,6 @@ func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) 
 	tokenHash := hex.EncodeToString(hash[:])
 	expiresAt := time.Now().Add(inviteTokenTTL)
 
-	// 同一个用户只保留最新一条未使用的邀请；旧链接自然失效。
 	if _, err := db.GlobalDBManager.Exec(r.Context(),
 		`DELETE FROM user_invite_tokens WHERE user_id = $1 AND used_at IS NULL`, target.ID,
 	); err != nil {
@@ -72,8 +65,6 @@ func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) 
 	if base := publicBaseURL(h.cfg, r); base != "" {
 		inviteURL = base + "/invite/" + raw
 	}
-	// 邮件投递是"有则更好"：未配置/发送失败不撤销邀请，链接仍由管理员复制。
-	// email_note 只给稳定的原因码，不含服务商原始错误（可能带收件人/凭据片段）。
 	emailSent := false
 	emailNote := ""
 	if inviteURL == "" {
@@ -99,7 +90,6 @@ func (h *AdminHandler) CreateUserInvite(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-// AcceptInvite POST /v1/auth/invite/accept —— 公开端点（限流，无鉴权）。
 func AcceptInvite(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token    string `json:"token"`
@@ -142,7 +132,6 @@ func AcceptInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 先原子消费 token：并发的两次提交只有一次能成功。
 	tag, err := db.GlobalDBManager.Exec(r.Context(),
 		`UPDATE user_invite_tokens SET used_at = NOW()
 		  WHERE token_hash = $1 AND used_at IS NULL AND expires_at > NOW()`, tokenHash)

@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * 用户设置面板：通用 / 账户 / 数据 / 协议四个标签页，外加仅在桌面壳出现的
- * 「运行模式」设备级页签。
- *
- * 账户页只展示**系统账户**：本地模式下它就是这个应用的用户身份。云端那套
- * 「基本资料 / 三方账号绑定 / 手机号 / 设置密码」已整体移除 —— 桌面端没有
- * 云端凭据可改，留着就是一堆点了必然失败的表单。
- *
- * 页面（/profile）与头像弹窗共用本组件 —— 两套入口一套实现，避免各自漂移。
- * 组件本身不含容器（无 header、无尺寸），由调用方决定是页面还是弹窗。
- */
 import { ref, onMounted } from 'vue'
 import { Button, message, Tag, Slider } from 'ant-design-vue'
 import EmptyState from '../common/EmptyState.vue'
@@ -21,7 +10,6 @@ import ShortcutSettingsPanel from './ShortcutSettingsPanel.vue'
 import GitCredentialsPanel from './GitCredentialsPanel.vue'
 import ImBotsPanel from './ImBotsPanel.vue'
 import LanguageSwitcher from '../common/LanguageSwitcher.vue'
-// 设置面板顶部的系统自检（P1-9）：与首页抽屉、欢迎引导共用同一组件与单例数据源
 import SelfCheckPanel from '../health/SelfCheckPanel.vue'
 import { useAuthStore } from '../../stores/auth'
 import { useThemeStore } from '../../stores/theme'
@@ -37,15 +25,10 @@ const props = withDefaults(defineProps<{ initialTab?: string }>(), { initialTab:
 
 const authStore = useAuthStore()
 const themeStore = useThemeStore()
-// 运行模式只在桌面壳里可切（Web 构建是纯云模式），据此决定是否展示该标签页
 const deviceStore = useDeviceStore()
 
 const activeTab = ref(props.initialTab)
 
-// ── 朗读音色 ──
-// 走浏览器原生 speechSynthesis（见 composables/useSpeech.ts）；偏好写回后端
-// users.settings.tts，以便换设备后仍是同一套设置。音色本体来自本机系统，
-// 换机器后同名音色可能不存在，此时 useSpeech 会回退到系统默认。
 
 const { supported: ttsSupported, voicesByLang, speak, stop, speaking } = useSpeech()
 
@@ -83,19 +66,14 @@ function previewSpeech() {
   }
 }
 
-// ── 生命周期 ──
 
 onMounted(async () => {
   loadSpeechPrefs()
-  // 系统账户：本地模式下它就是"应用用户"，账户页要显示（Web 端为空，整块隐藏）
   void deviceStore.ensureReady()
 })
 </script>
 
 <template>
-  <!-- 系统自检（P1-9）：设置的最上面一行 —— 改任何配置之前先看"现在哪些没生效"。
-       非 admin 在组件内部整体隐藏（且不发请求），所以这里只做角色闸门，
-       避免为一个必然 403 的面板付出挂载成本。 -->
   <SelfCheckPanel
     v-if="authStore.isPlatformOwner"
     class="settings-selfcheck"
@@ -103,7 +81,6 @@ onMounted(async () => {
   />
 
   <a-tabs v-model:active-key="activeTab">
-    <!-- ── 通用设置 ── -->
     <a-tab-pane
       key="general"
       :tab="$t('settings.general_settings')"
@@ -262,7 +239,6 @@ onMounted(async () => {
       </div>
     </a-tab-pane>
 
-    <!-- ── 快捷键 ── -->
     <a-tab-pane
       key="shortcuts"
       :tab="$t('settings.shortcuts_title')"
@@ -270,7 +246,6 @@ onMounted(async () => {
       <ShortcutSettingsPanel />
     </a-tab-pane>
 
-    <!-- ── 账户设置 ── -->
     <a-tab-pane
       key="account"
       :tab="$t('auth.account_settings')"
@@ -288,7 +263,6 @@ onMounted(async () => {
       </div>
     </a-tab-pane>
 
-    <!-- ── 服务协议 ── -->
     <a-tab-pane
       key="legal"
       :tab="$t('common.terms_of_service')"
@@ -321,7 +295,6 @@ onMounted(async () => {
       </div>
     </a-tab-pane>
 
-    <!-- ── Git 凭据（N8）：用户级，不是管理员页；密钥写入即单向 ── -->
     <a-tab-pane
       key="credentials"
       :tab="$t('settings.git_credentials_title')"
@@ -329,7 +302,6 @@ onMounted(async () => {
       <GitCredentialsPanel />
     </a-tab-pane>
 
-    <!-- ── IM 机器人（N15）：个人连接；凭据写入即单向 ── -->
     <a-tab-pane
       key="im-bots"
       :tab="$t('settings.im_bots_title')"
@@ -337,7 +309,6 @@ onMounted(async () => {
       <ImBotsPanel />
     </a-tab-pane>
 
-    <!-- ── 运行模式：云端已废除，只剩本地；面板内提供「清空本机数据」 ── -->
     <a-tab-pane
       v-if="deviceStore.isDesktop"
       key="mode"
@@ -346,7 +317,6 @@ onMounted(async () => {
       <RunModePanel />
     </a-tab-pane>
 
-    <!-- ── 工作区隔离：无/影子 + 网络/凭证属性。桌面端才有本机执行环境，Web 端不显示 ── -->
     <a-tab-pane
       v-if="deviceStore.isDesktop"
       key="isolation"
@@ -355,7 +325,6 @@ onMounted(async () => {
       <IsolationPanel />
     </a-tab-pane>
 
-    <!-- ── 两步验证（可选）：解锁时的第二因素。仅桌面端 —— Web 端没有"本机解锁"这回事 ── -->
     <a-tab-pane
       v-if="deviceStore.isDesktop"
       key="two-factor"
@@ -364,7 +333,6 @@ onMounted(async () => {
       <TwoFactorPanel />
     </a-tab-pane>
 
-    <!-- ── 版本：当前版本 + 在线升级（桌面端；Web 端说明不支持） ── -->
     <a-tab-pane
       key="version"
       :tab="$t('settings.version_tab')"
@@ -375,9 +343,7 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* 顶部自检面板与第一个页签之间留一档间距（面板是独立卡片，不该贴住 Tabs 头部） */
 .settings-selfcheck { margin-bottom: var(--space-4); }
-/* 每个设置主题块之间用分隔线隔开，块内标题统一 */
 .setting-block { padding: 4px 0 20px; }
 .setting-block + .setting-block { border-top: var(--hairline-width) solid var(--border-card, var(--border)); padding-top: 20px; }
 .os-account {
@@ -424,7 +390,6 @@ onMounted(async () => {
 .legal-body { font-size: var(--fs-sm); line-height: 1.7; color: var(--text-secondary); }
 .legal-body p { margin: 0 0 10px; }
 
-/* 窄屏：表单占满宽度 */
 @media (max-width: 576px) {
   .setting-form { max-width: 100%; }
 }

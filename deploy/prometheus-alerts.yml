@@ -1,11 +1,3 @@
-# Chiron 最小告警集（Prometheus 规则）。
-#
-# 指标来源：
-#   网关   GET /metrics                     → chiron_*（见 internal/api/system_handler.go）
-#   引擎   GET /metrics（引擎端口）          → queue_* / llm_*（见 app/observability/metrics.py）
-#
-# 这是"上线最小集"，不是完整可观测性：先保证**没人用/全挂/积压/投递异常**四类能被叫醒。
-# 接入方式：prometheus.yml 里 `rule_files: [deploy/prometheus-alerts.yml]`。
 groups:
   - name: chiron-availability
     rules:
@@ -96,7 +88,6 @@ groups:
           description: "看 goroutine/连接数、SSE 队列与 checkpoint 缓存；先确认不是泄漏。"
 
       - alert: ChironNoActiveRequestsButTrafficExpected
-        # 只在"应该有流量"的时段使用；默认不启用，避免夜间误报。
         expr: sum(rate(chiron_requests_total[10m])) == 0 and hour() >= 8 and hour() <= 20
         for: 15m
         labels: { severity: warning }

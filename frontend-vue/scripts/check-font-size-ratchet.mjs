@@ -1,19 +1,4 @@
 #!/usr/bin/env node
-/**
- * 字号 token 棘轮（font-size ratchet）。
- *
- * 背景：`src/style.css` 有一套随用户字号缩放的字号 token（`--fs-xs` … `--fs-display`），
- * 但历史组件里大量写死 `font-size: 12px` —— 结果是"设置里调了字号，聊天区纹丝不动"，
- * 而 12px 又低于 12px 最小门禁（11px 的几处直接违反可读性下限）。
- *
- * 本脚本只约束**裸 px**：`var(--fs-*)`、`em`、`inherit`、`var(--chat-text-size)` 等
- * 都不算命中。存量按文件记入 baseline，**任何新增/上调都失败**；把某处换成 token 后
- * 应下调对应条目（`--write` 可重新生成基线，但 CI 只跑检查）。
- *
- * 用法：
- *   node scripts/check-font-size-ratchet.mjs           # 检查（CI）
- *   node scripts/check-font-size-ratchet.mjs --write   # 迁移后重写基线
- */
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -22,10 +7,6 @@ import { stripComments } from './strip-comments.mjs'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const BASELINE_PATH = join(ROOT, 'scripts/font-size-baseline.json')
 
-/**
- * 裸 px 字号。负向后顾排除 `--ui-font-size: 14px` 这类**自定义属性**：
- * 它的名字里含 `font-size`，但它不是应用到元素的字号声明。
- */
 const RAW_PX = /(?<![\w-])font-size\s*:\s*\d+(?:\.\d+)?px\b/g
 
 function walk(dir) {

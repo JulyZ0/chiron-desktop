@@ -1,12 +1,3 @@
-/* ============================================================
-   ZCode 皮肤层
-   ------------------------------------------------------------
-   只作用于 html[data-theme^='zcode-']。所有颜色/圆角/阴影走
-   style.css 的主题 token；这里只补 ZCode 的排版、几何与组件覆盖。
-   任何新增色值都必须写成 --zcode-* 定义行，避免 check-theme-token-contract
-   把组件覆盖里的字面量判成硬编码。
-   ============================================================ */
-
 html[data-theme^='zcode-'] {
     --zcode-font-sans: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji',
         'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
@@ -19,12 +10,9 @@ html[data-theme^='zcode-'] {
     --zcode-sidebar-width: 264px;
     --zcode-sidebar-header-h: 48px;
 
-    /* ZCode 用系统 UI 字体，暗色也不缩字号/降字重 */
     --font-sans: var(--zcode-font-sans);
     --font-mono: var(--zcode-font-mono);
     --ui-font-size: 14px;
-    /* html.dark 把 --fs-xs/--fs-sm 改成了 calc(ui - 1px)；zcode 要回到标准偏移，
-       否则暗色下 12px 档会算成 13px。 */
     --fs-xs: calc(var(--ui-font-size) - 2px);
     --fs-sm: calc(var(--ui-font-size) - 2px);
     --fs-base: var(--ui-font-size);
@@ -48,7 +36,6 @@ html[data-theme^='zcode-'] {
     --lh-normal: 1.5;
     --lh-relaxed: 1.625;
 
-    /* 对话正文：ZCode 为 14/24，无 960px 限宽 */
     --chat-text-size: 14px !important;
     --chat-text-leading: 1.714;
     --chat-msg-gap: 8px;
@@ -56,12 +43,10 @@ html[data-theme^='zcode-'] {
     --chat-row-inline-pad: var(--zcode-conversation-inset);
     --chat-row-height: 28px;
 
-    /* 顶栏/标题栏统一 48px */
     --app-titlebar-h: 48px !important;
     --comp-header-height: 48px;
     --comp-sidebar-width: var(--zcode-sidebar-width);
 
-    /* 别名层跟随 ZCode 的语义：卡片比面板亮一档，输入框用 --bg-input */
     --bg-card: var(--bg-elevated);
     --bg-secondary: var(--bg-surface-hover);
     --bg-hover: var(--bg-surface-hover);
@@ -71,7 +56,6 @@ html[data-theme^='zcode-'] {
     --border-card: var(--border-default);
     --danger: var(--error);
 
-    /* ZCode 按钮阶梯：20/24/28/32 */
     --btn-h-xs: 20px;
     --btn-h-sm: 24px;
     --btn-h-md: 28px;
@@ -112,7 +96,6 @@ html[data-theme='zcode-dark'] {
     --zcode-tooltip-fg: #f8f8f8;
 }
 
-/* ── 全局表面/字体 ─────────────────────────────────────────── */
 
 html[data-theme^='zcode-'] body,
 html[data-theme^='zcode-'] #app {
@@ -157,7 +140,6 @@ html[data-theme^='zcode-'] *::-webkit-scrollbar-track {
     background: transparent;
 }
 
-/* ── 壳层：48px 顶栏 + 平面灰阶 ─────────────────────────────── */
 
 html[data-theme^='zcode-'] .app-shell {
     background: var(--bg-page);
@@ -262,7 +244,6 @@ html[data-theme^='zcode-'] .app-content {
     background: var(--bg-page);
 }
 
-/* ── 通用控件：ZCode 28px 主规格 ────────────────────────────── */
 
 html[data-theme^='zcode-'] .btn-xs,
 html[data-theme^='zcode-'] .btn-sm,
@@ -496,7 +477,6 @@ html[data-theme^='zcode-'] .ant-pagination-next {
     border-radius: 6px !important;
 }
 
-/* ── 对话：全宽、14/24、ZCode 气泡 ─────────────────────────── */
 
 html[data-theme^='zcode-'] .chat-layout {
     background: var(--bg-page);
@@ -621,7 +601,6 @@ html[data-theme^='zcode-'] .msg-text .code-expand-btn {
     font-size: var(--fs-xs);
 }
 
-/* ── Composer：16px / 0.5px / 12px ─────────────────────────── */
 
 html[data-theme^='zcode-'] .input-area {
     padding: 0 var(--zcode-conversation-inset) 12px;
@@ -649,8 +628,6 @@ html[data-theme^='zcode-'] .input-card:focus-within {
     box-shadow: var(--zcode-composer-shadow);
 }
 
-/* 输入框本体也不画边框：外层卡片已经承担表面，内层再描一圈就是双边框。
-   焦点反馈改用背景提亮，避免为了“无边框”牺牲键盘可达性。 */
 html[data-theme^='zcode-'] .input-field,
 html[data-theme^='zcode-'] .input-field textarea,
 html[data-theme^='zcode-'] .input-card .ant-input {
@@ -715,7 +692,6 @@ html[data-theme^='zcode-'] .chat-status {
     color: var(--text-tertiary);
 }
 
-/* ── 右侧面板/工作台：同面板语言 ───────────────────────────── */
 
 html[data-theme^='zcode-'] .side-panel,
 html[data-theme^='zcode-'] .workbench-panel,
@@ -729,7 +705,6 @@ html[data-theme^='zcode-'] .side-panel {
     width: 360px;
 }
 
-/* ── 页面标题：ZCode 的 48px 页头与 semibold 层级 ─────────── */
 
 html[data-theme^='zcode-'] .page-header {
     min-height: 48px;
@@ -746,9 +721,6 @@ html[data-theme^='zcode-'] .page-title-sm {
     letter-spacing: 0;
 }
 
-/* 管理端页头用的是 `.admin-page-header`，不在 `.page-header` 体系内 —— 上面那条选择器
-   命中不了它，所以 12 个管理视图此前没有 48px 页头。这里只补高度与字重层级：
-   间距由 `.admin-page` 的 flex `gap` 提供，**不能**再给 margin-bottom，否则叠成 32px。 */
 html[data-theme^='zcode-'] .admin-page-header {
     min-height: 48px;
 }
@@ -758,35 +730,21 @@ html[data-theme^='zcode-'] .admin-page-title {
     letter-spacing: 0;
 }
 
-/* 登录页标题与 `.page-title` 同为 `--fs-3xl`，但 `.login-title` 自己的 scoped 规则
-   只给了字号，没有字重 —— 于是 `h1` 落到浏览器默认的 bold(700)，在 ZCode 的平面
-   灰阶里比同一屏的按钮和副标题重出一截。这里对齐 `.page-title` 的 semibold。
-   只补字重与字距：字号已是 `--fs-3xl`，再写一遍等于把同一个 token 抄两份。 */
 html[data-theme^='zcode-'] .login-title {
     font-weight: var(--fw-semibold);
     letter-spacing: 0;
 }
 
-/* 系统设置页自己写了 `<header class="settings-header">`，**没有**走 `AdminPage`，
-   所以上面的 `.admin-page-header` 也命中不了它。它的 h1 已是 `--fs-2xl` /
-   `--fw-semibold`，缺的只是 48px 高度。间距由它自己的 `margin-block-end` 提供
-   （父级 `.settings` 只有 padding、没有 gap），这里不再加 margin。 */
 html[data-theme^='zcode-'] .settings-header {
     min-height: 48px;
 }
 
-/* Home 页两块卡片自己写了圆角：`.command-bar` 16px、`.panel` 14px，都绕过了
-   `--sig-radius-card`（ZCode 下 12px）。不收口的话，同一套皮肤里 Home 的卡片
-   比聊天页圆一圈，且换主题时其它卡片跟着变、这两处不变。
-   只改圆角、不改间距与阴影：那两项 Home 有意比聊天页更松，属于页面密度而非
-   主题性格，收进 token 反而会让首页失去呼吸感。 */
 html[data-theme^='zcode-'] .command-bar,
 html[data-theme^='zcode-'] .home-main .panel,
 html[data-theme^='zcode-'] .home-aside .panel {
     border-radius: var(--sig-radius-card);
 }
 
-/* ── 空会话首屏：去掉衬线渐变，回到 ZCode 的平面标题 ───────── */
 
 html[data-theme^='zcode-'] .hero-aurora {
     display: none;
@@ -807,11 +765,6 @@ html[data-theme^='zcode-'] .hero-greeting-text {
     color: var(--text-primary);
 }
 
-/* 首页与聊天首屏是同一个位置上的两块「首屏问候」，但两者规则并不一致：
-   `.greeting-title` 是 `clamp(24px, 3vw, var(--fs-4xl))` + semibold，
-   而聊天首屏在 ZCode 下是固定的 `--fs-3xl` + `--fw-medium`。
-   同一个位置出现两种字号与字重，切换页面时标题会“跳”一下 —— 这里对齐聊天首屏。
-   注意是**覆盖 clamp**：宽屏下 `3vw` 曾让它长到 `--fs-4xl`(28px)，收口后不再跟着视口走。 */
 html[data-theme^='zcode-'] .greeting-title {
     font-size: var(--fs-3xl);
     font-weight: var(--fw-medium);
@@ -837,7 +790,6 @@ html[data-theme^='zcode-'] .hero-quote:hover {
     color: var(--text-secondary);
 }
 
-/* ── 左侧栏项目树：ZCode 行高 32 / 圆角 8 / 14px ───────────── */
 
 html[data-theme^='zcode-'] .proj-panel {
     background: transparent;
@@ -939,7 +891,6 @@ html[data-theme^='zcode-'] .proj-empty .ant-empty-image svg {
     height: 36px;
 }
 
-/* ── 主题增强：去掉其它主题的渐变/玻璃，保持 ZCode 平面灰阶 ── */
 
 html[data-theme^='zcode-light'] body,
 html[data-theme^='zcode-light'] #app,
@@ -954,7 +905,6 @@ html[data-theme^='zcode-dark'] .topbar {
     -webkit-backdrop-filter: none !important;
 }
 
-/* ── 响应式 ─────────────────────────────────────────────────── */
 
 @media (max-width: 1024px) {
     html[data-theme^='zcode-'] .side-panel {

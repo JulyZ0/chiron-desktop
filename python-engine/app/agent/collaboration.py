@@ -1,22 +1,3 @@
-"""Agent 协同工作台: 多 Agent 并行执行 + 共享上下文
-
-**接线状态：未接线（2026-12-07 核实）**。本模块在 `python-engine/app` 内**没有任何
-调用方**（`grep -rn "collaboration" app/` 除了本文件自身外零命中），也不是通过
-`app/agent/__init__.py` 暴露的公共入口。保留它是为了记录设计意图，新增消费者前
-请先确认它要与哪个运行时（`engine.py` / `runtime.py`）对接，不要直接当成已启用的能力。
-
-架构设计:
-- AgentHub 作为中枢,管理多个 Agent 实例
-- 每个 Agent 独立运行 ReAct 循环
-- 通过共享 context store (Redis/PG) 交换状态
-- Go 网关统一鉴权 + 限流 + trace 追踪
-
-SaaS 安全:
-- 租户隔离: 所有 context 携带 tenant_id
-- 资源配额: 每租户最多启动 N 个并发 Agent
-- 链路追踪: 跨 Agent 请求传递 trace_id
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,59 +18,49 @@ logger = logging.getLogger(__name__)
 
 
 class AgentRole(StrEnum):
-    """Agent 角色定义"""
 
-    RESEARCHER = "researcher"  # 信息收集与研究
-    CODER = "coder"  # 代码生成与实现
-    REVIEWER = "reviewer"  # 代码审查与测试
-    PLANNER = "planner"  # 任务规划与拆解
-    ORCHESTRATOR = "orchestrator"  # 编排协调(主 Agent)
+    RESEARCHER = "researcher"
+    CODER = "coder"
+    REVIEWER = "reviewer"
+    PLANNER = "planner"
+    ORCHESTRATOR = "orchestrator"
 
 
 @dataclass
 class AgentSpec:
-    """Agent 角色规格定义"""
 
     role: AgentRole
     description: str
     system_prompt: str
     max_turns: int = 10
     model: str = "gpt-4o-mini"
-    mode: str = "normal"  # 运行模式（normal/code），见 app.agent.modes
-    compaction_config: CompactionConfig | None = None  # 逐 agent 截断策略覆盖
+    mode: str = "normal"
+    compaction_config: CompactionConfig | None = None
 
 
 @dataclass
 class CollaborativeTask:
-    """协同任务定义"""
 
     task_id: str
     original_query: str
-    tenant_id: int  # SaaS 安全: 租户隔离
-    trace_id: str  # 链路追踪
-    subtasks: list[dict[str, Any]]  # [{agent_role, description, dependencies}]
-    shared_context: dict[str, Any] = field(default_factory=dict)  # 共享上下文
-    status: str = "pending"  # pending/running/completed/failed
+    tenant_id: int
+    trace_id: str
+    subtasks: list[dict[str, Any]]
+    shared_context: dict[str, Any] = field(default_factory=dict)
+    status: str = "pending"
 
 
 class AgentContextStore:
-    """共享上下文存储 (SaaS 租户隔离)
-
-    实现方式:
-    - Redis (分布式场景): key = "chiron:context:{tenant_id}:{context_id}"
-    - 内存 (单实例降级): dict[tenant_id][context_id] = data
-    """
 
     def __init__(self, tenant_id: int):
         self.tenant_id = tenant_id
         self._local_store: dict[str, dict[str, Any]] = {}
-        self._redis_client = None  # Lazy load
-        self._redis_available = False  # P7: 标记 Redis 可用性
+        self._redis_client = None
+        self._redis_available = False
 
     async def set(self, context_id: str, data: dict[str, Any], ttl: int = 3600) -> None:
-        """设置上下文 (带 TTL 自动过期)"""
         data["_ttl"] = time.time() + ttl
-        data["_tenant_id"] = self.tenant_id  # SaaS 安全: 元数据标记
+        data["_tenant_id"] = self.tenant_id
 
         if self._redis_client:
             await self._redis_client.setex(
@@ -109,7 +80,6 @@ class AgentContextStore:
             self._local_store[context_id] = data
 
     async def get(self, context_id: str) -> dict[str, Any] | None:
-        """获取上下文"""
         if self._redis_client:
             data = await self._redis_client.get(
                 rkey(f"chiron:context:{self.tenant_id}:{context_id}")
@@ -119,7 +89,6 @@ class AgentContextStore:
             return self._local_store.get(context_id)
 
     async def delete(self, context_id: str) -> None:
-        """删除上下文"""
         if self._redis_client:
             await self._redis_client.delete(
                 rkey(f"chiron:context:{self.tenant_id}:{context_id}")
@@ -128,9 +97,7 @@ class AgentContextStore:
             self._local_store.pop(context_id, None)
 
     async def list_keys(self) -> list[str]:
-        """列出该租户下的所有 context_id"""
         if self._redis_client:
-            # 使用 SCAN 替代 KEYS 避免 O(N) 阻塞 Redis 主线程
             keys = []
             cursor = 0
             pattern = rkey(f"chiron:context:{self.tenant_id}:*")
@@ -147,21 +114,7 @@ class AgentContextStore:
 
 
 class AgentHub:
-    """Agent 协同中枢
 
-    功能:
-    1. 接收复杂任务,拆解为子任务分配给专业 Agent
-    2. 管理 Agent 生命周期与并发度
-    3. 聚合各 Agent 输出到共享上下文
-    4. 统一 trace 记录
-
-    SaaS 安全:
-    - 每租户并发 Agent 数限制 (默认 3)
-    - 所有 Agent 共享同一 trace_id
-    - Context Store 按租户隔离
-    """
-
-    # 预定义 Agent 角色配置
     AGENT_ROLES: dict[AgentRole, AgentSpec] = {
         AgentRole.RESEARCHER: AgentSpec(
             role=AgentRole.RESEARCHER,
@@ -219,27 +172,17 @@ class AgentHub:
     def __init__(self, gateway: GatewayRouter):
         self.gateway = gateway
         self._runtime_pool: dict[AgentRole, AgentRuntime] = {}
-        self._max_concurrent_per_tenant = 3  # SaaS 配额
-        self._tenant_running_agents: dict[int, int] = {}  # tenant_id -> count
+        self._max_concurrent_per_tenant = 3
+        self._tenant_running_agents: dict[int, int] = {}
 
     async def run_collaborative_task(
         self,
         task: CollaborativeTask,
     ) -> AsyncIterator[AgentEvent]:
-        """执行协同任务
-
-        流程:
-        1. Planner 拆解任务 (如果尚未拆解)
-        2. 并行执行无依赖的子任务
-        3. 等待依赖完成
-        4. Orchestrator 聚合输出
-        """
         import uuid as uuid_mod
 
-        # ── 生成 trace_id (如果不存在) ───────────────────────────────
         trace_id = task.trace_id or uuid_mod.uuid4().hex[:12]
 
-        # ── SaaS 安全: 检查租户并发配额 ─────────────────────────────
         tenant_id = task.tenant_id
         current_count = self._tenant_running_agents.get(tenant_id, 0)
         if current_count >= self._max_concurrent_per_tenant:
@@ -253,7 +196,6 @@ class AgentHub:
         self._tenant_running_agents[tenant_id] = current_count + 1
 
         try:
-            # ── 阶段 1: 任务规划 (如果需要) ─────────────────────────────
             if not task.subtasks:
                 planner_spec = self.AGENT_ROLES[AgentRole.PLANNER]
                 planner_runtime = self._get_or_create_runtime(planner_spec)
@@ -281,18 +223,15 @@ class AgentHub:
                     event.trace_id = trace_id
                     yield event
 
-                    # 解析 Planner 输出,提取 subtasks
                     if event.type == "text":
                         task.subtasks = self._parse_planner_output(event.content)
 
-            # ── 阶段 2: DAG 调度执行子任务 ───────────────────────────
             task.status = "running"
 
             async for event in self._execute_subtask_dag(task, trace_id, tenant_id):
                 event.trace_id = trace_id
                 yield event
 
-            # ── 阶段 3: Orchestrator 聚合 ──────────────────────────────
             orchestrator_spec = self.AGENT_ROLES[AgentRole.ORCHESTRATOR]
             orchestrator_runtime = self._get_or_create_runtime(orchestrator_spec)
 
@@ -335,29 +274,18 @@ class AgentHub:
             )
 
         finally:
-            # 释放配额
             self._tenant_running_agents[tenant_id] = max(
                 0, self._tenant_running_agents.get(tenant_id, 1) - 1
             )
 
-    # ── DAG 调度器 ──────────────────────────────────────────────────
 
     def _topological_waves(self, subtasks: list[dict[str, Any]]) -> list[list[int]]:
-        """将子任务按依赖关系拓扑排序为执行波次。
-
-        每一波次内的子任务无互相依赖，可并发执行。
-        依赖项引用格式: "subtask_N" (N 为索引)。
-
-        返回 [[idx, ...], [idx, ...], ...]
-        """
         n = len(subtasks)
-        # 构建 dependency map: idx → set of dependency idx
         deps: dict[int, set[int]] = {}
         for i, st in enumerate(subtasks):
             raw_deps = st.get("dependencies", [])
             dep_indices: set[int] = set()
             for d in raw_deps:
-                # 解析 "subtask_N" 格式
                 if isinstance(d, str) and d.startswith("subtask_"):
                     try:
                         dep_indices.add(int(d.split("_", 1)[1]))
@@ -367,19 +295,16 @@ class AgentHub:
                     dep_indices.add(d)
             deps[i] = dep_indices
 
-        # Kahn 算法分层
         completed: set[int] = set()
         waves: list[list[int]] = []
 
         while len(completed) < n:
-            # 找出所有依赖已满足的未执行节点
             ready = [
                 i
                 for i in range(n)
                 if i not in completed and deps[i].issubset(completed)
             ]
             if not ready:
-                # 依赖环：打破环，按原始顺序执行剩余任务
                 remaining = [i for i in range(n) if i not in completed]
                 logger.warning(
                     "DAG cycle detected, executing remaining subtasks linearly: %s",
@@ -398,16 +323,10 @@ class AgentHub:
         trace_id: str,
         tenant_id: int,
     ) -> AsyncIterator[AgentEvent]:
-        """基于 DAG 依赖关系调度子任务执行。
-
-        拓扑排序为波次，每波内的子任务并发执行（受 Semaphore 限制）。
-        每个子任务的实际耗时被记录到 span 中。
-        """
         waves = self._topological_waves(task.subtasks)
         sem = asyncio.Semaphore(self._max_concurrent_per_tenant)
 
         for wave_idx, wave in enumerate(waves):
-            # 并发执行当前波次
             event_queue: asyncio.Queue[Any] = asyncio.Queue[Any]()
             running_tasks: list[asyncio.Task[Any]] = []
 
@@ -420,14 +339,12 @@ class AgentHub:
                 )
                 running_tasks.append(t)
 
-            # 边执行边 yield 事件
             done_count = 0
             total = len(running_tasks)
             while done_count < total:
                 try:
                     event = await event_queue.get()
                     if event is None:
-                        # 某个子任务结束信号
                         done_count += 1
                         continue
                     yield event
@@ -436,7 +353,6 @@ class AgentHub:
                         t.cancel()
                     raise
 
-            # 等待所有任务完成（应该已完成）
             await asyncio.gather(*running_tasks, return_exceptions=True)
 
             logger.debug(
@@ -455,7 +371,6 @@ class AgentHub:
         sem: asyncio.Semaphore,
         event_queue: asyncio.Queue[Any],
     ) -> None:
-        """执行单个子任务，将事件推入队列供调度器 yield。"""
         subtask = task.subtasks[subtask_idx]
         role_str = subtask.get("role", "researcher")
         try:
@@ -466,7 +381,6 @@ class AgentHub:
         spec = self.AGENT_ROLES[role]
         runtime = self._get_or_create_runtime(spec)
 
-        # 注入共享上下文
         context_injection = f"""
 【共享上下文】
 {json.dumps(task.shared_context.get(role_str, {}), ensure_ascii=False)}
@@ -491,16 +405,13 @@ class AgentHub:
                     tenant_id=tenant_id,
                 ),
             ):
-                # 将输出写入共享上下文
                 if event.type == "text" and event.content:
                     task.shared_context.setdefault(role_str, {})[
                         f"subtask_{subtask_idx}"
                     ] = event.content
 
-                # 推入事件队列
                 await event_queue.put(event)
 
-        # 记录 span（含实际耗时）
         duration_ms = int((time.time() - start_time) * 1000)
         await record_span(
             trace_id=trace_id,
@@ -514,16 +425,9 @@ class AgentHub:
             tenant_id=tenant_id,
         )
 
-        # 发送结束信号
         await event_queue.put(None)
 
     def _get_or_create_runtime(self, spec: AgentSpec) -> AgentRuntime:
-        """获取或创建指定角色的 Agent Runtime
-
-        mode/compaction 不在构造期注入——AgentRuntime.run() 按任务
-        从 task.llm_config 解析（见 runtime.py: get_mode_config），
-        由 _make_agent_task 负责把 spec 的 mode/model/compaction 装进任务。
-        """
         if spec.role not in self._runtime_pool:
             from app.agent.runtime import AgentRuntime
 
@@ -537,19 +441,12 @@ class AgentHub:
         content: str,
         tenant_id: int,
     ) -> AgentTask:
-        """按 spec 构造完整的 AgentTask（含 mode/model/compaction 配置注入）。
-
-        历史缺陷修复：此前用 type('obj', ...) 伪造任务对象，缺
-        llm_config/user_id/session_id 等属性，runtime.run() 一进入就
-        AttributeError；且调用过不存在的 run_single_turn。
-        """
         from dataclasses import asdict
 
         from app.agent.runtime import AgentTask
 
         llm_config: dict[str, Any] = {"mode": spec.mode, "model": spec.model}
         if spec.compaction_config is not None:
-            # 逐 agent 截断策略覆盖（runtime 侧按 llm_config["compaction"] 读取）
             llm_config["compaction"] = asdict(spec.compaction_config)
 
         return AgentTask(
@@ -564,10 +461,8 @@ class AgentHub:
         )
 
     def _parse_planner_output(self, output: str) -> list[dict[str, Any]]:
-        """解析 Planner 的 JSON 输出"""
         import re
 
-        # 尝试提取 JSON 数组
         match = re.search(r"\[.*\]", output, re.DOTALL)
         if match:
             try:
@@ -576,5 +471,4 @@ class AgentHub:
             except json.JSONDecodeError:
                 logger.warning("Failed to parse planner output as JSON")
 
-        # 降级: 返回单任务
         return [{"role": "researcher", "description": output, "dependencies": []}]

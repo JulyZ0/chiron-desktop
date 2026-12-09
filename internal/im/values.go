@@ -13,7 +13,6 @@ func stringOf(v interface{}) string {
 	case string:
 		return value
 	case []byte:
-		// jsonb 经驱动可能返回 []byte；走 default 会变成 "[123 34 ...]"。
 		return string(value)
 	case time.Time:
 		return value.UTC().Format(time.RFC3339)

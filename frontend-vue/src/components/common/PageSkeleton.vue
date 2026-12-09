@@ -3,13 +3,9 @@ import { Skeleton } from 'ant-design-vue'
 import { computed } from 'vue'
 
 interface Props {
-  /** 骨架类型：list 列表行、cards 卡片网格、detail 详情头部+正文、table 表格 */
   variant?: 'list' | 'cards' | 'detail' | 'table'
-  /** list/table 行数 */
   rows?: number
-  /** cards 列数 */
   columns?: number
-  /** 是否带标题栏骨架 */
   header?: boolean
 }
 
@@ -30,7 +26,6 @@ const cardCount = computed(() => props.columns * 2)
     aria-live="polite"
     aria-busy="true"
   >
-    <!-- 标题栏 -->
     <div
       v-if="header"
       class="sk-header"
@@ -50,7 +45,6 @@ const cardCount = computed(() => props.columns * 2)
       />
     </div>
 
-    <!-- 列表行 -->
     <template v-if="variant === 'list'">
       <div
         v-for="i in rows"
@@ -67,7 +61,6 @@ const cardCount = computed(() => props.columns * 2)
       </div>
     </template>
 
-    <!-- 卡片网格 -->
     <template v-else-if="variant === 'cards'">
       <div
         class="sk-grid"
@@ -88,7 +81,6 @@ const cardCount = computed(() => props.columns * 2)
       </div>
     </template>
 
-    <!-- 详情页 -->
     <template v-else-if="variant === 'detail'">
       <div class="sk-detail-head">
         <Skeleton
@@ -112,7 +104,6 @@ const cardCount = computed(() => props.columns * 2)
       </div>
     </template>
 
-    <!-- 表格 -->
     <template v-else-if="variant === 'table'">
       <div class="sk-table">
         <div class="sk-table-head">
@@ -158,7 +149,6 @@ const cardCount = computed(() => props.columns * 2)
 .sk-header { margin-bottom: 20px; }
 .sk-header :deep(.ant-skeleton-title) { margin-bottom: 0; }
 
-/* 列表行 */
 .sk-row {
   display: flex;
   align-items: center;
@@ -168,7 +158,6 @@ const cardCount = computed(() => props.columns * 2)
 .sk-row + .sk-row { margin-top: 2px; }
 .sk-row:hover { background: var(--bg-secondary); }
 
-/* 卡片网格 */
 .sk-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
@@ -182,11 +171,9 @@ const cardCount = computed(() => props.columns * 2)
   background: var(--bg-card);
 }
 
-/* 详情 */
 .sk-detail-head { margin-bottom: 24px; }
 .sk-detail-body > * + * { margin-top: 12px; }
 
-/* 表格 */
 .sk-table {
   border: var(--hairline-width) solid var(--border-card);
   border-radius: var(--sig-radius-card);
@@ -213,7 +200,6 @@ const cardCount = computed(() => props.columns * 2)
 .sk-table-row:last-child { border-bottom: none; }
 .sk-cell { min-width: 0; }
 
-/* 响应式：窄屏表格骨架减少列数视觉密度 */
 @media (max-width: 768px) {
   .sk-table-head, .sk-table-row { gap: 6px; padding: 10px; }
   .sk-header { margin-bottom: 14px; }

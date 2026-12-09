@@ -1,11 +1,5 @@
 import { ref, onUnmounted, getCurrentInstance } from 'vue'
 
-/**
- * 短信验证码发送倒计时（登录页 / 手机绑定共用）。
- *
- * start() 置位并开始倒数；remaining 为 0 时可再次发送。
- * 组件内使用时卸载自动清理定时器；组件外（纯逻辑测试）也可安全调用。
- */
 export function useSmsCountdown(initialSeconds = 60) {
   const remaining = ref(0)
   let timer: ReturnType<typeof setInterval> | null = null

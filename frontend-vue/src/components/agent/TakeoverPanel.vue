@@ -1,28 +1,4 @@
 <script setup lang="ts">
-/**
- * Super-agent 接管 —— `/agents` 页的第三个 Tab。
- *
- * ## 这个面板要回答的四个问题
- *
- * 1. **能不能接管？** 引擎侧开关（`SUPERAGENT_TAKEOVER_ENABLED`）与用户总开关是
- *    两件事。引擎关着时用户配得再全也不会触发 —— 不显式说出来，用户只能怀疑自己
- *    配错了。所以 `engine_enabled=false` 时顶部给明确的告警，而不是让开关看起来正常。
- * 2. **接管谁？** 最多 `max_sessions`（5）个会话。上限由后端定，前端只负责不让人超额。
- * 3. **什么时候接管？** `once`（从现在起 N 分钟后，一次）或 `interval`（每 N 分钟）。
- * 4. **代价多少？** 每个节拍都是真实回合，按正常调用计费。日预算是硬闸门。
- *
- * ## 为什么不提供 `yolo`
- *
- * 后端 `safe_tools_mode` 会把 `yolo` 一律降为 `auto`。UI 里如果保留这个选项，
- * 用户选了、存了、界面上写着 `yolo`，运行时却是 `auto` —— 这是最坏的一种谎报。
- * 所以下拉里只有 `ask` / `auto`，并在提示里说明"无人值守不继承 yolo"。
- *
- * ## 为什么 `once` 用"多少分钟后"而不是日期选择器
- *
- * 用户要的是"今晚别管我，一小时后自己看一眼"，不是"设定 21:37:00"。倒计时语义
- * 还顺带消掉了时区问题（`dayjs` 的本地/UTC 转换在跨时区机器上是常见的错源）。
- * 后端上限 24 小时，前端同样限制。
- */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { RobotOutlined, PlusOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
@@ -43,20 +19,16 @@ import { serverErrorMessage } from '../../utils/apiError'
 
 const { t } = useI18n()
 
-/** 可编辑的一行。服务端的只读状态与可编辑字段放在一起，保存时只提交后者。 */
 interface RowState {
   id: string
   session_id: string
   session_title: string
-  // ── 可编辑 ──
   enabled: boolean
   schedule_kind: 'once' | 'interval'
-  /** `once` 的倒计时（分钟）；只在用户显式选 once 时有意义 */
   once_delay_minutes: number
   interval_minutes: number
   daily_token_budget: number
   tools_mode: string
-  // ── 只读状态 ──
   tokens_used_today: number
   last_verdict: string
   last_reason: string
@@ -65,7 +37,6 @@ interface RowState {
   melt_reason: string
   cooldown_until: string
   consecutive_failures: number
-  /** 初始快照，用来判断"有没有改过" */
   snapshot: string
 }
 
@@ -78,10 +49,8 @@ const loadError = ref('')
 const status = ref<SuperagentStatus | null>(null)
 const settings = ref({ enabled: false, max_sessions: 5, day_token_budget: 0, idle_minutes: 60 })
 const rows = ref<RowState[]>([])
-/** 可选会话（`/v1/conversations`） */
 const sessions = ref<Array<{ id: string; title: string }>>([])
 const pickedSessionIds = ref<string[]>([])
-/** 用于刷新"冷却剩余分钟"的计时器 */
 const nowTick = ref(Date.now())
 let tickTimer: ReturnType<typeof setInterval> | null = null
 
@@ -95,12 +64,10 @@ const maxOnceMinutes = computed(() =>
 const atLimit = computed(() => rows.value.length >= maxSessions.value)
 const takenSessionIds = computed(() => new Set(rows.value.map((r) => r.session_id)))
 
-/** 还能新增的会话；已接管的排除掉，避免建出重复行（后端会 409） */
 const addableSlots = computed(() =>
   sessions.value.filter((s) => !takenSessionIds.value.has(s.id)),
 )
 
-/** 引擎没开接管循环时，配置能存但永远不会跑 —— 必须说清楚 */
 const engineOff = computed(() => status.value !== null && !status.value.engine_enabled)
 
 function snapshotOf(row: Omit<RowState, 'snapshot'>): string {
@@ -121,7 +88,6 @@ function toRow(item: SuperagentTakeover, titleMap: Map<string, string>): RowStat
     session_title: titleMap.get(item.session_id) || item.session_id.slice(0, 8),
     enabled: item.enabled,
     schedule_kind: item.schedule_kind === 'once' ? 'once' : 'interval',
-    // 已有配置的 once_at 可能是过去时刻；默认倒计时给 60 分钟，用户不改就按它存
     once_delay_minutes: 60,
     interval_minutes: Math.max(1, Math.round(intervalSeconds / 60)),
     daily_token_budget: item.daily_token_budget || 0,
@@ -142,7 +108,6 @@ function isDirty(row: RowState): boolean {
   return snapshotOf(row) !== row.snapshot
 }
 
-/** 判定结论 → 可读文案。未知结论**原样显示**，不吞掉（后端加新原因时能看见） */
 function verdictLabel(raw: string): string {
   const map: Record<string, string> = {
     run: 'agent.superagent_verdict_run',
@@ -166,7 +131,6 @@ function meltLabel(raw: string): string {
   return ''
 }
 
-/** 冷却剩余分钟；已过期返回 0 */
 function cooldownLeft(iso: string): number {
   if (!iso) return 0
   const at = Date.parse(iso)
@@ -189,7 +153,6 @@ async function loadSessions() {
       .map((c: { id?: string; title?: string }) => ({ id: String(c.id || ''), title: String(c.title || '') }))
       .filter((c: { id: string }) => c.id)
   } catch {
-    // 会话列表拉不到不该让整个面板失败：接管配置仍可查看与保存
     sessions.value = []
   }
 }
@@ -239,7 +202,6 @@ async function saveSettings() {
 
 async function saveRow(row: RowState, extra: { clear_melt?: boolean } = {}) {
   if (savingId.value) return
-  // 倒计时上限是 24 小时（后端同样拒绝），前端先拦住，省一次 422 往返
   if (row.schedule_kind === 'once' && row.once_delay_minutes > maxOnceMinutes.value) {
     message.warning(t('agent.superagent_once_too_far', { max: maxOnceMinutes.value }))
     return
@@ -263,13 +225,11 @@ async function saveRow(row: RowState, extra: { clear_melt?: boolean } = {}) {
       tools_mode: row.tools_mode,
       ...extra,
     })
-    // 用服务端返回值回填，而不是相信本地草稿 —— 后端可能降级或纠正
     const titleMap = new Map(sessions.value.map((s) => [s.id, s.title]))
     const fresh = toRow(result.takeover, titleMap)
     const idx = rows.value.findIndex((r) => r.id === row.id)
     if (idx >= 0) rows.value[idx] = fresh
     message.success(t('agent.superagent_saved'))
-    // warnings 是"你可能是这么想的"，必须展示，不能因为保存成功就吞掉
     for (const warn of result.warnings || []) {
       message.warning(warn)
     }
@@ -312,7 +272,6 @@ async function addRows() {
     for (const sid of picks.slice(0, room)) {
       const result = await createTakeover({
         session_id: sid,
-        // 新行默认**关**：多一层显式动作，避免"我只是加了个会话，它就开始花钱了"
         enabled: false,
         schedule_kind: 'interval',
         interval_seconds: Math.max(3600, minIntervalMinutes.value * 60),
@@ -341,7 +300,6 @@ async function addRows() {
 onMounted(async () => {
   await loadSessions()
   await load()
-  // 冷却/剩余时间需要跟着走，30 秒刷新一次刻度（与 presence 心跳同频）
   tickTimer = setInterval(() => {
     nowTick.value = Date.now()
   }, 30000)
@@ -367,7 +325,6 @@ onUnmounted(() => {
       </div>
     </div>
 
-    <!-- 引擎未启用：配置能存，但永远不会触发。不说明就是静默失效 -->
     <a-alert
       v-if="engineOff"
       type="warning"
@@ -400,7 +357,6 @@ onUnmounted(() => {
     </a-spin>
 
     <template v-else>
-      <!-- ── 用户级总开关与全局参数 ── -->
       <div class="tk-master">
         <div class="tk-master-row">
           <span class="tk-master-label">{{ $t('agent.superagent_master_title') }}</span>
@@ -451,7 +407,6 @@ onUnmounted(() => {
         :message="$t('agent.superagent_cost_warning')"
       />
 
-      <!-- ── 已有接管 ── -->
       <div
         v-if="!rows.length"
         class="tk-empty"
@@ -477,7 +432,6 @@ onUnmounted(() => {
           <a-switch v-model:checked="row.enabled" />
         </div>
 
-        <!-- 运行时状态：熔断与冷却必须显式，否则用户看到"开着但没动" -->
         <div class="tk-status">
           <a-tag
             v-if="row.melt_state"
@@ -521,7 +475,6 @@ onUnmounted(() => {
           {{ row.melt_reason }}
         </p>
 
-        <!-- 配置 -->
         <div class="tk-grid">
           <div class="tk-field">
             <span class="tk-field-label">{{ $t('agent.superagent_schedule_kind') }}</span>
@@ -637,7 +590,6 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <!-- ── 新增 ── -->
       <div class="tk-add">
         <div class="tk-add-title">
           {{ $t('agent.superagent_add_title') }}
@@ -716,7 +668,6 @@ onUnmounted(() => {
 .tk-master-label { font-weight: var(--fw-medium, 500); color: var(--text-primary); }
 .tk-master-actions { display: flex; justify-content: flex-end; }
 
-/* 两列自适应：字段带说明行，用 grid 让同排的说明对齐 */
 .tk-grid {
   display: grid;
   gap: 12px;

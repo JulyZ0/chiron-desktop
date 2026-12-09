@@ -1,49 +1,3 @@
-"""常驻语言服务器会话管理（G23）。
-
-## 形态
-
-DSH 的 LSP 是「**每个项目根一个实例 + 串行查询队列 + 超时 SIGTERM→SIGKILL**」，
-这里按同一口径实现：
-
-* :class:`LspSession` —— 一个 (项目根, 语言) 的进程 + JSON-RPC 客户端；
-  懒启动（第一次查询才起），查询经一把锁**串行**，请求超时即终止进程
-  （先 terminate，宽限内不退出再 kill）并让会话失效。
-* :class:`LspSessionManager` —— 路由表 `(根, 语言) → 会话`，负责复用、
-  启动失败不留残骸、卸载时**先撤路由再关进程**。
-
-## 为什么必须常驻
-
-语言服务器启动要建索引（pyright / gopls / rust-analyzer 动辄数秒到数十秒）。
-"一次查询起一个进程"等于每次都在等索引；而且它们是**有状态**进程：
-`didOpen` 之后才有当前文档的定义/诊断（未打开的文档在多数服务器里查不到）。
-
-## 为什么串行
-
-进程内状态与请求顺序耦合（文档版本、索引快照）。并发查询不会更快，只会
-让结果取决于调度顺序 —— 同一个位置两次查询给出不同答案，这比慢得多更难查。
-并发上限固定为 **1**，就在 :class:`LspSession` 的那把锁上。
-
-## 超时为什么直接杀进程
-
-一个不回应 `textDocument/definition` 的语言服务器已经坏了（死锁、索引崩、
-被自己的异常卡住）。留着它，之后每条查询都会超时 —— 用户体感是"这个项目上
-LSP 全哑"；而重建一个进程的代价只是一次索引。所以超时的处置是终止会话，
-下一次查询自动重建。
-
-**例外**：诊断（`textDocument/diagnostic` 之外的推送模式）是"服务器最终会推"
-的异步通知，等不到就返回缓存/空并标注 `stale`，**不**杀进程 —— 代价不对等。
-
-## 刻意不做的事
-
-* **不发 `textDocument/didClose`**：工作区文件在整个会话期内保持打开。关掉的收益
-  是"少占服务器内存"，代价是下一次查询要重新 didOpen（pyright 之类会重新解析）；
-  会话本身随项目根复用，文件集合不会无限膨胀。
-* **不发 `$/cancelRequest`**：超时的处置是杀进程（见上），给一个已经坏掉的进程
-  发取消通知没有意义。
-* **不做 workspace 级符号搜索 / 引用查询**：PRD 只要求"跳转定义 + 诊断"两条，
-  接口留在这里（`request()` 是通用的），但没有把它们注册成工具。
-"""
-
 from __future__ import annotations
 
 import asyncio
@@ -61,30 +15,26 @@ from app.tools.lsp.config import LspServerConfig
 
 logger = logging.getLogger(__name__)
 
-#: 初始化握手的额外宽限（有些服务器启动时要先建索引才回 initialize）
 INITIALIZE_TIMEOUT = 30.0
 
-#: 推送式诊断的默认等待时间（秒）
 DEFAULT_DIAGNOSTICS_WAIT = 5.0
 
-#: 终止进程后最多保留多少行 stderr 用于错误信息
 STDERR_TAIL_LINES = 20
 
 
 class LspStartError(RuntimeError):
-    """语言服务器起不来 / 握手失败。消息面向用户，会带 stderr 尾部。"""
+    pass
 
 
 class LspSessionClosedError(RuntimeError):
-    """会话已被关闭/终止（超时升级或卸载）。"""
+    pass
 
 
 class LspDocumentError(RuntimeError):
-    """文档读不出来/同步不了（工具层据此区分"文件问题"与"服务器问题"）。"""
+    pass
 
 
 class LspProcess(Protocol):
-    """`asyncio.subprocess.Process` 的最小接口（测试用替身实现同一组成员）。"""
 
     @property
     def returncode(self) -> int | None: ...
@@ -101,7 +51,6 @@ class LspProcess(Protocol):
 
 @dataclass
 class SpawnedTransport:
-    """一次 spawn 的产物：进程 + 已启动的客户端（+可选 stderr 泵）。"""
 
     proc: LspProcess
     client: JsonRpcClient
@@ -127,11 +76,6 @@ class _DiagnosticsState:
 
 @dataclass(frozen=True)
 class DiagnosticsResult:
-    """诊断查询结果。
-
-    `source`：`"push"`（服务器推 `publishDiagnostics`）或 `"pull"`（`textDocument/diagnostic`）。
-    `stale`：等不到**新**的推送，返回的是上一次的结果（或空）。
-    """
 
     items: list[dict[str, Any]]
     source: str
@@ -139,17 +83,10 @@ class DiagnosticsResult:
 
 
 def path_to_uri(path: Path) -> str:
-    """文件路径 → `file://` URI（LSP 全程用它标识文档）。"""
     return Path(path).resolve().as_uri()
 
 
 def uri_to_path(uri: str) -> Path | None:
-    """`file://` URI → 路径；非 file 协议（`untitled:` 等）返回 None。
-
-    Windows 细节：`as_uri()` 产出 `file:///D:/a/b`，`url2pathname` 会把前导
-    `/` 处理成盘符形式，因此这里不能自己 `lstrip("/")`（会把 `/D:/a` 变成 `D:/a`
-    再被 `Path` 当成相对路径）。
-    """
     if not isinstance(uri, str) or not uri.startswith("file:"):
         return None
     parsed = urllib.parse.urlsplit(uri)
@@ -162,12 +99,10 @@ def uri_to_path(uri: str) -> Path | None:
 
 
 def session_key(root: Path | str, language: str) -> tuple[str, str]:
-    """路由表键：`(项目根绝对路径, 语言)`。"""
     return (str(Path(root).resolve()), language)
 
 
 class LspSession:
-    """一个 (项目根, 语言) 的语言服务器会话。"""
 
     def __init__(
         self,
@@ -183,7 +118,6 @@ class LspSession:
         self._config = config
         self._spawn: SpawnFn = spawn or _spawn_in_sandbox
         self._transport: SpawnedTransport | None = None
-        # 并发上限 1：见模块 docstring「为什么串行」
         self._serial = asyncio.Lock()
         self._documents: dict[str, _DocumentState] = {}
         self._diagnostics: dict[str, _DiagnosticsState] = {}
@@ -193,7 +127,6 @@ class LspSession:
         self._stderr_tail: list[str] = []
         self._stderr_task: asyncio.Task[None] | None = None
 
-    # ── 生命周期 ────────────────────────────────────────────────
 
     @property
     def alive(self) -> bool:
@@ -214,11 +147,6 @@ class LspSession:
         return "\n".join(self._stderr_tail)
 
     async def start(self) -> None:
-        """起进程并完成 initialize/initialized 握手（幂等）。
-
-        失败时**一定**先清理进程再抛 `LspStartError`：留下一个"起了但没握手"的
-        语言服务器既不响应查询也不再退出，是纯粹的僵尸。
-        """
         if self._transport is not None:
             return
         try:
@@ -235,7 +163,6 @@ class LspSession:
             self._stderr_task = asyncio.create_task(
                 self._drain_stderr(transport.stderr), name=f"lsp-stderr:{self.language}"
             )
-        # 诊断推送必须在 didOpen **之前**接上，否则第一次查询的诊断会漏
         self.install_notification_handlers()
         try:
             result = await self._request_locked(
@@ -254,8 +181,6 @@ class LspSession:
             ) from exc
 
     def _initialize_params(self) -> dict[str, Any]:
-        """initialize 参数。刻意只声明**真的实现**了的能力（多余声明会让服务器
-        反向请求一些我们回不了的东西）。"""
         root_uri = path_to_uri(self.root)
         return {
             "processId": os.getpid(),
@@ -274,14 +199,12 @@ class LspSession:
         }
 
     async def aclose(self, *, reason: str = "会话关闭") -> None:
-        """关闭会话：撤客户端、终止进程（terminate → kill），关闭 Job 句柄。"""
         await self._terminate(reason=reason)
 
     async def _terminate(self, *, reason: str) -> None:
         transport, self._transport = self._transport, None
         if transport is None:
             return
-        # 先撤客户端：挂起中的请求立刻拿到失败，不必等进程死透
         await transport.client.aclose(reason=reason)
         await _stop_process(transport.proc, grace=self._config.kill_grace, reason=reason)
         if self._stderr_task is not None:
@@ -295,7 +218,6 @@ class LspSession:
                 logger.warning("关闭语言服务器 Job 句柄失败：%s", exc)
 
     async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
-        """收 stderr 尾部。语言服务器的报错**只**出现在这里，不读就查不出原因。"""
         try:
             while True:
                 raw = await stream.readline()
@@ -312,7 +234,6 @@ class LspSession:
         except (ConnectionError, OSError):
             return
 
-    # ── 查询 ────────────────────────────────────────────────────
 
     async def request(
         self,
@@ -321,7 +242,6 @@ class LspSession:
         *,
         timeout: float | None = None,
     ) -> Any:
-        """串行地发一条请求；超时则终止会话并抛 `LspTimeoutError`。"""
         async with self._serial:
             return await self._request_locked(method, params, timeout=timeout)
 
@@ -349,7 +269,6 @@ class LspSession:
                 timeout=limit,
             )
         except TimeoutError as exc:
-            # 会话语义：超时 = 进程坏了 → 终止（SIGTERM→SIGKILL），下次查询重建
             await self._terminate(reason=f"{method} 超时")
             raise LspTimeoutError(
                 f"语言服务器 {method} 超时（>{limit:g}s，language={self.language}）；"
@@ -364,7 +283,6 @@ class LspSession:
             )
         await transport.client.notify(method, params)
 
-    # ── 文档同步 ────────────────────────────────────────────────
 
     async def definition(
         self,
@@ -374,7 +292,6 @@ class LspSession:
         *,
         timeout: float | None = None,
     ) -> list[dict[str, Any]]:
-        """跳转定义。`line` / `character` 是 **0 基**（协议口径，工具层再换算）。"""
         async with self._serial:
             uri = await self._open_document_locked(path)
             result = await self._request_locked(
@@ -393,7 +310,6 @@ class LspSession:
         *,
         wait: float | None = None,
     ) -> DiagnosticsResult:
-        """取诊断：服务器声明 `diagnosticProvider` 就走拉取，否则等一次推送。"""
         async with self._serial:
             before = self._diagnostics_seq
             uri = await self._open_document_locked(path, refresh=True)
@@ -408,7 +324,6 @@ class LspSession:
     async def _wait_diagnostics_locked(
         self, uri: str, before: int, wait: float | None
     ) -> DiagnosticsResult:
-        """等一条**新的** publishDiagnostics；等不到就返回缓存并标注 stale。"""
         limit = DEFAULT_DIAGNOSTICS_WAIT if wait is None else wait
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max(0.0, limit)
@@ -420,7 +335,6 @@ class LspSession:
             if remaining <= 0:
                 cached = state.items if state is not None else []
                 return DiagnosticsResult(items=list(cached), source="push", stale=True)
-            # Event 必须在等待前 clear，否则"这次推的"会被下一次误当成新的
             self._diagnostics_changed.clear()
             try:
                 await asyncio.wait_for(self._diagnostics_changed.wait(), timeout=remaining)
@@ -428,11 +342,6 @@ class LspSession:
                 continue
 
     async def _open_document_locked(self, path: Path, *, refresh: bool = False) -> str:
-        """把文件同步给服务器（didOpen / didChange），返回 uri。
-
-        `refresh=True`（诊断用）即使内容没变也推进版本并发 didChange：
-        诊断是"文件内容 → 诊断集合"的函数，服务器不会因为"我早看过"而重推。
-        """
         uri = path_to_uri(path)
         try:
             text = await asyncio.to_thread(Path(path).read_text, encoding="utf-8", errors="replace")
@@ -467,7 +376,6 @@ class LspSession:
         )
         return uri
 
-    # ── 诊断推送的落地 ──────────────────────────────────────────
 
     def _on_publish_diagnostics(self, params: dict[str, Any]) -> None:
         uri = params.get("uri")
@@ -484,10 +392,6 @@ class LspSession:
         self._diagnostics_changed.set()
 
     def install_notification_handlers(self) -> None:
-        """把"诊断推送"接到会话状态上（spawn 之后调一次）。
-
-        `start()` 里调用：客户端是 spawn 造出来的，只有它能按传输绑定处理器。
-        """
         transport = self._transport
         if transport is None:
             return
@@ -496,18 +400,9 @@ class LspSession:
         )
 
 
-# ---------------------------------------------------------------------------
-# 协议结果归一（纯函数，便于单测）
-# ---------------------------------------------------------------------------
 
 
 def normalize_locations(result: Any) -> list[dict[str, Any]]:
-    """把 `textDocument/definition` 的结果归一成位置列表。
-
-    真实服务器会回三种形态，且允许 `null`（"没有定义"）：
-    `Location` / `Location[]` / `LocationLink[]`（`targetUri` + `targetSelectionRange`）。
-    不归一的实现在 List 与单对象之间会静默丢一半结果。
-    """
     if result is None:
         return []
     entries = result if isinstance(result, list) else [result]
@@ -536,7 +431,6 @@ def normalize_locations(result: Any) -> list[dict[str, Any]]:
 
 
 def _first_dict(source: dict[str, Any], *keys: str) -> dict[str, Any] | None:
-    """按顺序取第一个**字典**字段（LSP 的 `range` / `targetRange` / `start` 都用得上）。"""
     for key in keys:
         value = source.get(key)
         if isinstance(value, dict):
@@ -545,7 +439,6 @@ def _first_dict(source: dict[str, Any], *keys: str) -> dict[str, Any] | None:
 
 
 def _pull_items(raw: Any) -> list[dict[str, Any]]:
-    """拉取式诊断的 `result` → 诊断项列表（`full` / `unchanged` 都要能处理）。"""
     if not isinstance(raw, dict):
         return []
     items = raw.get("items")
@@ -558,26 +451,9 @@ def _int_or_zero(value: Any) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
-# ---------------------------------------------------------------------------
-# 进程启动：复用仓库既有的隔离入口
-# ---------------------------------------------------------------------------
 
 
 async def _spawn_in_sandbox(config: LspServerConfig, root: Path) -> SpawnedTransport:
-    """按**既有的**子进程/隔离入口启动语言服务器。
-
-    刻意不自己 `subprocess.Popen`：语言服务器是由模型**间接驱动**的长驻第三方
-    进程。绕开隔离入口意味着它既不读清理后的环境（会继承引擎的 `JWT_SECRET`、
-    数据库口令），也不进 Windows Job Object（关会话时整棵进程树不会回收）。
-    因此照抄 `app/tools/sandbox.py::_run_in_sandbox_impl` 的三步：
-
-    1. `sandboxed_env()` —— 清掉宿主凭据，HOME/TEMP 指到工作区；
-    2. `child_launch_argv(resolve_level(), argv)` —— 把当前隔离档位变成 argv；
-    3. `attach_job(proc, SHELL_LIMITS, label=...)` —— Job Object 兜进程树。
-
-    第 2 步失败是 **fail-closed**（与 shell_exec 同口径：宁可拒绝执行，也不悄悄
-    在没有隔离的情况下跑）。
-    """
     from app.isolation import SHELL_LIMITS, attach_job, child_launch_argv, resolve_level
     from app.tools.sandbox import sandboxed_env
 
@@ -624,12 +500,6 @@ async def _spawn_in_sandbox(config: LspServerConfig, root: Path) -> SpawnedTrans
 
 
 async def _stop_process(proc: LspProcess, *, grace: float, reason: str) -> None:
-    """SIGTERM → （宽限内不退出）SIGKILL。
-
-    POSIX 上 `terminate()` 就是 SIGTERM；Windows 上是 `TerminateProcess`（没有
-    温和的等价物）。两种平台都保留"先温和、后强杀"的顺序：POSIX 下 SIGTERM 让
-    语言服务器有机会把索引落盘，Windows 下至少语义一致、日志可读。
-    """
     if proc.returncode is not None:
         return
     try:
@@ -653,20 +523,9 @@ async def _stop_process(proc: LspProcess, *, grace: float, reason: str) -> None:
         logger.warning("强杀语言服务器后仍未确认退出（%s）", reason)
 
 
-# ---------------------------------------------------------------------------
-# 会话路由表
-# ---------------------------------------------------------------------------
 
 
 class LspSessionManager:
-    """`(项目根, 语言) → 会话` 的路由表。
-
-    路由表必须先于进程存在、后于进程消失：
-
-    * `acquire` 里启动失败**不写路由表**（否则下次拿到一个起不来的会话）；
-    * `unload` 里**先 pop 再关进程** —— 反过来的话，关闭期间的新请求仍能从表里
-      拿到这个半死的会话，表现为"偶发请求消失"。
-    """
 
     def __init__(self, *, spawn: SpawnFn | None = None) -> None:
         self._spawn = spawn
@@ -686,7 +545,6 @@ class LspSessionManager:
         *,
         config: LspServerConfig | None = None,
     ) -> LspSession:
-        """取（必要时懒启动）会话。同键并发时只会启动一次。"""
         key = session_key(root, language)
         lock = self._locks.setdefault(key, asyncio.Lock())
         async with lock:
@@ -694,11 +552,9 @@ class LspSessionManager:
             if existing is not None and existing.alive:
                 return existing
             if existing is not None:
-                # 死掉的会话（进程退了/被超时终止）：先撤路由再清理，与 unload 同序
                 self._routes.pop(key, None)
                 await existing.aclose(reason="会话已失效")
             if config is None:
-                # 未配置时在这里抛出可读的 LspConfigError，且不写路由表
                 from app.tools.lsp.config import load_server_config
 
                 config = load_server_config(language)
@@ -713,7 +569,6 @@ class LspSessionManager:
             return session
 
     async def unload(self, key: tuple[str, str]) -> bool:
-        """卸载一个会话：**先撤路由，再关进程**。返回是否真的卸载了。"""
         session = self._routes.pop(key, None)
         if session is None:
             return False
@@ -721,12 +576,10 @@ class LspSessionManager:
         return True
 
     async def unload_all(self) -> int:
-        """卸载全部（进程/测试退出用）。返回卸载数量。"""
         keys = list(self._routes.keys())
         for key in keys:
             await self.unload(key)
         return len(keys)
 
 
-#: 进程内单例（工具层用它；测试可经 `tools.set_manager` 换掉）
 manager = LspSessionManager()

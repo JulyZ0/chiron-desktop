@@ -1,39 +1,3 @@
-# run-local.ps1 —— Windows 本地集成档：不依赖 Docker，用应用自带的运行时跑关键链路。
-#
-# 与 scripts/integration/run.sh（容器档）的关系：
-#   * 容器档验的是"镜像里的整套服务"（PG/Redis/migrate/gateway/engine/pageindex/fake-LLM）；
-#   * 本地档只验**开发机上真实会跑的那一层**：embedded PostgreSQL（来自
-#     local/runtime/venv 的 embedded_postgres 包）+ 本地 Redis + Go 网关 + Python 引擎
-#     + 假 LLM。pageindex/知识库不在其中（本地档不建索引，KB 断言由容器档负责）。
-#
-# 断言子集（与 run.sh 同名同义，只是少掉容器专属部分）：
-#
-#   1. 就绪    ：launcher（embedded PG + 迁移 + Redis）→ gateway /health → engine /healthz
-#   2. 鉴权    ：POST /v1/auth/session（loopback 免口令引导，LOCAL_BOOTSTRAP=1）
-#   3. 隔离    ：GET → PUT level=job → GET 复核 effective 一致
-#   4. 依赖    ：GET /v1/admin/deps/list count > 0（需要引擎）
-#   5. 计费    ：建项目 → 建会话 → 绑定 → POST /v1/agent/submit → usage_events 非零
-#   6. 分享    ：建分享 → **不带凭据** GET /v1/share/<token> 读到消息
-#
-# 环境判定与退出码（与 run.sh 的 77 约定一致）：
-#   * 找不到带 embedded_postgres 的解释器、没有 Redis 监听、没有 Go 工具链与既有网关
-#     二进制、launcher 起不来 PG 或迁移失败 → **退出 77（skipped）**，不是失败；
-#   * 引擎起不来（缺依赖/端口占用/启动门禁）→ 依赖计费分享三条记 SKIP，其余照跑；
-#   * 任一断言不成立 → 退出 1。
-#
-# 用法：
-#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\integration\run-local.ps1
-#   powershell -NoProfile -File scripts\integration\run-local.ps1 -KeepTemp   # 保留日志与数据
-#
-# 常用参数 / 环境变量：
-#   -GatewayPort 18080 / -EnginePort 18000 / -FakeLlmPort 18081（占用时自动顺延）
-#   -TurnTimeout 180   等 usage_events 落库的秒数
-#   CHIRON_LOCAL_PYTHON   带 embedded_postgres 的解释器（默认 local/runtime/venv）
-#   CHIRON_ENGINE_PYTHON  引擎解释器（默认 local/engine/venv，其次 core 那份）
-#   CHIRON_GATEWAY_BIN    现成网关二进制（默认用 go build 重建到临时目录）
-#   POSTGRES_DSN          给了就复用外部 PG（跳过 embedded，与 desktop-local 同一约定）
-#   CHIRON_LOCAL_REDIS_URL 给了就复用外部 Redis
-
 #Requires -Version 5.1
 [CmdletBinding()]
 param(
@@ -49,7 +13,6 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
-# ── 常量（与 run.sh 逐字对齐：同一套集成密钥、同一个 owner 邮箱）──────────────
 $AppSecret = 'integration-app-secret-0123456789abcdef'
 $JwtSecret = 'integration-jwt-secret-0123456789abcdef'
 $InternalToken = 'integration-internal-token-0123456789abcdef'
@@ -57,7 +20,6 @@ $InternalToken = 'integration-internal-token-0123456789abcdef'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $IsWindowsHost = ($env:OS -eq 'Windows_NT')
 
-# ── 计数与输出 ───────────────────────────────────────────────────────────────
 $script:Pass = 0
 $script:Fail = 0
 $script:Skip = 0
@@ -74,8 +36,6 @@ $script:Children = @()
 function Write-Info([string]$Text) { Write-Host $Text }
 function Write-Muted([string]$Text) { Write-Host "    $Text" -ForegroundColor DarkGray }
 
-# Fail 抛的是断言失败（退出码 1）；环境不具备走 Skip-Environment（退出码 77）。
-# 两者都用异常而不是直接 exit：只有走到 finally 才能把 PG/Redis/子进程收干净。
 function Fail([string]$Name, [string]$Detail) {
     $script:Fail++
     Write-Host "FAIL  $Name" -ForegroundColor Red
@@ -101,7 +61,6 @@ function Skip-Environment([string]$Reason) {
     throw "SKIP: $Reason"
 }
 
-# ── 端口与进程 ───────────────────────────────────────────────────────────────
 
 function Test-PortFree([int]$Port) {
     $listener = $null
@@ -128,8 +87,6 @@ function Quote-Arg([string]$Value) {
     return $Value
 }
 
-# Start-BandChild 起一个**不需要 stdin** 的子进程：stdout/stderr 落文件，
-# 既不会因没人读管道而阻塞，也能在失败时直接 tail 给人看。
 function Start-BandChild {
     param(
         [string]$Name,
@@ -148,8 +105,6 @@ function Start-BandChild {
     $err = "$LogBase.err.log"
     try {
         $quoted = @($Arguments | ForEach-Object { Quote-Arg $_ })
-        # -ArgumentList 不接受空集合（网关就是"零参数、全靠环境变量"），
-        # 所以只用 splat 传非空的参数表。
         $startParams = @{
             FilePath               = $FilePath
             WorkingDirectory       = $WorkingDirectory
@@ -178,7 +133,6 @@ function Stop-BandChild($Record) {
             $null = $Record.Process.WaitForExit(5000)
         }
     } catch {
-        # 已经退出/句柄失效：收尾不该再抛
     }
 }
 
@@ -195,10 +149,7 @@ function Show-AllLogTails {
     foreach ($child in $script:Children) { Show-LogTail $child.Err 30 }
 }
 
-# ── HTTP ─────────────────────────────────────────────────────────────────────
 
-# Invoke-Gateway 把 4xx/5xx 也当作**可读结果**返回（带状态码与响应体）：
-# 断言失败时人需要看到服务端说了什么，而不是只有一句"请求失败"。
 function Invoke-Gateway {
     param(
         [string]$Method,
@@ -242,15 +193,12 @@ function Wait-Http([string]$Url, [string]$Name, [int]$TimeoutSec) {
             $resp = Invoke-WebRequest -Uri $Url -TimeoutSec 3 -UseBasicParsing
             if ([int]$resp.StatusCode -ge 200 -and [int]$resp.StatusCode -lt 500) { return $true }
         } catch {
-            # 连接被拒 / 还没就绪：继续等
         }
         Start-Sleep -Milliseconds 500
     }
     return $false
 }
 
-# Get-Field 读 PSCustomObject 的字段；字段缺失返回 $null（ConvertFrom-Json 对缺字段
-# 直接报属性不存在，会让断言代码在"服务端少给一个键"时崩掉而不是给出可读失败）。
 function Get-Field($Object, [string]$Name) {
     if ($null -eq $Object) { return $null }
     $prop = $Object.PSObject.Properties[$Name]
@@ -266,7 +214,6 @@ function Invoke-DbQuery([string]$Sql) {
     return (Get-Field (Get-Field $resp.Json 'data') 'rows')
 }
 
-# ── 环境探测 ─────────────────────────────────────────────────────────────────
 
 function Resolve-CorePython {
     $candidates = @()
@@ -297,7 +244,6 @@ function Resolve-EnginePython([string]$CorePython) {
     return ''
 }
 
-# Test-PythonModule 真跑一次 import：解释器存在但缺依赖是最常见的"看起来有环境"。
 function Test-PythonModule([string]$Python, [string]$Module) {
     if (-not $Python) { return $false }
     & $Python -c "import $Module" 2>$null | Out-Null
@@ -312,8 +258,6 @@ function Resolve-GatewayBinary {
     $out = Join-Path $script:Work "bin\$exeName"
     $null = New-Item -ItemType Directory -Force -Path (Split-Path $out)
 
-    # 优先**重建**：本地档的意义是验当前源码，捡一个陈旧二进制会把"改动没生效"
-    # 伪装成通过。
     $go = Get-Command go -ErrorAction SilentlyContinue
     if ($go) {
         Write-Muted "构建网关：go build -o $out ./cmd/chiron"
@@ -336,9 +280,6 @@ function Resolve-GatewayBinary {
     return ''
 }
 
-# Start-Launcher 起 desktop-local 引导器并解析 launcher-ready 那一行 JSON。
-# stdin 保持打开：父进程关掉写端后引导器会走 finally 停掉 PG/Redis（见 launcher.py），
-# 这是唯一不会留下孤儿 postmaster 的收尾路径。
 function Start-Launcher([string]$Python) {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $Python
@@ -350,7 +291,6 @@ function Start-Launcher([string]$Python) {
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.EnvironmentVariables['CHIRON_LOCAL_DATA_DIR'] = (Join-Path $script:Work 'data')
-    # 强制走 embedded PG：外部 DSN 是"用别人的库"，本地档要验的是自带 PG。
     $null = $psi.EnvironmentVariables.Remove('POSTGRES_DSN')
     $psi.EnvironmentVariables['PYTHONIOENCODING'] = 'utf-8'
 
@@ -379,7 +319,6 @@ function Start-Launcher([string]$Python) {
             break
         }
     }
-    # 就绪之后不再有输出，但仍把管道读空，避免引导器因写入阻塞。
     $null = $proc.StandardOutput.ReadToEndAsync()
 
     if ($failure) {
@@ -423,7 +362,6 @@ function Show-Summary {
     }
 }
 
-# ── 主流程 ───────────────────────────────────────────────────────────────────
 
 $script:Work = Join-Path ([System.IO.Path]::GetTempPath()) ('chiron-integration-local-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 $null = New-Item -ItemType Directory -Force -Path $script:Work
@@ -432,7 +370,6 @@ $exitCode = 0
 try {
     Write-Info "==> 本地集成档（工作目录 $($script:Work)）"
 
-    # ── 预检 ──
     $corePython = Resolve-CorePython
     $externalPg = [string]$env:POSTGRES_DSN
     if (-not $externalPg) {
@@ -452,7 +389,6 @@ try {
         Skip-Environment '既没有 go 工具链重建网关，也没有既有的 chiron 二进制'
     }
 
-    # 假 LLM 只依赖标准库，用 core 解释器或系统 python 都行。
     $pyForFakeLlm = if ($corePython) { $corePython } else { 'python' }
     if (-not $corePython -and -not (Get-Command python -ErrorAction SilentlyContinue)) {
         Skip-Environment '找不到 python（假 LLM 需要标准库 http.server）'
@@ -465,7 +401,6 @@ try {
     $script:EngineUrl = "http://127.0.0.1:$EnginePort"
     $script:FakeLlmUrl = "http://127.0.0.1:$FakeLlmPort"
 
-    # ── 1. 数据栈：embedded PG + 迁移 + Redis ──
     $redisAddr = ''
     if ($externalPg) {
         $pgDsn = $externalPg
@@ -493,14 +428,11 @@ try {
             Skip-Environment ('引导器只起了 fakeredis（无监听端口），本地档需要真实 Redis：' +
                 '先跑 npm run prepare:redis，或设 CHIRON_LOCAL_REDIS_URL 指向 Valkey/Redis')
         }
-        # migration 载荷是 {ok, revision, ...}：把迁移到的 revision 打出来，
-        # 排查"代码期望 head 与库不一致"时一眼能对得上。
         $migrationRev = [string](Get-Field $migration 'revision')
         $migrationOk = Get-Field $migration 'ok'
         Ok '数据栈（embedded PG + Redis）' "pg=$pgBackend redis=$redisAddr migration=$migrationRev ok=$migrationOk"
     }
 
-    # ── 2. 假 LLM 与网关 ──
     Write-Info '==> 启动假 LLM'
     $fakeLlm = Start-BandChild -Name 'fake-llm' -FilePath $pyForFakeLlm `
         -Arguments @((Join-Path $Root 'scripts\integration\fake_llm\fake_llm.py')) `
@@ -529,8 +461,6 @@ try {
         RATE_LIMIT_RPM             = '1000'
         RATE_LIMIT_GLOBAL          = '10000'
         LOG_LEVEL                  = 'info'
-        # 免口令引导只对 loopback 生效（第二道闸门在 handler 里）：脚本就在本机跑，
-        # 这样不必自签 JWT 也能拿到 owner 令牌（容器档因 NAT 才必须自签）。
         LOCAL_BOOTSTRAP            = '1'
     }
     Write-Info '==> 启动 Go 网关'
@@ -544,7 +474,6 @@ try {
     }
     Ok '网关就绪' $script:GatewayUrl
 
-    # ── 3. 鉴权：loopback 免口令引导 ──
     $session = Invoke-Gateway -Method POST -Path '/v1/auth/session' -Body @{} -Anonymous
     if ($session.Status -ne 200) {
         Fail '本地引导会话（POST /v1/auth/session）' "HTTP $($session.Status)；响应：$($session.Raw)"
@@ -560,7 +489,6 @@ try {
     }
     Ok '鉴权与会话引导' 'owner JWT + PG 可用'
 
-    # ── 4. 引擎（起不来就跳过依赖它的三条断言）──
     $enginePython = Resolve-EnginePython $corePython
     $engineReady = $false
     if (-not $enginePython) {
@@ -589,8 +517,6 @@ try {
             LLM_MODEL                    = 'deepseek-chat'
             SANDBOX_BACKEND              = 'local'
             SANDBOX_ROOT                 = $sandboxRoot
-            # 本机不是"生产隔离环境"：显式声明没有这一层，避免启动门禁把默认档位
-            # 判成"降级未确认"而拒绝启动（与容器档同一处理）。
             SANDBOX_ISOLATION_LEVEL      = 'none'
             SANDBOX_ISOLATION_ALLOW_DOWNGRADE = 'true'
             CHIRON_CHECKPOINT_STATE_DIR  = $checkpointRoot
@@ -611,7 +537,6 @@ try {
     }
     if (-not $engineReady) { Write-Muted "引擎不可用：$engineReason" }
 
-    # ── 5. 依赖管理 ──
     if (-not $engineReady) {
         Skip-Assert '依赖列表（/v1/admin/deps/list）' $engineReason
     } else {
@@ -626,7 +551,6 @@ try {
         Ok '依赖列表' "count=$depsCount"
     }
 
-    # ── 6. 隔离档切换 ──
     $isoBefore = Invoke-Gateway -Method GET -Path '/v1/system/isolation'
     if ($isoBefore.Status -ne 200) {
         Fail '读取隔离档位' "HTTP $($isoBefore.Status)；响应：$($isoBefore.Raw)"
@@ -649,7 +573,6 @@ try {
     }
     Ok '隔离档切换' "before=$isoBeforeValue after=$isoAfterValue"
 
-    # ── 7. 计费：submit → usage_events 非零 ──
     if (-not $engineReady) {
         Skip-Assert '计费（usage_events 非零）' $engineReason
         Skip-Assert '匿名分享' $engineReason
@@ -657,7 +580,6 @@ try {
         $projectRoot = Join-Path $script:Work 'projects\demo'
         $null = New-Item -ItemType Directory -Force -Path $projectRoot
         Set-Content -LiteralPath (Join-Path $projectRoot 'README.md') -Value 'integration fixture' -Encoding UTF8
-        # 检查点要 git；这里只是让项目根像个真仓库（本档不断言检查点）。
         $git = Get-Command git -ErrorAction SilentlyContinue
         if ($git) {
             Push-Location $projectRoot
@@ -723,7 +645,6 @@ try {
         }
         Ok 'usage_events 非零' "rows=$rows in=$tokensIn out=$tokensOut"
 
-        # ── 8. 分享：匿名可读 ──
         $messageRows = Invoke-DbQuery "SELECT id, role FROM messages WHERE session_id='$sessionId' ORDER BY seq ASC LIMIT 20"
         if (-not $messageRows -or $messageRows.Count -eq 0) {
             Fail '消息落库' 'messages 表没有该会话的任何行'
@@ -736,7 +657,6 @@ try {
         $shareId = [string](Get-Field (Get-Field $share.Json 'data') 'share_id')
         if (-not $shareId) { Fail '创建分享' "响应缺 data.share_id：$($share.Raw)" }
 
-        # 关键：**不带 Authorization**，验证免鉴权读。
         $anonymous = Invoke-Gateway -Method GET -Path "/v1/share/$shareId" -Anonymous
         if ($anonymous.Status -ne 200) {
             Fail '匿名读取 /v1/share/<token>' "HTTP $($anonymous.Status)；响应：$($anonymous.Raw)"
@@ -759,8 +679,6 @@ try {
         $exitCode = 1
         Show-AllLogTails
     } else {
-        # 未分类异常一律按失败处理并打印真因：本地档最常见的意外是端口/进程环境问题，
-        # 把原始异常吞掉只会让下一个人重新排查一遍。
         $exitCode = 1
         Write-Host "FAIL  未预期的错误：$message" -ForegroundColor Red
         Write-Host ($_.ScriptStackTrace) -ForegroundColor DarkGray

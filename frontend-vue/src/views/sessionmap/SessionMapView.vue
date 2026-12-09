@@ -1,21 +1,4 @@
 <script setup lang="ts">
-/**
- * 会话地图外壳。
- *
- * 这是旧 iframe 浮层的替代品：同一 SPA 内的一屏，没有 postMessage、没有 RPC 回执、
- * 没有 20 秒超时，也不需要把 token 塞进 URL（axios 实例已带鉴权头）。
- *
- * ## 数据流
- *
- * ```
- * useSessionMapWorkspace   ← /v1/session-map/workspaces（整体读写 + 800ms 防抖）
- * buildMapGraph            ← 节点 + 会话元数据 → 卡片/连线（纯函数）
- * useMapActions            ← 新建 / 追问 / 分叉 / 元数据，直接 await 宿主 REST
- * ```
- *
- * 会话的**主人始终是宿主**（`ChatView`）：这里只按 id 引用。新建/切换会话后回传
- * `switch-session`，否则用户在地图里建的会话，回到对话页侧栏里找不到。
- */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -42,26 +25,16 @@ import { layoutNodes } from './useMapLayout'
 import { useSessionMapWorkspace } from './useSessionMapWorkspace'
 
 const props = defineProps<{
-  /** 宿主已加载的会话列表（地图不重复拉一份，避免两处列表不一致） */
   sessions: readonly ChatSession[]
   activeSessionId?: string
   runningSessionIds?: readonly string[]
-  /**
-   * 会话 id → 正在流式输出的尾部文本（宿主 `runtimes` 的投影）。
-   *
-   * 旧 iframe 版靠 `postMessage` 逐 chunk 推送，改造时随 iframe 一起被删掉，
-   * 于是卡片只剩「运行中」脉冲点、看不到文字。这里改由宿主投影后单向传入。
-   */
   streamPreviews?: Record<string, string>
-  /** 宿主的请求级配置（模型/工具授权…），由这里注入而不是地图自己重建 */
   buildLlmConfig?: () => Record<string, unknown>
 }>()
 
 const emit = defineEmits<{
   close: []
-  /** 地图里新建/切换了会话 → 宿主刷新列表并切过去 */
   'switch-session': [sessionId: string]
-  /** 卡片元数据改过 → 宿主刷新会话列表（标题/别名/标签都在那上面） */
   'refresh-sessions': []
 }>()
 
@@ -69,8 +42,6 @@ const { t } = useI18n()
 
 const deps: MapActionDeps = { buildLlmConfig: props.buildLlmConfig }
 
-// 解构而不是整体持有 `ws`：模板只对**顶层 ref** 自动解包，嵌套在对象里的 ref
-// 会原样输出成 { value: ... }，`ws.activeId.value` 这种写法在模板里既丑又易错。
 const {
   workspaces,
   activeId,
@@ -102,12 +73,6 @@ const actionError = ref('')
 const deleteArmed = ref(false)
 let deleteTimer: ReturnType<typeof setTimeout> | null = null
 
-/**
- * 三档分叉对话框的状态。
- *
- * `forkCardId` 非空即打开；同时把落点列表与总数缓存在这里，因为它们是**打开时才需要**
- * 的数据 —— 每张卡片都预取一次会让打开地图就打出一串请求。
- */
 const forkCardId = ref('')
 const forkBusy = ref(false)
 const forkError = ref('')
@@ -115,10 +80,8 @@ const forkLoading = ref(false)
 const forkPoints = ref<ForkPoint[]>([])
 const forkTotal = ref(0)
 
-/** 会话 id → 元数据（投影层要的扁平表，避免每张卡线性查找）。 */
 const sessionIndex = computed(() => new Map(props.sessions.map(s => [s.id, s])))
 
-/** 折叠根：后端持久化的 `collapsed` 是唯一真相，投影层不自己读节点。 */
 const collapsedIds = computed(() => new Set(nodes.value.filter(n => n.collapsed).map(n => n.id)))
 
 const runningIds = computed(() => new Set(props.runningSessionIds ?? []))
@@ -138,7 +101,6 @@ const existingSessionIds = computed(() => nodes.value.map(n => n.session_id ?? '
 
 void load()
 
-// 换画布后，选中的卡片可能已经不在了 —— 留着会让侧栏显示上一张画布的会话
 watch(graph, (g) => {
   const ids = new Set(g.cards.map(c => c.id))
   if (selectedCardId.value && !ids.has(selectedCardId.value)) selectedCardId.value = ''
@@ -164,7 +126,6 @@ async function submitFollowup() {
   if (!card?.sessionId || !text) return
   actionError.value = ''
   try {
-    // `followup: true` 会套上协议前缀（老会话依赖同一文本格式）
     await sendMessage(card.sessionId, text, { followup: true, deps })
     followupText.value = ''
     followupCardId.value = ''
@@ -174,12 +135,6 @@ async function submitFollowup() {
   }
 }
 
-/**
- * 打开分叉对话框。
- *
- * 落点列表只在这里按需拉取：它要打一次 `GET /fork-points`，而地图上可能有几十张卡 ——
- * 预取会让"打开地图"变成一串请求。
- */
 async function openFork(cardId: string) {
   const card = graph.value.cards.find(c => c.id === cardId)
   if (!card?.sessionId) return
@@ -191,8 +146,6 @@ async function openFork(cardId: string) {
   forkLoading.value = true
   try {
     const result = await getForkPoints(card.sessionId)
-    // 对话框可能在请求返回前就被关掉：此时不要再往里塞数据，
-    // 否则下次打开另一张卡会先闪一下上一张卡的落点。
     if (forkCardId.value !== cardId) return
     forkPoints.value = result.points
     forkTotal.value = result.total
@@ -213,16 +166,8 @@ function closeFork() {
   forkTotal.value = 0
 }
 
-/** 当前正在分叉的卡片（对话框打开期间不会变，除非被关掉）。 */
 const forkCard = computed(() => graph.value.cards.find(c => c.id === forkCardId.value) ?? null)
 
-/**
- * 执行分叉：落库 → 调 `/branch` → 新节点挂到父节点下 → 切到新会话。
- *
- * 三档只差参数，参数映射在 `useMapActions.ts::buildForkRequest` 里（纯函数、可测）。
- * 这里保留 `flush()` 是必须的：节点保存走 800ms 防抖，而 `addNode` 依赖
- * 父节点已在内存里 —— 但更关键的是**新节点必须落库**，否则刷新页面后它消失。
- */
 async function confirmFork(payload: { tier: ForkTier; fromIndex: number; mode?: ForkMode }) {
   const card = forkCard.value
   if (!card?.sessionId || forkBusy.value) return
@@ -243,22 +188,14 @@ async function confirmFork(payload: { tier: ForkTier; fromIndex: number; mode?: 
     })
     forkBusy.value = false
     closeFork()
-    // 压缩档的摘要由后端异步生成（`branch_state='pending'`）：这里只切过去，
-    // 不等待摘要 —— 新会话已经可用，摘要几秒后作为一条 system 消息出现。
     emit('switch-session', created.id)
-    // 压缩档要让宿主知道"这个会话还在生成摘要"，好在卡片上转圈；
-    // 新节点已经落库，列表刷新后能读到最新状态。
     emit('refresh-sessions')
   } catch (e) {
-    // 用 `serverErrorMessage` 而不是 `describeApiError`：分叉失败返回的是 400/404/409，
-    // 而 `describeApiError` 会把这些换成本地化通用文案（`400 → "请求无效"`），
-    // 把 `cannot fork this conversation: …` 这段唯一线索盖掉。
     forkError.value = serverErrorMessage(e, t('chat.sessionmap.serviceFailed'))
     forkBusy.value = false
   }
 }
 
-/** 从画布移除（连带子节点）。会话记录本身保留 —— 这一步只删节点。 */
 function archive(cardId: string) {
   dropNode(cardId)
   if (selectedCardId.value === cardId) selectedCardId.value = ''
@@ -297,15 +234,10 @@ function confirmImport(sessionIds: string[]) {
   importOpen.value = false
 }
 
-/** 整理布局：把深度映射成列。只在用户点按钮时执行，不覆盖手摆的位置。 */
 function tidy() {
   replaceNodes(layoutNodes(nodes.value))
 }
 
-/**
- * 定位当前会话：先把它的折叠祖先全部展开，否则"定位"到的是一张看不见的卡片。
- * 一次性替换节点数组，避免逐个折叠触发多次防抖保存。
- */
 function focusActive() {
   const sid = props.activeSessionId ?? ''
   if (!sid) return
@@ -319,7 +251,6 @@ function focusActive() {
   selectedCardId.value = targetId
 }
 
-/** 删除画布要二次确认；3 秒不点就自己复位，避免一直停在"待确认"状态。 */
 async function armDelete() {
   if (!deleteArmed.value) {
     deleteArmed.value = true
@@ -587,7 +518,6 @@ async function armDelete() {
   gap: 6px;
 }
 
-/* 把动作组推到行尾；RTL 下自动镜像，不需要写 right/left */
 .map-view-actions.is-trailing {
   margin-inline-start: auto;
 }
@@ -696,7 +626,6 @@ async function armDelete() {
   pointer-events: none;
 }
 
-/* 窄屏：侧栏落到画布下方并限高，画布保底 440px */
 @media (max-width: 768px) {
   .map-view-body {
     flex-direction: column;

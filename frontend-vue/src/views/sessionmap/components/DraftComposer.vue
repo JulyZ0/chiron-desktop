@@ -1,19 +1,9 @@
 <script setup lang="ts">
-/**
- * 草稿卡：在画布上直接开一个新会话。
- *
- * 对等旧实现的「新建会话草稿」。与旧实现的差别：旧版把草稿内容存进
- * `localStorage` 再由 `app.js` 拼一串 RPC 消息发给宿主；
- * 这里只是一个受控表单，真正建会话 + 发消息由父组件用 `useMapActions` 完成 ——
- * 组件本身不碰网络，于是它的行为可以纯用事件断言（见 `DraftComposer.spec.ts`）。
- */
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 const props = defineProps<{
-  /** 提交中：父组件正在等 `createSession` / `sendMessage` 返回 */
   busy?: boolean
-  /** 上次提交失败的原因（父组件回填，组件只负责显示） */
   error?: string
 }>()
 
@@ -27,12 +17,6 @@ const { t } = useI18n()
 const title = ref('')
 const text = ref('')
 
-/**
- * 只允许"有正文"时提交。
- *
- * 允许空正文创建空会话没有意义：地图上的卡片指向一个没有任何消息的会话，
- * 用户点进去只会看到空白，还要手动删。
- */
 const canSubmit = computed(() => text.value.trim() !== '' && !props.busy)
 
 function submit() {
@@ -40,7 +24,6 @@ function submit() {
   emit('submit', { title: title.value.trim(), text: text.value.trim() })
 }
 
-/** Esc 取消、Cmd/Ctrl+Enter 提交 —— 与对话页输入框的习惯一致。 */
 function onKeydown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
     event.stopPropagation()
@@ -196,7 +179,6 @@ function onKeydown(event: KeyboardEvent) {
   font-family: inherit;
 }
 
-/* 竖向缩放由用户决定：横向拉伸会把面板撑破 */
 .map-draft-textarea {
   resize: vertical;
   line-height: var(--lh-snug);

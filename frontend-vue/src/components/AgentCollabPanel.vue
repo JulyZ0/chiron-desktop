@@ -26,7 +26,6 @@
       v-if="!isCollapsed"
       class="panel-body"
     >
-      <!-- Agent 列表 -->
       <div class="agents-container">
         <div
           v-for="(agent, index) in agents"
@@ -40,7 +39,6 @@
           @keydown.enter.prevent="showOutput[index] = !showOutput[index]"
           @keydown.space.prevent="showOutput[index] = !showOutput[index]"
         >
-          <!-- Agent 头像 -->
           <div
             class="agent-avatar"
             :style="{ backgroundColor: agent.color }"
@@ -52,7 +50,6 @@
             />
           </div>
           
-          <!-- Agent 信息 -->
           <div class="agent-info">
             <div class="agent-name">
               {{ agent.name }}
@@ -65,7 +62,6 @@
             </div>
           </div>
           
-          <!-- 执行状态 -->
           <div class="agent-actions">
             <div
               v-if="agent.status === 'running'"
@@ -85,7 +81,6 @@
             </div>
           </div>
           
-          <!-- 输出预览 (点击展开) -->
           <div
             v-if="agent.output && showOutput[index]"
             class="agent-output"
@@ -95,7 +90,6 @@
         </div>
       </div>
       
-      <!-- 执行日志 -->
       <div class="execution-log">
         <div class="log-header">
           <span>{{ $t('common.execution_log') }}</span>
@@ -153,7 +147,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   collapse: []
-  /** 请求父组件清空日志数据（logs 是 prop，单向数据流由父组件管理） */
   clearLogs: []
 }>()
 
@@ -192,7 +185,6 @@ function formatTime(timestamp: number): string {
   return date.toLocaleTimeString('zh-CN', { hour12: false })
 }
 
-// 滚动到底部
 async function scrollToBottom() {
   await nextTick()
   if (logContainer.value) {
@@ -201,11 +193,9 @@ async function scrollToBottom() {
 }
 
 onMounted(() => {
-  // 初始化 showOutput
   showOutput.value = props.agents.map(() => false)
 })
 
-// 暴露方法供父组件调用
 defineExpose({
   scrollToBottom,
 })

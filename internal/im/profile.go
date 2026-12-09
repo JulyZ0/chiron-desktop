@@ -10,10 +10,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
-// Profile 是机器人行为配置（落在 agents 行，kind='im_bot'）。
-//
-// 连接表只保留平台/凭据/owner/项目；模型、工具、技能、插件、知识库、人格与
-// 对话设置全部在这里。这样 /agents 页的机器人 Tab 与运行时读的是同一份事实。
 type Profile struct {
 	AgentID           string          `json:"agent_id"`
 	Name              string          `json:"name"`
@@ -53,7 +49,6 @@ const imProfileSelect = `
 	  FROM agents
 	 WHERE id=$1 AND tenant_id=$2 AND user_id=$3 AND kind='im_bot'`
 
-// EnsureProfile 保证连接有一条 Profile；现有连接懒回填。
 func (s *Store) EnsureProfile(ctx context.Context, conn Connection) (*Profile, error) {
 	if conn.AgentID != "" {
 		if p, err := s.loadProfileByID(ctx, conn.AgentID, conn.TenantID, conn.UserID); err == nil && p != nil {
@@ -62,7 +57,6 @@ func (s *Store) EnsureProfile(ctx context.Context, conn Connection) (*Profile, e
 	}
 	s.profileMu.Lock()
 	defer s.profileMu.Unlock()
-	// 双检：并发调用时第一个已经回填。
 	if c, err := s.GetConnectionByID(ctx, conn.ID); err == nil && c != nil && c.AgentID != "" {
 		if p, err := s.loadProfileByID(ctx, c.AgentID, c.TenantID, c.UserID); err == nil && p != nil {
 			return p, nil
@@ -298,7 +292,6 @@ func mapStrings(m map[string]any, key string) []string {
 	return nil
 }
 
-// ValidateProfileRefs 校验知识库/人格归属，避免保存时"界面能选、运行越权"。
 func (s *Store) ValidateProfileRefs(ctx context.Context, tenantID int16, userID string, kbIDs []string, personaID string) error {
 	if len(kbIDs) > 0 {
 		row, err := s.db.FetchOne(ctx, `

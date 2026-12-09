@@ -1,23 +1,4 @@
 #!/usr/bin/env node
-/**
- * 主题 token 一致性守卫（UI/UX §4.10 的 #8）。
- *
- * **先说清判据为什么是这样**：§4.10 原本提议加一条「**CSS token ↔ antd token 键集同构**」的守卫。
- * 2026-10-09 实测后**否掉了这个判据**：两侧词表**结构不同** ——
- *   · CSS（`src/style.css`）：**语义**词表，每块 **96** 个变量（`--primary` / `--brand-500` / `--success` …）
- *   · antd（`src/stores/theme.ts`）：**组件面**词表，每对象 **13** 个键（`colorPrimary` / `colorBgLayout` …）
- * 按 `camelCase → kebab` 约定去对，**0/13 命中** ⇒ 两侧是「**投影**」关系（antd 取色板的一个子集），
- * **不是同名同构**。硬写"键集相等"会得到一个**永远红或永远假绿**的护栏。
- *
- * **所以本守卫钉的是**「**每一侧内部必须齐整**」——这是"双源漂移"里**真正会出事**的那种：
- *   ① `style.css` 的 **8** 个 `[data-theme='<id>-<light|dark>']` 块必须共享**同一套 token 名**；
- *   ② `stores/theme.ts` 的 **8** 个 `*Tokens` 对象必须共享**同一套键**。
- * 任何一处少写一个（改主题时最容易漏）⇒ 该主题下某个组件拿到**未定义变量 / 回退色**，而界面上
- * 往往只是"某个角落颜色不对"，没人会立刻发现 —— 这正是要用守卫钉住的那类。
- *
- * **跨侧关系**（antd 取哪些色板值）**刻意不查**：那是**语义映射**，需要人给映射表；
- * 实测 0/13 可由约定推导 ⇒ 写出来只会是伪判据，因此刻意留白。
- */
 
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +8,6 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const CSS = join(ROOT, 'src', 'style.css')
 const THEME_TS = join(ROOT, 'src', 'stores', 'theme.ts')
 
-/** 取从 `{` 起配平的块体（不处理字符串里的花括号 —— 这两处都没有）。 */
 function balanced(text, openIndex) {
   let depth = 0
   for (let i = openIndex; i < text.length; i++) {
@@ -40,19 +20,16 @@ function balanced(text, openIndex) {
   return ''
 }
 
-/** 去掉 CSS 注释（`/* … *\/`）—— 注释掉的 token 不该被算进去。 */
 function stripCssComments(s) {
   return s.replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
-/** 去掉 TS 的块注释与行注释（够用即可：这两处不含字符串里的 `//`）。 */
 function stripTsComments(s) {
   return s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '')
 }
 
 const problems = []
 
-// ① CSS：8 个主题块共享同一套 token 名
 const css = stripCssComments(readFileSync(CSS, 'utf8'))
 const cssBlocks = new Map()
 const blockRe = /\[data-theme=['"]([a-z]+-(?:light|dark))['"]\]\s*\{/g
@@ -78,7 +55,6 @@ if (cssBlocks.size === 0) {
   }
 }
 
-// ② theme.ts：8 个 *Tokens 对象共享同一套键
 const ts = stripTsComments(readFileSync(THEME_TS, 'utf8'))
 const tsObjects = []
 const objRe = /(?:lightTokens|darkTokens)\s*:\s*\{/g

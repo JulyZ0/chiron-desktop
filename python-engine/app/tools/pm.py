@@ -1,9 +1,3 @@
-"""PM tools (prd_generate / tech_design / task_decompose / requirement_validate) 注册到本地工具注册表。
-
-实现对标 Go `internal/pm/tools.go`，通过 GatewayRouter.chat 调用 LLM：
-- LLM 不可用时返回 fallback 模板，保持工具可用性。
-"""
-
 from __future__ import annotations
 
 from typing import Any

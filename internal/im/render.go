@@ -45,7 +45,6 @@ func (r *renderer) handle(ctx context.Context, ev broadcast.Event) bool {
 			r.flush(ctx)
 		}
 	case "thinking":
-		// 不把模型的推理过程发到 IM；桌面端仍完整保留。
 	case "tool_call":
 		name := firstNonEmpty(stringValue(data["name"]), stringValue(data["tool_name"]), "工具")
 		if !r.toolSeen[name] {
@@ -92,9 +91,6 @@ func (r *renderer) handle(ctx context.Context, ev broadcast.Event) bool {
 		b.WriteString(fmt.Sprintf("\n回复 /answer %s <回答>", short))
 		_ = r.rt.sendText(ctx, r.st, r.msg, b.String())
 	case "completion":
-		// `completion` 是 host 证据判定的内部 JSON（obligations / findings）。
-		// 它不是给用户看的正文；原样发到 IM 会泄露内部协议并刷屏。
-		// 用户可见的最终答案走 text 事件，失败/截断走 error / done。
 	case "guardrail_blocked":
 		r.flush(ctx)
 		text := firstNonEmpty(stringValue(data["content"]), "请求被安全策略拦截。")
@@ -113,7 +109,6 @@ func (r *renderer) handle(ctx context.Context, ev broadcast.Event) bool {
 		r.flush(ctx)
 		return true
 	case "done", "usage", "turn_stats", "steer", "tool_result", "stream_gap", "todo_updated":
-		// 这些事件在桌面端有更完整的呈现；IM 只保留最终文本与需要人介入的卡片。
 	default:
 		if strings.HasPrefix(typ, "subagent.") {
 			return false

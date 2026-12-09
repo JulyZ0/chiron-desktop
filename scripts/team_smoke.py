@@ -1,24 +1,4 @@
 #!/usr/bin/env python
-"""团队服务模式冒烟：登录 + 建号 + 首登改密 + 邀请 + 重置/禁用/强制下线 + 匿名分享页。
-
-可选 `--sse` 追加：创建会话 → 提交一轮 → 首 token 与 turn_done（需要可用的模型配置）。
-分享匿名页需要会话里已有消息，因此默认在 `--sse` 之后验证；没有消息时明确 SKIP，
-不会把"没测"记成 PASS。
-
-只依赖标准库，适合在部署主机或任意能访问域名的机器上跑：
-
-    set CHIRON_OWNER_PASSWORD=你的密码
-    python scripts/team_smoke.py --base-url https://chiron.example.com --email owner@company.com
-    python scripts/team_smoke.py --base-url https://... --email ... --sse
-
-安全约定：
-* 密码只从环境变量读取，不放进命令行参数（避免进 shell 历史/进程列表）；
-* 不打印任何密码/token，报告里只留布尔值与计数；
-* 结束时尽力删除本次创建的测试账号（软删除），失败会记为一条 FAIL 供追查。
-
-可复用：`run_suite()` 返回结构化报告（不退出进程），统一验收入口
-`scripts/team_acceptance.py` 调用它；独立运行时的退出码：0=无 FAIL，1=有 FAIL。
-"""
 
 from __future__ import annotations
 
@@ -34,7 +14,6 @@ import urllib.request
 
 
 class StepError(Exception):
-    """某个验收步骤失败；用于在保留已完成步骤的前提下终止。"""
 
     def __init__(self, name: str, detail: str = "") -> None:
         super().__init__(f"{name}: {detail}")
@@ -43,7 +22,6 @@ class StepError(Exception):
 
 
 class Runner:
-    """收集步骤结果；失败即抛 StepError，但报告保留已跑过的步骤。"""
 
     def __init__(self, log=print) -> None:
         self.steps: list[dict] = []
@@ -92,7 +70,6 @@ class Client:
             return exc.code, _json(exc.read())
 
     def fetch_text(self, path: str, accept: str = "text/html") -> tuple[int, str, str]:
-        """取一个非 JSON 资源（分享页 HTML）。返回 (状态码, Content-Type, 文本)。"""
         req = urllib.request.Request(self.base + path, headers={"Accept": accept})
         try:
             with self.opener.open(req, timeout=30) as resp:
@@ -103,7 +80,6 @@ class Client:
             return exc.code, headers, ""
 
     def open_stream(self, path: str, timeout: float):
-        """打开 SSE 长连接。返回可按行读取的上下文管理器。"""
         req = urllib.request.Request(self.base + path, headers={"Accept": "text/event-stream"})
         return self.opener.open(req, timeout=timeout)
 
@@ -184,7 +160,6 @@ def _conversation_messages(member: Client, sid: str) -> list[dict]:
 
 
 def _wait_messages(member: Client, sid: str, wait_sec: float) -> list[dict]:
-    """turn_done 之后消息可能还在落库：短暂轮询，避免把竞态记成"没有消息"。"""
     deadline = time.monotonic() + max(0.0, wait_sec)
     messages = _conversation_messages(member, sid)
     while not messages and time.monotonic() < deadline:
@@ -205,13 +180,7 @@ def _run_share(
     metrics: dict,
     on_session=None,
 ) -> str:
-    """匿名分享页闭环：建分享 → 无凭据读取 → HTML 落地页 → 撤销后 410。
-
-    返回本次使用的会话 id（调用方负责清理）。`on_session` 在会话确定后立刻回调，
-    这样即使中途失败，收尾也能撤销分享/删除会话。
-    """
     if not sid and not can_wait_messages:
-        # 没跑 --sse 就没有可信的消息来源；新建空会话再"验证分享"只会浪费一次调用。
         runner.skip("匿名分享页", "未跑 --sse，没有可分享的消息；不伪造 PASS")
         return ""
     if not sid:
@@ -237,7 +206,7 @@ def _run_share(
     url = data.get("url") or ""
     runner.check("分享链接为公开短链", (not url) or ("/s/" in url), "url 不含 /s/ 前缀")
 
-    anon = client_factory(base_url)  # 独立 cookie jar，绝不带登录态
+    anon = client_factory(base_url)
     code, body = anon.call("GET", f"/v1/share/{token}")
     shared = (_data(body).get("messages") or []) if code == 200 else []
     metrics["share_messages"] = len(shared)
@@ -274,7 +243,6 @@ def run_suite(
     client_factory=Client,
     log=print,
 ) -> dict:
-    """跑完整 Web E2E，返回机器可读报告。不打印密码/token，不调用 sys.exit。"""
     runner = Runner(log)
     owner = client_factory(base_url)
     metrics: dict = {"sse_first_token_ms": None, "share_messages": None}
@@ -287,7 +255,6 @@ def run_suite(
     member_password = f"Smoke!{suffix}Aa1"
 
     try:
-        # ── 1. owner 登录与后台可读 ─────────────────────────────────────
         code, body = owner.call(
             "POST", "/v1/auth/login", {"identifier": email, "email": email, "password": password}
         )
@@ -296,7 +263,6 @@ def run_suite(
         code, _ = owner.call("GET", "/v1/admin/users?page=1&per_page=5")
         runner.check("读取用户列表", code == 200, f"HTTP {code}")
 
-        # ── 2. 建号 + 首登强制改密 ─────────────────────────────────────
         code, body = owner.call(
             "POST",
             "/v1/admin/users",
@@ -332,14 +298,12 @@ def run_suite(
         code, _ = member.call("GET", "/v1/conversations?page=1&per_page=1")
         runner.check("改密后业务接口可用", code == 200, f"HTTP {code}")
 
-        # ── 3. SSE（可选）：首 token 与 turn_done ──────────────────────
         if sse:
             code, body = member.call("POST", "/v1/conversations", {"title": "smoke-sse"})
             session_id = (_data(body).get("id") or "") if code == 200 else ""
             runner.check("创建 SSE 测试会话", bool(session_id), f"HTTP {code}")
             _run_sse(runner, member, base_url, session_id, sse_timeout, metrics)
 
-        # ── 4. 分享匿名页（有消息才判定）───────────────────────────────
         if share:
 
             def _track_share_session(sid: str) -> None:
@@ -358,14 +322,11 @@ def run_suite(
                 on_session=_track_share_session,
             )
 
-        # 分享闭环结束后立刻删除测试会话：此时会话仍然有效；若等到强制下线后再清，
-        # 令牌已失效，清理只会拿到 401 并把"测试数据没删掉"留到下次。
         if session_id:
             code, _ = member.call("DELETE", f"/v1/conversations/{session_id}")
             if code in (200, 204, 404):
                 session_id = ""
 
-        # ── 5. 邀请闭环：建号 → 一次性邀请 → 受邀人自设密码 → 登录可用 ──
         invitee_email = f"smoke-inv-{suffix}@invalid.local"
         code, body = owner.call(
             "POST",
@@ -420,7 +381,6 @@ def run_suite(
         if invitee_id in created_users:
             created_users.remove(invitee_id)
 
-        # ── 6. 重置 / 禁用 / 启用 / 强制下线 ───────────────────────────
         code, body = owner.call("POST", f"/v1/admin/users/{uid}/password/reset")
         reset_temp = _data(body).get("temporary_password") or ""
         runner.check("管理员重置密码返回临时密码", code == 200 and bool(reset_temp), f"HTTP {code}")
@@ -433,7 +393,6 @@ def run_suite(
         code, _ = owner.call("POST", f"/v1/admin/users/{uid}/enable")
         runner.check("启用账号", code == 200, f"HTTP {code}")
 
-        # 用重置后的临时密码重新登录，并按首登规则改密，才有可被强制下线的会话。
         relogin = client_factory(base_url)
         code, body = relogin.call(
             "POST", "/v1/auth/login", {"identifier": member_username, "email": member_email, "password": reset_temp}
@@ -463,8 +422,6 @@ def run_suite(
             {"name": "运行异常", "status": "FAIL", "detail": f"{type(exc).__name__}: {exc}"}
         )
     finally:
-        # 失败时也收尾：先撤销分享/删会话（依赖测试账号的会话），**再**删账号 ——
-        # 反过来会让刚删掉的账号令牌失效，分享链接留在公网可读。
         if session_id:
             try:
                 code, _ = member.call("DELETE", f"/v1/conversations/{session_id}/share")

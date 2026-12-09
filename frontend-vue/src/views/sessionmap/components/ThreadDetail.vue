@@ -1,15 +1,4 @@
 <script setup lang="ts">
-/**
- * 会话详情：消息流 + 过程记录（工具调用）+ 用量。
- *
- * 对等旧实现的详情页，但有两处刻意的不同：
- *
- *   1. **不再渲染 Markdown**。旧实现自己写了一套 `renderMarkdown`，输入来自用户与模型，
- *      却靠 40 处手写 `escapeHtml` 兜底 —— 漏一处就是 XSS。这里按纯文本渲染，
- *      需要富文本的用户回到对话页（那里有经过测试的渲染管线）。
- *   2. **工具输出只显示预览**。完整原文按 8KB 分段读（`getToolCallOutput`），
- *      在详情面板里做分页会把"读全文"这件事拆成两套实现；这里明确提示去对话页看。
- */
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -32,7 +21,6 @@ interface RawMessage {
   created_at?: string
 }
 
-/** `internal/model/model.go:67-88` 的 `ToolCall` —— 列表接口给的是**预览**。 */
 interface RawToolCall {
   id?: string
   tool_name?: string
@@ -49,7 +37,6 @@ const failed = ref(false)
 const messages = ref<RawMessage[]>([])
 const toolCalls = ref<RawToolCall[]>([])
 const metrics = ref<SessionMetrics | null>(null)
-/** 过程记录默认收起：它通常比正文长得多，展开会把正文挤走。 */
 const showProcess = ref(false)
 
 async function load() {
@@ -59,7 +46,6 @@ async function load() {
   failed.value = false
   try {
     const res = await getChatSessionMessages(sid)
-    // 两种包装形态并存：直接 `{messages}`，或 `{data:{messages}}`（同 ChatView.vue:1221）
     const payload = (res?.messages ? res : (res?.data ?? {})) as {
       messages?: unknown[]
       tool_calls?: unknown[]
@@ -74,8 +60,6 @@ async function load() {
     loading.value = false
   }
 
-  // 用量单独取：它读的是 `turns` + `billing_records` 的归并结果，
-  // 与消息条数不是同一个口径，失败也不该让正文读不出来。
   try {
     metrics.value = await getSessionMetrics(sid)
   } catch {
@@ -85,7 +69,6 @@ async function load() {
 
 watch(() => props.sessionId, load, { immediate: true })
 
-/** 只展示能读的正文；工具调用的 content 通常是空串，留在列表里只会是一堆空行。 */
 const bubbles = computed(() =>
   messages.value
     .filter(m => (m.role === 'user' || m.role === 'assistant') && (m.content ?? '').trim() !== '')
@@ -165,7 +148,6 @@ function dims(tc: RawToolCall): string {
       </li>
     </ol>
 
-    <!-- 过程记录：默认收起 -->
     <section
       v-if="toolCalls.length > 0"
       class="map-detail-process"
@@ -215,7 +197,6 @@ function dims(tc: RawToolCall): string {
       </ul>
     </section>
 
-    <!-- 用量：来自 turns + billing_records 的归并结果 -->
     <dl
       v-if="metrics"
       class="map-detail-usage"
@@ -303,7 +284,6 @@ function dims(tc: RawToolCall): string {
   background: var(--bg-secondary);
 }
 
-/* 用户消息靠主色一档区分；颜色都走 token，RTL 下不需要换边 */
 .map-detail-bubble.is-user {
   background: var(--accent-bg);
 }
@@ -390,7 +370,6 @@ function dims(tc: RawToolCall): string {
   font-variant-numeric: tabular-nums;
 }
 
-/* 预格式化输出：等宽 + 横向滚动，避免长单行撑破面板 */
 .map-detail-tool-output {
   margin: 6px 0 0;
   padding: 6px;

@@ -14,7 +14,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 )
 
-// API 是 Runtime 对 Chiron 业务面的窄接口。生产实现是 LocalAPI；单测用假件。
 type API interface {
 	CreateSession(ctx context.Context, title string) (string, error)
 	BindProject(ctx context.Context, projectID, sessionID string) error
@@ -25,13 +24,8 @@ type API interface {
 	Steer(ctx context.Context, sessionID, text string) error
 }
 
-// AdapterFactory 把一个连接构造成平台适配器。
-//
-// 放在 Runtime 外注入，是为了让 `internal/im` 不 import 具体适配器包：
-// adapter 包反过来依赖 im 的类型，直接 import 会形成环。
 type AdapterFactory func(Connection, Secret, *slog.Logger) (Adapter, error)
 
-// APIFactory 构造连接所属用户的 LocalAPI。
 type APIFactory func(Connection) (API, error)
 
 type RuntimeConfig struct {
@@ -144,8 +138,6 @@ func (r *Runtime) Start(ctx context.Context) {
 }
 
 func (r *Runtime) StartConnection(parent context.Context, conn Connection) {
-	// 设置页请求的 context 在响应结束时会被取消；适配器必须挂在网关生命周期上，
-	// 否则用户点一次「保存」后连接会立刻被 cancel。
 	if r.base != nil {
 		parent = r.base
 	}
@@ -236,7 +228,6 @@ func (r *Runtime) setStateError(id, status string, err error) {
 	r.log.Warn("im connection error", "connection", id, "status", status, "err", msg)
 }
 
-// IssueBindCode 生成一次性 owner 绑定码（内存态，单实例）。
 func (r *Runtime) IssueBindCode(connID, userID string) (string, time.Time) {
 	var raw [5]byte
 	_, _ = rand.Read(raw[:])
@@ -264,9 +255,6 @@ func (r *Runtime) dispatchLoop(ctx context.Context, st *connState) {
 
 func (r *Runtime) handleMessage(ctx context.Context, st *connState, msg InboundMessage) {
 	text := strings.TrimSpace(msg.Text)
-	// 同一条卡片消息上的 approve / deny 共享 open_message_id；只按 message_id
-	// 去重会把第二次点击当成重复投递吞掉。把正文一起进键，既保留普通消息的
-	// 重放保护，又允许同一张卡片上的不同命令各处理一次。
 	if msg.MessageID != "" && r.markSeen(st.conn.ID, msg.MessageID+":"+text) {
 		return
 	}
@@ -283,7 +271,6 @@ func (r *Runtime) handleMessage(ctx context.Context, st *connState, msg InboundM
 		cancel()
 	}
 
-	// 未绑定：只接受 /bind <code>，其他消息一律给出明确指引。
 	if st.conn.OwnerRemoteID == "" {
 		if cmd, args := parseCommand(text); cmd == "bind" {
 			r.tryBind(ctx, st, msg, actor, args)
@@ -566,9 +553,6 @@ func (r *Runtime) runTurn(ctx context.Context, st *connState, state *chatState, 
 		}
 	}()
 
-	// 媒体在网关放行发送者之后才下载（适配器只提供 Load 回调）。下载失败的
-	// 条目立即回一条可读提示，其余成功项作为附件随本轮提交；全部失败且没有
-	// 正文时不再提交空回合，避免会话静默卡住。
 	attachments, failures := r.loadInboundMedia(runCtx, msg.Media)
 	for _, failure := range failures {
 		_ = r.sendText(ctx, st, msg, failure)
@@ -735,7 +719,6 @@ func helpText() string {
 	}, "\n")
 }
 
-// ClearOwner 只清绑定关系，不重建 adapter；下一条消息会重新进入绑定流程。
 func (r *Runtime) ClearOwner(connID string) {
 	r.mu.Lock()
 	if st := r.conns[connID]; st != nil {
@@ -745,7 +728,6 @@ func (r *Runtime) ClearOwner(connID string) {
 	r.mu.Unlock()
 }
 
-// SendTest 向该连接最近活跃的会话发送一条测试消息。
 func (r *Runtime) SendTest(ctx context.Context, connID, text string) error {
 	r.mu.Lock()
 	st := r.conns[connID]
@@ -753,9 +735,6 @@ func (r *Runtime) SendTest(ctx context.Context, connID, text string) error {
 	if st == nil {
 		return fmt.Errorf("连接未启动")
 	}
-	// 支持主动发送的适配器（钉钉 Webhook 通知机器人）不需要 owner 与历史会话：
-	// 它的目标地址就在连接凭据里。优先走这条路径，既让「仅通知」连接能测试，
-	// 也避免对 Stream 适配器额外放宽 owner 约束。
 	if ts, ok := st.adapter.(TestSender); ok {
 		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)
 		defer cancel()

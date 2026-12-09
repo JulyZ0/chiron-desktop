@@ -1,7 +1,3 @@
-"""
-系统工具客户端 — 调用 Go 内部 API
-"""
-
 from __future__ import annotations
 
 import logging
@@ -13,11 +9,6 @@ logger = logging.getLogger(__name__)
 
 
 class SystemToolClient:
-    """
-    系统工具客户端 — 调用 Go 系统工具 API
-
-    Go 侧执行系统工具（邮件、工单、数据库等），带鉴权+计费+审计
-    """
 
     def __init__(
         self,
@@ -33,7 +24,6 @@ class SystemToolClient:
         self._http: httpx.AsyncClient | None = None
 
     async def _get_client(self) -> httpx.AsyncClient:
-        """获取或创建 HTTP 客户端"""
         if self._http is None:
             self._http = httpx.AsyncClient(
                 timeout=self._timeout,
@@ -48,18 +38,6 @@ class SystemToolClient:
         tenant_id: int,
         user_id: str,
     ) -> dict[str, Any]:
-        """
-        执行系统工具
-
-        Args:
-            tool_name: 工具名称
-            params: 工具参数
-            tenant_id: 租户 ID
-            user_id: 用户 ID
-
-        Returns:
-            工具执行结果
-        """
         client = await self._get_client()
 
         for attempt in range(self._max_retries):
@@ -75,11 +53,9 @@ class SystemToolClient:
                 )
 
                 if resp.status_code == 402:
-                    # 余额不足
                     return {"error": "insufficient_balance", "message": resp.text}
 
                 if resp.status_code == 401:
-                    # 认证失败
                     return {
                         "error": "unauthorized",
                         "message": "Internal token invalid",
@@ -117,7 +93,6 @@ class SystemToolClient:
         }
 
     async def close(self) -> None:
-        """关闭 HTTP 客户端"""
         if self._http:
             await self._http.aclose()
             self._http = None

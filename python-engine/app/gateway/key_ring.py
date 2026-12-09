@@ -1,37 +1,3 @@
-"""KeyRing —— 引擎侧 LLM 密钥环（集中派 DR 的引擎运行时组件，V2：Redis Lua 原子取 key）。
-
-权威分层（与 internal/api/llm_keys.go 一致）：
-- **DB 是权威**：网关 `syncProviderKeyset` 把 `llm:keys:{provider}` 这个 HASH 整体替换成
-  库里当前 key，字段值带 `{"k": 密文, "s": 权威状态, "w": 权重}`；`s` 只有管理员能改
-  （active / rate_limited / circuit_open）。`k` 是 **v1/v2 密文**（H20：Redis 会持久化，
-  镜像里不放明文）；引擎在选出 key 后用 APP_SECRET / KMS_KEK_KEYS 解开。
-  无前缀的历史值按明文处理，升级不需清缓存。
-- **Redis 镜像是每次取 key 的唯一仲裁**：本类不再维护进程内的"本地环 + freshness 缓存"，
-  `get_key`/`report_failure` 各自跑一段**只碰这一个 HASH 键**的 Lua 脚本，读写都在服务端原子完成。
-
-为什么要 Redis 侧原子（V1 的三个真实缺陷，DR §5.1/§5.2 的 A1/A2/B1）：
-- **A1 公平性**：V1 `get_key` 先 `active_keys()`（释放锁）、取队头、再重新拿锁把它挪到队尾 ——
-  读与改之间有 await 间隙，同实例并发协程会都看到同一个队头、都打同一把 key；各实例本地环又各转各的。
-  V2 把"选哪把 + 记账"收进一段 EVAL：按**最小 last-used（LRU）**在可用 key 里选，选完立刻把它的
-  `u` 写成当前时间 —— 跨实例、跨协程都是严格轮转，无竞态。
-- **A2 熔断不可自愈 / 冷却不跨实例**：V1 达阈值把 `s` 写成 `circuit_open`，而放行只看 `s=="active"`，
-  冷却时间戳 `c` 只用来"额外排除"、从不用来"重新放行" ⇒ 一次限流风暴能把好 key 永久退役，
-  直到管理员重新同步；进程内 30s 冷却从不写 Redis，别的实例照样打；共享计数 `incr`+`expire` 两次调用，
-  中间崩溃就留下一个没有 TTL、永不复位的计数键。V2：**引擎不再改 `s`**（`s` 归管理员），自动停用
-  只在 active key 上盖一个**到期时间戳 `c`**（软 30s、达阈值 60s），取 key 把 `c<=now` 当已恢复 ⇒ 自愈；
-  冷却/失败窗口都写进同一个共享 HASH ⇒ 跨实例立即可见；失败计数 `f`/`ft` 也并进字段 payload，
-  在一段 EVAL 里"读-改-写" ⇒ 原子、且不再有无 TTL 的孤儿计数键。
-- **B1 单一状态源**：选 key 的路径不再有本地镜像与 freshness 缓存，四状态源收敛为
-  "DB 权威 `s` + 引擎瞬态 `c/u/f/ft`"，且管理员整体同步会顺带清掉瞬态（罕见、且能自愈）。
-
-Cluster 约束：引擎虽是单连接 `redis.asyncio.Redis`，但网关按多 master 路由这些键
-（见 internal/api/model_discovery.go 的 "各 master" 注释）。为对任何拓扑都安全，
-**每段 EVAL 只碰一个键**（该 provider 的 HASH）——所以计数器/LRU 游标只能写进 HASH 的字段 payload，
-不能用独立的 `llm:rr:` / `llm:fail:` 键（那会与 HASH 落不同 slot 触发 CROSSSLOT）。
-
-Redis 不可用 / 镜像为空：退回 env 种子（`settings.xxx_api_key`，进程内 LRU 轮转 + 软冷却），
-与 Redis 故障降级语义一致（DR §9）。
-"""
 from __future__ import annotations
 
 import asyncio
@@ -47,26 +13,13 @@ logger = logging.getLogger(__name__)
 
 LLM_KEY_HASH_PREFIX = rkey("llm:keys:")
 
-# 共享失败计数窗口（秒）与停用阈值（窗口用字段里的 ft 时间戳模拟，不依赖键 TTL）。
 FAIL_WINDOW = 60
 FAIL_THRESHOLD = 5
-# 自动冷却时间窗（秒）：单次失败软冷却 / 达阈值升级冷却。都写成到期时间戳 c，到期即自愈。
 COOLDOWN_SOFT = 30
 COOLDOWN_HARD = 60
 
 
 class NoUsableKeyError(RuntimeError):
-    """KeyRing 里一把可用 key 都没有 —— **在本机抛错，绝不拿占位 key 打上游**。
-
-    此前的静默回退会构造出一句真·上游 401（掩码尾缀是占位 key 的 `aged`），前端按
-    "上游说 key 无效"分类后引导用户去改一把**其实有效**的 key，而且每条失败消息都重弹一次。
-    消息体里带固定标记 `no_usable_key` 与计数，前端按标记分类，不再靠状态码猜。
-
-    **必须携带最后一条上游原因**（`last_error`）：`cooling=1` 只说明"这把 key 刚被冷却"，
-    真正的原因在上一跳（例如 `400 … isn't included in OpenCode Go`）。不带它，
-    用户看到的就是 `no_usable_key … cooling=1` 这种与根因无关的诊断 —— 实测现场
-    子 Agent 全部 failed 时，两条错误里只有这条出现，反而把"模型不在套餐内"埋掉了。
-    """
 
     def __init__(
         self, provider: str, diag: dict[str, Any], last_error: str = ""
@@ -76,7 +29,6 @@ class NoUsableKeyError(RuntimeError):
         self.blocked = int(diag.get("blocked") or 0)
         self.cooling = int(diag.get("cooling") or 0)
         self.retry_after_seconds = float(diag.get("retry_after") or 0.0)
-        #: 上一跳的真实原因（已脱敏截断）；空串 = 本次进程内没有观察到上游错误。
         self.last_error = (last_error or last_error_of(provider) or "").strip()
         message = (
             f"no_usable_key provider={provider} configured={self.configured} "
@@ -88,18 +40,13 @@ class NoUsableKeyError(RuntimeError):
         super().__init__(message)
 
 
-#: provider → (单调时间, 最近一次上游错误摘要)。进程内即可满足"下一跳能说出真实原因"：
-#: 取 key 失败与上游报错发生在同一进程、相邻两次请求里；跨实例的权威诊断仍在日志。
 _LAST_ERRORS: dict[str, tuple[float, str]] = {}
-#: 只认这么近的原因 —— 十分钟前的 400 与现在的"没 key"未必相关，说错方向比不说更糟。
 LAST_ERROR_TTL_SECONDS = 600.0
 LAST_ERROR_MAX_CHARS = 300
 
 
 def _sanitize_reason(text: str) -> str:
-    """把上游错误压成一行、去掉 URL 与密钥、截断 —— 它会被写进用户可见的错误消息。"""
     summary = " ".join(str(text or "").split())
-    # URL 里的 token / workspace id 属于内容面（OpenCode 的提示里就带 console 链接）
     summary = re.sub(r"https?://\S+", "[url]", summary)
     try:
         from app.subagent.redact import redact_text
@@ -113,10 +60,6 @@ def _sanitize_reason(text: str) -> str:
 
 
 def note_last_error(provider: str, error: BaseException | str) -> None:
-    """记下该 provider 最近一次上游错误（供随后的 `NoUsableKeyError` 说明真实原因）。
-
-    打点失败绝不影响调用路径：这里只写一个进程内字典。
-    """
     if not provider:
         return
     try:
@@ -127,7 +70,6 @@ def note_last_error(provider: str, error: BaseException | str) -> None:
 
 
 def last_error_of(provider: str, *, now: float | None = None) -> str:
-    """取最近一次上游错误摘要（过期或未记录返回空串）。"""
     item = _LAST_ERRORS.get(provider)
     if item is None:
         return ""
@@ -138,7 +80,6 @@ def last_error_of(provider: str, *, now: float | None = None) -> str:
 
 
 def clear_last_error(provider: str = "") -> None:
-    """测试/管理员重置用：清掉（指定 provider 的）最近上游错误。"""
     if provider:
         _LAST_ERRORS.pop(provider, None)
     else:
@@ -151,9 +92,6 @@ def _key_id(provider: str, key: str) -> str:
     return hashlib.sha256(f"{provider}:{key}".encode()).hexdigest()[:12]
 
 
-# 单键原子取 key：HGETALL 该 provider 的 HASH，筛出可用（s==active 且冷却已到期），
-# 按最小 last-used（u）选一把（LRU ⇒ 严格轮转），把它的 u 写成当前时间后返回 {digest, 明文}。
-# 无可用 key 返回 nil。只碰 KEYS[1] 一个键 ⇒ Cluster 安全。
 _PICK_SCRIPT = """
 local now = tonumber(ARGV[1])
 local flat = redis.call('HGETALL', KEYS[1])
@@ -197,10 +135,6 @@ end
 return {best_field, best_key}
 """
 
-# 单键原子失败上报：把 digest 字段的窗口化失败计数 +1，盖软冷却 c=now+soft；
-# 达阈值则升级为 hard 冷却并复位窗口。绝不缩短一个已存在的更长冷却。
-# 返回值：-1 = 该 digest 不在本 HASH（例如 -anthropic 变体把上游 key 存在基础 provider 下，
-# 调用方换源重试）；0 = 记了一次软冷却；1 = 本次触达阈值、升级为硬冷却。
 _FAIL_SCRIPT = """
 local field = ARGV[1]
 local now = tonumber(ARGV[2])
@@ -230,7 +164,6 @@ return escalated
 
 
 class KeyRing:
-    """LLM 密钥环（V2：Redis 为每次取的原子仲裁；env 种子仅作降级兜底）。"""
 
     def __init__(
         self,
@@ -240,36 +173,20 @@ class KeyRing:
     ) -> None:
         self._redis = redis
         self._env = env_seeds or {}
-        #: H20：Redis 镜像里的 `k` 是**密文**（v1 / v2 信封，与网关 internal/kms 同构）。
-        #: 解密只在选出一把之后做一次，不改变 Redis 侧"单键原子选 key"的语义。
         self._app_secret = app_secret or ""
-        # env 兜底路径（无 Redis）用的进程内 LRU 游标与软冷却：digest -> epoch。
         self._env_used: dict[str, float] = {}
         self._env_cool: dict[str, float] = {}
-        #: M27 smooth WRR 的进程内游标（digest → current_weight）。与 Redis 侧的 `cw` 字段
-        #: 同一套算法 —— 两条路径的分配行为必须一致，否则 Redis 抖一下流量分配就变样。
         self._env_cw: dict[str, int] = {}
         self._lock = asyncio.Lock()
 
     @staticmethod
     def _sources(provider: str) -> list[str]:
-        """同产品协议变体共享一把上游 key：`X-anthropic` 取不到时回退读 `X`。
-
-        `_resolve_client` 拿不到 key 会静默回退到 placeholder ⇒ 用假 key 打上游得 401，
-        而真 key 其实挂在基础 provider 下。按命名约定补一次回退源。
-        """
         sources = [provider]
         if provider.endswith("-anthropic"):
             sources.append(provider[: -len("-anthropic")])
         return sources
 
     def _decode_key(self, value: Any, provider: str = "") -> str:
-        """把 Redis 里的 `k` 还原成明文；解不开返回空串（该把 key 视为不可用）。
-
-        `v1:`/`v2:` 前缀是**密文标记**；无前缀的历史值按明文处理（兼容旧镜像）。
-        解不开时绝不回退成"把密文当 key 用"：那会拿一条 `v2:...` 去打上游，
-        既泄漏密文形态，又必然 401。
-        """
         text = str(value or "")
         if not text:
             return ""
@@ -289,7 +206,6 @@ class KeyRing:
 
     @staticmethod
     def _usable(obj: Any, now: float) -> tuple[str, float] | None:
-        """从一条字段 payload 判可用：s 必须 active（引擎不改 s），且冷却时间戳到期。"""
         if not isinstance(obj, dict):
             return None
         if str(obj.get("s") or "active") != "active":
@@ -312,7 +228,6 @@ class KeyRing:
         return out
 
     async def _usable_from_hash(self, provider: str, now: float) -> list[dict[str, Any]]:
-        """读取该 provider 的 HASH，返回可用 {key,id} 列表（仅用于健康检查/兜底列举，不做记账）。"""
         if self._redis is None:
             return []
         raw = await self._redis.hgetall(f"{LLM_KEY_HASH_PREFIX}{provider}")
@@ -331,7 +246,6 @@ class KeyRing:
         return out
 
     async def active_keys(self, provider: str) -> list[dict[str, Any]]:
-        """该 provider 当前可用 key 列表；Redis 镜像优先，取不到再退 env 种子。"""
         now = time.time()
         if self._redis is not None:
             for src in self._sources(provider):
@@ -345,11 +259,6 @@ class KeyRing:
         return self._env_active(provider, now)
 
     async def diagnose(self, provider: str) -> dict[str, Any]:
-        """取不到 key 的**原因**（只读、不记账）：一把都没配 ≠ 配了但都在冷却。
-
-        这两件事用户该做的动作完全相反（前者去配 key，后者等几十秒重发），
-        合成一句"key 无效"就是把人往错的方向推。
-        """
         now = time.time()
         out: dict[str, Any] = {"configured": 0, "blocked": 0, "cooling": 0, "retry_after": 0.0}
         sources: list[dict[str, Any]] = []
@@ -392,7 +301,6 @@ class KeyRing:
         return out
 
     async def get_key(self, provider: str) -> dict[str, Any] | None:
-        """取一把可用 key：Redis 侧单键 EVAL 原子选（LRU 轮转），Redis 不可用/为空退 env。"""
         now = time.time()
         if self._redis is not None:
             for src in self._sources(provider):
@@ -410,18 +318,10 @@ class KeyRing:
                     plain = self._decode_key(key, src)
                     if plain:
                         return {"key": plain, "id": str(digest)}
-                    # 解不开（KEK 不匹配 / 运维删了旧 keyID）⇒ 换下一个来源，
-                    # 最终退 env 种子；绝不把密文当 key 返回。
                     continue
         return self._env_pick(provider, now)
 
     def _env_pick(self, provider: str, now: float) -> dict[str, Any] | None:
-        """无 Redis：在 env 种子里按进程内 **smooth WRR** 选一把，跳过软冷却中的。
-
-        与 Redis 侧同一套算法（M27）—— 两条路径的分配行为必须一致，否则"Redis 抖一下"
-        就会让流量分配突然变样。权重 0 与冷却中的 key 都不参与，也不计入 total。
-        env 种子没有权重概念（它本来就是兜底路径）⇒ 恒按 1 处理。
-        """
         cands: list[tuple[str, str, int]] = []
         total = 0
         for src in self._sources(provider):
@@ -446,7 +346,6 @@ class KeyRing:
         return {"key": best_key, "id": best_digest}
 
     async def report_failure(self, provider: str, key: str) -> None:
-        """失败上报：Redis 侧单键 EVAL 原子盖冷却/计阈值；无 Redis 退进程内软冷却。"""
         now = time.time()
         if self._redis is not None:
             for src in self._sources(provider):
@@ -466,7 +365,6 @@ class KeyRing:
                 except Exception as exc:  # noqa: BLE001 - 记账失败不应打断调用方
                     logger.warning("KeyRing report_failure EVAL failed: %s", exc)
                     continue
-                # -1 = 该 digest 不在此源 HASH，继续下一源；0/1 = 命中并记账（1 表示已达阈值升级）。
                 if hit is not None and int(hit) >= 0:
                     if int(hit) == 1:
                         logger.warning(

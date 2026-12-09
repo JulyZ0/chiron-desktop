@@ -2,30 +2,14 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-/**
- * 上下文分项明细（点击占用环后展开）。
- *
- * 抽成独立组件而不是塞在 `ContextRing` 里：`Popover` 的内容在弹层内，
- * 挂在环上没法直接断言"界面上真的看得见"，而这正是用户反馈的问题
- * （分项只存在于 `title` 悬停提示）。独立组件可以单独渲染验证。
- */
 const props = defineProps<{
-  /** 上下文分段（`system`/`tools`/`user`/`assistant`/`tool_results` 的估算 token） */
   breakdown?: Record<string, number> | null
-  /** 占用最大的几条（只含类别/角色/大小，**不含消息内容**） */
   largest?: Array<{ class?: string; role?: string; tokens?: number }> | null
-  /** `used` 是否为估算值（服务商没回报 usage 时引擎用分项之和兜底） */
   estimated?: boolean | null
 }>()
 
 const { t } = useI18n()
 
-/**
- * 五个分项，顺序与引擎 `_context_breakdown` 的桶一致。
- *
- * `labelKey` 全部写成**静态字面量**：i18n 契约禁止在模板里拼接语义片段当 key
- *（`'context_layer_' + k` 那种写法在键集校验里查不出来，漏译也不会报错）。
- */
 const LAYER_META = [
   { key: 'system', labelKey: 'common.context_layer_system' },
   { key: 'tools', labelKey: 'common.context_layer_tools' },
@@ -34,10 +18,6 @@ const LAYER_META = [
   { key: 'tool_results', labelKey: 'common.context_layer_tool_results' },
 ] as const
 
-/**
- * 百分比按**分项之和**算，而不是按模型窗口：用户问的是"这些东西里谁占得多"，
- * 各段相对彼此的份额才是可行动的信息（离压缩线还有多远由占用环本身回答）。
- */
 const rows = computed(() => {
   const b = props.breakdown
   if (!b) return []
@@ -55,9 +35,7 @@ const rows = computed(() => {
 
 const total = computed(() => rows.value.reduce((sum, r) => sum + r.tokens, 0))
 
-/** 用完整数字（`12,345`）而非 `12.3k`：这一层是要对得上服务商账单的地方。 */
 const fmtFull = (n: number) => n.toLocaleString()
-/** 最大项沿用状态栏的紧凑单位，与 `title` 里的读数保持一致。 */
 const fmtK = (n?: number) => (n ? `${(n / 1000).toFixed(1)}k` : '0')
 </script>
 
@@ -110,7 +88,6 @@ const fmtK = (n?: number) => (n ? `${(n / 1000).toFixed(1)}k` : '0')
 </template>
 
 <style scoped>
-/* 标签 / 条形 / 数值三列。条形宽度用逻辑属性 inlineSize，自动跟随 RTL。 */
 .ctx-layers { min-inline-size: 220px; font-size: var(--font-size-xs, 12px); }
 .ctx-layers__row { display: flex; align-items: center; gap: 8px; line-height: 1.9; }
 .ctx-layers__label { flex: 0 0 auto; min-inline-size: 72px; color: var(--text-secondary); }

@@ -1,31 +1,5 @@
 package api
 
-// diagnostics_summary.go —— 「配了但不生效」的聚合清单（P0-1）。
-//
-//	GET /v1/admin/diagnostics/summary
-//
-// 与 GET /v1/admin/diagnostics（`diagnostics_handler.go`）的分工：
-//
-//   - 后者是**逐项体检**：依赖、配置、能力，一条一条说；
-//   - 这里是**按主题聚合的五行清单**：schema / 必需表 / 知识库 / 检查点 / 依赖，
-//     每行只回答一件事 —— 它到底是"好的"、"可疑的"、"坏的"，还是"看不见"。
-//
-// 为什么不复用 `/diagnostics` 的结论：那一份的粒度是"某个开关有没有配"，而运维
-// 真正要的是一个可勾选的清单（schema 升了没、表齐了没、知识库服务起了没、检查点
-// 还在不在写）。两者的判据不同，硬塞进一个端点会让任一侧的语义被拉扯。
-//
-// ## 三条硬规则
-//
-//  1. **必需表清单不在 Go 侧复制**。权威定义在 `python-engine/app/db.py::REQUIRED_TABLES`，
-//     这里只调引擎的 `/internal/diagnostics/tables`（与启动自检同源）。复制一份的
-//     下场是两边漂移：迁移加了表、引擎改了，而 Go 那副本还是旧的，页面就会对着一张
-//     "表都在"的报告去查一个真实的 `relation does not exist`。
-//  2. **引擎不可达不是 500**。知识库/必需表/依赖三项的答案可以暂时"未知"，
-//     但那是一次**业务结果**（status=unknown + 可操作的 fix），把整个端点打成 5xx
-//     只会让页面显示"诊断不可用"，连 schema 那一行能给的结论也一起丢了。
-//  3. **判定是纯函数**。所有 IO（DB 查询 / 引擎 HTTP）与"这算 ok 还是 warn"分开，
-//     后者留在 `schemaItem` / `tablesItem` / `knowledgeItem` / `checkpointsItem` /
-//     `depsItem` 里，便于单测覆盖每个分支（见 diagnostics_summary_test.go）。
 
 import (
 	"context"
@@ -40,8 +14,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-// 诊断项状态。四值而不是三值：**unknown 与 warn 不是一回事** ——
-// warn 是"看到了问题"，unknown 是"根本没看到"。排障时前者去修，后者先恢复观测。
 const (
 	diagStateOK      = "ok"
 	diagStateWarn    = "warn"
@@ -49,24 +21,14 @@ const (
 	diagStateUnknown = "unknown"
 )
 
-// diagSummaryTTL 是单项探测的上限。任何一项卡住都不该让整个卡片转圈：
-// 诊断页的价值在于"立刻给结论"，慢结论等于没有结论。
 const (
 	diagSchemaTimeout     = 3 * time.Second
 	diagCheckpointTimeout = 5 * time.Second
 	diagTablesTimeout     = 4 * time.Second
-	// 引擎侧 `_probe` 自己有 10s 上限（`internal_knowledge.py`），这里必须比它长，
-	// 否则我们会先超时、把"那台检索服务连不上"误报成"引擎不可达"——
-	// 两种结论的排查方向完全不同。
 	diagKnowledgeTimeout = 12 * time.Second
-	// 引擎侧 `/internal/deps/list` 可能要跑一次 uv/pip 列包，3s 在冷启动上
-	// 稳定超时、把"通道在、只是慢"误报成异常。放宽到 10s，仍远小于引擎侧 30s 的
-	// 内部上限 —— 超过它才说明真的没响应。
 	diagDepsTimeout = 10 * time.Second
 )
 
-// DiagSummaryCheck 是清单里的一行。字段是前后端的契约，五个都不能省：
-// key 决定图标/跳转，status 决定徽标颜色，fix 是"我该做什么"。
 type DiagSummaryCheck struct {
 	Key    string `json:"id"`
 	Title  string `json:"title"`
@@ -75,7 +37,6 @@ type DiagSummaryCheck struct {
 	Fix    string `json:"fix"`
 }
 
-// DiagSummaryResponse 是 GET /v1/admin/diagnostics/summary 的响应体。
 type DiagSummaryResponse struct {
 	GeneratedAt int64              `json:"generated_at"`
 	Status      string             `json:"status"`
@@ -83,7 +44,6 @@ type DiagSummaryResponse struct {
 	Checks      []DiagSummaryCheck `json:"checks"`
 }
 
-// GetDiagnosticsSummary GET /v1/admin/diagnostics/summary —— 一次返回分组检查项。
 func (h *AdminHandler) GetDiagnosticsSummary(w http.ResponseWriter, r *http.Request) {
 	checks := []DiagSummaryCheck{
 		h.checkSchema(r.Context()),
@@ -95,9 +55,7 @@ func (h *AdminHandler) GetDiagnosticsSummary(w http.ResponseWriter, r *http.Requ
 	OK(w, buildDiagSummary(checks, time.Now().Unix()))
 }
 
-// ── 各项 IO + 判定 ─────────────────────────────────────────────────────
 
-// checkSchema 比对 alembic head 与库里的实际版本。
 func (h *AdminHandler) checkSchema(ctx context.Context) DiagSummaryCheck {
 	if db.Pool == nil {
 		return schemaItem("", "", false, errDiagnosticsNoDB)
@@ -108,11 +66,6 @@ func (h *AdminHandler) checkSchema(ctx context.Context) DiagSummaryCheck {
 	return schemaItem(expected, actual, match, err)
 }
 
-// migrationsDirDisplay 返回迁移目录的**绝对**展示串（解析不到时说清找过哪里）。
-//
-// 以前这一格是裸相对路径 `migrations\versions`，打包态报错时用户根本不知道
-// 进程把它解析到了哪个盘符下 —— 更别说 CWD ≠ 安装目录时它压根不存在。
-// 展示 absolute path 才能让"迁移就在安装包里"这件事一眼可见。
 func migrationsDirDisplay() string {
 	if dir := db.MigrationsDir(); dir != "" {
 		return dir
@@ -121,13 +74,6 @@ func migrationsDirDisplay() string {
 		"（可用 MIGRATIONS_DIR 或 CHIRON_RESOURCES_DIR 指定）"
 }
 
-// schemaItem 把 CheckSchemaVersion 的四个返回值翻译成一行的结论。
-//
-// 错误分两类：
-//   - expected 空 ⇒ **解析**失败（迁移目录不可读/分叉/无 head），是部署物的问题；
-//   - expected 非空 ⇒ **查询**失败（连不上库 / 权限），是运行环境的问题。
-//
-// 两类 fix 完全不同，混成一句"schema 检查失败"等于让人两边乱试。
 func schemaItem(expected, actual string, match bool, err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "schema",
@@ -164,7 +110,6 @@ func schemaItem(expected, actual string, match bool, err error) DiagSummaryCheck
 	}
 }
 
-// engineTablesResult 是引擎 `/internal/diagnostics/tables` 的响应。
 type engineTablesResult struct {
 	Checked       bool     `json:"checked"`
 	RequiredCount int      `json:"required_count"`
@@ -174,7 +119,6 @@ type engineTablesResult struct {
 	Detail        string   `json:"detail"`
 }
 
-// checkTables 让**引擎**回答"必需表齐了没"（清单只在引擎侧有一份）。
 func (h *AdminHandler) checkTables(ctx context.Context) DiagSummaryCheck {
 	if h.pythonClient == nil {
 		return tablesItem(engineTablesResult{}, errEngineNotConfigured)
@@ -188,7 +132,6 @@ func (h *AdminHandler) checkTables(ctx context.Context) DiagSummaryCheck {
 	return tablesItem(out, nil)
 }
 
-// tablesItem 判断必需表检查的结论。
 func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "tables",
@@ -197,8 +140,6 @@ func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
 	}
 	switch {
 	case err != nil:
-		// 引擎不可达 ⇒ 看不见，不等于表不在。这一步刻意不自己查 information_schema：
-		// Go 侧一旦有清单，就会与引擎的 REQUIRED_TABLES 漂移。
 		item.Detail = "引擎未启动或无法读取必需表清单：" + truncErr(err, 200)
 		item.Fix = "启动 Python 引擎后重试；引擎启动日志会直接列出缺失表名。"
 		return item
@@ -219,11 +160,6 @@ func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
 	}
 }
 
-// engineKnowledgeState 是引擎知识库状态里本端点关心的字段。
-//
-// 字段名与 `python-engine/app/api/internal_knowledge.py` 逐字对应：
-// `runtime.state()` 给 mode/service_url/bootstrap_url，`_builtin_facts()` 补
-// builtin_service_url/default_provider/service_ready，`probe` 是连通性探测结果。
 type engineKnowledgeState struct {
 	Mode              string `json:"mode"`
 	ServiceURL        string `json:"service_url"`
@@ -240,7 +176,6 @@ type engineKnowledgeState struct {
 	} `json:"probe"`
 }
 
-// checkKnowledge 读引擎的知识库运行时状态（地址 / 健康 / 默认 provider）。
 func (h *AdminHandler) checkKnowledge(ctx context.Context) DiagSummaryCheck {
 	if h.pythonClient == nil {
 		return knowledgeItem(engineKnowledgeState{}, errEngineNotConfigured)
@@ -254,12 +189,6 @@ func (h *AdminHandler) checkKnowledge(ctx context.Context) DiagSummaryCheck {
 	return knowledgeItem(out, nil)
 }
 
-// knowledgeItem 判断知识库的结论。
-//
-// 关键区分：
-//   - **引擎不可达** ⇒ unknown（"服务未启动"，连状态都读不到）；
-//   - **引擎在、但检索服务探不通** ⇒ warn（配置指向了一个没起的地址，是"配了但不生效"的典型）；
-//   - 未配置地址 ⇒ warn（本地模式下没有内置服务时，建库会 400）。
 func knowledgeItem(st engineKnowledgeState, err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "knowledge",
@@ -267,10 +196,7 @@ func knowledgeItem(st engineKnowledgeState, err error) DiagSummaryCheck {
 		Status: diagStateUnknown,
 	}
 	if err != nil {
-		// 这里**不是** 500：知识库只是诊断清单里的一行，引擎没起时其余各行照旧有结论。
 		if errors.Is(err, context.DeadlineExceeded) {
-			// 超时说明**引擎在、但探测没在预算内回来**（检索服务很可能不可达）。
-			// 与"引擎不可达"分开报，否则用户会去重启一个活着的引擎。
 			item.Status = diagStateWarn
 			item.Detail = fmt.Sprintf("知识库状态读取超时（%s 内未返回，检索服务可能不可达）", diagKnowledgeTimeout)
 			item.Fix = "确认知识库检索服务（内置 pageindex）已启动且引擎侧可达，或在「知识库」页调整地址。"
@@ -311,26 +237,13 @@ func knowledgeItem(st engineKnowledgeState, err error) DiagSummaryCheck {
 	}
 }
 
-// checkpointStats 是检查点健康的三个观测值。
 type checkpointStats struct {
 	Failed24h int64
-	// LastOKText 是"最近一次成功"的展示串（YYYY-MM-DD HH:MM）。
-	// 空串表示**从来没有成功过** —— 与"最近成功是三天前"是不同的结论。
-	//
-	// 用 SQL 侧 `to_char` 而不是扫成 *time.Time：这一行只用来显示，
-	// 而 NULL 时间戳扫进指针这条路径一旦有偏差，会让整个检查项变成"查询失败"。
 	LastOKText string
-	// SessionsWithoutCheckpoints7d 是近 7 天有活动、却一个检查点都没有的会话数。
 	SessionsWithoutCheckpoints7d int64
 	Tenant                       string
 }
 
-// checkCheckpoints 查 project_checkpoints 的近 24h 失败数、最近成功时间，
-// 以及近 7 天有活动但没有任何检查点的会话数（按 tenant 过滤）。
-//
-// "会话"要同时看 `sessions`（代码/桌面会话）与 `unified_sessions`（统合执行器）：
-// 只查一边会在另一种会话上恒定返回 0，把一个真实的"检查点根本没在写"显示成全绿。
-// 两张表共用 id 空间时 UNION 会去重，不会重复计数。
 func (h *AdminHandler) checkCheckpoints(ctx context.Context, claims *auth.Claims) DiagSummaryCheck {
 	if db.Pool == nil {
 		return checkpointsItem(checkpointStats{}, errDiagnosticsNoDB)
@@ -338,7 +251,6 @@ func (h *AdminHandler) checkCheckpoints(ctx context.Context, claims *auth.Claims
 	ctx, cancel := context.WithTimeout(ctx, diagCheckpointTimeout)
 	defer cancel()
 
-	// tenant_id = 0 表示平台 owner 视角：不按租户切分（清单要能回答"全平台有没有问题"）。
 	tenantID := int16(0)
 	tenantLabel := "全平台"
 	if claims != nil && claims.TenantID != 0 {
@@ -346,11 +258,6 @@ func (h *AdminHandler) checkCheckpoints(ctx context.Context, claims *auth.Claims
 		tenantLabel = "租户 " + tenantStr(tenantID)
 	}
 
-	// 一条语句取三个标量：三次往返会把"检查点面板"变成三倍延迟，而三者的
-	// tenant 过滤条件完全一致，合并没有语义损失。
-	//
-	// `to_char(...)` 而不是直接取 timestamptz：这一列只用来显示，NULL 时间戳扫进
-	// 指针的路径一旦有偏差，就会把整个检查项误报成"查询失败"。
 	const q = `
 SELECT
   (SELECT COUNT(*) FROM project_checkpoints c
@@ -386,10 +293,6 @@ SELECT
 	return checkpointsItem(stats, nil)
 }
 
-// checkpointsItem 判断检查点健康的结论。
-//
-// 取舍：**有过失败但近期仍有成功** ⇒ warn（保护还在，但有个别回合没保住）；
-// **从来没有成功过** ⇒ error（这条链根本没生效，是"配了但不生效"）。两者 fix 不同。
 func checkpointsItem(st checkpointStats, err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "checkpoints",
@@ -441,10 +344,6 @@ func checkpointsItem(st checkpointStats, err error) DiagSummaryCheck {
 	return item
 }
 
-// checkDeps 用极短的超时探一次引擎依赖接口，**只判断可达**，不取包列表。
-//
-// 为什么不去解析包列表：诊断页要的是"依赖通道通不通"，而 `pip list` 的输出有
-// 几百行、还可能因为 vendor 目录很大而慢到秒级。把它塞进摘要页既无用又拖慢首屏。
 func (h *AdminHandler) checkDeps(ctx context.Context) DiagSummaryCheck {
 	if h.pythonClient == nil {
 		return depsItem(errEngineNotConfigured)
@@ -455,7 +354,6 @@ func (h *AdminHandler) checkDeps(ctx context.Context) DiagSummaryCheck {
 	return depsItem(h.pythonClient.GetJSON(ctx, "/internal/deps/list", &out))
 }
 
-// depsItem 判断依赖通道的结论。
 func depsItem(err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "deps",
@@ -472,7 +370,6 @@ func depsItem(err error) DiagSummaryCheck {
 		item.Fix = "配置引擎地址并启动 Python 引擎后重试。"
 		return item
 	case errors.Is(err, context.DeadlineExceeded):
-		// 超时不等于坏了：`pip list` 本身可能就要几秒。如实说"没等到"，别报成故障。
 		item.Status = diagStateWarn
 		item.Detail = fmt.Sprintf("依赖接口在 %s 内未响应（pip list 可能较慢，不代表不可用）", diagDepsTimeout)
 		item.Fix = "若「依赖管理」页能正常列出包，可忽略此项；否则检查引擎进程与 INTERNAL_TOKEN。"
@@ -485,13 +382,7 @@ func depsItem(err error) DiagSummaryCheck {
 	}
 }
 
-// ── 聚合（纯函数）──────────────────────────────────────────────────────
 
-// buildDiagSummary 汇总成响应：整体状态取最坏的一项，counts 供前端做概览。
-//
-// unknown 的排序低于 warn：warn 是"看到了问题"，unknown 是"没看到"。
-// 但只要有任何 error，整体就必须是 error —— 否则卡片会把一个明确的故障
-// 显示成"待确认"。
 func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse {
 	counts := map[string]int{
 		diagStateOK: 0, diagStateWarn: 0, diagStateError: 0, diagStateUnknown: 0,
@@ -519,17 +410,11 @@ func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse 
 	}
 }
 
-// ── 小工具 ────────────────────────────────────────────────────────────
 
-// errDiagnosticsNoDB 是一个哨兵：把"数据库没起来"与"查询报错"区分开。
-// 两者的 fix 完全不同（前者去查 DSN/进程，后者去查表/权限）。
 var errDiagnosticsNoDB = errors.New("database pool not initialized")
 
-// errEngineNotConfigured 是"引擎客户端压根没接上"的哨兵（区别于请求失败）。
 var errEngineNotConfigured = errors.New("python engine client not configured")
 
-// probeDetail 把探测失败的原因说完整：没有 detail 时至少给出状态码，
-// 空串会被读成"没有任何原因"。
 func probeDetail(detail string, statusCode int) string {
 	if s := strings.TrimSpace(detail); s != "" {
 		return s

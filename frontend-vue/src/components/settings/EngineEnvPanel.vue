@@ -1,29 +1,4 @@
 <script setup lang="ts">
-/**
- * 引擎功能开关 —— 设置页「引擎功能开关」标签页（仅桌面端）。
- *
- * ## 这个面板解决的问题
- *
- * 引擎有一批开关只认**进程环境变量**（`python-engine/app/config.py` 是
- * pydantic-settings，字段名大写即变量名）。桌面端把引擎当子进程拉起，而用户从
- * 开始菜单启动时**没有 shell** 可设 —— 于是这些开关在安装包里恒为默认值。
- *
- * 最直接的后果是 `superagent_takeover_enabled`（默认 `false`）：用户在界面上配了
- * 定时接管，引擎从不巡检，任务一条也不会被执行，而链路上没有任何报错。
- * 以前唯一的出路是"改服务端环境变量再重启"—— 可桌面端根本没有服务端。
- *
- * ## 为什么这里只画开关、不给任意 KEY=VALUE 输入框
- *
- * 白名单由主进程下发（`ENGINE_TOGGLES`），其中包括 `APP_SECRET`、`SANDBOX_BACKEND`
- * 在内的其它 env **不可由界面改写**：那些是进程的安全边界，改掉等于关掉鉴权或隔离。
- * 前端只是照着规格渲染，不自行决定"哪些能改"。
- *
- * ## 保存与生效是两步
- *
- * 保存只写盘（`engine-env.json`），重启本地后端才会生效。**不自动重启**：
- * 重启会打断正在进行的对话 —— 那必须由用户显式点。保存成功后把「立即重启」摆出来，
- * 避免用户以为已经生效。
- */
 import { computed, onMounted, ref, watch } from 'vue'
 import { message } from 'ant-design-vue'
 import { ReloadOutlined } from '@ant-design/icons-vue'
@@ -39,35 +14,24 @@ const emit = defineEmits<{
 const loading = ref(false)
 const saving = ref(false)
 const restarting = ref(false)
-/** 主进程下发的开关规格（白名单）；空数组 + unsupported 表示外壳不支持 */
 const specs = ref<Array<{ env: string; type: 'boolean'; default: boolean }>>([])
-/** 编辑中的值：缺省项表示"没配过，用引擎默认" */
 const draft = ref<Record<string, boolean>>({})
-/** 已落盘的值：用来判断是否有未保存改动 */
 const saved = ref<Record<string, boolean>>({})
-/** 外壳不支持（老 preload 没有这两个 IPC） */
 const unsupported = ref(false)
-/** 有改动但还没重启：提示条只在真正需要时出现 */
 const needsRestart = ref(false)
 
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(saved.value))
 watch(dirty, (value) => emit('dirty-change', value), { immediate: true })
 
-/** 开关当前值：没配过时按引擎默认值显示（否则界面会显示成"关"而误导用户） */
 function valueOf(spec: { env: string; default: boolean }): boolean {
   const explicit = draft.value[spec.env]
   return explicit === undefined ? spec.default : explicit
 }
 
-/** 该项是否被用户显式设置过 —— 与"跟着默认值走"必须能区分 */
 function isSet(spec: { env: string }): boolean {
   return draft.value[spec.env] !== undefined
 }
 
-/**
- * 文案键：env 名转小写。引擎与白名单用大写是为了对齐 pydantic 字段名，
- * 而 i18n 键用小写是约定俗成；两者不一致会静默显示成键名本身。
- */
 function labelKey(env: string): string {
   return `settings.engine_env_${env.toLowerCase()}`
 }
@@ -76,7 +40,6 @@ function toggle(spec: { env: string; default: boolean }, next: boolean): void {
   draft.value = { ...draft.value, [spec.env]: next }
 }
 
-/** 恢复为引擎默认值（把显式设置删掉，而不是写一个 false） */
 function resetToDefault(spec: { env: string }): void {
   const next = { ...draft.value }
   delete next[spec.env]
@@ -115,7 +78,6 @@ async function save(): Promise<void> {
       )
       return
     }
-    // 用主进程写盘后的真相回填：界面不该显示"我以为是这个值"
     const written = { ...(result.values ?? {}) }
     draft.value = { ...written }
     saved.value = { ...written }

@@ -1,10 +1,3 @@
-"""Persist fold lineage and database-backed projection CAS state.
-
-Revision ID: 0012_session_fold_lineage
-Revises: 0011_project_locator
-Create Date: 2026-11-23
-"""
-
 from __future__ import annotations
 
 from collections.abc import Sequence

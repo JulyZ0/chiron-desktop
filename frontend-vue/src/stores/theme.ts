@@ -16,20 +16,8 @@ export interface ThemePreset {
 
 const FONT_SANS = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif"
 
-/** ZCode 的 UI 字体栈：不加载 Inter/Geist，直接吃系统 UI 字体。 */
 const FONT_SANS_ZCODE = "ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji'"
 
-/**
- * 四套主题与 src/style.css 的 [data-theme='<id>-(light|dark)'] 一一对应。
- *
- * 这里的 antd token 只覆盖 antd 组件库自己的取值；自研组件读 style.css 里的 CSS 变量。
- * 两处必须同源：改主题色板时**同时**改 style.css 的对应块，否则会出现
- * 「antd 组件一个颜色、自研组件另一个颜色」的混搭。
- *
- * 关于 aurora：CSS 侧的面板是半透明（玻璃感），这里给 antd 的是**不透明近似色** ——
- * antd 的衍生色（hover/active/border 派生）基于输入值做颜色混合，喂 rgba 会得到不可预期的
- * 结果；因此让 antd 组件不透明、自研组件半透明，色相一致、观感协调。
- */
 const THEME_REGISTRY: Record<ThemeId, ThemePreset> = {
   zcode: {
     id: 'zcode',
@@ -264,7 +252,6 @@ export const useThemeStore = defineStore('theme', () => {
     setMode(isDark.value ? 'light' : 'dark')
   }
 
-  // toggleTheme 是 toggleMode 的别名，供外部使用
   const toggleTheme = toggleMode
 
   function setAccent(color: string | null) {
@@ -281,14 +268,11 @@ export const useThemeStore = defineStore('theme', () => {
     return Object.values(THEME_REGISTRY)
   }
 
-  // Initialization
   function init() {
     const savedTheme = localStorage.getItem('chiron-theme')
     if (savedTheme && savedTheme in THEME_REGISTRY) {
       activeThemeId.value = savedTheme as ThemeId
     } else if (savedTheme) {
-      // 旧版本写过已下线的主题 id（linear / supabase / futuristic）——
-      // 回退到默认主题，并清掉脏值，免得每次启动都走一遍这条分支
       localStorage.removeItem('chiron-theme')
     }
 
@@ -305,7 +289,6 @@ export const useThemeStore = defineStore('theme', () => {
     applyTheme()
   }
 
-  // Watchers
   watch([activeThemeId, preference, accent], () => {
     applyTheme()
   })

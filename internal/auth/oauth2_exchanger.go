@@ -13,27 +13,17 @@ import (
 	"time"
 )
 
-// ── OAuth2 Exchanger（GitHub / 微信 / 钉钉 / 飞书 / QQ）──
-//
-// 实现 OIDCExchanger 同一接口：SSOHandler 按 provider.protocol 分派到
-// OIDC（go-oidc 发现）或本实现（显式端点 + provider 特有身份抽取）。
-// 端点可被数据库覆盖（cfg.AuthURL/TokenURL/UserinfoURL 非空优先），
-// 因此单测可用 httptest 服务器注入全部端点，无需真实凭据。
 
-// qqOpenIDURL QQ 获取 openid 的固定端点。
 const qqOpenIDURL = "https://graph.qq.com/oauth2.0/me"
 
-// OAuth2Exchanger 是纯 OAuth2 协议的授权码交换实现。
 type OAuth2Exchanger struct {
 	client *http.Client
 }
 
-// NewOAuth2Exchanger 构造交换器（15s 超时）。
 func NewOAuth2Exchanger() *OAuth2Exchanger {
 	return &OAuth2Exchanger{client: &http.Client{Timeout: 15 * time.Second}}
 }
 
-// AuthURL 构造授权页跳转 URL。
 func (e *OAuth2Exchanger) AuthURL(ctx context.Context, p *OIDCProviderConfig, state, nonce string) (string, error) {
 	if p.AuthURL == "" {
 		return "", fmt.Errorf("oauth2: provider %q has no auth_url", p.ProviderType)
@@ -44,31 +34,27 @@ func (e *OAuth2Exchanger) AuthURL(ctx context.Context, p *OIDCProviderConfig, st
 
 	switch p.ProviderType {
 	case ProviderWeChat:
-		// 微信用 appid 而非 client_id；扫码模式追加 #wechat_redirect
 		base = wechatEffectiveAuthURL(p.AuthURL, p.Extra)
 		if p.Extra["mode"] == "mp" {
 			scopes = []string{"snsapi_userinfo"}
 		}
 		extra.Set("appid", p.ClientID)
 	case ProviderDingTalk:
-		// 钉钉用 client_id + prompt=consent
 		extra.Set("client_id", p.ClientID)
 		extra.Set("prompt", "consent")
 	default:
-		// github/feishu/qq 用标准参数
 	}
 	return buildAuthURLSpecial(base, p.ClientID, p.RedirectURL, scopes, state, extra, p.ProviderType), nil
 }
 
-// buildAuthURLSpecial 在通用构造基础上处理各 provider 参数名差异。
 func buildAuthURLSpecial(base, clientID, redirectURL string, scopes []string, state string, extra url.Values, providerType string) string {
 	q := url.Values{}
 	if extra.Has("appid") {
-		q.Set("appid", clientID) // 微信
+		q.Set("appid", clientID)
 	} else if extra.Has("client_id") {
-		q.Set("client_id", clientID) // 钉钉（同名，走通用键）
+		q.Set("client_id", clientID)
 	} else {
-		q.Set("client_id", clientID) // github/feishu/qq 标准
+		q.Set("client_id", clientID)
 	}
 	q.Set("redirect_uri", redirectURL)
 	q.Set("response_type", "code")
@@ -93,8 +79,6 @@ func buildAuthURLSpecial(base, clientID, redirectURL string, scopes []string, st
 	return u
 }
 
-// ExchangeAndVerify 授权码换 access_token → 拉取用户身份。
-// OAuth2 协议无 id_token/nonce，expectedNonce 由 state HMAC 承担防重放。
 func (e *OAuth2Exchanger) ExchangeAndVerify(ctx context.Context, p *OIDCProviderConfig, code, expectedNonce string) (*IDTokenResult, error) {
 	if p.TokenURL == "" || p.UserinfoURL == "" {
 		return nil, fmt.Errorf("oauth2: provider %q missing token_url/userinfo_url", p.ProviderType)
@@ -106,7 +90,6 @@ func (e *OAuth2Exchanger) ExchangeAndVerify(ctx context.Context, p *OIDCProvider
 	return e.fetchIdentity(ctx, p, accessToken)
 }
 
-// exchangeToken 各 provider 授权码 → access_token。
 func (e *OAuth2Exchanger) exchangeToken(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	switch p.ProviderType {
 	case ProviderGitHub:
@@ -124,7 +107,6 @@ func (e *OAuth2Exchanger) exchangeToken(ctx context.Context, p *OIDCProviderConf
 	}
 }
 
-// exchangeGitHub: POST form（client_id/secret/code/redirect_uri）+ Accept: JSON。
 func (e *OAuth2Exchanger) exchangeGitHub(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	form := url.Values{}
 	form.Set("client_id", p.ClientID)
@@ -150,7 +132,6 @@ func (e *OAuth2Exchanger) exchangeGitHub(ctx context.Context, p *OIDCProviderCon
 	return resp.AccessToken, nil
 }
 
-// exchangeWeChat: GET token_url?appid&secret&code&grant_type。
 func (e *OAuth2Exchanger) exchangeWeChat(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	q := url.Values{}
 	q.Set("appid", p.ClientID)
@@ -177,10 +158,9 @@ func (e *OAuth2Exchanger) exchangeWeChat(ctx context.Context, p *OIDCProviderCon
 	if resp.AccessToken == "" {
 		return "", fmt.Errorf("oauth2 wechat: token exchange failed: errcode=%d errmsg=%s", resp.ErrCode, resp.ErrMsg)
 	}
-	return resp.AccessToken + "|" + resp.OpenID, nil // openid 随 token 传递
+	return resp.AccessToken + "|" + resp.OpenID, nil
 }
 
-// exchangeDingTalk: POST JSON {clientId, clientSecret, code, grantType}。
 func (e *OAuth2Exchanger) exchangeDingTalk(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	payload, _ := json.Marshal(map[string]string{
 		"clientId":     p.ClientID,
@@ -206,7 +186,6 @@ func (e *OAuth2Exchanger) exchangeDingTalk(ctx context.Context, p *OIDCProviderC
 	return resp.AccessToken, nil
 }
 
-// exchangeFeishu: POST JSON {app_id, app_secret, code, grant_type}，响应兼容顶层/data 两种形态。
 func (e *OAuth2Exchanger) exchangeFeishu(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	payload, _ := json.Marshal(map[string]string{
 		"app_id":     p.ClientID,
@@ -229,7 +208,6 @@ func (e *OAuth2Exchanger) exchangeFeishu(ctx context.Context, p *OIDCProviderCon
 	return token, nil
 }
 
-// exchangeQQ: GET token_url?client_id&client_secret&code&redirect_uri&fmt=json。
 func (e *OAuth2Exchanger) exchangeQQ(ctx context.Context, p *OIDCProviderConfig, code string) (string, error) {
 	q := url.Values{}
 	q.Set("client_id", p.ClientID)
@@ -259,7 +237,6 @@ func (e *OAuth2Exchanger) exchangeQQ(ctx context.Context, p *OIDCProviderConfig,
 	return resp.AccessToken, nil
 }
 
-// fetchIdentity 按 provider 拉取 userinfo 并抽取身份。
 func (e *OAuth2Exchanger) fetchIdentity(ctx context.Context, p *OIDCProviderConfig, accessToken string) (*IDTokenResult, error) {
 	switch p.ProviderType {
 	case ProviderGitHub:
@@ -277,7 +254,6 @@ func (e *OAuth2Exchanger) fetchIdentity(ctx context.Context, p *OIDCProviderConf
 	}
 }
 
-// identityGitHub: GET /user（Bearer）；email 缺失时补查 /user/emails。
 func (e *OAuth2Exchanger) identityGitHub(ctx context.Context, p *OIDCProviderConfig, accessToken string) (*IDTokenResult, error) {
 	headers := map[string]string{
 		"Authorization": "Bearer " + accessToken,
@@ -306,7 +282,6 @@ func (e *OAuth2Exchanger) identityGitHub(ctx context.Context, p *OIDCProviderCon
 	}
 	email := user.Email
 	if email == "" {
-		// /user/emails 补查（公开邮箱常常为 null）
 		emailsURL := strings.TrimSuffix(p.UserinfoURL, "/") + "/emails"
 		if strings.HasSuffix(p.UserinfoURL, "/user") {
 			if data2, err2 := e.do(ctx, http.MethodGet, emailsURL, "", nil, headers); err2 == nil {
@@ -333,7 +308,6 @@ func (e *OAuth2Exchanger) identityGitHub(ctx context.Context, p *OIDCProviderCon
 	}, nil
 }
 
-// identityWeChat: GET userinfo?access_token&openid；subject = unionid 优先。
 func (e *OAuth2Exchanger) identityWeChat(ctx context.Context, p *OIDCProviderConfig, accessTokenAndOpenID string) (*IDTokenResult, error) {
 	parts := strings.SplitN(accessTokenAndOpenID, "|", 2)
 	accessToken, openid := parts[0], ""
@@ -369,7 +343,6 @@ func (e *OAuth2Exchanger) identityWeChat(ctx context.Context, p *OIDCProviderCon
 	if user.ErrCode != 0 && user.OpenID == "" {
 		return nil, fmt.Errorf("oauth2 wechat: userinfo failed: errcode=%d errmsg=%s", user.ErrCode, user.ErrMsg)
 	}
-	// unionid 优先：同主体多应用不产生重复身份
 	subject := user.UnionID
 	if subject == "" {
 		subject = user.OpenID
@@ -384,7 +357,6 @@ func (e *OAuth2Exchanger) identityWeChat(ctx context.Context, p *OIDCProviderCon
 	}, nil
 }
 
-// identityDingTalk: GET contact/users/me（header x-acs-dingtalk-access-token）。
 func (e *OAuth2Exchanger) identityDingTalk(ctx context.Context, p *OIDCProviderConfig, accessToken string) (*IDTokenResult, error) {
 	data, err := e.do(ctx, http.MethodGet, p.UserinfoURL, "", nil,
 		map[string]string{"x-acs-dingtalk-access-token": accessToken})
@@ -418,7 +390,6 @@ func (e *OAuth2Exchanger) identityDingTalk(ctx context.Context, p *OIDCProviderC
 	}, nil
 }
 
-// identityFeishu: GET userinfo（Bearer），响应兼容顶层/data 两种形态。
 func (e *OAuth2Exchanger) identityFeishu(ctx context.Context, p *OIDCProviderConfig, accessToken string) (*IDTokenResult, error) {
 	data, err := e.do(ctx, http.MethodGet, p.UserinfoURL, "", nil,
 		map[string]string{"Authorization": "Bearer " + accessToken})
@@ -446,7 +417,6 @@ func (e *OAuth2Exchanger) identityFeishu(ctx context.Context, p *OIDCProviderCon
 	}, nil
 }
 
-// identityQQ: 先 GET /oauth2.0/me 拿 openid，再 GET userinfo。
 func (e *OAuth2Exchanger) identityQQ(ctx context.Context, p *OIDCProviderConfig, accessToken string) (*IDTokenResult, error) {
 	meURL := qqOpenIDURL + "?access_token=" + url.QueryEscape(accessToken) + "&fmt=json"
 	data, err := e.do(ctx, http.MethodGet, meURL, "", nil, nil)
@@ -489,13 +459,12 @@ func (e *OAuth2Exchanger) identityQQ(ctx context.Context, p *OIDCProviderConfig,
 		return nil, fmt.Errorf("oauth2 qq: userinfo failed: ret=%d msg=%s", user.Ret, user.Msg)
 	}
 	return &IDTokenResult{
-		Subject:   me.OpenID, // QQ 无 unionid（除非接互联高级接口）
+		Subject:   me.OpenID,
 		Name:      user.Nickname,
 		AvatarURL: user.FigureQQ,
 	}, nil
 }
 
-// ── HTTP 辅助 ──────────────────────────────────────────
 
 func (e *OAuth2Exchanger) do(ctx context.Context, method, rawURL, contentType string, body io.Reader, headers map[string]string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, body)
@@ -523,7 +492,6 @@ func (e *OAuth2Exchanger) do(ctx context.Context, method, rawURL, contentType st
 	return data, nil
 }
 
-// redactURL 抹去 URL 中的 secret/token/code 参数，防日志泄露。
 func redactURL(rawURL string) string {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -540,7 +508,6 @@ func redactURL(rawURL string) string {
 	return u.String()
 }
 
-// firstString 依次尝试多个点分路径，返回首个非空字符串。
 func firstString(m map[string]any, paths ...string) string {
 	for _, path := range paths {
 		var cur any = m
@@ -567,7 +534,6 @@ func firstString(m map[string]any, paths ...string) string {
 	return ""
 }
 
-// snippet 截取响应片段用于错误信息（上限 200 字节）。
 func snippet(data []byte) string {
 	s := string(data)
 	if len(s) > 200 {

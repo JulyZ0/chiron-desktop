@@ -1,11 +1,4 @@
 <script setup lang="ts">
-/**
- * 影子状态 chip + 弹层。
- *
- * 完整 ShadowBar 常驻会把工作台顶部推低，而多数时候用户只需要知道“影子是否脏/
- * 是否漂移”。这里保留一个 chip；点击才展开完整操作（sync/apply/discard/materialize）。
- * 状态仍由 ShadowBar 自己轮询并通过 `@status` 回传，不复制第二套轮询。
- */
 import { computed, ref } from 'vue'
 import { Popover } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'

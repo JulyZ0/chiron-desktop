@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   rag_retrieval_augmentation: "تعزيز استرجاع RAG",
   n_chunks: "{n} كتلة",
@@ -87,7 +86,6 @@ export default {
   rag_vector_q_a: "RAG (أسئلة وأجوبة متجهة)",
   wiki_full_text_search: "Wiki (بحث النص الكامل)",
 
-  // ── Added by the PageIndex rebuild (English fallback) ──
   knowledge_settings: "Knowledge settings",
   knowledge_settings_hint: "Pick the retrieval provider for your knowledge bases (self-hosted / PageIndex Cloud); only one can be used",
   provider: "Provider",
@@ -173,7 +171,6 @@ export default {
   models_saved: "تم حفظ تجاوز النماذج",
   models_need_reindex: "يلزم إعادة بناء الفهرس بعد تغيير نموذج الفهرسة",
   models_save_failed: "تعذّر حفظ تجاوز النماذج",
-  // ── ترقيم المعاينة (G17) ──
   load_more: "تحميل المزيد",
   load_more_failed: "تعذّر تحميل هذا الجزء — انقر إعادة المحاولة لمتابعة القراءة",
 }

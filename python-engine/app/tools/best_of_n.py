@@ -1,12 +1,3 @@
-"""best_of_n 工具 —— 多候选 + judge 选优（差距D）。
-
-模型用它把"一个答案"变成"几个并排的答案"，再由独立 judge 选优。返回里**总是**带上
-全部候选（即便选出了 winner），这样用户能看到别的路 —— 只回 winner 会让"选优"变成黑箱。
-
-判据（`criteria`）由调用方给；不给时用 `app/agent/best_of_n.py` 的默认序
-（正确性 > 清晰度 > 简洁）。
-"""
-
 from __future__ import annotations
 
 import logging
@@ -24,19 +15,10 @@ async def best_of_n(
     candidates: list[dict[str, Any]],
     criteria: str = "",
 ) -> dict[str, Any]:
-    """在多个候选方案里选出一个最好的。
-
-    Args:
-        task: 这些候选要解决的**同一个**任务（judge 按它判断）。
-        candidates: 候选项列表，每项形如 ``{"label": "A", "content": "..."}``。
-            `label` 可省略（自动 A/B/C…）。2–6 个。
-        criteria: 选优判据（可省略，省略时用默认序）。
-    """
     from app.agent.best_of_n import judge_candidates, parse_candidates
 
     parsed, errors = parse_candidates(candidates)
     if errors:
-        # 整份拒绝：半份候选会让"选优"失去意义（可能漏掉真正最好的那个）。
         return {"error": "invalid candidates: " + "; ".join(errors)}
 
     from app.config import settings
@@ -54,7 +36,6 @@ async def best_of_n(
         criteria=criteria,
     )
     if not judgment.ok:
-        # 选不出就**不选** —— 把全部候选原样交回给调用方/用户，而不是随便挑一个。
         return {
             "error": f"judge failed: {judgment.error}",
             "candidates": [{"label": c.label, "content": c.content} for c in parsed],
@@ -67,7 +48,6 @@ async def best_of_n(
         "scores": judgment.scores,
         "rationale": judgment.rationale,
         "count": len(parsed),
-        # 全部候选一并返回：用户要能看到被放弃的那几条路。
         "candidates": [{"label": c.label, "content": c.content} for c in parsed],
     }
 

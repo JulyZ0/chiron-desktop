@@ -10,8 +10,6 @@ import (
 	larkim "github.com/larksuite/oapi-sdk-go/v3/service/im/v1"
 )
 
-// EditMessage 原地编辑一条已发送的消息（Im.Message.Patch，仅对 interactive
-// card 消息有效）。bot 渲染器用它实现回合中的流式输出。
 func (a *adapter) EditMessage(ctx context.Context, messageID string, msg bot.OutboundMessage) error {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {

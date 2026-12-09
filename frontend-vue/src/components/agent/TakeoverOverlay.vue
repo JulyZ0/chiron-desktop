@@ -1,34 +1,4 @@
 <script setup lang="ts">
-/**
- * Super-agent 接管段的全站遮罩。
- *
- * ## 为什么是遮罩而不是禁用按钮
- *
- * 接管期间 Agent 正在同一会话上跑真实回合。用户可以点的地方每多一个，就多一个
- * 与自动回合争抢同一会话的入口 —— 输入框、发送、重试、继续生成，逐个置灰既容易
- * 漏，也挡不住快捷键和路由跳转。一个 `position: fixed` 的全屏遮罩把整棵 DOM 都
- * 挡在外面，是唯一不需要穷举的做法。
- *
- * ## 但必须留一个出口
- *
- * 遮罩里**只**允许一件事：打断。这是用户要求的硬条件 —— 锁住但能撤销，
- * 否则 Agent 跑飞时人只能杀进程。
- *
- * ## 打断为什么是两拍
- *
- * - `POST /v1/agent/interrupt` 停掉正在跑的 run（真正停止生成）
- * - `POST /v1/superagent/interrupt` 取消接管段（撤锁、写冷却、once 模式关开关）
- *
- * 只发前者：段还在、锁还挂着，遮罩不会消失。
- * 只发后者：锁撤了但 run 仍在写文件。
- * 两个都要发，且并发发 —— 每多一次串行往返，run 就多改一个文件。
- *
- * ## `known=false` 不等于「没接管」
- *
- * 引擎的 `/segment/{id}` 用 `known` 区分"Redis 查过了，没有段"与"Redis 都连不上，
- * 我不知道"。后者若当成"没接管"，遮罩会在引擎抖动的瞬间消失 —— 恰好在最不该
- * 放开的时候放开。所以拿不到答案时**保持上一次的状态**。
- */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
@@ -41,18 +11,14 @@ import {
 
 const { t } = useI18n()
 
-/** 轮询间隔：接管是分钟级的，5 秒足够及时，又不至于打满网关 */
 const POLL_MS = 5000
-/** 已运行时间的刷新间隔 */
 const TICK_MS = 1000
 
 interface ActiveSegment {
   sessionId: string
   takeoverId: string
   startedAt: number
-  /** 该会话今日已消耗，0 表示未知 */
   tokensUsed: number
-  /** 日预算，0 = 不限 */
   budget: number
 }
 
@@ -62,7 +28,6 @@ const nowMs = ref(Date.now())
 
 let pollTimer: ReturnType<typeof setInterval> | null = null
 let tickTimer: ReturnType<typeof setInterval> | null = null
-/** 防止轮询请求叠加 */
 let polling = false
 
 const visible = computed(() => segment.value !== null)
@@ -77,7 +42,6 @@ const elapsedText = computed(() => {
   return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`
 })
 
-/** 预算剩余；未设预算返回 `null`，交由模板显示"不限" */
 const budgetLeft = computed(() => {
   if (!segment.value) return null
   if (!segment.value.budget) return null
@@ -101,7 +65,6 @@ async function refresh() {
       ),
     )
 
-    // 先看有没有确定的「在接管」。`known=false` 的会话跳过而不是判定为无。
     for (let i = 0; i < enabled.length; i += 1) {
       const snap = snaps[i]
       if (!snap || snap.known === false) continue
@@ -117,13 +80,11 @@ async function refresh() {
       return
     }
 
-    // 全部查询都拿不到答案（引擎/Redis 不可用）⇒ 维持现状，不擅自撤锁
     const anyKnown = snaps.some((s) => s !== null && s.known !== false)
     if (!anyKnown && segment.value) return
 
     segment.value = null
   } catch {
-    // 拉取失败同样维持现状：宁可多锁一会儿，也不要在引擎抖动时放开
   } finally {
     polling = false
   }
@@ -134,7 +95,6 @@ async function stopTakeover() {
   stopping.value = true
   const { sessionId, takeoverId } = segment.value
   try {
-    // 并发发，不串行：run 每多跑一秒都在写盘
     const [, takeResult] = await Promise.all([
       interruptAgentRun(sessionId),
       interruptTakeover(sessionId, takeoverId).catch(() => null),
@@ -147,7 +107,6 @@ async function stopTakeover() {
     }
   } finally {
     stopping.value = false
-    // 立刻再查一次：段可能没撤干净（例如引擎侧失败），不能让遮罩假消失
     void refresh()
   }
 }
@@ -209,7 +168,6 @@ onUnmounted(() => {
           </div>
         </dl>
 
-        <!-- 唯一可点的东西。不给二次确认：每多一次往返，run 就多改一个文件。 -->
         <button
           type="button"
           class="tk-overlay-stop"
@@ -227,7 +185,6 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-/* 遮罩本身吃掉所有指针事件 —— 这是「全站锁」的实现处，不是各页面各自禁用 */
 .tk-overlay {
   position: fixed;
   inset: 0;
@@ -239,7 +196,6 @@ onUnmounted(() => {
   background: var(--takeover-scrim);
   backdrop-filter: blur(6px);
   cursor: not-allowed;
-  /* 遮罩出现时不该有入场动画的延迟感：接管是既成事实，不是提示 */
 }
 
 .tk-overlay-card {

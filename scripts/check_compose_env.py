@@ -1,23 +1,4 @@
 #!/usr/bin/env python3
-"""compose 必填环境变量 ↔ `.env.example` 的守卫。
-
-**判据**：compose 里的变量引用按"有没有默认值"分两类 ——
-
-* `${VAR}` / `${VAR:?msg}`：没有默认值，缺失时要么展开为空、要么直接报错 ⇒ **必须有文档**；
-* `${VAR:-default}` / `${VAR-default}`：有回退值，属于**可选覆盖** ⇒ 不强制出现在模板里
-  （`.env.example` 已写明"业务/基础设施配置已迁移至后台「系统设置」"，强求会惩罚
-  正确的文档）。
-
-历史判据只认 `${VAR:?…}`；当前 `docker-compose.integration.yml` 的所有变量都带
-`:-默认值`（集成栈刻意硬编码/可覆盖），一条 `:?` 都没有，于是触发"判据过期"自检。
-把判据扩展到"无默认值的引用"后，守卫仍然能拦住真正会因缺变量而坏掉的配置，同时
-不会对可选覆盖项报假阳性。
-
-**自检**：一份 compose 引用都没解析到 ⇒ 判据已和 compose 的写法脱节，直接失败
-（否则守卫会静默退化成永远通过）。
-
-退出码：0 = 必填项都有文档；1 = 有遗漏或判据失效。
-"""
 
 from __future__ import annotations
 
@@ -28,10 +9,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ENV_EXAMPLE = ROOT / ".env.example"
 
-#: compose 变量引用：`${NAME}`、`${NAME:?msg}`、`${NAME:-default}` …
-#: group(1) 是变量名，group(2) 是冒号/分隔符之后的修饰段（可能为空）。
 REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)([^}]*)\}")
-#: `.env.example` 的条目（**含注释行** —— 模板里可选变量是注释形态）
 ENTRY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\s*=")
 
 
@@ -48,7 +26,6 @@ def compose_files() -> list[pathlib.Path]:
 
 
 def has_default(modifier: str) -> bool:
-    """`${VAR:-x}` / `${VAR-x}` 有回退值；`${VAR}` / `${VAR:?…}` 没有。"""
     return modifier.startswith(":-") or modifier.startswith("-")
 
 
@@ -67,7 +44,6 @@ def main() -> int:
                 required.setdefault(m.group(1), set()).add(p.name)
 
     if not seen_refs:
-        # 防失效：一条变量引用都没解析到 ⇒ 判据已经和 compose 的写法脱节了
         print("守卫自身失效：compose 里一条 `${VAR…}` 引用都没找到（判据已过期？）")
         return 1
 

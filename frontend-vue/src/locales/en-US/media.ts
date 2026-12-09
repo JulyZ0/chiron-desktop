@@ -1,4 +1,3 @@
-// 从 legacy 迁移的语义化 key（L1-4）
 export default {
   unavailable_gone: "File no longer exists",
   unavailable_unauthorized: "No access to this file",
@@ -58,11 +57,6 @@ export default {
   new_folder: "New folder",
   no_downloadable_files_in_the_selected_items: "No downloadable files in the selected items",
   audio: "Audio",
-  // Voice input: recording happens locally and transcription runs on the local
-  // engine's faster-whisper — the audio never leaves this machine. The old copy
-  // said "transcribed locally in the browser", which described the Web Speech API
-  // era: recognition actually ran on Google's online service and never worked in
-  // the desktop build.
   voice_input_transcribed_locally_by_the_engine_audio_never_leaves_this_machine: "Voice input (transcribed by the local engine, audio never leaves this machine)",
   no_files_yet: "No files yet",
   this_run_did_not_write_any_files: "This run did not write any files",

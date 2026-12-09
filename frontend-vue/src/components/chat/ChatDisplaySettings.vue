@@ -32,8 +32,6 @@ const typography = useTypographyStore()
         @change="(v: any) => typography.setDensity(v)"
       />
     </div>
-    <!-- 交互音效默认关闭：突然出声是侵入性的，必须用户主动打开（也给读屏用户留了安静路径）。
-         放在这里而不是"设置页"，是因为它和密度、字号一样属于"本机个性化"，且改动即时生效。 -->
     <div class="display-row">
       <span class="display-label">{{ $t('common.sound_effects') }}</span>
       <Segmented

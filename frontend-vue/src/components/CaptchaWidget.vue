@@ -1,21 +1,4 @@
 <script setup lang="ts">
-/**
- * CaptchaWidget — 人机验证组件
- *
- * 按后端下发的 provider 动态加载对应官方脚本：
- * - turnstile（Cloudflare）/ recaptcha（Google）/ hcaptcha：显式 render 容器
- * - tencent（腾讯防水墙）：弹出式，点击触发
- * - custom：无标准组件，展示部署方接入提示（fail-loud，不伪装已验证）
- *
- * 验证成功后 emit('verified', { token, randstr })；
- * 提交失败后由父组件调用 reset() 重置。
- *
- * **启用开关与 CSP 一致性（PRD H74）**：只有部署方在 `VITE_CAPTCHA_PROVIDERS` 里
- * 声明启用的 provider 才会加载脚本 —— 未启用时**一个第三方请求都不发**（不插
- * `<script>`、不建 iframe），而不是"先加载再看 CSP 拦不拦"。脚本 URL 与需要放行的
- * 域名都来自 `utils/captchaProviders.ts`（唯一事实来源），部署侧
- * `security-headers.conf` 的 CSP 与它逐源一致（由 spec 强制）。
- */
 import { ref, onMounted, onBeforeUnmount, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -36,13 +19,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 
-/**
- * 三家「显式渲染」式验证码的公共形状。
- *
- * turnstile / grecaptcha / hcaptcha 的 `render` 参数与 `reset` 语义一致，只有返回值类型
- * 不同（turnstile/hcaptcha 给字符串 id，reCAPTCHA 给数字），故 id 统一成 `CaptchaWidgetId`。
- * 这些脚本只有 CDN 版、没有官方类型，形状按各家文档声明在此。
- */
 type CaptchaWidgetId = string | number
 interface CaptchaRenderer {
   render(
@@ -58,7 +34,6 @@ interface CaptchaRenderer {
   remove?(id: CaptchaWidgetId): void
 }
 
-/** 腾讯防水墙：弹出式，构造后 show() 触发（与其它三家的「容器内渲染」模型不同） */
 interface TencentCaptchaInstance {
   show(): void
 }
@@ -72,7 +47,6 @@ type TencentCaptchaCtor = new (
   callback: (res: TencentCaptchaResult) => void,
 ) => TencentCaptchaInstance
 
-/** 第三方脚本挂在 window 上的全局；全部可选，取用前必须判存在 */
 interface CaptchaGlobals {
   turnstile?: CaptchaRenderer
   grecaptcha?: CaptchaRenderer
@@ -97,7 +71,6 @@ const providerLabel = computed(() => {
   return map[props.provider] || props.provider
 })
 
-// ── 脚本加载（去重，避免重复 <script>） ──
 
 const loadedScripts = new Set<string>()
 
@@ -141,11 +114,9 @@ function waitFor<T>(getter: () => T | undefined, timeoutMs = 8000): Promise<T> {
   })
 }
 
-// ── 各 provider 渲染 ──
 
 let widgetId: CaptchaWidgetId | null = null
 
-/** 该 provider 的官方脚本地址（白名单里的唯一一条；未知 provider 抛错由调用方兜底） */
 function providerScriptUrl(provider: string): string {
   const spec = CAPTCHA_PROVIDERS[provider]
   const url = spec?.scriptUrls[0]
@@ -155,9 +126,6 @@ function providerScriptUrl(provider: string): string {
 
 async function renderWidget() {
   if (!container.value) return
-  // 部署方没启用这个 provider：不加载任何第三方脚本，直接如实报出来。
-  // 顺序很重要 —— 先判启用、再 `loadScript`，否则"加载了但被 CSP 拦住"会成为
-  // 最难查的那类线上问题（控制台只有一条 CSP violation）。
   if (!isCaptchaProviderEnabled(props.provider)) {
     loadError.value = t('auth.captcha_provider_not_enabled', { provider: providerLabel.value })
     return
@@ -203,19 +171,16 @@ async function renderWidget() {
       case 'tencent': {
         await loadScript(providerScriptUrl('tencent'))
         const TC = await waitFor<TencentCaptchaCtor>(() => captchaGlobal().TencentCaptcha)
-        // 弹出式：点击按钮时 show() 触发
         tencentCaptcha.value = new TC(props.siteKey, (res: TencentCaptchaResult) => {
           if (res?.ret === 0 && res.ticket) {
             emit('verified', { token: res.ticket, randstr: res.randstr })
           } else {
-            // 用户关闭弹窗 → 已验证状态作废
             emit('expired')
           }
         })
         break
       }
       case 'custom':
-        // custom 由部署方按 verify_url 契约自行接入前端组件，此处仅提示
         break
       default:
         loadError.value = t('auth.unknown_captcha_type_provider', { provider: props.provider })
@@ -231,7 +196,6 @@ function showTencent() {
   tencentCaptcha.value?.show()
 }
 
-/** 重置验证状态（提交失败后由父组件调用） */
 function reset() {
   if (widgetId !== null) {
     try {
@@ -239,7 +203,7 @@ function reset() {
       if (props.provider === 'turnstile' && w.turnstile) w.turnstile.reset(widgetId)
       else if (props.provider === 'recaptcha' && w.grecaptcha) w.grecaptcha.reset(widgetId)
       else if (props.provider === 'hcaptcha' && w.hcaptcha) w.hcaptcha.reset(widgetId)
-    } catch { /* 组件未就绪时忽略 */ }
+    } catch { }
   }
 }
 
@@ -251,7 +215,7 @@ onBeforeUnmount(() => {
       if (props.provider === 'turnstile' && w.turnstile?.remove) w.turnstile.remove(widgetId)
       else if (props.provider === 'hcaptcha' && w.hcaptcha?.reset) w.hcaptcha.reset(widgetId)
     }
-  } catch { /* 卸载阶段忽略 */ }
+  } catch { }
 })
 
 defineExpose({ reset })
@@ -306,13 +270,12 @@ defineExpose({ reset })
   display: flex;
   justify-content: flex-start;
   max-width: 100%;
-  /* 第三方组件（如 Turnstile 300px 宽）在极窄屏防页面横向溢出 */
   overflow-x: auto;
 }
 
 .tencent-trigger {
   width: 100%;
-  min-height: 40px; /* 触控目标 ≥ 40px */
+  min-height: 40px;
   padding: 10px 12px;
   border: var(--hairline-width) solid var(--border-card, #d9d9d9);
   border-radius: var(--radius-lg);

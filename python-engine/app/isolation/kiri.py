@@ -1,35 +1,3 @@
-"""Kiri 容器运行时的**按需获取**与检测（不内置任何二进制）。
-
-## 为什么是 Kiri
-
-团队模式的执行隔离此前只有「命令白名单 + RLIMIT + 逃逸拦截」，**没有命名空间 /
-seccomp**（见 `sandbox-service/service.py` 的模块说明），H2 的缺口就在这里。
-`container` 挡位把每条命令放进一个一次性容器：独立 namespaces/cgroup、`--network none`、
-只读根文件系统、`CAP_DROP=ALL`、`no-new-privileges`、pids/memory 上限。
-
-Kiri 是一个 Docker Desktop 替代品（Rust daemon + 自家 agent，无 dockerd/containerd/
-shim/runc），**说 Docker Engine API**，所以本模块只实现 Engine API 客户端 —— Docker、
-containerd、Podman 等同一协议的引擎也能接（`SANDBOX_CONTAINER_SOCKET`）。
-
-## 不内置、按需下载
-
-仓库里**没有** Kiri 包，也没有 docker CLI。缺运行时的时候：
-
-1. `status()` 告诉界面"装没装、为什么不可用、能下载什么"；
-2. `prepare()` 按平台下载**固定版本**的官方产物到缓存目录，并用**内嵌的 SHA-256** 校验；
-3. 安装/启用需要管理员动作（Linux 是 `.deb`/`.rpm` + `kiri host-access`），这里**不**
-   静默提权，只返回可执行的安装命令。桌面端同理（dmg/msi 交给人点）。
-
-版本固定 `0.2.2`：这是 beta 产品，升级必须显式改这里并重新核对哈希，不能"装到最新"。
-
-## 边界
-
-* 只支持 Engine API over **Unix socket**（Linux/macOS）。Windows 的 Kiri 走命名管道，
-  本版没有驱动 ⇒ `container` 挡位在 Windows 上不可用（有明确原因，不静默降级）。
-* 下载只落缓存；安装是运维动作。`CHIRON_KIRI_AUTO_INSTALL=1` 时才尝试无提权安装
-  （仅 Windows MSI 形态；Linux 仍需 root）。
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -46,14 +14,10 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-#: 固定版本（beta）：升级 = 改版本 + 重新核对每个资产的 SHA-256。
 KIRI_VERSION = "0.2.2"
 
-#: 官方发布地址（GitHub Releases）。**不跟随"最新版"**。
 _RELEASE_BASE = f"https://github.com/libracoder/kiri/releases/download/v{KIRI_VERSION}"
 
-#: 内嵌的资产表：(系统, 架构, 包类型) → (文件名, SHA-256)。
-#: 哈希来自该版本随发布提供的 `SHA256SUMS`，内嵌是为了**不信任下载时的远端校验和**。
 _ASSETS: dict[tuple[str, str, str], tuple[str, str]] = {
     ("linux", "amd64", "deb"): (
         "kiri-lite_0.2.2_amd64.deb",
@@ -71,8 +35,6 @@ _ASSETS: dict[tuple[str, str, str], tuple[str, str]] = {
         "kiri-lite-0.2.2-1.aarch64.rpm",
         "91bbab3fc5f27cc41d546ba80d45531234ace3316bd9b7aaf4bf1e7b0d4b9a19",
     ),
-    # macOS / Windows 只下载、不代装（dmg 需要拖拽；Windows 的引擎是 WSL2 命名管道，
-    # 本版没有驱动 ⇒ 下载了也用不上，故不列出）。
     ("darwin", "arm64", "dmg"): (
         "Kiri-0.2.2-arm64.dmg",
         "0f0ed39fc08f971c33ead60371c9d58768d993a853407e136f63f62a7edc9864",
@@ -83,9 +45,6 @@ _ASSETS: dict[tuple[str, str, str], tuple[str, str]] = {
     ),
 }
 
-#: socket 候选（按优先级）。**只认 Kiri**：这是"用 Kiri 做容器挡位"的语义，
-#: 不能因为机器上恰好跑着 Docker 就悄悄换成 Docker（那不是用户选的东西）。
-#: 要显式使用 Docker/Podman 等兼容引擎，设 `SANDBOX_CONTAINER_SOCKET`。
 _SOCKET_CANDIDATES = (
     "/run/kiri/docker.sock",
     "~/.kiri/run/docker.sock",
@@ -95,12 +54,10 @@ _SOCKET_ENV = "SANDBOX_CONTAINER_SOCKET"
 _KIRI_SOCKET_ENV = "KIRI_SOCKET"
 _CACHE_ENV = "CHIRON_KIRI_CACHE_DIR"
 
-#: 探测缓存（秒）。`status()` 会被设置页反复调用，不值得每次都打 socket。
 _PROBE_TTL = 10.0
 _probe_at: float = 0.0
 _probe: dict[str, Any] | None = None
 
-#: 引擎名/版本（探测成功后填充，给界面显示"到底连的是谁"）。
 ENGINE_PING_TIMEOUT = 2.0
 
 
@@ -122,7 +79,6 @@ def _platform_key() -> tuple[str, str]:
 
 
 def _distro_kind() -> str:
-    """Linux 包类型：Debian 系 → deb，RPM 系 → rpm，其余空串（不猜）。"""
     try:
         text = Path("/etc/os-release").read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -140,7 +96,6 @@ def _distro_kind() -> str:
 
 
 def asset_for_platform() -> tuple[str, str, str, str] | None:
-    """本机对应的 `(kind, 文件名, sha256, 下载 URL)`；不支持返回 None。"""
     system, arch = _platform_key()
     if system == "linux":
         kind = _distro_kind()
@@ -158,7 +113,6 @@ def asset_for_platform() -> tuple[str, str, str, str] | None:
 
 
 def socket_path() -> str:
-    """实际使用的 Engine API socket；不存在返回空串。"""
     explicit = (os.getenv(_SOCKET_ENV) or os.getenv(_KIRI_SOCKET_ENV) or "").strip()
     candidates = ([explicit] if explicit else []) + list(_SOCKET_CANDIDATES)
     for raw in candidates:
@@ -171,7 +125,6 @@ def socket_path() -> str:
 
 
 def _ping(socket: str) -> dict[str, Any] | None:
-    """走 Unix socket 打 `/_ping` + `/version`；失败返回 None。"""
     try:
         transport = httpx.HTTPTransport(uds=socket)
         with httpx.Client(transport=transport, base_url="http://engine", timeout=ENGINE_PING_TIMEOUT) as client:
@@ -194,7 +147,6 @@ def _ping(socket: str) -> dict[str, Any] | None:
 
 
 def probe(*, force: bool = False) -> dict[str, Any] | None:
-    """缓存的可用性探测；不可用返回 None。"""
     global _probe_at, _probe
     now = time.monotonic()
     if not force and _probe is not None and now - _probe_at < _PROBE_TTL:
@@ -213,7 +165,6 @@ def probe(*, force: bool = False) -> dict[str, Any] | None:
 
 
 def reset_probe() -> None:
-    """清掉探测缓存（安装/启用运行时之后调用）。"""
     global _probe_at, _probe
     _probe_at = 0.0
     _probe = None
@@ -224,7 +175,6 @@ def available() -> bool:
 
 
 def unavailable_reason() -> str:
-    """给界面/拒跑错误用的**可操作**原因。"""
     system, _arch = _platform_key()
     if system == "windows":
         return (
@@ -251,7 +201,6 @@ def cache_dir() -> Path:
 
 
 def cached_artifact() -> Path | None:
-    """已下载且校验过的安装包（按文件名找）。"""
     asset = asset_for_platform()
     if asset is None:
         return None
@@ -273,7 +222,6 @@ def _sha256(path: Path) -> str:
 
 
 def _download(url: str, dest: Path) -> None:
-    """流式下载到临时文件（不执行、不覆盖已存在文件）。"""
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
@@ -289,7 +237,6 @@ def _download(url: str, dest: Path) -> None:
 
 
 def install_hint(path: Path | None = None) -> str:
-    """**不代提权**的安装命令（Linux 需要 root；macOS 手动拖拽）。"""
     system, _arch = _platform_key()
     target = str(path) if path is not None else "<下载的安装包>"
     if system == "linux":
@@ -305,7 +252,6 @@ def install_hint(path: Path | None = None) -> str:
 
 
 def status() -> dict[str, Any]:
-    """给 `/v1/system/isolation` 与 CLI 的运行时快照。"""
     system, arch = _platform_key()
     asset = asset_for_platform()
     live = probe()
@@ -339,10 +285,6 @@ class PrepareResult:
 
 
 def prepare() -> PrepareResult:
-    """按需获取：运行时已在 → 直接成功；否则下载并校验安装包（**不安装**）。
-
-    下载失败/哈希不符一律返回错误，且不会把 `.part` 或未校验的文件留在缓存里。
-    """
     live = probe(force=True)
     if live is not None:
         return PrepareResult(ok=True, state=status())
@@ -381,7 +323,6 @@ def prepare() -> PrepareResult:
 
 
 def failure_message() -> str:
-    """执行侧拒跑时的一句话（fail-closed，不带回退）。"""
     return (
         f"容器隔离挡位不可用：{unavailable_reason()} "
         f"（Kiri {KIRI_VERSION}；这是依赖缺失，不回退到无命名空间的执行）"

@@ -1,17 +1,9 @@
-"""PageIndex 组件：元数据 + 薄封装。
-
-进程管理与安装逻辑都在 :mod:`app.components.manager`；本模块只回答"这个组件是什么"，
-并给调用方一组不用拼字符串的方法（``pageindex.start(manager)`` 而不是
-``manager.start("pageindex")``）。
-"""
-
 from __future__ import annotations
 
 from typing import Any
 
 from app.components.manager import ComponentManager, ComponentSpec
 
-#: 组件名（与 Electron 侧 ``COMPONENT_NAMES``、契约 §2 ``ComponentInfo.name`` 一致）
 NAME = "pageindex"
 
 COMPONENT = ComponentSpec(
@@ -26,7 +18,6 @@ def spec() -> ComponentSpec:
 
 
 def install(manager: ComponentManager) -> dict[str, Any]:
-    """从组件源安装（未配置源时 manager 抛 ``SourceUnconfiguredError``）。"""
     return manager.install(NAME)
 
 

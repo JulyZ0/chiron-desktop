@@ -1,10 +1,4 @@
 <script setup lang="ts">
-/**
- * 快速推送/交付弹窗：远端 + 已有凭据 + 推送当前分支。
- *
- * 它只负责表单与忙碌态；远端/凭据的加载与推送动作仍在 WorkbenchPanel
- * （那里同时服务时间线里的完整交付区），避免两套请求逻辑漂移。
- */
 import { Modal } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import type { ProjectGitRemote } from '../../api/projectChanges'
