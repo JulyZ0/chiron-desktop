@@ -755,9 +755,17 @@ func (s *WriteScheduler) TryAcquire(request AcquireRequest) (func(), int, error)
 				"(the parent holds the slot they would wait for)", reason)
 	}
 
-	// **不排队**：把请求登记为一个「未获准」的排队者，让后来的
-	// 请求能看到它的优先级，但调用方自己决定是否重试。
-	s.state.Waiters = append(s.state.Waiters, SchedulerWaiter{Request: effective})
+	// **不排队，也不登记排队者**。
+	//
+	// 这是一个真实缺陷的修正：第一版在这里把请求追加到
+	// `Waiters`，但那个排队者后来被 `PumpWaitersLocked`
+	// 授予槽位时，**没有任何调用方拿得到它的释放函数**——
+	// `TryAcquire` 已经返回了错误。那个槽位永远不会释放，
+	// 累积到上限之后调度器就死了。
+	//
+	// 排队需要「等待者持有授予结果」这个前提，而 Go 侧把等待
+	// 交给调用方。所以这个壳只报冲突，不代表调用方排队。
+	// 排队优先级逻辑本身在 `SchedulerState` 里，已被直接测试覆盖。
 	return nil, 0, fmt.Errorf("%s", reason)
 }
 

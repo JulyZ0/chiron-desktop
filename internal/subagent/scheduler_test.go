@@ -786,8 +786,15 @@ func TestWriteSchedulerNestedFailFast(t *testing.T) {
 	}
 }
 
-// 非嵌套冲突也报错，但登记为排队者。
-func TestWriteSchedulerQueuesOnConflict(t *testing.T) {
+// **冲突时不登记排队者**。
+//
+// 第一版在这里把请求追加到 Waiters，但那个排队者后来
+// 被 PumpWaiters 授予槽位时，没有任何调用方拿得到它的
+// 释放函数——TryAcquire 已经返回了错误。那个槽位永远不会释放。
+//
+// 排队需要「等待者持有授予结果」这个前提，而 Go 侧把等待
+// 交给调用方。排队优先级逻辑在 SchedulerState 里被直接测试。
+func TestWriteSchedulerDoesNotQueue(t *testing.T) {
 	root := t.TempDir()
 	scheduler := NewWriteScheduler(root, 10, 1)
 
@@ -805,14 +812,14 @@ func TestWriteSchedulerQueuesOnConflict(t *testing.T) {
 	if err == nil {
 		t.Fatal("应报冲突")
 	}
-	// **登记为排队者**
-	if scheduler.PendingWaiterCount() != 1 {
-		t.Fatalf("应是 1 个排队：%d", scheduler.PendingWaiterCount())
+	// **不该有排队者**（否则会漏槽）
+	if scheduler.PendingWaiterCount() != 0 {
+		t.Fatalf("不该登记排队者：%d", scheduler.PendingWaiterCount())
 	}
 }
 
-// 释放后能被唤醒。
-func TestWriteSchedulerPumpOnRelease(t *testing.T) {
+// 释放后计数归零。
+func TestWriteSchedulerReleaseClears(t *testing.T) {
 	root := t.TempDir()
 	scheduler := NewWriteScheduler(root, 10, 1)
 
@@ -820,24 +827,31 @@ func TestWriteSchedulerPumpOnRelease(t *testing.T) {
 		Writer: true, Paths: fileClaim(root, filepath.Join(root, "a.txt")),
 	})
 
-	// 第二个排队
-	scheduler.TryAcquire(AcquireRequest{
+	// 第二个冲突被拒
+	if _, _, err := scheduler.TryAcquire(AcquireRequest{
 		Writer: true, Paths: fileClaim(root, filepath.Join(root, "b.txt")),
-	})
-	if scheduler.PendingWaiterCount() != 1 {
-		t.Fatal("应有排队")
+	}); err == nil {
+		t.Fatal("应报冲突")
 	}
 
-	// **释放后 pump 会唤醒它**
+	// 释放后归零
 	first()
 
-	if scheduler.PendingWaiterCount() != 0 {
-		t.Fatalf("队列应清空：%d", scheduler.PendingWaiterCount())
-	}
 	total, writers := scheduler.ActiveCounts()
-	if writers != 1 {
-		t.Fatalf("应有一个写手：%d/%d", total, writers)
+	if total != 0 || writers != 0 {
+		t.Fatalf("应归零：%d/%d", total, writers)
 	}
+	if scheduler.PendingWaiterCount() != 0 {
+		t.Fatalf("不该有排队：%d", scheduler.PendingWaiterCount())
+	}
+	// 释放后同一路径可再次申请
+	release, _, err := scheduler.TryAcquire(AcquireRequest{
+		Writer: true, Paths: fileClaim(root, filepath.Join(root, "b.txt")),
+	})
+	if err != nil {
+		t.Fatalf("释放后应可申请：%v", err)
+	}
+	release()
 }
 
 // **释放幂等**。
@@ -890,10 +904,13 @@ func TestWriteSchedulerConcurrent(t *testing.T) {
 	}
 	group.Wait()
 
-	// 全部释放后应归零
+	// **全部释放后应归零**（这是槽位没漏的证据）
 	total, _ := scheduler.ActiveCounts()
 	if total != 0 {
 		t.Fatalf("应全部释放：%d", total)
+	}
+	if scheduler.PendingWaiterCount() != 0 {
+		t.Fatalf("不该有排队：%d", scheduler.PendingWaiterCount())
 	}
 	// 至少有一些拿到过
 	if granted == 0 {
