@@ -49,14 +49,20 @@ func (h *ZcodePluginsHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ZcodePluginsHandler) ListCommands(w http.ResponseWriter, r *http.Request) {
-	if h.python == nil {
-		ServiceUnavailable(w, "engine unavailable")
-		return
-	}
-	var resp map[string]interface{}
-	if err := h.python.GetJSON(r.Context(), "/v1/commands", &resp); err != nil {
-		ServiceUnavailable(w, "plugin command list failed")
-		return
-	}
-	OK(w, resp)
+	// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/commands")`。
+	//
+	// 与 Python 的 `command_descriptors()` 完全对应：
+	//
+	//	def command_descriptors(root=None):
+	//	    return [command.descriptor() for command in load_commands(root)]
+	//
+	// 而 `LoadZcodeCommands` 与 Python 的 `load_commands` 逐段一致：
+	// 同一个 `LoadZcodePackages` 遍历、同样的 `Loadable()` 过滤、同样的
+	// `seen` 去重（先出现者赢）、同样的坏文件跳过。
+	//
+	// `ZcodeCommand.Descriptor()` 的 8 个字段与 Python 的
+	// `command.descriptor()` 一一对应：name / plugin / version /
+	// description / argument_hint / skills / template / source。
+	root := plugins.ResolveZcodeRoot()
+	OK(w, map[string]any{"commands": plugins.ZcodeCommandDescriptors(root)})
 }

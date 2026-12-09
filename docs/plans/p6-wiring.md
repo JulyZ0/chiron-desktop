@@ -885,3 +885,106 @@ packages: 9
 
 **这就是判断规则第 3 条的用法：有包不等于有能力，要看它实现的是哪部分。**
 
+## 十三、第三个切片：插件命令列表（第 238 轮）
+
+### 能力已齐全，所以只用了几个工具调用
+
+`zcode_plugins_handler.go:44` 的 `/v1/commands` 走 Python 的
+`command_descriptors()`。核实 Go 侧发现 `plugins.ZcodeCommandDescriptors`
+已经存在，`LoadZcodeCommands` 与 `load_commands` 逐段一致：
+
+| 步骤 | Python `load_commands` | Go `LoadZcodeCommands` |
+|---|---|---|
+| 遍历包 | `load_packages(root)` | `LoadZcodePackages(root, ...)` |
+| 过滤 | `if not package.loadable: continue` | `if !pkg.Loadable() { continue }` |
+| 命令目录 | `_commands_root(package)` | `ZcodeCommandsRoot(pkg)` |
+| 文件枚举 | `_command_files`（`rglob("*.md")` 排序） | `ZcodeCommandFiles` |
+| 名字 | `_command_name` | `ZcodeCommandNameFromPath` |
+| 解析 | `parse_command_text` | `ParseCommandText` |
+| 去重 | `seen` 集合，先出现者赢 | 同 |
+| 坏文件 | 记 warning 后 continue | continue |
+
+`ZcodeCommand.Descriptor()` 的 8 个字段与 `command.descriptor()` 一一对应。
+
+切换本身只有两行（去掉 `h.python == nil` 检查，改成
+`plugins.ZcodeCommandDescriptors(plugins.ResolveZcodeRoot())`）。
+
+### 但端到端返回 0 个命令
+
+```
+commands: 0
+```
+
+核实了才发现这是**对的**：`bundled/zcode-plugins/manifest.json` 里所有 9 个
+包的 `commands` 字段都是 `null`，包目录下也没有 `commands` 子目录。Python
+的 `command_descriptors()` 同样返回 0。
+
+**「空集一致」证明力不足**——它只说明两边都没东西，没验证到解析逻辑。
+
+### 所以补了一个解析器对比
+
+造了 5 个命令文本，两边各自解析后走 `Descriptor()` 序列化，逐字段比对：
+
+```
+[OK] body-only-desc        (8 字段)
+[OK] inline-shell-rejected (2 字段，错误)
+[OK] no-desc-no-body       (2 字段，错误)
+[OK] shell-block-rejected  (8 字段)
+[OK] with-frontmatter      (8 字段)
+差异项：0 / 5
+```
+
+覆盖的边界：
+
+- **with-frontmatter**：`description` / `argument-hint` / `skills: [alpha, beta]`
+- **body-only-desc**：没有 frontmatter 的 description 时取正文第一行
+- **no-desc-no-body**：两者都没有 → 报错
+- **inline-shell-rejected**：内联 `` !`ls` `` → 报错
+- **shell-block-rejected**：```` ```bash ```` 块 → **通过**（这个 case 我名字起错了，
+  源实现只拒内联 shell，不拒 fence 块）
+
+### 一次对比方法的偏差
+
+第一版对比直接读 `cmd.Skills` 字段，得到两处差异：
+
+```
+body-only-desc:        skills: py=[] go=None
+shell-block-rejected:  skills: py=[] go=None
+```
+
+原因是 Go 的 `ZcodeCommand.Skills` 在没解析到 skills 时是 `nil` 切片，JSON
+序列化成 `null`；Python 是空列表 `[]`。
+
+但 `Descriptor()` 里做了：
+
+```go
+skills := make([]string, len(c.Skills))
+copy(skills, c.Skills)
+```
+
+所以 **API 端点输出的永远是 `[]` 而不是 `null`**。改用 `Descriptor()` 对比后
+差异归零。
+
+**教训**：跨语言对比要看「端点实际输出什么」，不是「结构体字段是什么」。
+`nil` 切片与空列表在 Go 里行为不同，但在 JSON 里应该一致——这需要序列化
+那一层来保证。
+
+### 累计
+
+| 轮次 | 动作 | `pythonClient` 调用数 |
+|---|---|---|
+| 236 前 | — | 227 |
+| 236 | 技能列表 | 226 |
+| 237 | zcode 插件列表 | 225 |
+| 238 | 插件命令列表 | **224** |
+
+### 三个切片用了三种不同的难度
+
+| 切片 | 难度 | 原因 |
+|---|---|---|
+| 技能列表 | 补 4 个缺口 | Python 有分层的根解析，Go 只迁了一半 |
+| zcode 插件列表 | 补 1 个缺口 | 能力已齐，只缺默认目录 |
+| 插件命令列表 | 零缺口 | 能力与默认目录都已就位 |
+
+**难度差别不在端点复杂度，在「Go 侧的对应实现迁到了哪一层」。**
+
