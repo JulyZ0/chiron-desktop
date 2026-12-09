@@ -1540,3 +1540,118 @@ P6 剩余工作一直不准——**代码行数衡量「写了多少」，剩余
 
 此后统一用「**`GetJSON` 调用点**」这个口径，因为它与端点切换一一对应。
 
+## 二十、jobs 为什么一直没切：能力在，接口没开（第 247 轮）
+
+按第 241 轮的教训（名字里没关键词不代表没能力），这轮读了 Python 的
+`api/jobs.py` 与 `tools/jobs.py`，再去 Go 侧找数据源。
+
+### Python 侧：薄路由 + 418 行实现
+
+`api/jobs.py` 只有 48 行，全是路由。实际逻辑在 `tools/jobs.py`（418 行），
+**数据源是 Redis**：
+
+```python
+TASK_STREAM = rkey("engine:tasks")
+_JOB_TTL_HOURS = 24
+
+def index_key(session_id):
+    return rkey(f"job:index:{session_id or 'default'}")
+
+async def _list_jobs(session_id, limit=20):
+    limit = max(1, min(int(limit or 20), 100))
+    sid = session_id or "default"
+    ids = await redis.zrevrange(index_key(sid), 0, limit - 1)
+    for raw in ids:
+        meta = await redis.hgetall(meta_key(job_id))
+        raw_result = await redis.get(result_key(job_id))
+        ...
+```
+
+**Redis 优先，进程内字典兜底**。8 个字段，`output` 截断 4096。
+
+### Go 侧：能力竟然已经 80% 齐
+
+`internal/tools/joblisting.go`（338 行）已有：
+
+| 能力 | Go |
+|---|---|
+| 索引键 | `JobIndexKey(sessionID)` —— 对应 `index_key` |
+| 限幅 | `ClampJobListLimit` —— 对应 `max(1, min(limit or 20, 100))` |
+| 条目结构 | `JobListEntry` + `Dict()` —— 8 字段与 Python 逐一对应 |
+| 组装 | `BuildJobList(entries, sessionID)` —— 返回 `{jobs, count, session_id}` |
+| 解码 | `DecodeJobValue` / `DecodeJobMeta` / `ParseJobResultBlob` |
+| 作业状态 | `LocalJobStatus` / `PreviewJobOutput` |
+| 元信息键 | `JobMetaKey` / `JobResultKey`（在 `jobrunner.go`） |
+
+`Dict()` 的实现：
+
+```go
+out := map[string]any{
+    "job_id": e.JobID, "command": e.Command, "status": e.Status,
+    "created_at": e.CreatedAt, "updated_at": e.UpdatedAt,
+    "output": e.Output, "output_truncated": e.OutputTruncated,
+}
+if e.ExitCode != nil { out["exit_code"] = *e.ExitCode } else { out["exit_code"] = nil }
+```
+
+与 Python 的 8 字段完全一致（`None` ↔ `nil`）。
+
+### 缺的不是实现，是接口
+
+`db.RedisClient` 是一个**最小接口**：
+
+```go
+type RedisClient interface {
+    Get / Set / Del / Incr / Expire / Ping / Subscribe / Close / Stats
+    Do / Scan / Eval / EvalSha / ScriptExists / ScriptLoad
+    XAdd / XAck / XGroupCreateMkStream / XReadGroup / XRange / XLen
+    XPendingExt / XClaim
+    Exists / Publish / ScanAll / ForEachMaster
+}
+```
+
+**没有 `ZAdd` / `ZRevRange` / `HSet` / `HGetAll`** —— sorted set 与 hash 操作
+全都不在接口里。
+
+而 Python 的作业索引与元信息正是靠这两类：
+
+```python
+redis.zadd(index_key(sid), {job_id: created_at})     # 写索引
+redis.zrevrange(index_key(sid), 0, limit - 1)        # 读索引（按时间倒序）
+redis.hset(meta_key(job_id), mapping={...})          # 写元信息
+redis.hgetall(meta_key(job_id))                      # 读元信息
+```
+
+**这就是「为什么 jobs 一直没切」的真实原因**：不是没有实现，是 Redis 抽象层
+没开放那四个方法。
+
+### 两条路，都需要决定
+
+1. **扩展 `RedisClient` 接口**（加 `ZAdd` / `ZRevRange` / `HSet` / `HGetAll`）
+   —— 类型安全，但会破坏所有实现与 mock（`code_store_test.go` 里的
+   `fakeRedis` 嵌了 nil `db.RedisClient`，扩展接口会让它编译失败）。
+2. **用 `Do(ctx, args...)` 绕过** —— 不改接口，但命令是字符串拼的，失去类型
+   检查，也让 mock 变复杂。
+
+两者都不是「读一遍代码就能决定」的事。**这一轮只把评估做完，不做选择。**
+
+### 与 deps 的对比
+
+| 项 | 为什么没切 |
+|---|---|
+| `deps/*`（1753 行） | **没实现** —— 一整套包管理子系统 |
+| `browser-status`（826 行） | **没实现** —— Playwright 运行时探测 |
+| `jobs`（418 行） | **实现了，但接口没开** |
+
+三种不同的阻塞原因。按行数排 `deps` 最大，但 `jobs` 可能是最容易的——如果
+决定扩展接口，剩下的只是把 `_list_jobs` 的 77 行翻成 Go。
+
+### 又一次「名字里没关键词」
+
+`joblisting.go` 在 `internal/tools` 下，不在 `internal/queue`，文件名里也没有
+`jobs`（是 `joblisting`）。第 239 轮我在 `queue` 包里搜 `ListJobs` 得到 0，
+就把它归为 C 级。
+
+**这是第 241 轮那条教训的第二次应用**：读 Python 的实现看它查什么数据
+（Redis 的 `job:index:*`），再搜 Go 侧那个键名，才找到 `JobIndexKey`。
+
