@@ -40,6 +40,13 @@ const (
 	WorkstationAgent = "agent"
 	// WorkstationDialogue 是对话工位。
 	WorkstationDialogue = "dialogue"
+	// WorkstationPlugin 是插件工位。
+	//
+	// **第五个工位**：我第一版只写了四个，因为
+	// `agent_skill_selector.py` 只用到四个。而
+	// `capabilities.py` 的 `WorkstationType` 有五个——两个文件
+	// 共用同一个枚举，只看一个会漏。
+	WorkstationPlugin = "plugin"
 )
 
 // AgentRoles 是全部角色的有序列表。
