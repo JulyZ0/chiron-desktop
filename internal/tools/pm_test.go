@@ -2,6 +2,7 @@ package tools
 
 import (
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -484,17 +485,6 @@ func TestDescribeArchiveRead(t *testing.T) {
 	}
 }
 
-func TestItoa(t *testing.T) {
-	cases := map[int]string{
-		0: "0", 1: "1", 42: "42", 8000: "8000", -5: "-5",
-	}
-	for value, want := range cases {
-		if got := itoa(value); got != want {
-			t.Errorf("itoa(%d) = %q，期望 %q", value, got, want)
-		}
-	}
-}
-
 // ---------- 端到端 ----------
 
 // 产品文档生成的完整链路：PRD → 技术设计 → 任务拆解。
@@ -567,7 +557,7 @@ func TestArchiveEndToEnd(t *testing.T) {
 	// 2. 用 note 里的下一个 offset 继续
 	nextOffset := first.Offset + first.Returned
 	note := ArchiveNote(nextOffset)
-	if !strings.Contains(note, itoa(nextOffset)) {
+	if !strings.Contains(note, strconv.Itoa(nextOffset)) {
 		t.Fatalf("note 应给出下一个 offset：%q", note)
 	}
 

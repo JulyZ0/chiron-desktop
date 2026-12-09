@@ -22,6 +22,8 @@
 package device
 
 import (
+	"strconv"
+
 	"os"
 	"os/user"
 	"path/filepath"
@@ -468,8 +470,8 @@ func summarizeDacl(result HardeningResult) string {
 		return "dacl=<none>"
 	}
 	parts := []string{
-		"entries=" + itoa(entries),
-		"residual=" + itoa(residual),
+		"entries=" + strconv.Itoa(entries),
+		"residual=" + strconv.Itoa(residual),
 	}
 	if residual > 0 {
 		names := make([]string, 0, residual)
@@ -482,24 +484,3 @@ func summarizeDacl(result HardeningResult) string {
 }
 
 // itoa 只用于拼摘要，避免为一行格式化引入 strconv 的额外 import 语义。
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	negative := value < 0
-	if negative {
-		value = -value
-	}
-	digits := make([]byte, 0, 8)
-	for value > 0 {
-		digits = append(digits, byte('0'+value%10))
-		value /= 10
-	}
-	for i, j := 0, len(digits)-1; i < j; i, j = i+1, j-1 {
-		digits[i], digits[j] = digits[j], digits[i]
-	}
-	if negative {
-		return "-" + string(digits)
-	}
-	return string(digits)
-}

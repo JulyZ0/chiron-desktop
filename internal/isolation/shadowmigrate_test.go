@@ -2,6 +2,7 @@ package isolation
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -415,7 +416,7 @@ func TestGateShadowMigrationBoundsPaths(t *testing.T) {
 	// 造 50 个不同的密钥路径
 	secrets = secrets[:0]
 	for index := 0; index < 50; index++ {
-		secrets = append(secrets, filepath.Join("dir", itoaShadow(index), ".env"))
+		secrets = append(secrets, filepath.Join("dir", strconv.Itoa(index), ".env"))
 	}
 
 	gate := GateShadowMigration(ShadowMigrateGateInput{

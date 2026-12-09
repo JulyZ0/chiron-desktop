@@ -3,6 +3,7 @@ package isolation
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -381,7 +382,7 @@ func DescribeShadowSkip(record ShadowSkipRecord) string {
 // SummarizeShadowSkips 返回跳过记录的一行摘要。
 func SummarizeShadowSkips(records []ShadowSkipRecord, copied int) string {
 	if len(records) == 0 {
-		return "shadow copy: " + itoaShadow(copied) + " copied, 0 skipped"
+		return "shadow copy: " + strconv.Itoa(copied) + " copied, 0 skipped"
 	}
 
 	counts := map[string]int{}
@@ -396,35 +397,15 @@ func SummarizeShadowSkips(records []ShadowSkipRecord, copied int) string {
 		ShadowSkipUnsafePath, ShadowSkipReadFailed,
 	} {
 		if count, exists := counts[reason]; exists {
-			parts = append(parts, reason+"="+itoaShadow(count))
+			parts = append(parts, reason+"="+strconv.Itoa(count))
 		}
 	}
 	note := ""
 	if len(records) >= ShadowMaxSkippedRecords {
-		note = " (capped at " + itoaShadow(ShadowMaxSkippedRecords) + ")"
+		note = " (capped at " + strconv.Itoa(ShadowMaxSkippedRecords) + ")"
 	}
-	return "shadow copy: " + itoaShadow(copied) + " copied, " +
-		itoaShadow(len(records)) + " skipped" + note + " [" + strings.Join(parts, " ") + "]"
-}
-
-// itoaShadow 整数转字符串。
-func itoaShadow(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	negative := value < 0
-	if negative {
-		value = -value
-	}
-	digits := make([]byte, 0, 8)
-	for value > 0 {
-		digits = append([]byte{byte('0' + value%10)}, digits...)
-		value /= 10
-	}
-	if negative {
-		return "-" + string(digits)
-	}
-	return string(digits)
+	return "shadow copy: " + strconv.Itoa(copied) + " copied, " +
+		strconv.Itoa(len(records)) + " skipped" + note + " [" + strings.Join(parts, " ") + "]"
 }
 
 // DiscoverShadowRepoRoot 解析项目的 git 仓库根。

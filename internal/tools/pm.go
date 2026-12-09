@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"strconv"
 	"strings"
 )
 
@@ -198,7 +199,7 @@ const (
 // 只说「增大 offset」会让调用方自己算，算错就跳过了内容。
 func ArchiveNote(nextOffset int) string {
 	return "这是原文片段；若还要后面的内容，把 offset 设为 " +
-		itoa(nextOffset) + " 继续取。"
+		strconv.Itoa(nextOffset) + " 继续取。"
 }
 
 // ArchiveMissingMessage 是归档找不到的消息。
@@ -275,28 +276,6 @@ func BuildArchiveMissing(ref string) ArchiveReadResult {
 }
 
 // itoa 是 strconv.Itoa 的包装（避免测试文件重复导入）。
-func itoa(value int) string {
-	if value == 0 {
-		return "0"
-	}
-	negative := value < 0
-	if negative {
-		value = -value
-	}
-	digits := make([]byte, 0, 12)
-	for value > 0 {
-		digits = append(digits, byte('0'+value%10))
-		value /= 10
-	}
-	if negative {
-		digits = append(digits, '-')
-	}
-	// 反转
-	for left, right := 0, len(digits)-1; left < right; left, right = left+1, right-1 {
-		digits[left], digits[right] = digits[right], digits[left]
-	}
-	return string(digits)
-}
 
 // DescribeArchiveRead 返回一行描述。
 func DescribeArchiveRead(result ArchiveReadResult) string {
@@ -304,9 +283,9 @@ func DescribeArchiveRead(result ArchiveReadResult) string {
 		return "archive error: " + result.ErrMsg
 	}
 	return "read archive ref=" + result.Ref +
-		" offset=" + itoa(result.Offset) +
-		" returned=" + itoa(result.Returned) +
-		"/" + itoa(result.Total)
+		" offset=" + strconv.Itoa(result.Offset) +
+		" returned=" + strconv.Itoa(result.Returned) +
+		"/" + strconv.Itoa(result.Total)
 }
 
 // ExpandPMError 返回产品工具的错误。

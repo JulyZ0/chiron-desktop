@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -362,7 +363,7 @@ func TestUnifiedDiffLargeFile(t *testing.T) {
 func TestUnifiedDiffMultipleChanges(t *testing.T) {
 	var builder strings.Builder
 	for i := 0; i < 20; i++ {
-		builder.WriteString("line" + itoa(i) + "\n")
+		builder.WriteString("line" + strconv.Itoa(i) + "\n")
 	}
 	original := builder.String()
 	modified := strings.Replace(original, "line2\n", "CHANGED2\n", 1)

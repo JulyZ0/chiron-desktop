@@ -3,6 +3,7 @@ package isolation
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -174,7 +175,7 @@ func TestRecordShadowSkip(t *testing.T) {
 
 	// **超过 200 不追加**
 	for index := 0; index < ShadowMaxSkippedRecords+50; index++ {
-		RecordShadowSkip(&sink, "f"+itoaShadow(index), ShadowSkipReadFailed, 1)
+		RecordShadowSkip(&sink, "f"+strconv.Itoa(index), ShadowSkipReadFailed, 1)
 	}
 	if len(sink) != ShadowMaxSkippedRecords {
 		t.Fatalf("应封顶在 200：%d", len(sink))
