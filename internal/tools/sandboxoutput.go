@@ -19,8 +19,8 @@ const (
 	// SandboxFileLimitBytes 是单文件写入上限。
 	SandboxFileLimitBytes = 10 * 1024 * 1024
 
-	// MustExecuteMaxOutputBytes 是执行输出的总上限。
-	MustExecuteMaxOutputBytes = 512 * 1024
+	// ExecuteMaxOutputBytes 是执行输出的总上限。
+	ExecuteMaxOutputBytes = 512 * 1024
 	// ExecuteHeadBytes 是截断时保留的头部字节数。
 	ExecuteHeadBytes = 8 * 1024
 	// ExecuteTailBytes 是截断时保留的尾部字节数。
@@ -68,7 +68,7 @@ type ExecuteOutputTruncation struct {
 // 整段输出因为一个断字变成空，而替换只是多一个 U+FFFD。
 func TruncateExecuteOutput(text string) ExecuteOutputTruncation {
 	encoded := []byte(text)
-	if len(encoded) <= MustExecuteMaxOutputBytes {
+	if len(encoded) <= ExecuteMaxOutputBytes {
 		return ExecuteOutputTruncation{Text: text}
 	}
 
@@ -160,7 +160,7 @@ func OffloadExecuteOutput(text, kind, stamp string, pid int,
 	writeFile func(name string, data []byte) (string, error)) ExecuteOffload {
 
 	encoded := []byte(text)
-	if len(encoded) <= MustExecuteMaxOutputBytes {
+	if len(encoded) <= ExecuteMaxOutputBytes {
 		return ExecuteOffload{Text: text}
 	}
 

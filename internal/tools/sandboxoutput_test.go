@@ -18,8 +18,8 @@ func TestSandboxOutputConstants(t *testing.T) {
 	if SandboxFileLimitBytes != 10*1024*1024 {
 		t.Fatalf("文件上限不对：%d", SandboxFileLimitBytes)
 	}
-	if MustExecuteMaxOutputBytes != 512*1024 {
-		t.Fatalf("输出上限不对：%d", MustExecuteMaxOutputBytes)
+	if ExecuteMaxOutputBytes != 512*1024 {
+		t.Fatalf("输出上限不对：%d", ExecuteMaxOutputBytes)
 	}
 	if ExecuteHeadBytes != 8*1024 {
 		t.Fatalf("头部不对：%d", ExecuteHeadBytes)
@@ -56,7 +56,7 @@ func TestTruncateExecuteOutputUnderLimit(t *testing.T) {
 
 // **恰好上限不截断**。
 func TestTruncateExecuteOutputExactLimit(t *testing.T) {
-	text := strings.Repeat("a", MustExecuteMaxOutputBytes)
+	text := strings.Repeat("a", ExecuteMaxOutputBytes)
 
 	result := TruncateExecuteOutput(text)
 
@@ -69,7 +69,7 @@ func TestTruncateExecuteOutputExactLimit(t *testing.T) {
 func TestTruncateExecuteOutputTruncates(t *testing.T) {
 	// 头 8 KiB 是 H，尾 2 KiB 是 T，中间是 M
 	head := strings.Repeat("H", ExecuteHeadBytes)
-	middle := strings.Repeat("M", MustExecuteMaxOutputBytes)
+	middle := strings.Repeat("M", ExecuteMaxOutputBytes)
 	tail := strings.Repeat("T", ExecuteTailBytes)
 	text := head + middle + tail
 
@@ -123,7 +123,7 @@ func TestTruncateExecuteOutputSplitMultibyte(t *testing.T) {
 	// 让第 8192 字节落在三字节中文字符中间：
 	// 前面放 8191 个 ASCII，再放中文
 	text := strings.Repeat("a", ExecuteHeadBytes-1) +
-		strings.Repeat("中", MustExecuteMaxOutputBytes) +
+		strings.Repeat("中", ExecuteMaxOutputBytes) +
 		strings.Repeat("b", ExecuteTailBytes)
 
 	result := TruncateExecuteOutput(text)
@@ -144,7 +144,7 @@ func TestTruncateExecuteOutputSplitMultibyte(t *testing.T) {
 // **尾部切在多字节字符中间也要兜住**。
 func TestTruncateExecuteOutputTailMultibyte(t *testing.T) {
 	// 让尾部起点落在中文字符中间
-	text := strings.Repeat("a", MustExecuteMaxOutputBytes+100) +
+	text := strings.Repeat("a", ExecuteMaxOutputBytes+100) +
 		strings.Repeat("中", 1000)
 
 	result := TruncateExecuteOutput(text)
@@ -267,7 +267,7 @@ func TestOffloadExecuteOutputUnderLimit(t *testing.T) {
 // **落盘成功 → 带路径的提示**。
 func TestOffloadExecuteOutputSuccess(t *testing.T) {
 	head := strings.Repeat("H", ExecuteHeadBytes)
-	middle := strings.Repeat("M", MustExecuteMaxOutputBytes)
+	middle := strings.Repeat("M", ExecuteMaxOutputBytes)
 	tail := strings.Repeat("T", ExecuteTailBytes)
 	text := head + middle + tail
 
@@ -310,7 +310,7 @@ func TestOffloadExecuteOutputSuccess(t *testing.T) {
 
 // **落盘失败 → 退回纯字节数提示**。
 func TestOffloadExecuteOutputWriteFailure(t *testing.T) {
-	text := strings.Repeat("x", MustExecuteMaxOutputBytes+1000)
+	text := strings.Repeat("x", ExecuteMaxOutputBytes+1000)
 
 	result := OffloadExecuteOutput(text, "stdout", "stamp", 1,
 		func(kind string, data []byte) (string, error) {
@@ -335,7 +335,7 @@ func TestOffloadExecuteOutputWriteFailure(t *testing.T) {
 
 // nil writeFile 安全。
 func TestOffloadExecuteOutputNilWriter(t *testing.T) {
-	text := strings.Repeat("x", MustExecuteMaxOutputBytes+1000)
+	text := strings.Repeat("x", ExecuteMaxOutputBytes+1000)
 
 	result := OffloadExecuteOutput(text, "stdout", "stamp", 1, nil)
 
@@ -566,7 +566,7 @@ func TestSandboxOutputEndToEnd(t *testing.T) {
 	// 1. 造一段超大输出
 	head := strings.Repeat("HEAD", ExecuteHeadBytes/4)
 	tail := strings.Repeat("TAIL", ExecuteTailBytes/4)
-	text := head + strings.Repeat("z", MustExecuteMaxOutputBytes) + tail
+	text := head + strings.Repeat("z", ExecuteMaxOutputBytes) + tail
 
 	if !strings.HasPrefix(head, "HEAD") {
 		t.Fatal("构造失败")
