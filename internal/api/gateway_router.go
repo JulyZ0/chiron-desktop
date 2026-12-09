@@ -250,7 +250,7 @@ func NewGatewayRouter(
 	submitHandler := NewSubmitHandler(pythonClient, sessionMgr, eventHub, cfg)
 
 	pluginHandler := NewPluginHandler(cfg, authenticator, pythonClient)
-	zcodePluginsHandler := NewZcodePluginsHandler(pythonClient)
+	zcodePluginsHandler := NewZcodePluginsHandler()
 
 	searchHandler := NewSearchHandler()
 

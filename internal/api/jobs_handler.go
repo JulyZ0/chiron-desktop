@@ -9,25 +9,24 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 	"github.com/JulyZ0/chiron-desktop/internal/tools"
 )
 
 var jobIDRe = regexp.MustCompile(`^job_[a-f0-9]{6,32}$`)
 
+// JobsHandler 处理作业列表、详情、取消。
+//
+// **三个方法全部 Go 原生**，服务器不再需要 Python 引擎：
+// 作业的索引、元信息、结果、kill 标志都在 Redis，判定逻辑在
+// `internal/tools` 的纯函数里。
 type JobsHandler struct {
-	pythonClient *engine.PythonClient
-	sessionMgr   *session.Manager
-	// redis 用于读作业列表（索引、元信息、结果都在 Redis 里）。
-	//
-	// 不走 pythonClient 的那两个方法（Get / Kill）仍然要引擎，
-	// 因为它们是写路径（输出流、信号）。
-	redis db.RedisClient
+	sessionMgr *session.Manager
+	redis      db.RedisClient
 }
 
-func NewJobsHandler(pythonClient *engine.PythonClient, sessionMgr *session.Manager, redis db.RedisClient) *JobsHandler {
-	return &JobsHandler{pythonClient: pythonClient, sessionMgr: sessionMgr, redis: redis}
+func NewJobsHandler(sessionMgr *session.Manager, redis db.RedisClient) *JobsHandler {
+	return &JobsHandler{sessionMgr: sessionMgr, redis: redis}
 }
 
 func (h *JobsHandler) require(w http.ResponseWriter, r *http.Request) (string, string, bool) {

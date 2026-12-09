@@ -3,16 +3,17 @@ package api
 import (
 	"net/http"
 
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/plugins"
 )
 
-type ZcodePluginsHandler struct {
-	python *engine.PythonClient
-}
+// ZcodePluginsHandler 列出 zcode 插件包与命令。
+//
+// **两个方法全部 Go 原生**，不需要引擎：数据源是
+// `bundled/zcode-plugins` 下的文件，不是引擎进程状态。
+type ZcodePluginsHandler struct{}
 
-func NewZcodePluginsHandler(python *engine.PythonClient) *ZcodePluginsHandler {
-	return &ZcodePluginsHandler{python: python}
+func NewZcodePluginsHandler() *ZcodePluginsHandler {
+	return &ZcodePluginsHandler{}
 }
 
 func (h *ZcodePluginsHandler) RegisterRoutes(

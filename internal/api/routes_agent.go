@@ -62,7 +62,7 @@ func registerAgentRoutes(
 		mux.Handle("GET /v1/agent/interactions/stream",
 			authMW(rlMW(UserSSEHandler(eventHub))))
 
-		jobsH := NewJobsHandler(pythonClient, sessionMgr, redis)
+		jobsH := NewJobsHandler(sessionMgr, redis)
 		mux.Handle("GET /v1/jobs", authMW(rlMW(http.HandlerFunc(jobsH.List))))
 		mux.Handle("GET /v1/jobs/{job_id}", authMW(rlMW(http.HandlerFunc(jobsH.Get))))
 		mux.Handle("POST /v1/jobs/{job_id}/kill", authMW(rlMW(http.HandlerFunc(jobsH.Kill))))
