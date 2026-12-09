@@ -29,6 +29,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from app.isolation_policy import (
     browser_url_denial,
@@ -73,6 +74,31 @@ def _refuse_external_executable(requested: str) -> BrowserUnavailableError:
         "highlighting cannot be enforced on it. Use the bundled Playwright Chromium "
         "(`python -m playwright install chromium`), or set CHIRON_BROWSER_CDP_URL to "
         "this app's embedded view endpoint."
+    )
+
+
+def _no_view_page_message() -> str:
+    """CDP 连上了，但 context 里没有可接管的页面。
+
+    把**下一步动作**放在最前面：``Target.createTarget`` 那条底层报错只说"不能新建"，
+    很容易被读成"浏览器内核没起来"，而真实原因通常是用户还没打开浏览器面板。
+    """
+    return (
+        "no browser view page to attach to: open the browser panel in the desktop app "
+        "first, then retry."
+    )
+
+
+def _single_view_message() -> str:
+    """桌面端一个会话只有一块视图，因此没有"再开一个标签"这件事。
+
+    与 `frontend-vue/electron/device-browser.cjs` 的 tab_* 拒绝口径一致：明确说
+    不支持，好过返回一个假的 tab_id 让模型按错误前提继续行动。
+    """
+    return (
+        "the desktop client exposes a single browser view per session, so "
+        "browser_tab_create is not supported there; use browser_navigate to open "
+        "another page in the same view."
     )
 
 
@@ -130,6 +156,48 @@ def browser_runtime_status() -> dict[str, object]:
         "available": available,
         "hint": hint,
     }
+
+
+def _page_url(page: Any) -> str:
+    """取页面当前 URL；页面已关闭时返回空串。"""
+    try:
+        return str(getattr(page, "url", "") or "")
+    except Exception:  # noqa: BLE001 — 页面可能在读的瞬间被关掉
+        return ""
+
+
+def _is_app_shell(page: Any) -> bool:
+    """这个页面是不是本应用自己的界面（主窗口），而不是 agent 该驱动的那块视图。
+
+    判据有两类，覆盖应用窗口的两种加载方式（见 frontend-vue/electron/main.cjs）：
+
+    * ``file:`` —— 打包后主窗口 ``loadFile(dist/index.html)``，而且视图的导航白名单
+      只有 http / https / about:blank（见 ``browser-view.cjs`` 的
+      ``isAllowedNavigationUrl``），所以 file:// 页面必然是本应用界面；
+    * dev 服务器的 origin —— 开发模式主窗口 ``loadURL(DEV_URL)``，默认
+      ``http://localhost:5173``（``shared.cjs`` 的 ``DEFAULT_DEV_URL``），
+      可用 ``CHIRON_DEV_URL`` 覆盖。漏掉这一类，开发时就会把 agent 的导航
+      打到聊天界面上。
+
+    认错方向的代价很大 —— 把 agent 的导航打到主界面上，用户会看到整个聊天界面跳走。
+    """
+    url = _page_url(page)
+    if url.lower().startswith("file:"):
+        return True
+    dev_url = (os.getenv("CHIRON_DEV_URL") or "").strip()
+    if not dev_url:
+        return False
+    try:
+        page_parts = urlsplit(url)
+        dev_parts = urlsplit(dev_url)
+    except ValueError:
+        return False
+    return bool(
+        page_parts.scheme
+        and page_parts.netloc
+        and page_parts.scheme == dev_parts.scheme
+        and page_parts.netloc == dev_parts.netloc
+    )
 
 
 @dataclass
@@ -336,9 +404,46 @@ class BrowserManager:
         await self._context(owner)
         return self._tabs[owner]
 
+    def _adoptable_pages(self, ctx: Any) -> list[Any]:
+        """连上来的 context 里可被 agent 接管、且尚未登记的页面。
+
+        CDP 模式下 ``new_page()`` **一定**失败：Electron 的 DevTools 端点不实现
+        ``Target.createTarget``（报 ``Protocol error (Target.createTarget):
+        Not supported``）。用户眼前那块视图本来就已经作为页面挂在连上来的默认
+        context 上，所以这里只做"认领"，不新建。
+
+        跳过本应用自己的界面（``file:``）：认错方向的后果是把 agent 的导航打到
+        主界面上，用户会看到整个聊天界面跳走。
+        """
+        taken = {id(tab.page) for tabs in self._tabs.values() for tab in tabs}
+        pages: list[Any] = []
+        for page in list(getattr(ctx, "pages", []) or []):
+            if id(page) in taken or _is_app_shell(page):
+                continue
+            pages.append(page)
+        return pages
+
     async def _new_tab(self, owner: str, url: str = "") -> _Tab:
         ctx = await self._context(owner)
-        page = await ctx.new_page()
+        page = None
+        if self._cdp_attached:
+            candidates = self._adoptable_pages(ctx)
+            if not candidates:
+                # 已经有登记的 tab 还来建新的：桌面端一个会话只有一块视图，
+                # 这是"不支持"，不是"视图没了"，两者给的动作完全不同。
+                if self._tabs.get(owner):
+                    raise BrowserUnavailableError(_single_view_message())
+                raise BrowserUnavailableError(_no_view_page_message())
+            # 优先已经加载过真实站点的那个：about:blank 是视图的初始态，
+            # 用户真正打开的页面才更可能是 agent 要操作的目标。
+            loaded = [
+                p
+                for p in candidates
+                if _page_url(p) and not _page_url(p).startswith("about:")
+            ]
+            page = (loaded or candidates)[0]
+        if page is None:
+            page = await ctx.new_page()
         tab = _Tab(id=self._next_tab, page=page)
         self._next_tab += 1
         self._tabs[owner].append(tab)
@@ -487,7 +592,11 @@ class BrowserManager:
         target = next((tab for tab in tabs if tab.id == tab_id), None)
         if target is None:
             raise BrowserUnavailableError(f"tab {tab_id} not found")
-        await target.page.close()
+        # CDP 模式下这个"标签"就是用户眼前那块视图，`page.close()` 会把它关掉。
+        # 与 `close()` 同一条口径：连上来的东西只能断开，不能销毁。这里只把它从
+        # 本进程的登记里摘掉，页面本身留给用户。
+        if not self._cdp_attached:
+            await target.page.close()
         self._tabs[owner] = [tab for tab in tabs if tab.id != tab_id]
         if self._active.get(owner) == tab_id:
             self._active[owner] = self._tabs[owner][-1].id if self._tabs[owner] else 0

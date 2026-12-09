@@ -185,6 +185,20 @@ async def test_playwright_missing_fails_loud(monkeypatch):
 #   3. CDP 连不上时直接抛错 ⇒ 团队模式浏览器工具整块不可用。
 
 
+class _FakePage:
+    """CDP context 里的一个页面。``url`` 是属性 —— Playwright 的 Python API 就是这样。"""
+
+    def __init__(self, url: str) -> None:
+        self.url = url
+        self.closed = False
+
+    async def title(self) -> str:
+        return ""
+
+    async def close(self) -> None:
+        self.closed = True
+
+
 class _FakeContext:
     def __init__(self) -> None:
         self.pages: list[object] = []
@@ -226,6 +240,138 @@ async def test_cdp_adopts_existing_context_instead_of_creating_one():
     ctx = await manager._adopt_or_create_context(fake_browser)
 
     assert ctx is existing, "应复用连上来的 context"
+
+
+def _cdp_manager(ctx) -> browser.BrowserManager:
+    """预置成"已经 CDP 连上、context 里有一批页面"的状态。
+
+    `_ensure_browser` 见到 `_browser` 非空就直接返回，所以这里不需要真的 Playwright。
+    """
+    manager = browser.BrowserManager()
+    manager._browser = _FakeBrowser()
+    manager._cdp_attached = True
+    manager._contexts["local"] = ctx
+    manager._tabs["local"] = []
+    return manager
+
+
+@pytest.mark.asyncio
+async def test_cdp_new_tab_adopts_existing_view_page():
+    """CDP 模式下必须认领已有页面：`new_page()` 会报 Target.createTarget 不支持。
+
+    `_FakeContext.new_page` 里就是那条断言 —— 一旦实现退回新建，这条用例直接红。
+    """
+    ctx = _FakeContext()
+    page = _FakePage("https://example.com/")
+    ctx.pages = [page]
+    manager = _cdp_manager(ctx)
+
+    tab = await manager._new_tab("local")
+
+    assert tab.page is page, "应接管视图里已有的那个页面，而不是新建"
+
+
+@pytest.mark.asyncio
+async def test_cdp_new_tab_skips_app_shell_pages():
+    """应用自己的界面（file://）绝不能被认领，否则 agent 的导航会把聊天界面带走。"""
+    ctx = _FakeContext()
+    view = _FakePage("https://example.com/")
+    ctx.pages = [_FakePage("file:///app/dist/index.html"), view]
+    manager = _cdp_manager(ctx)
+
+    tab = await manager._new_tab("local")
+
+    assert tab.page is view
+
+
+@pytest.mark.asyncio
+async def test_cdp_new_tab_skips_dev_server_origin(monkeypatch):
+    """dev 模式主界面是 http://localhost:5173，同样不能认领。"""
+    monkeypatch.setenv("CHIRON_DEV_URL", "http://localhost:5173")
+    ctx = _FakeContext()
+    view = _FakePage("https://example.com/")
+    ctx.pages = [_FakePage("http://localhost:5173/#/chat"), view]
+    manager = _cdp_manager(ctx)
+
+    tab = await manager._new_tab("local")
+
+    assert tab.page is view
+
+
+@pytest.mark.asyncio
+async def test_cdp_without_view_page_tells_user_to_open_panel():
+    """没有可接管的页面时，报"先打开浏览器面板"，而不是复述协议错误。"""
+    ctx = _FakeContext()
+    ctx.pages = [_FakePage("file:///app/dist/index.html")]
+    manager = _cdp_manager(ctx)
+
+    with pytest.raises(browser.BrowserUnavailableError, match="browser panel"):
+        await manager._new_tab("local")
+
+
+@pytest.mark.asyncio
+async def test_cdp_second_tab_reports_single_view_not_missing_page():
+    """桌面端一个会话只有一块视图：再建标签是"不支持"，不是"视图没了"。"""
+    ctx = _FakeContext()
+    ctx.pages = [_FakePage("https://example.com/")]
+    manager = _cdp_manager(ctx)
+    await manager._new_tab("local")
+
+    with pytest.raises(browser.BrowserUnavailableError, match="single browser view"):
+        await manager._new_tab("local")
+
+
+@pytest.mark.asyncio
+async def test_launch_mode_still_creates_pages():
+    """自己 launch 的浏览器没有现成页面，必须新建 —— 认领逻辑不能波及这条路径。"""
+    created = _FakePage("about:blank")
+
+    class _LaunchContext(_FakeContext):
+        async def new_page(self):
+            return created
+
+    manager = browser.BrowserManager()
+    manager._browser = _FakeBrowser()
+    manager._cdp_attached = False
+    manager._contexts["local"] = _LaunchContext()
+    manager._tabs["local"] = []
+
+    tab = await manager._new_tab("local")
+
+    assert tab.page is created
+
+
+@pytest.mark.asyncio
+async def test_cdp_tab_close_does_not_destroy_the_view_page():
+    """CDP 下关标签只是解除登记：`page.close()` 会关掉用户眼前那块视图。"""
+    ctx = _FakeContext()
+    page = _FakePage("https://example.com/")
+    ctx.pages = [page]
+    manager = _cdp_manager(ctx)
+    tab = await manager._new_tab("local")
+
+    result = await manager.tab_close("local", tab.id)
+
+    assert page.closed is False, "认领来的视图页不能被关掉"
+    assert result["closed"] == tab.id
+    assert manager._tabs["local"] == [], "本进程的登记要清掉"
+
+
+@pytest.mark.asyncio
+async def test_launch_tab_close_really_closes_the_page():
+    """自己 launch 出来的页面必须真的关，否则会一直占着内存。"""
+    manager = browser.BrowserManager()
+    page = _FakePage("about:blank")
+    manager._browser = _FakeBrowser()
+    manager._cdp_attached = False
+    # 必须预置 context：否则 `_context()` 会新建一个并把 `_tabs[owner]` 重置成空表。
+    manager._contexts["local"] = _FakeContext()
+    manager._tabs["local"] = [browser._Tab(id=1, page=page)]
+    manager._active["local"] = 1
+
+    await manager.tab_close("local", 1)
+
+    assert page.closed is True
 
 
 @pytest.mark.asyncio

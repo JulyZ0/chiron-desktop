@@ -740,6 +740,12 @@ let browserHighlightService = null
 async function browserEngineEnv() {
   const env = {}
 
+  // 开发模式主窗口加载的是 dev server（默认 http://localhost:5173），不是 file://。
+  // 引擎靠它把"应用界面"从可接管的页面里排除掉（见 python-engine/app/tools/browser.py
+  // 的 `_is_app_shell`）；不告诉它，agent 就可能把导航打到聊天界面上。
+  // 只在该模式下注入：打包态主窗口是 file://，引擎用协议就能判断。
+  if (isDev) env.CHIRON_DEV_URL = DEV_URL
+
   const cdpUrl = await browserCdp
     .readCdpEndpoint({ userDataDir: app.getPath('userData') })
     .catch(() => null)
