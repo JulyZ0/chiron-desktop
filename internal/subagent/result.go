@@ -123,6 +123,16 @@ type SubagentRunResult struct {
 	Profile string
 	Summary string
 
+	// Output 是子 Agent 的输出正文。
+	//
+	// **补齐说明**：这个字段与下面的 Truncated 在早期迁移里
+	// 被漏掉了，而源实现的 SubagentRunResult 有它们（见
+	// subagent_runner.py 的 14 个字段）。`result_from_payload` 要还原
+	// 远程返回的 output，没这个字段就无处安放。
+	Output string
+	// Truncated 表示输出被截断过。
+	Truncated bool
+
 	InputTokens  int
 	OutputTokens int
 	Steps        int
