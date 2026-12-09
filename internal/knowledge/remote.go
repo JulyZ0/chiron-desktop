@@ -1,12 +1,16 @@
 package knowledge
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // 各 provider 模式支持的文件后缀。对应 remote.py:30-31。
@@ -322,4 +326,96 @@ func ScopeCitations(citations []Citation, docIDs []string) []Citation {
 		kept = append(kept, citation)
 	}
 	return kept
+}
+
+// ProbeOutcome 是一次 /healthz 探测的结果。
+//
+// 对应 Python `_probe()` 返回的 `{ok, status_code, detail}`。
+// **它不是 `HealthResult`**：`HealthResult` 是「配置够不够用」的判断，
+// `ProbeOutcome` 是「刚才那一次 HTTP 到底发生了什么」。两者服务于
+// 不同的问题，不该合并。
+type ProbeOutcome struct {
+	OK         bool   `json:"ok"`
+	StatusCode int    `json:"status_code"`
+	Detail     string `json:"detail"`
+}
+
+// ProbeTimeout 是 /healthz 探测的超时。
+//
+// 对应 Python 的 `httpx.AsyncClient(base_url=url, timeout=10.0)`。
+const ProbeTimeout = 10 * time.Second
+
+// probeBodyLimit 限制读多少响应体。
+//
+// /healthz 的响应很小，但不该假设对面一定小。
+const probeBodyLimit = 64 << 10
+
+// ProbeEndpoint 探测 `{baseURL}/healthz`。
+//
+// 对应 Python 的 `_probe(url)`。三个值得注意的语义：
+//
+//  1. **不可达不是错误**。它是业务结果，返回
+//     `{ok: false, status_code: 0, detail: "服务不可达: ..."}`。
+//  2. **`ok` 缺失时默认为 `true`**。Python 写的是
+//     `body.get("ok", True)`——响应不是 JSON、或 JSON 里没有 `ok`
+//     字段时，只要状态码 < 400 就算健康。Go 的 `bool` 零值是
+//     `false`，所以不能直接解析到 `ProbeResult`——那会把「没写 ok」
+//     当成「ok 为 false」。
+//  3. **`detail` 只在不健康时取**。健康时忽略响应里的 detail。
+func ProbeEndpoint(
+	ctx context.Context, baseURL, internalToken string, timeout time.Duration,
+) ProbeOutcome {
+	if timeout <= 0 {
+		timeout = ProbeTimeout
+	}
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return ProbeOutcome{OK: false, StatusCode: 0, Detail: "服务不可达: 地址为空"}
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/healthz", nil)
+	if err != nil {
+		return ProbeOutcome{OK: false, StatusCode: 0, Detail: "服务不可达: " + err.Error()}
+	}
+	if internalToken != "" {
+		req.Header.Set("X-Internal-Token", internalToken)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return ProbeOutcome{OK: false, StatusCode: 0, Detail: "服务不可达: " + err.Error()}
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, probeBodyLimit))
+
+	// **默认 true**，与 Python 的 `body.get("ok", True)` 对齐
+	healthy := true
+	detail := ""
+	if readErr == nil && len(raw) > 0 {
+		var parsed map[string]any
+		if unmarshalErr := json.Unmarshal(raw, &parsed); unmarshalErr == nil {
+			if value, exists := parsed["ok"]; exists {
+				if flag, isBool := value.(bool); isBool {
+					healthy = flag
+				}
+			}
+			if value, exists := parsed["detail"]; exists {
+				if text, isString := value.(string); isString {
+					detail = strings.TrimSpace(text)
+				}
+			}
+		}
+		// **非 JSON 也照样报状态码**，所以解析失败不改变 healthy
+	}
+
+	ok := resp.StatusCode < 400 && healthy
+	if ok {
+		// **健康时不报 detail**
+		detail = ""
+	}
+	return ProbeOutcome{OK: ok, StatusCode: resp.StatusCode, Detail: detail}
 }
