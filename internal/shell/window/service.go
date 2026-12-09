@@ -313,12 +313,25 @@ func (s *Service) Restart() bool {
 
 // OpenSetup 对应 desktop:open-setup（main.cjs:2444-2448 → relaunchIntoSetup）。
 //
-// 降级说明：setup.html 只在 frontend-vue/electron/ 下，没有进 P1 的 dist 嵌入资源，
-// Wails 侧没有可导航的安装页。通道保留、明确回 reason，等 P3 给出 /setup 路由或
-// assets 侧把 setup.html 打进 dist 后再接回（见验收「不确定项」）。
+// 原实现是销毁主窗口、以 forceSetup 重建，让同一个窗口加载 setup.html。Wails 下改成
+// 开一个独立窗口加载同一个页面：主窗口与前端会话不被销毁，而 setup 页拿到的是同一套
+// window.chironDesktop 绑定（P3 的 shim 已覆盖）。
+//
+// setup.html 现在住在 frontend-vue/public/，随 vite 构建进 dist，所以嵌入资源里有它。
 func (s *Service) OpenSetup() OpenSetupResult {
-	slog.Warn("open-setup 未落地：dist 里没有 setup.html")
-	return OpenSetupResult{OK: false, Reason: "setup-page-missing"}
+	app := application.Get()
+	if app == nil {
+		return OpenSetupResult{OK: false, Reason: "app-not-ready"}
+	}
+	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Name:   "setup",
+		Title:  "Chiron 设置",
+		URL:    "/setup.html",
+		Width:  760,
+		Height: 680,
+	})
+	win.Show()
+	return OpenSetupResult{OK: true}
 }
 
 // AppInfo 对应 desktop:get-app-info（main.cjs:3072-3080）。

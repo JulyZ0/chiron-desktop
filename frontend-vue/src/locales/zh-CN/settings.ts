@@ -226,7 +226,7 @@ export default {
   about_title: "关于 Chiron",
   about_desc: "跑在本机上的 AI Agent 工作台：对话、Agent、技能、知识库、记忆与插件集中在一个控制台，数据不出本机。",
   about_repos: "源码仓库",
-  about_repos_hint: "网关、引擎、Electron 外壳与前端都在同一个开源仓库中维护。",
+  about_repos_hint: "网关、引擎、Wails 外壳与前端都在同一个开源仓库中维护。",
   about_repo_main: "主仓库",
   about_repo_desktop: "桌面端",
 

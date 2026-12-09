@@ -195,10 +195,10 @@ func TestProbePingResolves(t *testing.T) {
 
 // TestPreloadSurfaceCovered 把「registry 的方法面 == preload 暴露的方法面」钉死。
 //
-// P5 会删掉 frontend-vue/electron/，所以文件不在时跳过 —— 那时这份对照已经完成任务。
+// P5 已删掉 frontend-vue/electron/，两份 preload 作为固定对照放在 testdata/ 下。
 func TestPreloadSurfaceCovered(t *testing.T) {
-	const mainPreload = "../../../frontend-vue/electron/preload.cjs"
-	const quickAskPreload = "../../../frontend-vue/electron/quick-ask-preload.cjs"
+	const mainPreload = "testdata/preload.cjs"
+	const quickAskPreload = "testdata/quick-ask-preload.cjs"
 	sources := map[string]string{}
 	for _, file := range []string{mainPreload, quickAskPreload} {
 		data, err := os.ReadFile(file)

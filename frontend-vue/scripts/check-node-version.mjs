@@ -23,7 +23,7 @@ if (actual !== expected) {
   console.warn(
     `⚠️  node 版本与 CI 不一致：本地 ${process.versions.node}（主版本 ${actual}），` +
       `CI 与 .nvmrc 是 ${expected}。\n` +
-      '   `node:test` 的超时/unref 语义在主版本间有差异（见 electron/__tests__/runtime-install.test.cjs 的说明），' +
+      '   `node:test` 的超时/unref 语义在主版本间有差异，' +
       '本地绿不代表 CI 绿。\n' +
       `   切到 CI 版本：fnm use（读 .nvmrc）或 nvm use ${expected}`,
   )

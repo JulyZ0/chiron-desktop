@@ -226,7 +226,7 @@ export default {
   about_title: "About Chiron",
   about_desc: "An AI agent workspace that runs on your machine: chat, agents, skills, knowledge bases, memory and plugins in one console — data never leaves your computer.",
   about_repos: "Source repositories",
-  about_repos_hint: "Gateway, engine, Electron shell and frontend are maintained in the same open-source repository.",
+  about_repos_hint: "Gateway, engine, Wails shell and frontend are maintained in the same open-source repository.",
   about_repo_main: "Main repository",
   about_repo_desktop: "Desktop",
 

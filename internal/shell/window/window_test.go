@@ -510,8 +510,14 @@ func TestServiceStartupWithoutWindow(t *testing.T) {
 	if got := svc.CloseWindow(); got {
 		t.Fatal("没有主窗口时 CloseWindow 应返回 false")
 	}
-	if got := svc.OpenSetup(); got.OK {
-		t.Fatalf("open-setup 在 dist 缺 setup.html 时应降级，实际 %+v", got)
+	// setup.html 现在随 vite 构建进 dist（frontend-vue/public/），所以这里不再是降级路径。
+	// 没有 Wails app 实例时仍要给出确定结果而不是 panic。
+	got := svc.OpenSetup()
+	if got.OK && got.Reason != "" {
+		t.Fatalf("OpenSetup 成功时不应带 reason，实际 %+v", got)
+	}
+	if !got.OK && got.Reason == "" {
+		t.Fatalf("OpenSetup 失败时必须给 reason，实际 %+v", got)
 	}
 	// 正文为空的通知直接丢弃（main.cjs:2595），不会去起 PowerShell。
 	svc.NotifyNative(NotifyPayload{Title: "", Body: ""})
