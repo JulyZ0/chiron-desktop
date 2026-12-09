@@ -248,7 +248,7 @@ func TestComposeInstructionChainMarkerDropped(t *testing.T) {
 
 	// **不该有半截标记**
 	if strings.Contains(got, "<!--") {
-		t.Fatalf("标记应被丢弃：%q", got[maxInt(0, len(got)-60):])
+		t.Fatalf("标记应被丢弃：%q", got[max(0, len(got)-60):])
 	}
 	// **不该超预算**
 	if len(got) > headCost+10 {
@@ -259,13 +259,6 @@ func TestComposeInstructionChainMarkerDropped(t *testing.T) {
 // isValidUTF8 判断字符串是否是合法 UTF-8。
 func isValidUTF8(text string) bool {
 	return utf8.ValidString(text)
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // 正文恰好等于可用空间。
