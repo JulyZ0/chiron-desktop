@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-
 type Histogram struct {
 	mu    sync.Mutex
 	name  string
@@ -69,18 +68,18 @@ var (
 )
 
 type Metrics struct {
-	RequestsTotal      atomic.Int64
-	RequestsActive     atomic.Int64
-	LLMCallsTotal      atomic.Int64
-	LLMErrorsTotal     atomic.Int64
-	ToolCallsTotal     atomic.Int64
-	ToolErrorsTotal    atomic.Int64
-	RateLimitBlocked   atomic.Int64
-	RateLimitErrors    atomic.Int64
-	AuditLogWrites     atomic.Int64
-	AuditLogErrors     atomic.Int64
-	WebSocketConns     atomic.Int64
-	StartTime          time.Time
+	RequestsTotal    atomic.Int64
+	RequestsActive   atomic.Int64
+	LLMCallsTotal    atomic.Int64
+	LLMErrorsTotal   atomic.Int64
+	ToolCallsTotal   atomic.Int64
+	ToolErrorsTotal  atomic.Int64
+	RateLimitBlocked atomic.Int64
+	RateLimitErrors  atomic.Int64
+	AuditLogWrites   atomic.Int64
+	AuditLogErrors   atomic.Int64
+	WebSocketConns   atomic.Int64
+	StartTime        time.Time
 }
 
 var Global = &Metrics{StartTime: time.Now()}
@@ -153,28 +152,28 @@ func RegisterExtraStats(fn func() map[string]interface{}) {
 
 func Snapshot() map[string]interface{} {
 	snap := map[string]interface{}{
-		"requests_total":      Global.RequestsTotal.Load(),
-		"requests_active":     Global.RequestsActive.Load(),
-		"llm_calls":           Global.LLMCallsTotal.Load(),
-		"llm_errors":          Global.LLMErrorsTotal.Load(),
-		"tool_calls":          Global.ToolCallsTotal.Load(),
-		"tool_errors":         Global.ToolErrorsTotal.Load(),
-		"rate_limit_blocked":  Global.RateLimitBlocked.Load(),
-		"rate_limit_errors":   Global.RateLimitErrors.Load(),
-		"audit_log_writes":    Global.AuditLogWrites.Load(),
-		"audit_log_errors":    Global.AuditLogErrors.Load(),
-		"websocket_conns":     Global.WebSocketConns.Load(),
-		"uptime_seconds":      time.Since(Global.StartTime).Seconds(),
-		"started_at":          Global.StartTime.Format(time.RFC3339),
+		"requests_total":     Global.RequestsTotal.Load(),
+		"requests_active":    Global.RequestsActive.Load(),
+		"llm_calls":          Global.LLMCallsTotal.Load(),
+		"llm_errors":         Global.LLMErrorsTotal.Load(),
+		"tool_calls":         Global.ToolCallsTotal.Load(),
+		"tool_errors":        Global.ToolErrorsTotal.Load(),
+		"rate_limit_blocked": Global.RateLimitBlocked.Load(),
+		"rate_limit_errors":  Global.RateLimitErrors.Load(),
+		"audit_log_writes":   Global.AuditLogWrites.Load(),
+		"audit_log_errors":   Global.AuditLogErrors.Load(),
+		"websocket_conns":    Global.WebSocketConns.Load(),
+		"uptime_seconds":     time.Since(Global.StartTime).Seconds(),
+		"started_at":         Global.StartTime.Format(time.RFC3339),
 	}
-	
+
 	var m runtime.MemStats
 	runtime.ReadMemStats(&m)
 	snap["go_goroutines"] = runtime.NumGoroutine()
 	snap["go_memory_alloc_bytes"] = m.Alloc
 	snap["go_memory_sys_bytes"] = m.Sys
 	snap["go_gc_runs"] = m.NumGC
-	
+
 	extraStatsMu.RLock()
 	for _, fn := range extraStatsFuncs {
 		if m := fn(); m != nil {
@@ -191,7 +190,6 @@ func Init() {
 	InitWithSpanStore()
 	slog.Info("monitor initialized", "started_at", Global.StartTime.Format(time.RFC3339))
 }
-
 
 var (
 	costMu           sync.Mutex

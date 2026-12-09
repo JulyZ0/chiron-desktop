@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-
 const XackWindowRetention = 15 * time.Minute
 
 const XackWindowMax = 20000

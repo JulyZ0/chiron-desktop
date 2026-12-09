@@ -7,7 +7,6 @@ import (
 	"time"
 )
 
-
 const RequestSampleWindowMax = 20000
 
 const RequestSampleRetention = 60 * time.Minute
@@ -20,11 +19,11 @@ type RequestSample struct {
 }
 
 type WindowBucket struct {
-	At      time.Time `json:"at"`
-	Count   int64     `json:"count"`
-	Errors  int64     `json:"errors"`
-	P95Ms   float64   `json:"p95_ms"`
-	AvgMs   float64   `json:"avg_ms"`
+	At     time.Time `json:"at"`
+	Count  int64     `json:"count"`
+	Errors int64     `json:"errors"`
+	P95Ms  float64   `json:"p95_ms"`
+	AvgMs  float64   `json:"avg_ms"`
 }
 
 type WindowSnapshot struct {

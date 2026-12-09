@@ -15,7 +15,6 @@ type contextKey string
 
 const traceContextKey contextKey = "chiron_trace"
 
-
 type TraceID [16]byte
 
 func (t TraceID) String() string {
@@ -46,7 +45,6 @@ func newSpanID() SpanID {
 }
 
 var traceCounter atomic.Uint64
-
 
 type Span struct {
 	TraceID    TraceID                `json:"trace_id"`
@@ -137,7 +135,6 @@ func GetSpan(ctx context.Context) *Span {
 	return s
 }
 
-
 func (s *Span) SetTag(key string, value interface{}) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -160,7 +157,6 @@ func (s *Span) SetStatus(code, msg string) {
 	s.StatusCode = code
 	s.StatusMsg = msg
 }
-
 
 var completedSpansMu sync.Mutex
 var completedSpans []*Span
@@ -201,7 +197,6 @@ func (s *Span) End() {
 
 	GlobalTracer.exportFn(s)
 }
-
 
 func Trace(ctx context.Context, name, kind string, fn func(ctx context.Context) error) error {
 	ctx, span := StartSpan(ctx, name, kind)
