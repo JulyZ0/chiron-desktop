@@ -26,56 +26,6 @@ const (
 	LayoutRootName = "runtimes"
 )
 
-// Layout 描述运行时的磁盘布局。
-//
-//	<prefix>/runtimes/<kind>/<version>/
-//
-// prefix 通常是 <userData>，也可以指向机器级只读目录（团队模式预置）。
-type Layout struct {
-	Prefix string
-}
-
-// NewLayout 构造布局。
-func NewLayout(prefix string) Layout { return Layout{Prefix: prefix} }
-
-// Root 返回运行时根目录（<prefix>/runtimes）。
-func (l Layout) Root() string { return filepath.Join(l.Prefix, LayoutRootName) }
-
-// Dir 返回某 kind + version 的目录。
-//
-// 版本号里可能含 `+`（JDK 的 `21.0.5+11`），Windows 允许它但不适合当目录名，
-// 统一替换成 `_`，并在读回时用清单里的版本（不反解目录名）。
-func (l Layout) Dir(kind Kind, version string) string {
-	return filepath.Join(l.Root(), string(kind), sanitizeVersion(version))
-}
-
-// sanitizeVersion 把版本号变成安全的目录名。
-func sanitizeVersion(version string) string {
-	replacer := []string{"+", "_", " ", ""}
-	out := version
-	for index := 0; index+1 < len(replacer); index += 2 {
-		out = replaceAll(out, replacer[index], replacer[index+1])
-	}
-	return out
-}
-
-func replaceAll(text, old, new string) string {
-	if old == "" {
-		return text
-	}
-	result := make([]byte, 0, len(text))
-	for index := 0; index < len(text); {
-		if index+len(old) <= len(text) && text[index:index+len(old)] == old {
-			result = append(result, new...)
-			index += len(old)
-			continue
-		}
-		result = append(result, text[index])
-		index++
-	}
-	return string(result)
-}
-
 // InstallOptions 是一次安装需要的参数。
 type InstallOptions struct {
 	// Prefix 是 <userData>；空则必须给 Layout。
@@ -145,7 +95,7 @@ func Install(ctx context.Context, spec Spec, opt InstallOptions) (InstallResult,
 	defer func() { _ = os.Remove(archive) }()
 
 	// staging 必须与目标**同盘**，否则 rename 会退化成跨卷复制（非原子）。
-	staging, err := os.MkdirTemp(filepath.Dir(targetDir), ".staging-"+sanitizeVersion(spec.Version)+"-")
+	staging, err := os.MkdirTemp(filepath.Dir(targetDir), ".staging-"+SanitizeComponent(spec.Version)+"-")
 	if err != nil {
 		return InstallResult{}, fmt.Errorf("建 staging 失败：%w", err)
 	}

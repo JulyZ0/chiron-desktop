@@ -152,10 +152,10 @@ func TestParseManifestRejectsBadSchema(t *testing.T) {
 
 func TestSanitizeVersionForPath(t *testing.T) {
 	// JDK 的版本里有 `+`，不能直接当目录名
-	if got := sanitizeVersion("21.0.5+11"); got != "21.0.5_11" {
+	if got := SanitizeComponent("21.0.5+11"); got != "21.0.5_11" {
 		t.Fatalf("+ 应当转成 _：%q", got)
 	}
-	if got := sanitizeVersion("3.12.9"); got != "3.12.9" {
+	if got := SanitizeComponent("3.12.9"); got != "3.12.9" {
 		t.Fatalf("普通版本不该变：%q", got)
 	}
 	layout := NewLayout(filepath.Join("C:", "data"))

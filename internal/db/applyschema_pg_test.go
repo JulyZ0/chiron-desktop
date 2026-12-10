@@ -72,7 +72,12 @@ func TestApplyStaticSQLOnRealDatabase(t *testing.T) {
 	if applied != plan.Head {
 		t.Fatalf("版本应当是 %s，实际 %q", plan.Head, applied)
 	}
-	for _, table := range []string{"sessions", "tenants", "knowledge_bases"} {
+	// 老表 + 本次新增的运行时表：迁移文件"写对了"和"真能建出来"是两件事。
+	for _, table := range []string{
+		"sessions", "tenants", "knowledge_bases",
+		"runtime_installs", "runtime_bindings", "runtime_components",
+		"runtime_policy", "environment_manifests",
+	} {
 		var exists bool
 		if err := pool.QueryRow(ctx,
 			`SELECT to_regclass('public.'||$1) IS NOT NULL`, table).Scan(&exists); err != nil {

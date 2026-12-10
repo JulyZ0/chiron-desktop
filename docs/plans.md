@@ -94,21 +94,27 @@ P7 之后 `-GoOnly` 载荷里没有 `python-runtime` / `uv`。所以"知识库�
 用户级默认路径（Windows）：
 
 ```
-<userData>\runtimes\                  ← 共享、跨工作区复用、不占影子配额
-├── index.json                         已安装清单（DB 的便携副本）
-├── state.json                         状态机快照（downloading/installed/broken…）
-├── python\3.12.9\                    CPython 解包根（含 python.exe）
-├── node\22.11.0\                     node.exe + npm + npx + node_modules/npm
-├── jdk\21.0.5+11\                    bin\java.exe + include\ + lib\
-├── uv\0.5.14\                        uv.exe
-└── components\                        ← 见 §5.11：可独立版本的工具
-    ├── npm\10.9.0\\                 （随 node 发布，但按版本单独登记与校验）
-    ├── pnpm\9.12.3\
-    └── corepack\0.29.4\
-
-<userData>\envs\                      ← 派生环境（**计**影子配额）
-└── python\<profile-id>\venv\        uv venv 产物（pyvenv.cfg 指向 runtimes\python\<ver>）
+<userData>\local\                      ← local/ 是既有的"本地运行时相关"约定
+├── pg\  redis\                        已有本地栈（不动）
+├── runtimes\                          ← 共享、跨工作区复用、不占影子配额
+│   ├── index.json                      已安装清单（DB 的便携副本）
+│   ├── state.json                      状态机快照（P8-2b）
+│   ├── python\3.12.9\                 CPython 解包根（含 python.exe）
+│   ├── node\22.11.0\                  node.exe + npm + npx
+│   ├── jdk\21.0.5_11\                 bin\java.exe（`+` 转 `_`，Windows 目录名安全）
+│   ├── uv\0.5.14\                     uv.exe
+│   └── components\                     ← 见 §5.11：可独立版本的工具
+│       ├── npm\10.9.0\
+│       ├── pnpm\9.12.3\
+│       └── corepack\0.29.4\
+└── envs\                              ← 派生环境（**计**影子配额）
+    └── python\<workspace>\<key>\       uv venv 产物（pyvenv.cfg 指向 runtimes\python\<ver>）
 ```
+
+**为什么挂在 `local/` 下而不是顶层**：旧的按需下载路径是
+`<userData>/local/runtimes/python/<version>/`（P7 时期的 `runtimepython.go`），
+`local/` 里还放着 `pg`、`redis`。把新的 `runtimes/`、`envs/` 放进同一层，
+**旧的已安装运行时天然被包含**，不需要搬迁目录、也不会出现"两处 python"。
 
 为什么 `runtimes/` 与 `envs/` 分开：runtime 可被多个 venv 共享（一份 CPython 供多个
 venv 使用是标准做法），而 venv 是项目级的、会装一堆依赖。
@@ -692,7 +698,7 @@ happy path：这一层一旦漏，坏的是"隔离"和"可复现"两个承诺。
 |---|---|---|
 | P8-0 测量与定型 | ⬜ 未开始 | 需要外网下载 Node/JDK 实测体积；index schema 待冻结 |
 | **P8-1 泛化下载器** | ✅ **已完成** | `internal/runtime`（`kind.go` / `extract.go` / `install.go`）；旧 `EnsureRuntimePython` 转调，7 个原用例 + 1 个"旧布局复用"用例全绿 |
-| P8-2 存储与解析 | ⬜ 未开始 | — |
+| **P8-2 存储与解析** | ✅ **已完成** | `layout.go`（env 目录 / L1 `Disjoint` / `ProfileKey`）、`version.go`（约束解析 + `Resolve`）、`lockfile.go`（快照 + 哈希 + `VerifyLock` fail-closed）、`index.go`（便携副本）、`migrations/sql/0027`（5 张表，真库跑通） |
 | P8-2b 后台管理 | ⬜ 未开始 | — |
 | P8-3 注入层与保证 | ⬜ 未开始 | — |
 | P8-3b 位置不变量 | ⬜ 未开始 | — |
@@ -713,6 +719,9 @@ P8-1 的两条实现取舍（后续阶段会依赖它们）：
    URL 指向不可达地址，仍能成功返回）。
 
 ## 10. 数据模型
+
+**实际定义以迁移文件为准**：[`migrations/sql/0027_runtime_installs.sql`](../migrations/sql/0027_runtime_installs.sql)。
+下面是摘要（字段语义），改了 SQL 记得同步这里；反之亦然。
 
 ```sql
 -- 已安装的运行时（权威记录；index.json 是可移植副本）
