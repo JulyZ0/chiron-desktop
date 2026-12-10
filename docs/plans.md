@@ -694,31 +694,41 @@ happy path：这一层一旦漏，坏的是"隔离"和"可复现"两个承诺。
 
 ### 9.1 实施进度
 
-| 阶段 | 状态 | 交付物 |
+| 阶段 | 状态 | 交付物 / 证据 |
 |---|---|---|
-| P8-0 测量与定型 | ⬜ 未开始 | 需要外网下载 Node/JDK 实测体积；index schema 待冻结 |
-| **P8-1 泛化下载器** | ✅ **已完成** | `internal/runtime`（`kind.go` / `extract.go` / `install.go`）；旧 `EnsureRuntimePython` 转调，7 个原用例 + 1 个"旧布局复用"用例全绿 |
-| **P8-2 存储与解析** | ✅ **已完成** | `layout.go`（env 目录 / L1 `Disjoint` / `ProfileKey`）、`version.go`（约束解析 + `Resolve`）、`lockfile.go`（快照 + 哈希 + `VerifyLock` fail-closed）、`index.go`（便携副本）、`migrations/sql/0027`（5 张表，真库跑通） |
-| P8-2b 后台管理 | ⬜ 未开始 | — |
-| P8-3 注入层与保证 | ⬜ 未开始 | — |
-| P8-3b 位置不变量 | ⬜ 未开始 | — |
-| P8-3c 策略层 | ⬜ 未开始 | — |
-| P8-4 影子集成 | ⬜ 未开始 | — |
-| P8-4b 多根与混合语言 | ⬜ 未开始 | — |
-| P8-5 Python 多环境 | ⬜ 未开始 | — |
-| P8-5b 子组件版本 | ⬜ 未开始 | — |
-| P8-6 发布 | ⬜ 未开始 | — |
+| P8-0 测量与定型 | ⚠️ **未做** | 需要外网实测 Node/JDK 压缩后体积；`manifest.yaml` 的来源 URL 已固定，体积待回填（§7.3 里标为"待实测"） |
+| P8-1 泛化下载器 | ✅ | `internal/runtime`：`kind.go` / `extract.go` / `install.go` |
+| P8-2 存储与解析 | ✅ | `layout.go` / `version.go` / `lockfile.go` / `index.go` + `migrations/sql/0027`（真库跑通） |
+| P8-2b 后台管理 | ✅ | `state.go` / `inflight.go` / `manager.go` + `internal/api/runtimes.go` 五个端点（10 条端点测试） |
+| P8-3 注入层与保证 | ✅ | `overlay.go` / `preflight.go` + `tools.Executor.RuntimeEnv`（未绑定时零变化） |
+| P8-3b 位置不变量 | ✅ | `invariants.go`（L1/L2/L3 + `runtimes-copy` 误判防护） |
+| P8-3c 策略层 | ✅ | `policy.go`（allowed / disabled / required_min，缓存两种缺失语义） |
+| P8-4 影子集成 | ✅ | `detect.go` / `resolve.go` / `integration.go`（端到端跑真子进程） |
+| P8-4b 多根与混合语言 | ✅ | `roots.go` + `SessionOptions.Root`（最长前缀归属、每根独立 profile） |
+| P8-5 Python 多环境 | ✅ | `pythonenv.go`（uv 优先 + `python -m venv` 回落） |
+| P8-5b 子组件版本 | ✅ | `Spec.Name` + `Layout.ComponentDir` + `Manifest.LookupComponent` |
+| P8-6 发布 | ✅ | `scripts/runtimes/manifest.yaml`、`scripts/build_runtime_index.py`、`release.yml` 的 `runtime-assets` job |
 
-P8-1 的两条实现取舍（后续阶段会依赖它们）：
+### 9.2 实施中确认的几件事（与最初设计的差异）
 
-1. **`Spec.Root` + `Spec.Entry` 分离**：`Entry` 是相对 `Root` 的路径；旧清单把两者
-   揉在 `entry` 里（`cpython-3.12.9-.../python.exe`），用
-   `runtime.SplitLegacyEntry` 拆分。**不要求改写存量清单**。
-2. **布局 prefix 可指定**：`EnsureRuntimePython` 传 `prefix=<userData>/local`，
-   算出的目标与旧路径逐字节一致，所以**已装的运行时不会被重下**（有测试钉住：
-   URL 指向不可达地址，仍能成功返回）。
+| 项 | 最初设计 | 实际落地 | 原因 |
+|---|---|---|---|
+| runtime 根目录 | `<userData>/runtimes` | **`<userData>/local/runtimes`** | 旧的按需下载已经在 `local/runtimes/python`，`local/` 也是既有约定（pg/redis）；放同层让**已装的运行时不被重下** |
+| 发布 job 是否总跑 | 每次 tag 都发布附件 | **`if: vars.PUBLISH_RUNTIMES == 'true'`** | 上游是几十到几百 MB 的第三方下载，限流/改版会让 job 失败；不该因此阻断产品发布 |
+| sha256 从哪来 | 清单里写死 | **由 `build_runtime_index.py` 下载后计算** | 手抄 64 位哈希抄错一个字符会让全线校验失败，且极难定位 |
+| `Preflight` 的路径边界 | 所有路径型变量都要在受信根内 | **区分执行类与写入类** | R3 要求把 `PIP_CACHE_DIR` 等重定向到工作区；不区分的话 R1 与 R3 互相矛盾 |
+| 同名可执行文件冲突 | 未考虑 | **`detectShadowed` + 摘要回灌** | 混合语言项目里两个 kind 都提供 `python` 时，agent 会把"版本不对"读成"装错了" |
 
-## 10. 数据模型
+### 9.3 契约（改动时必须同步两处）
+
+1. **`index.json` ↔ Go `Spec`**：字段是 snake_case，Go 侧必须有 json tag。
+   没有 tag 时 `path_dirs` / `size_bytes` 会被**静默丢弃**。
+   钉住它的是 `internal/runtime/manifest_contract_test.go`（其中一条会真的
+   调用 `build_runtime_index.py` 生成 index，再让 Go 解析）。
+2. **`state.json` / `policy.json` / `runtimes.lock.json`**：schema 字段不符直接拒绝，
+   不做"尽力解析"——错着读比读不出来更危险。
+
+## 10. 数据模型## 10. 数据模型
 
 **实际定义以迁移文件为准**：[`migrations/sql/0027_runtime_installs.sql`](../migrations/sql/0027_runtime_installs.sql)。
 下面是摘要（字段语义），改了 SQL 记得同步这里；反之亦然。

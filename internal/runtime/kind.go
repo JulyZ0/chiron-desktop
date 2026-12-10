@@ -50,30 +50,38 @@ func ParseKind(value string) (Kind, error) {
 }
 
 // Spec 是一份"可安装的运行时"描述。
+//
+// **json tag 必须与 `scripts/build_runtime_index.py` 产出的 index.json 对齐**
+// （snake_case）。没有 tag 时 Go 的 JSON 解码只做大小写不敏感匹配，
+// `path_dirs` / `size_bytes` 这类带下划线的字段会被**静默丢弃**——
+// 那会让"清单里写了 PATH 目录但注入时没有"这种问题极难查。有测试钉住这条契约。
 type Spec struct {
-	Kind Kind
+	Kind Kind `json:"kind"`
 	// Name 非空表示这是**子组件**（pnpm / npm / corepack …），
 	// 装到 `<prefix>/runtimes/components/<name>/<version>/`，与运行时分开登记。
 	//
 	// 为什么要单独一层：同一个 node 22 可能挂 pnpm 9.12，也可能挂 9.13。
 	// 把组件塞进 runtime 目录会让"同一 runtime 两种环境"无法共存（§5.11）。
-	Name      string
-	Version   string
-	Platform  string
-	URL       string
-	SHA256    string
-	SizeBytes int64
+	Name      string `json:"name,omitempty"`
+	Version   string `json:"version"`
+	Platform  string `json:"platform,omitempty"`
+	URL       string `json:"url,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+	// File 是相对 `base_url` 的附件路径（发布清单用）。
+	// `url` 为空时由 `base_url + file` 拼出真实地址。
+	File string `json:"file,omitempty"`
 	// Root 是解包后的**真实根**（zip 常常多一层目录，如 cpython-3.12.9-windows-x86_64-none）。
 	// 空表示 zip 根就是运行时根。
-	Root string
+	Root string `json:"root,omitempty"`
 	// Entry 是**相对 Root** 的可执行文件路径："python.exe" / "bin/java.exe" / "node.exe"。
-	Entry string
+	Entry string `json:"entry"`
 	// Env 是该运行时要求的环境变量（如 JAVA_HOME）。
-	Env map[string]string
+	Env map[string]string `json:"env,omitempty"`
 	// PathDirs 是**相对 Root** 需要前置到 PATH 的目录："." / "bin" / "Scripts"。
-	PathDirs []string
+	PathDirs []string `json:"path_dirs,omitempty"`
 	// Components 是该 kind 下绑定的子组件版本（见 docs/plans.md §5.11）。
-	Components map[string]string
+	Components map[string]string `json:"components,omitempty"`
 }
 
 // Validate 做安装前的基本校验。
@@ -210,19 +218,19 @@ func ParseManifest(raw []byte) (Manifest, error) {
 	return manifest, nil
 }
 
-// joinBaseURL 用 base_url + kind/version + 文件名 拼出下载地址。
+// joinBaseURL 用 `base_url + file` 拼出下载地址。
 //
-// 文件名规则与 docs/plans.md §7.1 的附件命名一致；清单里若显式给了
-// `url` 则不覆盖（允许指向别的镜像）。
+// 发布清单（`runtimes/index.json`）里每条只写相对路径 `file`，
+// 真实地址由 `base_url`（通常是 Release 下载前缀）拼出——
+// 换镜像时只改 base_url 一处，不用逐条改 URL。
+// 清单里显式给了 `url` 时以 `url` 为准（允许某条指向别的镜像）。
 func joinBaseURL(baseURL string, spec *Spec) string {
 	base := strings.TrimSuffix(strings.TrimSpace(baseURL), "/")
-	if base == "" {
+	file := strings.TrimPrefix(strings.TrimSpace(spec.File), "/")
+	if base == "" || file == "" {
 		return ""
 	}
-	// 优先用清单里的 file 字段语义：这里没有独立 file 字段，
-	// 用 `<kind>/<fileName 的兜底>` 不好猜，所以只做"相对路径"的兜底：
-	// 约定清单显式给出 url，或 base_url 已经指向 `<tag>/runtimes` 目录。
-	return base
+	return base + "/" + file
 }
 
 // Lookup 在清单里找指定 kind + version + platform 的规格。

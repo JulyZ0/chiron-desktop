@@ -1,0 +1,72 @@
+# 运行时发布清单（入库，几 KB）
+#
+# 仓库里只放"从哪来、要哪个版本"，**不放二进制**：二进制在 Release 附件上。
+# 这样发布可复现（URL 与版本都固定），也不会让仓库变大。
+#
+# 重要：这里**不写 sha256**。校验值由发布流水线在下载后计算并写进
+# `runtimes/index.json`（`scripts/build_runtime_index.py` 负责）。
+# 手抄一个 64 位哈希，抄错一个字符就会让全线校验失败，且很难发现原因。
+schema: 1
+
+# 附件命名规范（见 docs/plans.md §7.1）：
+#   runtimes/index.json
+#   runtimes/<kind>/<file>
+runtimes:
+  - kind: node
+    version: "22.11.0"
+    platform: windows-x86_64
+    # 官方 win-x64 zip：解包后顶层目录是 node-v22.11.0-win-x64
+    source: https://nodejs.org/dist/v22.11.0/node-v22.11.0-win-x64.zip
+    file: runtimes/node/node-v22.11.0-win-x64.zip
+    root: node-v22.11.0-win-x64
+    entry: node.exe
+    path_dirs: ["."]
+    lts: true
+
+  - kind: jdk
+    version: "21.0.5+11"
+    platform: windows-x86_64
+    # Temurin 的 win-x64 zip：解包后顶层目录是 jdk-21.0.5+11
+    source: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip
+    file: runtimes/jdk/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip
+    root: jdk-21.0.5+11
+    entry: bin/java.exe
+    path_dirs: ["bin"]
+    # JAVA_HOME 由注入层按 root 展开（`{root}` 占位）
+    env: {JAVA_HOME: "{root}"}
+
+  - kind: python
+    version: "3.12.9"
+    platform: windows-x86_64
+    # python-build-standalone 提供 install_only 包；zip 版本可直接用。
+    # 若上游只有 tar.gz，流水线会先转成 zip（见 release.yml）。
+    source: https://github.com/astral-sh/python-build-standalone/releases/download/20241206/cpython-3.12.9+20241206-x86_64-pc-windows-msvc-install_only.tar.gz
+    file: runtimes/python/cpython-3.12.9-windows-x86_64-none.zip
+    root: python
+    entry: python.exe
+    path_dirs: [".", "Scripts"]
+    # 注意：install_only 包的顶层目录是 `python/`，
+    # 与旧的 `cpython-3.12.9-...` 不同——SplitLegacyEntry 兼容两种。
+
+  - kind: uv
+    version: "0.5.14"
+    platform: windows-x86_64
+    source: https://github.com/astral-sh/uv/releases/download/0.5.14/uv-x86_64-pc-windows-msvc.zip
+    file: runtimes/uv/uv-x86_64-pc-windows-msvc.zip
+    root: ""
+    entry: uv.exe
+    path_dirs: ["."]
+
+# 子组件：与运行时同一份清单，靠 name 区分（见 docs/plans.md §5.11）
+components:
+  - name: pnpm
+    kind: node
+    version: "9.12.3"
+    # pnpm 官方发布的是单文件 exe（win 用 .exe），不是 zip。
+    # 这里用 npm registry 的 tarball 会引入 tar 解包；为保持"只支持 zip"，
+    # 发布流水线把它包成 zip（文件名见 file）。
+    source: https://github.com/pnpm/pnpm/releases/download/v9.12.3/pnpm-win-x64.exe
+    file: runtimes/components/pnpm/pnpm-9.12.3-win-x64.zip
+    root: ""
+    entry: pnpm.exe
+    path_dirs: ["."]
