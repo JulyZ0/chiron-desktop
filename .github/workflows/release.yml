@@ -1,0 +1,143 @@
+name: Release
+
+# 打 tag（v*）触发：构建 Windows 可执行文件、创建 GitHub Release 并上传资产。
+#
+# **不产出安装包**：安装包需要 PostgreSQL（约 53 MB）与 Redis 的 Windows 二进制，
+# 两者都不进仓库。要发布安装包，请在有资源的环境构建后手工上传：
+#   $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
+#   powershell -File cmd/chiron-desktop/scripts/package-windows.ps1
+# 详见 docs/release.md。
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Release（windows/amd64）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 校验 tag 与 go 工具链
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          Write-Host "tag: $tag"
+          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+            Write-Host "::error::tag 必须是 vX.Y.Z 形式，实际：$tag"
+            exit 1
+          }
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend-vue/pnpm-lock.yaml
+
+      - name: 质量门禁（与 ci.yml 同口径）
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          go build ./...
+          go vet ./...
+          go test ./internal/... ./cmd/... -count=1
+          python scripts/check_gofmt.py
+          python scripts/check_text_encoding.py
+          python scripts/check_doc_links.py
+          python scripts/check_doc_line_refs.py
+
+      - name: 构建前端
+        working-directory: frontend-vue
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: 同步前端产物到 embed 目录
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+
+      - name: 安装 Wails CLI
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@latest
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
+
+      - name: wails3 build:release
+        shell: pwsh
+        run: wails3 task build:release
+
+      - name: 记录产物信息
+        shell: pwsh
+        run: |
+          $exe = 'cmd/chiron-desktop/bin/chiron-desktop.exe'
+          if (-not (Test-Path $exe)) {
+            Write-Host "::error::构建产物不存在：$exe"
+            exit 1
+          }
+          $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
+          Write-Host "产物：$exe（$size MB）"
+          "EXE_SIZE_MB=$size" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: 上传构建产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: chiron-desktop-${{ github.ref_name }}-windows-amd64
+          path: cmd/chiron-desktop/bin/chiron-desktop.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: 发布 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: ${{ github.ref_name }}
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
+          files: cmd/chiron-desktop/bin/chiron-desktop.exe
+          body: |
+            ## 构建信息
+
+            - 平台：Windows / amd64
+            - 可执行文件：`chiron-desktop.exe`（${{ env.EXE_SIZE_MB }} MB）
+            - 构建提交：${{ github.sha }}
+
+            ## 安装包说明
+
+            本 Release **不含安装包**。安装包需要 PostgreSQL 与 Redis 的 Windows 二进制
+            （不进仓库），请在有资源的环境构建后手工上传：
+
+            ```powershell
+            $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
+            powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
+            ```
+
+            `-GoOnly` 模式产出的载荷不含任何 Python 侧目录。
+
+            ## 变更
+
+            见仓库中的 `CHANGELOG.md`。该版本的主题见对应条目。

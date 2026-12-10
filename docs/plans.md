@@ -179,8 +179,14 @@ python scripts/inventory_python_engine_refs.py --check
 
 | 文件 | 现状 |
 |---|---|
-| `plans.md`（本文件） | 唯一计划与现状来源；P7-1..P7-5 全部并入 §1/§2/§3/§5 |
-| `ci.md` | 新增：CI/CD 两条流水线、本地等价命令、已知约束 |
+| `plans.md`（本文件） | 计划与现状来源；P7-1..P7-5 全部并入 §1/§2/§3/§5 |
+| `architecture.md` | 当前实现：进程模型、依赖方向、对话路径、本地栈、建库、检查点 |
+| `development.md` | 本地开发与提交前检查 |
+| `configuration.md` | 环境变量分组与枚举方法 |
+| `troubleshooting.md` | 按现象排障 |
+| `release.md` | 版本号、发布步骤、产物、回滚、发布限制 |
+| `ci.md` | CI/CD 流水线、本地等价命令、已知约束 |
+| `contributing.md` | 分支与提交、代码与文档约定、已知坑 |
 | P0–P6 时期的 15 份计划文档 | 已删除（历史在 git）；约束进附录 A |
 | 旧 `inventory-*.md` | 清单已过期；结论并入 §3 |
 

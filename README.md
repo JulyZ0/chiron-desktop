@@ -53,5 +53,23 @@ python scripts/check_doc_links.py
 
 ## 文档
 
-- [docs/plans.md](docs/plans.md) — 计划、现状、迁移矩阵、决策与债务
-- [docs/ci.md](docs/ci.md) — CI/CD 流水线、本地等价命令、已知约束
+| 文件 | 内容 |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | 进程模型、包依赖方向、一次对话的路径、本地栈与建库、检查点 |
+| [docs/development.md](docs/development.md) | 环境准备、常用命令、提交前检查、测试要点 |
+| [docs/configuration.md](docs/configuration.md) | 环境变量（分组 + 完整清单怎么枚举） |
+| [docs/troubleshooting.md](docs/troubleshooting.md) | 现象 → 原因 → 处理 |
+| [docs/release.md](docs/release.md) | 版本号、发布步骤、产物构成、回滚、发布限制 |
+| [docs/ci.md](docs/ci.md) | CI/CD 流水线、本地等价命令、已知约束 |
+| [docs/contributing.md](docs/contributing.md) | 分支与提交、代码约定、文档约定、已知坑 |
+| [docs/plans.md](docs/plans.md) | 迁移计划与现状、决策记录、债务清单 |
+| [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
+| [SECURITY.md](SECURITY.md) | 漏洞上报与安全边界 |
+
+## 发布
+
+打 `v*` tag 会触发 [release.yml](.github/workflows/release.yml)：跑质量门禁、
+构建 `chiron-desktop.exe`、创建 GitHub Release 并上传资产。
+
+安装包不在 CI 里产出（需要不进仓库的 PG/Redis 二进制），构建方式见
+[docs/release.md](docs/release.md)。
