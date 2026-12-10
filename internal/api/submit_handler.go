@@ -12,13 +12,16 @@ import (
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/config"
+	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	"github.com/JulyZ0/chiron-desktop/internal/agentgoal"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/evidence"
+	"github.com/JulyZ0/chiron-desktop/internal/gateway"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
+	"github.com/JulyZ0/chiron-desktop/internal/llm"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 	"github.com/redis/go-redis/v9"
 )
@@ -75,6 +78,14 @@ type SubmitHandler struct {
 	sessionMgr *session.Manager
 	eventHub   *broadcast.Hub
 	agentCfg   *config.Config
+	// titleChat 为 nil 时标题走引擎；接上 `(*gateway.Orchestrator).Chat` 后走本地。
+	titleChat gateway.TitleChatFunc
+	// titleModel 提供默认模型名（Go 侧 provider 目录构建出来后注入）。
+	titleModel func() string
+	// steer 是插话队列：本进程有活动运行时才用它（见 HandleSteerLocally）。
+	steer *agent.SteerQueue
+	// localChat 为测试/自检注入的编排器替身；生产中为 nil（走真实编排器）。
+	localChat llm.ChatCaller
 }
 
 func NewSubmitHandler(python *engine.PythonClient, sessionMgr *session.Manager, eventHub *broadcast.Hub, agentCfg *config.Config) *SubmitHandler {
@@ -83,6 +94,7 @@ func NewSubmitHandler(python *engine.PythonClient, sessionMgr *session.Manager, 
 		sessionMgr: sessionMgr,
 		eventHub:   eventHub,
 		agentCfg:   agentCfg,
+		steer:      agent.NewSteerQueue(),
 	}
 }
 
@@ -114,6 +126,13 @@ func (h *SubmitHandler) SubmitApproval(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		BadRequest(w, "unknown decision: "+req.Decision)
+		return
+	}
+	// **本地优先**（P7-4）：本进程持有该会话运行就直接投递，不再绕引擎；
+	// 没有本地运行时才转发——引擎可能仍持有该会话的 runtime。
+	if local := HandleApprovalLocally(req.SessionID, req.ToolCallID, req.UserID,
+		req.RunToken, req.Decision, parseApprovalArguments(req.Arguments), req.Reason); local.Handled {
+		JSON(w, local.Status, APIResponse{Success: true, Data: local.Payload})
 		return
 	}
 	var out map[string]any
@@ -156,6 +175,11 @@ func (h *SubmitHandler) SubmitAnswer(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "answer is required")
 		return
 	}
+	if local := HandleAnswerLocally(req.SessionID, req.ToolCallID, req.UserID,
+		req.RunToken, req.Answer); local.Handled {
+		JSON(w, local.Status, APIResponse{Success: true, Data: local.Payload})
+		return
+	}
 	var out map[string]any
 	if claims := auth.GetClaims(r.Context()); claims != nil {
 		req.UserID = claims.UserID
@@ -188,6 +212,11 @@ func (h *SubmitHandler) SubmitInterrupt(w http.ResponseWriter, r *http.Request) 
 	}
 	if claims := auth.GetClaims(r.Context()); claims != nil {
 		req.UserID = claims.UserID
+	}
+	// **本地优先**（P7-4）：本进程持有运行就直接中止并摘册。
+	if local := HandleInterruptLocally(req.SessionID, req.UserID, req.RunToken); local.Handled {
+		JSON(w, local.Status, APIResponse{Success: true, Data: local.Payload})
+		return
 	}
 	routeCtx := engine.WithRunAffinity(r.Context(), req.SessionID)
 	if rec, ok := engine.RunOwner(routeCtx, req.SessionID); ok {
@@ -223,6 +252,11 @@ func (h *SubmitHandler) SubmitSteer(w http.ResponseWriter, r *http.Request) {
 	}
 	if claims := auth.GetClaims(r.Context()); claims != nil {
 		req.UserID = claims.UserID
+	}
+	// 本地插话：**仅当本进程持有该会话运行**（由 HandleSteerLocally 判定）。
+	if local := HandleSteerLocally(h.steer, req.SessionID, req.Text, "user"); local.Handled {
+		JSON(w, local.Status, APIResponse{Success: true, Data: local.Payload})
+		return
 	}
 	routeCtx := engine.WithRunAffinity(r.Context(), req.SessionID)
 	if rec, ok := engine.RunOwner(routeCtx, req.SessionID); ok {
@@ -581,6 +615,16 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	}
 	if len(workbenchCtx) > 0 {
 		pythonReq["context"] = workbenchCtx
+	}
+
+	// **本地循环**（P7-4，默认关闭）：`CHIRON_GO_AGENT_LOOP=1` 时整轮由 Go 跑完。
+	// 位置刻意放在这里——root / 历史 / llm_config 都已解析完，事件与落库也都有上下文。
+	// 返回 handled 表示这一轮已经结束，不能再转发（否则用户会看到两份回复）。
+	// 返回 non-nil 表示这一轮已由本地循环跑完；`turnResult` 里带着目标判定，
+	// 交给上层既有的 goal 机制决定是否续跑——本地路径与引擎路径在这一点上一致。
+	if res := h.TryLocalTurn(ctx, userID, sessionID, content, turnID, root, histMsgs,
+		llmConfig, goalBefore); res != nil {
+		return res
 	}
 
 	events, err := h.python.RunSSE(ctx, "/v1/agent/submit", pythonReq,

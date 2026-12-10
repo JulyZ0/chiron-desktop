@@ -5,7 +5,7 @@
 //	go run ./internal/shell/webview/_probe                       # 无窗口探测（G5/G6/G8 行为）
 //	PROBE_VISUAL=1 go run ./internal/shell/webview/_probe       # 额外做像素取证（会弹窗）
 //
-// 目的（对应 docs/plans/gaps.md 的 G5/G6/G8）：
+// 目的（对应 docs/plans.md 附录 A 第 5 条）：
 //
 //	P0  主窗口就绪
 //	P1  运行时创建第二个窗口（Wails 无「子视图」API 时的唯一替代路径）

@@ -74,10 +74,47 @@ type RuntimeTarget struct {
 }
 
 // RuntimeTargets 与 runtime-install.cjs:25-52 一致。
-var RuntimeTargets = []RuntimeTarget{
-	{ID: "core", RootName: "runtime", SourcesDir: "desktop-local", Manifest: "pyproject.toml", Lock: "requirements.lock", Label: "本地核心", Entry: "launcher.py"},
-	{ID: "engine", RootName: "engine", SourcesDir: "python-engine", Lock: "requirements.lock", Manifest: "requirements.txt", Label: "AI 引擎", Entry: "main.py"},
-	{ID: "pageindex", RootName: "pageindex", SourcesDir: "pageindex-service", Manifest: "requirements.txt", Label: "知识库索引服务", Entry: "search_api.py"},
+// runtimeTargetMeta 是安装目标相对组件表多出来的信息（清单文件、文案等）。
+//
+// 组件表（`PythonSideComponents`）回答"这个 Python 侧组件在哪个目录、
+// 入口文件是什么"；这张表补上"装它要读哪个依赖清单、界面显示什么名字"。
+// **两边按 ID 对齐**：组件表里没有的 ID 不会生成安装目标。
+var runtimeTargetMeta = map[string]struct {
+	RootName string
+	Manifest string
+	Lock     string
+	Label    string
+	Entry    string
+}{
+	"core":      {RootName: "runtime", Manifest: "pyproject.toml", Lock: "requirements.lock", Label: "本地核心", Entry: "launcher.py"},
+	"pageindex": {RootName: "pageindex", Manifest: "requirements.txt", Label: "知识库索引服务", Entry: "search_api.py"},
+}
+
+// RuntimeTargets 由组件表推导：**删掉组件表里的 engine 一行后，安装目标自动消失**，
+// 不会留下指向不存在目录的安装项。
+var RuntimeTargets = buildRuntimeTargets(PythonSideComponents)
+
+// buildRuntimeTargets 按组件表生成安装目标（纯函数，便于测试）。
+func buildRuntimeTargets(components []PythonSideComponent) []RuntimeTarget {
+	out := make([]RuntimeTarget, 0, len(components))
+	for _, component := range components {
+		meta, ok := runtimeTargetMeta[component.ID]
+		if !ok {
+			// 组件表里有、安装元信息里没有：说明新增组件忘了补元信息。
+			// 直接跳过而不是带默认值塞进去——半成品安装项比没有更难查。
+			continue
+		}
+		out = append(out, RuntimeTarget{
+			ID:         component.ID,
+			RootName:   meta.RootName,
+			SourcesDir: component.SourceDir,
+			Manifest:   meta.Manifest,
+			Lock:       meta.Lock,
+			Label:      meta.Label,
+			Entry:      meta.Entry,
+		})
+	}
+	return out
 }
 
 // ResolveTarget 对应 resolveTarget：空值取 core，未知值报错。
@@ -1126,10 +1163,28 @@ func EnsureRuntime(opt EnsureOptions) (EnsureResult, error) {
 		pythonArg = bundled
 	}
 	if pythonArg == "" {
-		pythonArg = RuntimePythonVersion
+		// P7-1：安装包可以不带 Python 运行时，改为**首次用到时按需下载**
+		// （清单在 resources/runtime-python/runtime-python.json）。
+		// 这样「安装包不依赖 Python」与「知识库仍能用 Python 实现」可以并存。
+		if manifest, ok := RuntimePythonManifestFor(assetRoot); ok {
+			notice(fmt.Sprintf("未随包携带 Python 运行时，开始按需下载 %s（%s）", manifest.Version, manifest.Platform))
+			exe, ensureErr := EnsureRuntimePython(ctx, EnsureRuntimePythonOptions{
+				UserDataDir: opt.UserDataDir,
+				Manifest:    manifest,
+				OnProgress:  runtimePythonProgress(notice),
+			})
+			if ensureErr != nil {
+				return EnsureResult{}, fmt.Errorf("按需下载 Python 运行时失败：%w", ensureErr)
+			}
+			pythonArg = exe
+			notice("按需 Python 运行时已就绪：" + exe)
+		}
 	}
-	if strings.TrimSpace(opt.PythonPath) == "" && bundled == "" {
-		return EnsureResult{}, fmt.Errorf("安装包内缺少 Python 运行时（resources/python-runtime/%s）。这是安装包不完整，请重新安装。", platformKey())
+	if pythonArg == "" {
+		return EnsureResult{}, fmt.Errorf(
+			"安装包既没有 Python 运行时（resources/python-runtime/%s），也没有按需下载清单"+
+				"（resources/runtime-python/runtime-python.json）。请重新安装，或补上其中一项。",
+			platformKey())
 	}
 
 	stage(InstallStages.CreatingVenv,

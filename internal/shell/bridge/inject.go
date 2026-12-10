@@ -15,7 +15,7 @@ import (
 // 做兜底；片段自身幂等，重复注入无副作用。
 //
 // 为什么是动态 import 而不是 <script src>：Wails v3.1.0 的 /wails/runtime.js 是 ES module
-// （文件末尾有 export{}），只能用 import() 或 type="module" 加载；实测（见 docs/plans/03-bridge.md
+// （文件末尾有 export{}），只能用 import() 或 type="module" 加载；实测（见 docs/plans.md 附录 A 第 3 条
 // 「实测」小节）它是 Wails 自己的 asset 中间件在 handler 之前拦下的，因此我们的
 // configInjector 不会看到这个请求。
 
@@ -120,7 +120,7 @@ func (r *Registry) Snippet(cfg Config) (string, error) {
 
 // jsPrelude 是运行时胶水：懒加载 /wails/runtime.js、位置参数、事件订阅。
 //
-// 三点实测依据（docs/plans/03-bridge.md「实测」）：
+// 三点实测依据（docs/plans.md 附录 A 第 3 条）：
 //   - 调用形式是 Call.ByName(<pkgPath>.<Type>.<Method>, ...args)，与
 //     `wails3 generate bindings -names` 生成的代码逐字一致；
 //   - 事件订阅是 Events.On(name, cb) → 返回取消函数，回调收到 { name, data, sender }；

@@ -1,6 +1,6 @@
 // Package gatewaybridge 把 internal/api 的 handler 树在进程内复用，替代本地 HTTP 往返。
 //
-// 三档设计见 docs/plans/04-gateway.md：
+// 三档设计见 docs/plans.md 附录 A 第 3 条：
 //   - Do          整包请求（466 条普通路由）
 //   - DoStream(C) 流式请求（27 条不能整包缓冲的路由）
 //   - SSE / 101   不走桥，必须报错（见 ErrStreaming / ErrUpgrade）

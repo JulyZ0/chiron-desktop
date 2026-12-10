@@ -367,7 +367,7 @@ def _session_hint(status: int | None) -> str:
     if status == 405:
         return (
             "该网关没有注册 POST /v1/auth/session（LOCAL_BOOTSTRAP 未开）——"
-            "常见于连到了源码态 `python run.py start` 的开发栈，而不是桌面本地栈"
+            "常见于连到了源码态 `make run`（go run ./cmd/chiron）的开发栈，而不是桌面本地栈"
         )
     if status == 500:
         return "服务端 500：看引擎/网关日志与数据库是否可迁移（owner 账号由 ensureLocalOwner 幂等建）"

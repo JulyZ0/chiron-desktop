@@ -1,7 +1,7 @@
 // Package gatewaybridge 把 internal/api 的整棵 HTTP handler 树搬到进程内调用，
 // 本地模式因此不必监听任何 TCP 端口（remote 模式仍走老路 ListenAndServe）。
 //
-// 这个包只有桥，没有别的。三条实测约束来自 docs/plans/inventory-gateway.md：
+// 这个包只有桥，没有别的。三条实测约束见 docs/plans.md 附录 A 第 1 条：
 //
 //  1. handler 树只能构建一次 —— Bridge 只持有别人建好的 http.Handler，绝不自己建。
 //     NewGatewayRouter 构建即产生 8 处副作用，且 ServeMux 对重复 pattern 会 panic。

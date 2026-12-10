@@ -1,7 +1,7 @@
 // Package device 是 Electron 2d 组的 Go 落点：设备身份与设备桥、项目根白名单、
 // 打开路径判定、数据目录 ACL 收口，以及替代网关唯一一条 WebSocket 的设备文件服务。
 //
-// 设计约束（来自 docs/plans/02-shell.md 与 inventory-ipc.md）：
+// 设计约束（见 docs/plans.md 附录 A）：
 //   - 组内自洽：只 import internal/shell/secure 的跨组缝（ApplyHardenResult 等），
 //     不 import 其它 2x 组；2e 的 browser op 通过注入钩子接，不在这里实现；
 //   - 平台差异用 `_windows.go` / `_other.go` 分文件，不用运行时 if 做能力判断；

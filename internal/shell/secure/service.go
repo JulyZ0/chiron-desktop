@@ -1,7 +1,7 @@
 // Package secure 是 Electron 2c 组的 Go 落点：凭据、令牌、双因子、系统生物识别、
 // 设备身份、敏感目录闸门与运行模式切换。
 //
-// 设计约束（来自 docs/plans/02-shell.md 与 inventory-ipc.md）：
+// 设计约束（见 docs/plans.md 附录 A）：
 //   - 组内自洽：不 import 其它 shell 包；跨组需要的缝通过导出方法交给聚合层
 //   - 平台差异用 `_windows.go` / `_other.go` 分文件，不用运行时 if 做能力判断
 //   - 不做字符串白名单：Service 绑定本身就是能力边界（inventory A2）

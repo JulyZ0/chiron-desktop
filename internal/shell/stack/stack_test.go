@@ -288,7 +288,7 @@ func TestEngineFailureReversesToLauncher(t *testing.T) {
 	if err == nil {
 		t.Fatal("引擎崩溃时 Start 应当返回错误")
 	}
-	if !strings.Contains(err.Error(), "python-engine 未能启动") {
+	if !strings.Contains(err.Error(), "引擎未能启动") {
 		t.Fatalf("错误文本不对：%v", err)
 	}
 	trace := instance.Trace()

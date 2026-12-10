@@ -283,16 +283,17 @@ func CheckpointGcHandler(python *engine.PythonClient) http.HandlerFunc {
 			}
 		}
 
-		payload := map[string]interface{}{
-			"roots":          roots,
-			"retention_days": retention,
-			"dry_run":        dryRun,
-		}
-		var result map[string]interface{}
-		if err := python.PostJSON(r.Context(), "/v1/internal/checkpoints/gc", payload, &result); err != nil {
-			slog.Warn("checkpoint gc failed", "error", err)
-			JSON(w, http.StatusConflict, APIResponse{
-				Success: false, Error: err.Error(), Code: CodeRequestFailed,
+		// **本地执行**：决策与文件操作都在 agent 包里，Python 不再参与。
+		// 之前这里是转发调用；plan_digest 校验等保护逻辑保持不动。
+		result, status, message := CheckpointGcLocal(r.Context(), checkpointGcRequest{
+			Roots:         roots,
+			RetentionDays: retention,
+			DryRun:        &dryRun,
+		})
+		if status != http.StatusOK {
+			slog.Warn("checkpoint gc failed", "status", status, "message", message)
+			JSON(w, status, APIResponse{
+				Success: false, Error: message, Code: CodeRequestFailed,
 			})
 			return
 		}

@@ -3,9 +3,6 @@ package api
 import (
 	"context"
 	"encoding/base64"
-	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/market"
@@ -15,56 +12,27 @@ type engineDocumentFetcher struct {
 	py *engine.PythonClient
 }
 
-type fetchResponse struct {
-	OK          bool   `json:"ok"`
-	Body        string `json:"body"`
-	SHA256      string `json:"sha256"`
-	ContentType string `json:"content_type"`
-	Bytes       int    `json:"bytes"`
-	Error       string `json:"error"`
-	Detail      string `json:"detail"`
-	MaxBytes    int    `json:"max_bytes"`
-}
-
+// FetchDocument 抓取市场文档。
+//
+// **本地实现**（P7-3）：SSRF 校验、手动跟随重定向、双重大小限制都在
+// `market_fetch_local.go` 里，不再经由引擎。`py` 字段保留只为兼容既有
+// 构造点（`engineDocumentFetcher{py: py}`），不再被使用。
 func (f engineDocumentFetcher) FetchDocument(ctx context.Context, url string, maxBytes int) ([]byte, error) {
-	if f.py == nil {
-		return nil, market.NewSourceError("source_unreachable", "engine client unavailable")
-	}
 	if maxBytes <= 0 || maxBytes > market.MaxDocumentBytes {
 		maxBytes = market.MaxDocumentBytes
 	}
 
-	var resp fetchResponse
-	err := f.py.PostJSON(ctx, "/v1/internal/market/fetch", map[string]any{
-		"url":       url,
-		"max_bytes": maxBytes,
-	}, &resp)
-	if err != nil {
-		return nil, classifyEngineFetchError(err)
-	}
-	if !resp.OK {
-		if resp.Error == "" {
-			return nil, market.NewSourceError("source_unreachable", resp.Detail)
+	result := FetchMarketDocument(ctx, url, maxBytes)
+	if !result.OK {
+		code := result.Error
+		if code == "" {
+			code = "source_unreachable"
 		}
-		return nil, market.NewSourceError(resp.Error, resp.Detail)
+		return nil, market.NewSourceError(code, result.Detail)
 	}
-
-	raw, decErr := base64.StdEncoding.DecodeString(resp.Body)
+	raw, decErr := base64.StdEncoding.DecodeString(result.Body)
 	if decErr != nil {
-		return nil, market.NewSourceError("source_invalid", "engine returned undecodable body")
+		return nil, market.NewSourceError("source_invalid", "undecodable body")
 	}
 	return raw, nil
-}
-
-func classifyEngineFetchError(err error) error {
-	msg := strings.ToLower(err.Error())
-	switch {
-	case errors.Is(err, context.DeadlineExceeded),
-		strings.Contains(msg, "deadline exceeded"),
-		strings.Contains(msg, "timeout"):
-		return market.NewSourceError("source_timeout", err.Error())
-	case strings.Contains(msg, "400"), strings.Contains(msg, "422"):
-		return market.NewSourceError("source_invalid", err.Error())
-	}
-	return market.NewSourceError("source_unreachable", fmt.Sprintf("engine fetch failed: %.200s", err.Error()))
 }

@@ -199,6 +199,10 @@ func TestBuildGatewayEnv(t *testing.T) {
 			t.Fatalf("%s = %q，期望 %q", key, env[key], value)
 		}
 	}
+	// **Playwright 不再注入**：浏览器能力改由扩展实现，安装包也不再打包浏览器。
+	if got := env["PLAYWRIGHT_BROWSERS_PATH"]; got != "" {
+		t.Fatalf("不该再注入 PLAYWRIGHT_BROWSERS_PATH，实际 %q", got)
+	}
 
 	// 注入的 env 优先：BIND_HOST / 超时 / LOCAL_BOOTSTRAP 都不该被覆盖。
 	env, err = BuildGatewayEnv(info, GatewayEnvOptions{
@@ -270,8 +274,9 @@ func TestBuildEngineEnv(t *testing.T) {
 		"CHIRON_RESOURCES_DIR":              resources,
 		"SKILL_STORE_PATH":                  filepath.Join(dataDir, "skills"),
 		"LOG_DIR":                           filepath.Join(dataDir, "logs"),
-		"PLAYWRIGHT_BROWSERS_PATH":          filepath.Join(resources, "playwright-browsers", resourcePlatformKey()),
-		"CHIRON_ZCODE_PLUGINS_PATH":         filepath.Join(resources, "zcode-plugins"),
+		// Playwright 已移除：残留目录只作为"历史遗留"标记，不再注入浏览器路径。
+		"CHIRON_LEGACY_PLAYWRIGHT_DIR": filepath.Join(resources, "playwright-browsers"),
+		"CHIRON_ZCODE_PLUGINS_PATH":    filepath.Join(resources, "zcode-plugins"),
 	}
 	for key, value := range want {
 		if env[key] != value {

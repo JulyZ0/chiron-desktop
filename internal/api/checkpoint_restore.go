@@ -248,6 +248,17 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 		if loc.Provider == smProviderClient {
 			forward["root"] = root
 		}
+		if v, ok := body["backend"]; ok {
+			forward["backend"] = v
+		}
+		if v, ok := body["skip_backup"]; ok {
+			forward["skip_backup"] = v
+		}
+		// pre-restore 备份需要知道"这是哪个会话/工作区"。
+		if loc.Provider != smProviderClient {
+			forward["session_id"] = kbText(body["session_id"])
+			forward["workspace_id"] = kbText(body["workspace_id"])
+		}
 		if v, ok := body["allow_delete"]; ok {
 			forward["allow_delete"] = v
 		}
@@ -255,23 +266,33 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 			forward["paths"] = v
 		}
 
+		// **plain 后端走本地还原**（P7-3）：DB 清单 + 意图文件 + 文件写删都在 Go。
+		// git 后端本地实现会明确返回 not_supported，此时回退引擎转发。
 		var result map[string]interface{}
-		restoreOpts := []engine.RequestOption{
-			engine.WithRequestTimeout(30 * time.Minute),
-			engine.WithoutRetry(),
+		localOpts := RestoreLocalOptions{
+			CheckpointID: cid,
+			Backend:      stringOf(forward["backend"]),
+			Root:         stringOf(forward["root"]),
+			AllowDelete:  boolValueOf(forward["allow_delete"]),
+			Paths:        restorePathList(forward["paths"]),
+			SkipBackup:   boolValueOf(forward["skip_backup"]),
+			// 身份与工作区：pre-restore 备份要按它们写检查点行。
+			SessionID:   stringOf(forward["session_id"]),
+			WorkspaceID: stringOf(forward["workspace_id"]),
+			TenantID:    tenantStr(claims.TenantID),
+			UserID:      claims.UserID,
 		}
-		restoreCtx, restoreCancel := context.WithTimeout(
-			context.WithoutCancel(r.Context()), 30*time.Minute,
-		)
-		defer restoreCancel()
-		if err := python.PostJSON(restoreCtx, "/v1/checkpoints/restore", forward, &result, restoreOpts...); err != nil {
-			slog.Warn("checkpoint restore failed", "id", cid, "error", err)
+		local := RestoreCheckpointLocal(r.Context(), localOpts)
+		if local.Status == http.StatusOK {
+			result = local.Payload
+		} else {
+			slog.Warn("checkpoint restore failed (local)", "id", cid, "code", local.Code, "error", local.Error)
 			db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "checkpoint.restore.failed",
 				"project_checkpoints:"+cid, "", remoteIP(r),
-				map[string]any{"checkpoint_id": cid, "error": "restore failed"})
-			JSON(w, http.StatusConflict, APIResponse{
+				map[string]any{"checkpoint_id": cid, "error": local.Code})
+			JSON(w, local.Status, APIResponse{
 				Success: false,
-				Error:   err.Error(),
+				Error:   local.Error,
 				Code:    CodeRequestFailed,
 			})
 			return
@@ -403,17 +424,21 @@ func rollbackClientMirror(ctx context.Context, python *engine.PythonClient, resu
 		return errors.New("pre-restore checkpoint is incomplete")
 	}
 	id := checkpointID(sessionID, int64(seq), kind, repoKey)
-	opts := []engine.RequestOption{
-		engine.WithRequestTimeout(30 * time.Minute),
-		engine.WithoutRetry(),
+	// **本地回滚**（P7-3）：两条后端都能还原了，回滚不再绕引擎。
+	// 回滚必须 `AllowDelete`（把还原时新增的文件收回）且 `SkipBackup`
+	// （否则每次回滚都再拍一张快照，无限套娃）。
+	// `python` 参数保留只为不改调用方签名。
+	_ = python
+	restore := RestoreCheckpointLocal(ctx, RestoreLocalOptions{
+		CheckpointID: id,
+		Root:         root,
+		AllowDelete:  true,
+		SkipBackup:   true,
+	})
+	if restore.Status != http.StatusOK {
+		return errors.New("rollback restore failed: " + restore.Error)
 	}
-	var out map[string]interface{}
-	return python.PostJSON(ctx, "/v1/checkpoints/restore", map[string]interface{}{
-		"checkpoint_id": id,
-		"root":          root,
-		"allow_delete":  true,
-		"skip_backup":   true,
-	}, &out, opts...)
+	return nil
 }
 
 func toAnySlice(v interface{}) []interface{} {

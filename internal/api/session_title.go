@@ -7,6 +7,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
+	"github.com/JulyZ0/chiron-desktop/internal/gateway"
 )
 
 const (
@@ -16,7 +17,13 @@ const (
 )
 
 func (h *SubmitHandler) maybeGenerateTitle(parent context.Context, sessionID, userID, firstUserMessage, model string) {
-	if h == nil || h.sessionMgr == nil || h.python == nil || sessionID == "" {
+	if h == nil || h.sessionMgr == nil || sessionID == "" {
+		return
+	}
+	// 两条路：优先 Go 本地的标题生成（P7-3），没接线时回退引擎。
+	// 回退不是"兜底凑合"——在 gateway 的编排器还没在 Go 侧构造出来之前，
+	// 这是让功能保持可用的唯一办法。
+	if h.titleChat == nil && h.python == nil {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), autoTitleTimeout)
@@ -40,18 +47,36 @@ func (h *SubmitHandler) maybeGenerateTitle(parent context.Context, sessionID, us
 		}
 	}
 
-	body := map[string]string{
-		"user_message":      truncateTitleRunes(firstUserMessage, autoTitleInputRunes),
-		"assistant_message": truncateTitleRunes(assistant, autoTitleInputRunes),
-		"model":             strings.TrimSpace(model),
+	title := ""
+	if h.titleChat != nil {
+		defaultModel := ""
+		if h.titleModel != nil {
+			defaultModel = h.titleModel()
+		}
+		result, genErr := gateway.GenerateSessionTitle(ctx, h.titleChat, defaultModel,
+			gateway.TitleRequest{
+				UserMessage:      firstUserMessage,
+				AssistantMessage: assistant,
+				Model:            model,
+			})
+		if genErr != nil {
+			return
+		}
+		title = result.Title
+	} else {
+		body := map[string]string{
+			"user_message":      truncateTitleRunes(firstUserMessage, autoTitleInputRunes),
+			"assistant_message": truncateTitleRunes(assistant, autoTitleInputRunes),
+			"model":             strings.TrimSpace(model),
+		}
+		var resp struct {
+			Title string `json:"title"`
+		}
+		if err := h.python.PostJSON(ctx, "/v1/internal/session/title", body, &resp); err != nil {
+			return
+		}
+		title = strings.TrimSpace(resp.Title)
 	}
-	var resp struct {
-		Title string `json:"title"`
-	}
-	if err := h.python.PostJSON(ctx, "/v1/internal/session/title", body, &resp); err != nil {
-		return
-	}
-	title := strings.TrimSpace(resp.Title)
 	if title == "" || title == current.Title {
 		return
 	}

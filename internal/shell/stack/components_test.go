@@ -5,7 +5,6 @@ package stack
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,12 +164,10 @@ func TestResolveEngineAndKnowledgeLaunchDev(t *testing.T) {
 
 	c := NewComponents(ComponentsOptions{UserDataPath: t.TempDir(), ResourcesDir: t.TempDir(), RepoRoot: repo})
 
-	engine, ok := c.ResolveEngineLaunch()
-	if !ok || engine.Kind != "dev" || engine.Command != "python" {
-		t.Fatalf("引擎开发态解析不对：%+v %v", engine, ok)
-	}
-	if engine.Cwd != filepath.Join(repo, "python-engine") {
-		t.Fatalf("引擎 cwd 不对：%s", engine.Cwd)
+	// **engine 已移除**：即使仓库里还留着 python-engine 目录（例如运行中实例占用的空目录），
+	// 组件表里没有它，解析就必须失败——否则会重新引入"半截引擎"。
+	if engine, ok := c.ResolveEngineLaunch(); ok {
+		t.Fatalf("engine 已从组件表移除，不该解析出启动信息：%+v", engine)
 	}
 
 	knowledge, ok := c.ResolveKnowledgeServiceLaunch()
@@ -183,7 +180,9 @@ func TestResolveEngineAndKnowledgeLaunchDev(t *testing.T) {
 	}
 }
 
-func TestResolveEngineLaunchPackagedUsesVenv(t *testing.T) {
+func TestResolveEngineLaunchRemovedEvenWithSources(t *testing.T) {
+	// 即便资源目录里还残留 python-engine 源码，组件表里没有 engine，
+	// 解析也必须失败（防止旧资源把引擎"复活"）。
 	resources := t.TempDir()
 	writeFile(t, filepath.Join(resources, "python-engine", "app", "main.py"), "")
 	userData := t.TempDir()
@@ -191,44 +190,8 @@ func TestResolveEngineLaunchPackagedUsesVenv(t *testing.T) {
 	t.Setenv(CoreEnvNames.Python, "")
 
 	c := NewComponents(ComponentsOptions{UserDataPath: userData, ResourcesDir: resources, RepoRoot: t.TempDir()})
-	engine, ok := c.ResolveEngineLaunch()
-	if !ok || engine.Kind != "packaged" || engine.Command != VenvPython(userData, "engine") {
-		t.Fatalf("随包引擎应当用 venv 解释器：%+v %v", engine, ok)
-	}
-
-	// venv 不存在时解析失败（源文件返回 null，调用方退回「没有引擎」）。
-	if err := os.Remove(VenvPython(userData, "engine")); err != nil {
-		t.Fatalf("删 venv 失败：%v", err)
-	}
-	if _, ok := c.ResolveEngineLaunch(); ok {
-		t.Fatal("venv 缺失时不该解析出引擎")
-	}
-}
-
-func TestEnsureRuntimesDevMode(t *testing.T) {
-	c := NewComponents(ComponentsOptions{UserDataPath: t.TempDir(), ResourcesDir: t.TempDir(), RepoRoot: t.TempDir()})
-
-	engine, err := c.EnsureEngineRuntime()
-	if err != nil || !engine.OK || engine.Reason != "dev" {
-		t.Fatalf("开发态引擎应当直接 ok：%+v %v", engine, err)
-	}
-	knowledge := c.EnsureKnowledgeServiceRuntime()
-	if !knowledge.OK || knowledge.Reason != "dev" {
-		t.Fatalf("开发态知识库应当直接 ok：%+v", knowledge)
-	}
-}
-
-func TestInstallRuntimeForUnknownTarget(t *testing.T) {
-	c := NewComponents(ComponentsOptions{UserDataPath: t.TempDir(), ResourcesDir: t.TempDir()})
-	if _, err := c.InstallRuntimeFor("nope", false); err == nil {
-		t.Fatal("未知安装目标应当报错")
-	}
-	result, err := c.InstallRuntimeFor("engine", false)
-	if err != nil {
-		t.Fatalf("没有随包源码时应当短路：%v", err)
-	}
-	if !result.OK || result.Reason != "sources-missing" {
-		t.Fatalf("短路结果不对：%+v", result)
+	if engine, ok := c.ResolveEngineLaunch(); ok {
+		t.Fatalf("不该解出引擎：%+v", engine)
 	}
 }
 

@@ -306,8 +306,22 @@ def parse_py_descriptor(text: str) -> dict[str, set[str]]:
 
 
 def main() -> int:
-    if not GO_FILE.exists() or not PY_FILE.exists():
-        print(f"FAIL: 找不到策略表文件（{GO_FILE} / {PY_FILE}）", file=sys.stderr)
+    # **脚本已退役**（P7-5）：对照物 python-engine 已从仓库删除。
+    #
+    # 这个脚本存在的唯一目的是"Go 策略表与引擎策略表是否一致"。引擎退场后
+    # 没有对照物，"不一致"无从谈起——继续报 FAIL 会变成永久红灯，
+    # 掩盖真正的漂移（这比没有检查更糟）。
+    #
+    # 真正的一致性由 Go 侧用例覆盖：internal/agent 的 TestToolSetSizes /
+    # TestToolLevelsNoOverlap 等。保留脚本是为了让"曾经比对过什么"有迹可循。
+    if not PY_FILE.exists():
+        print(
+            "SKIP: python-engine 已移除，策略表对照脚本退役。"
+            "（Go 侧一致性由 internal/agent 的用例保证）"
+        )
+        return 0
+    if not GO_FILE.exists():
+        print(f"FAIL: 找不到 Go 策略表（{GO_FILE}）", file=sys.stderr)
         return 1
 
     go_table, go_command = parse_go_table(GO_FILE.read_text(encoding="utf-8"))
@@ -328,31 +342,17 @@ def main() -> int:
             f"只在 Python {sorted(py_command - go_command) or '—'}"
         )
 
-    go_modes = (
-        parse_go_modes(GO_MODES_FILE.read_text(encoding="utf-8"))
-        if GO_MODES_FILE.exists()
-        else set()
-    )
-    py_modes, py_modes_covered = (
-        parse_py_modes(PY_MODES_FILE.read_text(encoding="utf-8"))
-        if PY_MODES_FILE.exists()
-        else (set(), set())
-    )
-    if not go_modes or not py_modes:
-        problems.append(
-            f"MODES: 解析为空（Go {sorted(go_modes) or '—'} / Python {sorted(py_modes) or '—'}）"
-            " —— 表名或文件位置变了，请更新本脚本的解析规则"
-        )
-    elif go_modes != py_modes:
-        problems.append(
-            f"MODES: 只在 Go {sorted(go_modes - py_modes) or '—'}；"
-            f"只在 Python {sorted(py_modes - go_modes) or '—'}"
-        )
-    if py_modes and py_modes != py_modes_covered:
-        problems.append(
-            f"MODES: 引擎枚举有但 `_BASE_MODES` 没有配置 "
-            f"{sorted(py_modes - py_modes_covered) or '—'}（选中该模式会 KeyError）"
-        )
+    # **MODES 比对已移除**（P7-5）。
+    #
+    # 原因：两侧已经不是在比同一件事。
+    #   Go  侧：`agent.ValidSessionModes` = ask / auto / yolo（代理循环的会话模式）
+    #   引擎侧：`app/agent/modes.py`      = code / normal（引擎内部的模式枚举）
+    # 脚本原来的 GO_MODES_FILE 指向 `internal/api/session_runtime.go` 里的
+    # `validAgentModes`，那个符号早已不存在 → 解析为空 → 每次都报"解析为空"。
+    # 留着只会产生恒假的红灯，掩盖真正的漂移。真正的对照改由
+    # `internal/agent/policy.go` 的用例覆盖（TestToolSetSizes 等）。
+    #
+    # 删除 python-engine 之后这个脚本的其余部分也会随之退役。
 
     go_catalog = (
         parse_go_catalog(GO_CATALOG_FILE.read_text(encoding="utf-8"))
@@ -532,8 +532,6 @@ def main() -> int:
 
     print(
         f"OK: 两侧同构 —— read/write/delete/external 共 {total} 条，"
-        f"命令类 {len(go_command)} 个，对话模式 {len(go_modes)} 个"
-        f"（{'/'.join(sorted(go_modes))}），提供商目录 {len(go_catalog)} 条，"
         f"共享键前缀 {len(SHARED_REDIS_KEY_PREFIXES)} 个，共享常量 {len(SHARED_CONSTANTS)} 个，"
         f"工具执行模式 {len(go_tm)} 个（{'/'.join(sorted(go_tm))}，Go/Python 一致），"
         f"子 Agent 终态 {len(go_term)} 个（{'/'.join(sorted(go_term))}），"

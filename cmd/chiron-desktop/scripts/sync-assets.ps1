@@ -16,7 +16,11 @@ if (-not (Test-Path $sourceIndex)) {
 New-Item -ItemType Directory -Force -Path $target | Out-Null
 
 # /MIR 镜像（含删除陈旧文件），/NFL /NDL /NJH /NJS /NC /NS /NP 保持输出干净。
+# 之后删掉 .br/.gz：桌面壳不读预压缩副本（内嵌资源由 WebView2 直接读原文件），
+# 只有 HTTP 网关会用到，而网关读的是 frontend-vue/dist。这一步给内嵌产物省下
+# 约 16 MB（robocopy 的 /XF 对镜像模式不生效，所以在同步后显式删）。
 robocopy $source $target /MIR /NFL /NDL /NJH /NJS /NC /NS /NP | Out-Null
+Get-ChildItem $target -Recurse -File -Include '*.br','*.gz','*.map' | Remove-Item -Force -ErrorAction SilentlyContinue
 $code = $LASTEXITCODE
 # robocopy 退出码：0-7 是成功（有/无复制），>=8 才是失败。
 if ($code -ge 8) {

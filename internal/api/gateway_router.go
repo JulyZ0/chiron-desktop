@@ -20,6 +20,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/im"
 	imfactory "github.com/JulyZ0/chiron-desktop/internal/im/factory"
+	"github.com/JulyZ0/chiron-desktop/internal/llm"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
@@ -249,6 +250,39 @@ func NewGatewayRouter(
 
 	submitHandler := NewSubmitHandler(pythonClient, sessionMgr, eventHub, cfg)
 
+	// 标题生成：优先 Go 本地（P7-3），没配 provider 时保持走引擎。
+	// 失败只记一行日志——标题是增强功能，不该拦住启动。
+	if built, buildErr := llm.BuildFromEnv(llm.EnvBuildOptions{AppSecret: cfg.AppSecret}); buildErr != nil {
+		slog.Info("session title: 本地生成未启用（保持走引擎）", "reason", buildErr.Error())
+	} else {
+		if chat, modelFn, ok := llm.TitleRuntime(built.Orchestrator, nil); ok {
+			submitHandler.titleChat = chat
+			submitHandler.titleModel = modelFn
+			slog.Info("session title: 已切到 Go 本地生成", "detail", llm.DescribeBuild(built))
+			// **P7-5 第 0 步：只报告就绪度，不自动切默认。**
+			//
+			// 为什么不自动切：自检能验证"结构齐备"（编排器对象、工具目录、工作区、
+			// 干跑），但**验证不了 provider 真有 key**——编排器对象在无 key 时照样存在，
+			// 真正的失败发生在第一次模型调用。自动切会把首启用户的第一次对话变成报错。
+			//
+			// 所以：默认值仍由 `CHIRON_GO_AGENT_LOOP` 控制；启动时把自检结论写进日志，
+			// 让运维/用户在切换前有可读的依据。
+			submitHandler.LogAgentLoopReadiness("")
+		}
+		// 上下文压缩：同源（一个模型调用 + 字符串处理）。模型名缺失时
+		// CondenseSummarizer 返回 nil，压缩自动保持走引擎。
+		if summarizer := llm.CondenseSummarizer(built.Orchestrator, func() string {
+			_, modelFn, ok := llm.TitleRuntime(built.Orchestrator, nil)
+			if !ok {
+				return ""
+			}
+			return modelFn()
+		}); summarizer != nil {
+			SetLocalCondense(summarizer)
+			slog.Info("context condense: 已切到 Go 本地压缩")
+		}
+	}
+
 	pluginHandler := NewPluginHandler(cfg, authenticator, pythonClient)
 	zcodePluginsHandler := NewZcodePluginsHandler()
 
@@ -325,7 +359,7 @@ func NewGatewayRouter(
 	gitCredHandler := NewGitCredentialHandler(cfg.AppSecret)
 	gitCredHandler.RegisterRoutes(mux, authMW, rlMW)
 	NewProjectGitDeliveryHandler(gitCredHandler, pythonClient).RegisterRoutes(mux, authMW, rlMW)
-	registerProxyRoutes(mux, authMW, rlMW, kbRateMW, pythonClient, userSem)
+	registerProxyRoutes(mux, authMW, rlMW, kbRateMW, pythonClient, userSem, fileStore)
 	registerDesktopRoutes(mux, authMW, rlMW, pythonClient)
 	mux.Handle("POST /v1/audio/transcribe", authMW(rlMW(AudioTranscribeHandler(pythonClient))))
 	mux.Handle("GET /v1/audio/availability", authMW(rlMW(AudioAvailabilityHandler(pythonClient))))
@@ -383,7 +417,7 @@ func NewGatewayRouter(
 	marketHandler := NewMarketHandler(marketSvc)
 	marketHandler.RegisterRoutes(mux, authMW, rlMW)
 
-	NewMarketInstallHandler(marketSvc, pythonClient, pluginHandler, cfg).
+	NewMarketInstallHandler(marketSvc, pythonClient, pluginHandler, cfg, fileStore).
 		RegisterRoutes(mux, authMW, rlMW)
 
 	registerAdminRoutes(mux, authMW, rlMW, adminHandler, pythonClient)

@@ -393,15 +393,19 @@ func DepsSnapshotPath(root, snapshotID string) (string, error) {
 }
 
 // DepsSnapshotMeta 是快照的元信息。
+//
+// **JSON 键名与 Python 的 `snapshot_meta()` 逐字对齐**：这份结构直接进
+// 响应体（`GET /snapshots` 的 `snapshots`、`POST /snapshots` 的
+// `snapshot`），字段名错一个字符，前端的快照列表就是空白。
 type DepsSnapshotMeta struct {
-	ID           string
-	CreatedAt    float64
-	CreatedAtISO string
-	Trigger      string
-	Label        string
-	PackageCount int
-	Python       string
-	Storage      string
+	ID           string  `json:"id"`
+	CreatedAt    float64 `json:"created_at"`
+	CreatedAtISO string  `json:"created_at_iso"`
+	Trigger      string  `json:"trigger"`
+	Label        string  `json:"label"`
+	PackageCount int     `json:"package_count"`
+	Python       string  `json:"python"`
+	Storage      string  `json:"storage"`
 }
 
 // BuildDepsSnapshotMeta 从快照文档里取元信息。

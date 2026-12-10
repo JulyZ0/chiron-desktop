@@ -4,9 +4,10 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
@@ -120,26 +121,17 @@ func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
 			}
 		}
 
-		forward := map[string]interface{}{
-			"checkpoint_id": cid,
-			"mode":          mode,
-			"paths":         body.Paths,
-		}
-		if loc.Provider == smProviderClient {
-			forward["root"] = root
-		}
+		// **本地执行**（P7-3）：plain 检查点没有 git 索引，直接 409。
 		var result map[string]interface{}
-		if err := python.PostJSON(r.Context(), "/v1/checkpoints/index", forward, &result,
-			engine.WithRequestTimeout(2*time.Minute), engine.WithoutRetry()); err != nil {
-			slog.Warn("checkpoint index failed", "id", cid, "error", err)
+		indexResult, indexErr := runCheckpointIndexLocal(r.Context(), cid, mode, body.Paths, root)
+		if indexErr != nil {
+			slog.Warn("checkpoint index failed (local)", "id", cid, "error", indexErr)
 			JSON(w, http.StatusConflict, APIResponse{
-				Success: false, Error: err.Error(), Code: CodeRequestFailed,
+				Success: false, Error: indexErr.Error(), Code: CodeRequestFailed,
 			})
 			return
 		}
-		if result == nil {
-			result = map[string]interface{}{}
-		}
+		result = indexResult.Dict()
 		db.AuditLog(r.Context(), claims.UserID, claims.TenantID, "checkpoint.index",
 			"project_checkpoints:"+cid, "", remoteIP(r),
 			map[string]any{"checkpoint_id": cid, "mode": mode, "paths": len(body.Paths)})
@@ -183,16 +175,20 @@ func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
 			NotFound(w, "checkpoint not found")
 			return
 		}
-		var result map[string]interface{}
-		if err := python.PostJSON(r.Context(), "/v1/checkpoints/patch",
-			map[string]interface{}{"checkpoint_id": cid, "sha": sha},
-			&result, engine.WithRequestTimeout(30*time.Second)); err != nil {
+		// **本地读取**（P7-3）：补丁库布局与 `PutIndexPatch` 同源，
+		// 所以本地写出的补丁本地一定读得回来。
+		data := agent.GetIndexPatch(filepath.Join(checkpointStateDir(), "patches"), cid, sha)
+		if data == nil {
 			JSON(w, http.StatusNotFound, APIResponse{
 				Success: false, Error: "checkpoint patch not found", Code: CodeNotFound,
 			})
 			return
 		}
-		OK(w, result)
+		OK(w, map[string]any{
+			"sha":   sha,
+			"bytes": len(data),
+			"text":  string(data),
+		})
 	}
 }
 

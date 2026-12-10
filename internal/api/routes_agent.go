@@ -42,6 +42,10 @@ func registerAgentRoutes(
 	mux.Handle("POST /v1/agent/sessions/{session_id}/recover",
 		authMW(rlMW(http.HandlerFunc(submitHandler.RecoverSession))))
 
+	// 灰度自检：回答"现在打开 CHIRON_GO_AGENT_LOOP 会怎样"。只读，不写库。
+	mux.Handle("GET /v1/agent/loop/selftest",
+		authMW(rlMW(http.HandlerFunc(submitHandler.AgentLoopSelfCheckHandler()))))
+
 	if pythonClient != nil {
 		mux.Handle("GET /v1/agent/output-controls",
 			authMW(rlMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

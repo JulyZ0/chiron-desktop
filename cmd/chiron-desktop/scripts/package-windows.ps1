@@ -1,0 +1,169 @@
+﻿# 装配 Windows 安装包（内含 PostgreSQL 与 Redis）。
+#
+# 用法（在仓库根执行）：
+#   powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
+#
+# 需要：
+#   makensis（scoop install nsis）
+#   cmd/chiron-desktop/bin/chiron-desktop.exe（先跑 wails3 task build:release）
+#   PostgreSQL 二进制目录（见 -PGDir / CHIRON_PG_PACK_DIR；形如 pginstall，含 bin/share/lib）
+#
+# 产物：<repo>/dist/Chiron-Desktop-Setup-<version>.exe
+#
+# 设计取舍：
+#   - 载荷目录固定在 tmp/package/stage（已 gitignore），构建可重复
+#   - PG 二进制不进仓库（53 MB），由参数或环境变量指定来源
+#   - 每个资源块缺失时**报错而不是跳过**：半个安装包比没有安装包更难查
+param(
+    [string]$Version = "",
+    [string]$PGDir = $env:CHIRON_PG_PACK_DIR,
+    [string]$RedisDir = "",
+    [switch]$SkipFrontendCheck,
+    # 纯 Go 验证包：不带 python-engine / python-runtime / uv（P7-5 第 3 步）
+    [switch]$GoOnly
+)
+
+$ErrorActionPreference = 'Stop'
+
+# 脚本在 cmd/chiron-desktop/scripts 下，往上四级才是仓库根。
+$repoRoot = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSCommandPath)))
+$desktopDir = Join-Path $repoRoot 'cmd\chiron-desktop'
+$stage = Join-Path $repoRoot 'tmp\package\stage'
+$outDir = Join-Path $repoRoot 'dist'
+
+if (-not $Version) {
+    $Version = (Get-Date -Format 'yyyy.MM.dd')
+}
+
+function Fail($message) { throw "package-windows: $message" }
+
+# ---------- 1. 前置检查 ----------
+
+if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+    Fail '找不到 makensis。先执行：scoop install nsis'
+}
+$exe = Join-Path $desktopDir 'bin\chiron-desktop.exe'
+if (-not (Test-Path $exe)) {
+    Fail "缺少 $exe。先执行：wails3 task build:release"
+}
+if (-not $SkipFrontendCheck) {
+    $distIndex = Join-Path $desktopDir 'dist\index.html'
+    if (-not (Test-Path $distIndex)) {
+        Fail "缺少 $distIndex。先执行：wails3 task sync-assets（或 build:release，它会带上）"
+    }
+}
+if (-not $PGDir -or -not (Test-Path (Join-Path $PGDir 'bin\initdb.exe'))) {
+    Fail "PostgreSQL 二进制目录无效（需要 bin\initdb.exe）。用 -PGDir 或 CHIRON_PG_PACK_DIR 指定；" + `
+         "可从 PyPI 包 embedded_postgres 的 pginstall 目录取，或用官方 zip 解压。"
+}
+if (-not $RedisDir) {
+    $RedisDir = Join-Path $repoRoot 'desktop-local\bin\redis'
+}
+if (-not (Test-Path (Join-Path $RedisDir 'redis-server.exe'))) {
+    Fail "Redis 目录无效（需要 redis-server.exe）：$RedisDir"
+}
+
+# ---------- 1.5 纯 Go 打包开关（P7-5 第 3 步） ----------
+#
+# 默认仍打包 Python 侧（存量用户不受影响）；`-GoOnly` 时不带
+# python-engine / python-runtime / uv / desktop-local / pageindex-service。
+#
+# 注意：desktop-local 与 pageindex-service 目前**还不能去掉**——前者是本地栈的
+# 引导器，后者是知识库检索服务（按既定决策留在 Python，改由 runtime-python 按需下载）。
+# `-GoOnly` 现在只用于**验证"Go 侧能独立起来"**，不是立即发布的形态。
+
+# `-GoOnly` 的排除集合：**全部 Python 侧内容**。
+#
+# 之前只排除 python-engine / python-runtime / uv，仍带 desktop-local 与
+# pageindex-service——那两者即使带上也跑不起来（没有解释器），等于「带了不能用的代码」。
+# 现在一并排除，得到**真正不含 Python 源码的安装包**：
+#   聊天/工具/检查点/目标续跑/子代理 + 内置 PG/Redis + Go 建库 全部可用
+#   知识库检索不可用（需 runtime-python，见 docs/plans.md 依赖矩阵）
+# python-engine 已从仓库删除（P7-5），留在列表里仅用于自检
+# 「万一它又出现了」——不是期望的同步源。
+$PythonSideDirs = @('python-engine', 'python-runtime', 'uv', 'desktop-local', 'pageindex-service')
+
+# ---------- 2. 装配 staging ----------
+
+if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $stage, (Join-Path $stage 'resources') | Out-Null
+Copy-Item $exe (Join-Path $stage 'chiron-desktop.exe') -Force
+
+function Sync-Tree($source, $target, [string[]]$excludes = @(), [string[]]$fileExcludes = @()) {
+    if (-not (Test-Path $source)) { Fail "缺少资源：$source" }
+    $args = @($source, $target, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NC', '/NS', '/NP')
+    if ($excludes.Count -gt 0) { $args += '/XD'; $args += $excludes }
+    if ($fileExcludes.Count -gt 0) { $args += '/XF'; $args += $fileExcludes }
+    robocopy @args | Out-Null
+    if ($LASTEXITCODE -ge 8) { Fail "复制失败（$LASTEXITCODE）：$source -> $target" }
+}
+
+$junk = @('.venv', 'venv', '__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache',
+          '.h8-pytest-tmp', 'node_modules', '.git', '.idea', 'logs', 'data')
+$res = Join-Path $stage 'resources'
+
+# P7 收口前仍然随包的 Python 侧（P7-5 删除）
+if ($GoOnly) {
+    Write-Host "[package] -GoOnly：跳过 $($PythonSideDirs -join ', ')（纯 Go 验证包）" -ForegroundColor Yellow
+} else {
+    Sync-Tree (Join-Path $repoRoot 'frontend-vue\assets\uv') (Join-Path $res 'uv')
+    Sync-Tree (Join-Path $repoRoot 'frontend-vue\assets\python-runtime') (Join-Path $res 'python-runtime')
+}
+# desktop-local（引导器）与 pageindex-service（知识库检索）：
+# 完整包**必须带**；`-GoOnly` 包不带（没有解释器，带上只是死代码）。
+if (-not $GoOnly) {
+    Sync-Tree (Join-Path $repoRoot 'desktop-local') (Join-Path $res 'desktop-local') $junk '*.pyc'
+    Sync-Tree (Join-Path $repoRoot 'pageindex-service') (Join-Path $res 'pageindex-service') $junk '*.pyc'
+}
+Sync-Tree (Join-Path $repoRoot 'bundled\zcode-plugins') (Join-Path $res 'zcode-plugins')
+
+# 迁移：**只带静态 SQL**（Go 侧建库，见 docs/plans.md §P7-5）。
+# `migrations/versions/*.py` 与 `env.py` 属于 Alembic（Python）链，不再随包：
+# Go 侧 `internal/db/applyschema.go` 直接执行 sql/*.sql 并读 head.txt 算版本，
+# 缺 .py 时会自动回落到 head.txt（ExpectedSchemaHead）。
+$migrationsRes = Join-Path $res 'migrations'
+New-Item -ItemType Directory -Force -Path $migrationsRes | Out-Null
+Sync-Tree (Join-Path $repoRoot 'migrations\sql') (Join-Path $migrationsRes 'sql')
+
+# P7-1：PG 与 Redis 内置
+Sync-Tree $PGDir (Join-Path $res 'pg')
+
+# 自检（P7-5 第 3 步）：`-GoOnly` 的载荷里**不允许**出现 Python 侧目录。
+# 放在装配末尾而不是开头：读完所有同步语句之后再验，防止后面又加回来。
+if ($GoOnly) {
+    foreach ($dir in $PythonSideDirs) {
+        $leaked = Join-Path $res $dir
+        if (Test-Path $leaked) {
+            Fail "-GoOnly 载荷里不该有 $dir（实际存在：$leaked）"
+        }
+    }
+    Write-Host "[package] -GoOnly 自检通过：载荷不含 $($PythonSideDirs -join ', ')" -ForegroundColor Green
+}
+Sync-Tree $RedisDir (Join-Path $res 'redis')
+
+# 按需下载清单（P7-5 之后安装包不带 Python 运行时，用清单换取体积）
+# 设置 CHIRON_RUNTIME_PYTHON_MANIFEST=<runtime-python.json> 即会打进 resources。
+if ($env:CHIRON_RUNTIME_PYTHON_MANIFEST) {
+    $manifestSrc = $env:CHIRON_RUNTIME_PYTHON_MANIFEST
+    if (-not (Test-Path $manifestSrc)) { Fail "CHIRON_RUNTIME_PYTHON_MANIFEST 指向的文件不存在：$manifestSrc" }
+    $manifestDir = Join-Path $res 'runtime-python'
+    New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
+    Copy-Item $manifestSrc (Join-Path $manifestDir 'runtime-python.json') -Force
+}
+
+# ---------- 3. 编译安装包 ----------
+
+New-Item -ItemType Directory -Force -Path $outDir | Out-Null
+$outFile = Join-Path $outDir ("Chiron-Desktop-Setup-{0}.exe" -f $Version)
+$nsi = Join-Path $desktopDir 'build\installer.nsi'
+Push-Location (Split-Path -Parent $nsi)
+try {
+    makensis "/DSTAGE=$stage" "/DOUTFILE=$outFile" "/DAPPVERSION=$Version" $nsi
+    if ($LASTEXITCODE -ne 0) { Fail "makensis 失败（$LASTEXITCODE）" }
+} finally {
+    Pop-Location
+}
+
+$sizeMB = [math]::Round((Get-Item $outFile).Length / 1MB, 1)
+$stageMB = [math]::Round(((Get-ChildItem $stage -Recurse -File | Measure-Object Length -Sum).Sum) / 1MB, 1)
+Write-Host ("package-windows: {0}（载荷 {1} MB，安装包 {2} MB）" -f $outFile, $stageMB, $sizeMB)

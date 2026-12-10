@@ -1017,25 +1017,13 @@ func (h *IsolationHandler) ShadowSweep(w http.ResponseWriter, r *http.Request) {
 }
 
 func activeShadowRoot(ctx context.Context, python *engine.PythonClient, projectID, root string) (string, error) {
-	if python == nil || projectID == "" || root == "" {
+	if projectID == "" || root == "" {
 		return root, nil
 	}
-	global := loadGlobalIsolation(ctx)
-	if global.WorkspaceMode != WorkspaceModeShadow {
-		return root, nil
-	}
-	body := map[string]interface{}{
-		"root":           root,
-		"project_id":     projectID,
-		"workspace_mode": WorkspaceModeShadow,
-		"shadow_root":    shadowRootForRequest(ctx),
-	}
-	var out map[string]interface{}
-	if err := python.PostJSON(ctx, "/v1/internal/shadow/active-root", body, &out); err != nil {
-		return root, err
-	}
-	if value := strings.TrimSpace(stringOf(out["root"])); value != "" {
-		return value, nil
-	}
-	return root, errors.New("shadow active root empty")
+	// **完全本地计算**（P7-3）：不再转发 `/v1/internal/shadow/active-root`。
+	// 布局与 Python 的 `manager.active_root` 一致
+	// （`<shadow_root>/<safe(project_id)>/meta.json` + `worktree`），
+	// 所以两边指向同一个 worktree；`python` 参数保留只为不改调用方签名。
+	_ = python
+	return ActiveShadowRootLocal(ctx, projectID, root), nil
 }

@@ -141,6 +141,7 @@ func registerAdminRoutes(
 
 	mux.Handle("GET /v1/admin/plugin-allowlist", authMW(rlMW(platformReadMW(http.HandlerFunc(adminHandler.GetPluginAllowlist)))))
 	mux.Handle("PUT /v1/admin/plugin-allowlist", authMW(rlMW(platformWriteMW(http.HandlerFunc(adminHandler.UpdatePluginAllowlist)))))
-	registerDepsRoutes(mux, authMW, rlMW, pythonClient)
+	// 依赖管理已经是进程内实现了：不再需要 pythonClient 参数。
+	registerDepsRoutes(mux, authMW, rlMW)
 
 }

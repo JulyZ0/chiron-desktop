@@ -103,6 +103,8 @@ type MonitorGoRuntime struct {
 }
 
 type MonitorEngineProcess struct {
+	// Mode 区分三种形态：engine（已配置且在跑）/ unreachable（配置了但探不到）/ go-only。
+	Mode          string  `json:"mode"`
 	Configured    bool    `json:"configured"`
 	Reachable     bool    `json:"reachable"`
 	Instances     int     `json:"instances"`
@@ -247,7 +249,7 @@ func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window tim
 		"monitor.RequestWindowStats（MonitoringMiddleware 逐请求采样）",
 		"monitor.Snapshot() + runtime.ReadMemStats",
 		"pgxpool.Stat()",
-		"python-engine GET /info",
+		"engine GET /info",
 	)
 	p := MonitorPerformance{
 		MonitorSectionMeta: meta,
@@ -354,21 +356,27 @@ func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window tim
 	}
 
 	if h.pythonClient == nil {
+		// **未配置引擎不是故障**：P7-5 之后"纯 Go 运行"是合法形态。
+		// 所以这里不进 `fail(...)`（那会让整块性能面板显示"有错误"），
+		// 只如实说明形态，让运维一眼看出"没配引擎"而不是"引擎挂了"。
 		p.Engine = &MonitorEngineProcess{
 			Configured: false, Reachable: false,
-			Source: "python-engine 未配置（PYTHON_ENGINE_ADDRESS 为空）",
+			Mode:   "go-only",
+			Source: "引擎未配置（纯 Go 模式）",
 		}
 	} else {
 		instances := len(h.pythonClient.StaticAddresses())
 		info := engineInfo
 		if info == nil {
 			p.Engine = &MonitorEngineProcess{
+				Mode:       "unreachable",
 				Configured: true, Reachable: false, Instances: instances,
-				Source: "python-engine GET /info 不可达",
+				Source: "引擎 /info 不可达",
 			}
-			p.fail("python-engine", "GET /info 不可达，引擎 RSS/CPU 未知")
+			p.fail("engine", "GET /info 不可达，引擎 RSS/CPU 未知")
 		} else {
 			p.Engine = &MonitorEngineProcess{
+				Mode:          "engine",
 				Configured:    true,
 				Reachable:     true,
 				Instances:     instances,
@@ -677,7 +685,7 @@ func countRunLeases(ctx context.Context) (int64, error) {
 func (h *AdminHandler) collectMonitorCache(ctx context.Context, engineInfo *pyEngineInfo) MonitorCache {
 	meta := newSectionMeta(
 		"Redis INFO memory/stats/keyspace",
-		"python-engine GET /info → gateway.cache",
+		"引擎 GET /info → gateway.cache",
 	)
 	c := MonitorCache{MonitorSectionMeta: meta}
 

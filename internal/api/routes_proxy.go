@@ -1,15 +1,19 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
 func decodeOptionalJSON(w http.ResponseWriter, r *http.Request) (map[string]interface{}, bool) {
@@ -68,6 +72,7 @@ func registerProxyRoutes(
 	authMW, rlMW, kbRateMW routeMiddleware,
 	pythonClient *engine.PythonClient,
 	userSem *UserSemaphorePool,
+	fileStore *storage.AtomicStore,
 ) {
 	type proxyOpt struct {
 		logTag        string
@@ -80,7 +85,10 @@ func registerProxyRoutes(
 		return func(buildPath func(*http.Request) string) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) {
 				if pythonClient == nil {
-					InternalError(w, "python engine not available")
+					// **503 而不是 500**：这是"运行时未配置"，不是服务器故障。
+					// 客户端据此可以区分"该功能没装"与"服务挂了"。
+					JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
+						"python engine is not configured; this path has no local implementation yet")
 					return
 				}
 				claims := auth.GetClaims(r.Context())
@@ -143,7 +151,13 @@ func registerProxyRoutes(
 				}
 				if err != nil {
 					slog.Error(opt.logTag+" proxy error", "path", proxiedPath, "error", err)
-					logAndRespond(w, err, http.StatusInternalServerError, "internal error")
+					// **依赖不可用 ≠ 服务器故障**（P7-5 冒烟发现）。
+					// 原来统一回 500，前端只能显示"服务器错误"，运维会去查网关本身，
+					// 而真实原因是"python engine 没起/连不上"。
+					// 改成 503 + 明确错误码：客户端据此可以降级或提示"该功能依赖未就绪"。
+					status, code := proxyFailureStatus(err)
+					JSONWithCode(w, status, code, nil, "python engine is not reachable; "+
+						"this path has no local implementation yet")
 					return
 				}
 				if writeTypedProxyError(w, resp) {
@@ -177,24 +191,30 @@ func registerProxyRoutes(
 	}
 
 	kbP := newProxy("/v1/kb", proxyOpt{logTag: "kb"})
-	mux.Handle("GET /v1/kb", authMW(kbRateMW(kbP(pathFn("/v1/kb")))))
-	mux.Handle("POST /v1/kb", authMW(kbRateMW(kbP(pathFn("/v1/kb")))))
+	// 列表走**本地**（P7-3）：可见性规则与字段形状已在 `kb_list_local.go` 对齐。
+	// Python 侧的 `list_knowledge_bases` 不再被调用。
+	mux.Handle("GET /v1/kb", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseListHandler()))))
+	// 创建走**本地**（P7-3）：校验顺序与 provider 一致性检查在 `kb_create_local.go`。
+	mux.Handle("POST /v1/kb", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseCreateHandler()))))
 	mux.Handle("GET /v1/kb/settings", authMW(kbRateMW(kbP(pathFn("/v1/kb/settings")))))
 	mux.Handle("PUT /v1/kb/settings", authMW(kbRateMW(kbP(pathFn("/v1/kb/settings")))))
 	mux.Handle("POST /v1/kb/settings/verify", authMW(kbRateMW(kbP(pathFn("/v1/kb/settings/verify")))))
 	mux.Handle("GET /v1/kb/admin/list", authMW(kbRateMW(kbP(pathFn("/v1/kb/admin/list")))))
-	mux.Handle("GET /v1/kb/{id}", authMW(kbRateMW(kbP(pathParam("/v1/kb")))))
-	mux.Handle("PUT /v1/kb/{id}", authMW(kbRateMW(kbP(pathParam("/v1/kb")))))
-	mux.Handle("DELETE /v1/kb/{id}", authMW(kbRateMW(kbP(pathParam("/v1/kb")))))
+	// 详情与文档列表走**本地**（P7-3）。可见性判定与序列化在 `kb_detail_local.go`。
+	mux.Handle("GET /v1/kb/{id}", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseDetailHandler()))))
+	// 更新 / 删除走**本地**（P7-3）：归属校验、config JSONB 补丁、blob 清理在 `kb_write_local.go`。
+	mux.Handle("PUT /v1/kb/{id}", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseUpdateHandler()))))
+	mux.Handle("DELETE /v1/kb/{id}", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseDeleteHandler(fileStore)))))
 	mux.Handle("POST /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pythonClient == nil {
-			InternalError(w, "python engine not available")
+			JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
+				"python engine is not configured; document upload still requires the engine")
 			return
 		}
 		claims := auth.GetClaims(r.Context())
 		pythonClient.ForwardRequest(w, r, "/v1/kb/"+escSeg(r.PathValue("id"))+"/documents?user_id="+url.QueryEscape(claims.UserID)+"&tenant_id="+url.QueryEscape(tenantStr(claims.TenantID)))
 	}))))
-	mux.Handle("GET /v1/kb/{id}/documents", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/documents")))))
+	mux.Handle("GET /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(KnowledgeDocumentsHandler()))))
 	mux.Handle("POST /v1/kb/{id}/build", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/build")))))
 	mux.Handle("POST /v1/kb/{id}/query", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/query")))))
 	previewP := newProxy("/v1/kb", proxyOpt{
@@ -214,7 +234,8 @@ func registerProxyRoutes(
 	mux.Handle("POST /v1/kb/{id}/reindex", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/reindex")))))
 	mux.Handle("DELETE /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pythonClient == nil {
-			InternalError(w, "python engine not available")
+			JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
+				"python engine is not configured; document upload still requires the engine")
 			return
 		}
 		claims := auth.GetClaims(r.Context())
@@ -273,4 +294,34 @@ func registerProxyRoutes(
 
 	mux.Handle("POST /v1/checkpoints/{cid}/index", authMW(rlMW(http.HandlerFunc(CheckpointIndexHandler(pythonClient)))))
 	mux.Handle("GET /v1/checkpoints/{cid}/index-patch/{sha}", authMW(rlMW(http.HandlerFunc(CheckpointIndexPatchHandler(pythonClient)))))
+}
+
+// proxyFailureStatus 把代理失败映射成"可判断的状态码"。
+//
+//	连接失败 / DNS / 超时 / 连接被拒 → 503 engine_unreachable
+//	其余（协议层、序列化等）        → 500 internal error
+//
+// 依据：前一类是**运行环境没准备好**，重试与提示文案都不同；
+// 混成 500 会让"引擎没起"看起来像网关崩了。
+func proxyFailureStatus(err error) (int, string) {
+	if err == nil {
+		return http.StatusInternalServerError, "internal_error"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		// net/http 把连接类错误都包在 *url.Error 里。
+		return http.StatusServiceUnavailable, "engine_unreachable"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		if netErr.Timeout() {
+			return http.StatusServiceUnavailable, "engine_unreachable"
+		}
+		return http.StatusServiceUnavailable, "engine_unreachable"
+	}
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, context.DeadlineExceeded) {
+		return http.StatusServiceUnavailable, "engine_unreachable"
+	}
+	return http.StatusInternalServerError, "internal_error"
 }

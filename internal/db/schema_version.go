@@ -81,8 +81,33 @@ func ParseMigrationHead(dir string) (string, error) {
 	}
 }
 
+// ExpectedSchemaHead 解析"本次构建期望的 schema 版本"。
+//
+// 解析顺序：
+//  1. `migrations/versions/*.py`（Alembic 修订文件）——开发态与历史安装有它
+//  2. `migrations/sql/head.txt`（静态 SQL 终点）——**只有 SQL 的安装包靠它**
+//
+// 为什么要有第 2 条：把 Python 从安装包里拿掉之后，`migrations/versions/`
+// 不再随包，只剩静态 SQL。若仍强依赖 Alembic 的 `.py` 来算 head，
+// 校验会直接报 "migration dir not resolved"——那是把"文件不在"误报成"库不对"。
+// 两条都能算时**以 .py 为准**：它是迁移的真实来源，SQL 是它的导出产物。
+func ExpectedSchemaHead() (string, string, error) {
+	if head, err := ParseMigrationHead(MigrationsDir()); err == nil {
+		return head, "alembic", nil
+	}
+	if head, err := StaticSQLHead(StaticSQLDir()); err == nil {
+		return head, "static-sql", nil
+	}
+	// 两条都没有：报错，但把两个位置都写出来，方便判断是打包漏了还是路径没配。
+	_, alembicErr := ParseMigrationHead(MigrationsDir())
+	_, sqlErr := StaticSQLHead(StaticSQLDir())
+	return "", "", fmt.Errorf(
+		"schema head not resolved: alembic(%s): %v; static sql(%s): %v",
+		MigrationsDir(), alembicErr, StaticSQLDir(), sqlErr)
+}
+
 func CheckSchemaVersion(ctx context.Context) (expected, actual string, match bool, err error) {
-	expected, err = ParseMigrationHead(MigrationsDir())
+	expected, _, err = ExpectedSchemaHead()
 	if err != nil {
 		return "", "", false, err
 	}

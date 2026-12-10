@@ -20,6 +20,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"github.com/JulyZ0/chiron-desktop/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -57,13 +58,14 @@ func NewMarketInstallHandler(
 	py *engine.PythonClient,
 	plugins *PluginHandler,
 	cfg *config.Config,
+	blobStore *storage.AtomicStore,
 ) *MarketInstallHandler {
 	store := newInstallStore()
 	installers := map[market.Kind]market.Installer{
 		market.KindAgent:     agentMarketInstaller{},
 		market.KindMCP:       mcpMarketInstaller{plugins: plugins},
 		market.KindSkill:     skillMarketInstaller{py: py},
-		market.KindKnowledge: knowledgeMarketInstaller{py: py},
+		market.KindKnowledge: knowledgeMarketInstaller{py: py, store: blobStore},
 	}
 	opts := market.InstallOptions{}
 	if cfg != nil {
@@ -1095,7 +1097,11 @@ func (s skillMarketInstaller) Uninstall(ctx context.Context, item market.Item, r
 	return nil
 }
 
-type knowledgeMarketInstaller struct{ py *engine.PythonClient }
+type knowledgeMarketInstaller struct {
+	py *engine.PythonClient
+	// store 是知识库 blob 存储；为空时本地导入会明确失败（不静默降级）。
+	store *storage.AtomicStore
+}
 
 type knowledgePayload struct {
 	Description string              `json:"description"`
@@ -1213,20 +1219,19 @@ type kbImportResponse struct {
 func (k knowledgeMarketInstaller) importDocument(
 	ctx context.Context, claims *auth.Claims, kbID string, doc knowledgeDocument,
 ) error {
-	body := map[string]any{
-		"kb_id":     kbID,
-		"user_id":   claims.UserID,
-		"name":      doc.Name,
-		"file_type": doc.FileType,
-		"url":       doc.URL,
-	}
-	var resp kbImportResponse
-	if err := k.py.PostJSON(ctx, "/v1/internal/market/kb-import", body, &resp); err != nil {
-		return fmt.Errorf("%w: import %q: %v", errInstallUpstream, doc.Name, err)
-	}
-	if resp.OK {
+	// **本地导入**（P7-3）：抓取 + 落 blob + 写 knowledge_documents 都在 Go 侧，
+	// 不再经过引擎的 `/v1/internal/market/kb-import`。
+	result := ImportMarketDocumentToKB(ctx, MarketKBImportRequest{
+		KBID:     kbID,
+		UserID:   claims.UserID,
+		Name:     doc.Name,
+		FileType: doc.FileType,
+		URL:      doc.URL,
+	}, k.store, marketTenantID(claims))
+	if result.OK {
 		return nil
 	}
+	resp := kbImportResponse{OK: result.OK, Error: result.Error, Detail: result.Detail, Bytes: result.Bytes}
 
 	code := firstNonEmpty(resp.Error, "kb_upload_failed")
 	detail := strings.TrimSpace(resp.Detail)
@@ -1301,4 +1306,12 @@ func firstNonEmpty(vals ...string) string {
 
 func isUpstreamNotFound(err error) bool {
 	return err != nil && strings.Contains(err.Error(), " returned 404")
+}
+
+// marketTenantID 把 auth.Claims 的租户号转成 DB 查询用的字符串。
+func marketTenantID(claims *auth.Claims) string {
+	if claims == nil {
+		return ""
+	}
+	return strconv.Itoa(int(claims.TenantID))
 }

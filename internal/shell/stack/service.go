@@ -56,8 +56,11 @@ type StartOptions struct {
 	DisableXerj      bool
 
 	// SkipGateway 为 true 时不拉起网关子进程（网关跑在 Wails 进程内）。
-	// 端口仍会被分配并回传，供引擎回调使用。见 docs/plans/04-gateway.md「双通道」。
+	// 端口仍会被分配并回传，供引擎回调使用。见 docs/plans.md 附录 A 第 2 条。
 	SkipGateway bool
+
+	// LocalStackMode 见 Options.LocalStackMode（""/"native"/"launcher"）。
+	LocalStackMode string
 
 	// EnsureRuntimes 额外要求先跑 ensureRuntime 的目标（core / engine / pageindex）。
 	// 默认按 Electron 的路径自动做：core 缺就装，engine / knowledge 缺失就装。
@@ -277,6 +280,7 @@ func (s *Service) newStack(opts StartOptions, dataDir string) *Stack {
 	instance := New(Options{
 		DataDir:          dataDir,
 		ResourcesDir:     opts.ResourcesDir,
+		RepoRoot:         opts.RepoRoot,
 		WebRoot:          opts.WebRoot,
 		Launcher:         opts.Launcher,
 		GatewayExe:       opts.GatewayExe,
@@ -289,11 +293,12 @@ func (s *Service) newStack(opts StartOptions, dataDir string) *Stack {
 		KnowledgeSecrets: opts.KnowledgeSecrets,
 		Env:              opts.Env,
 		DisableXerj:      opts.DisableXerj,
+		LocalStackMode:   opts.LocalStackMode,
 		SkipGateway:      opts.SkipGateway,
 		OnEngineExit: func(info EngineExitInfo) {
 			// 带上 stderr 尾巴：引擎退出 code 非 0 时，原因基本只在它的 stderr 里。
 			// 不打印的话现场只剩「退出 code=1」，无法判断是端口、配置还是门禁。
-			s.logf(fmt.Sprintf("[local-stack] python-engine 运行中退出（code=%s）：%s",
+			s.logf(fmt.Sprintf("[local-stack] 引擎运行中退出（code=%s）：%s",
 				describeCode(info.Code), tailOf(strings.TrimSpace(info.StderrTail), 6000)))
 		},
 		OnSupervisorGiveUp: func(role string, info GiveUpInfo) {

@@ -19,7 +19,6 @@ dev_mode:
       - frontend-vue
       - cmd/chiron-desktop/dist
       - cmd/chiron-desktop/bin
-      - python-engine
     file:
       - .DS_Store
       - .gitignore

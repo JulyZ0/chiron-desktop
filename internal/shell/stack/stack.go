@@ -140,6 +140,9 @@ type EngineState struct {
 	OK      bool   `json:"ok"`
 	Address string `json:"address,omitempty"`
 	Port    int    `json:"port,omitempty"`
+	// Reason/Message 区分"未配置（纯 Go 运行）"与"配置了但起不来"。
+	Reason  string `json:"reason,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // KnowledgeSecrets 对应 knowledgeSecrets（模型名 / baseUrl / apiKey）。
@@ -213,7 +216,9 @@ func (t Timings) withDefaults() Timings {
 type Options struct {
 	DataDir      string
 	ResourcesDir string
-	WebRoot      string
+	// RepoRoot 是开发态仓库根（用于定位 migrations/sql 与源码态资源）。
+	RepoRoot string
+	WebRoot  string
 
 	Launcher   LaunchSpec
 	GatewayExe string
@@ -229,6 +234,13 @@ type Options struct {
 
 	Env map[string]string
 
+	// LocalStackMode 选择本地栈的实现：
+	//
+	//	""        → 自动：resources/pg 与 resources/redis 都在就用原生，否则回退 Python 引导器
+	//	"native"  → 强制 Go 原生（PG/Redis 由本进程拉起）
+	//	"launcher"→ 强制 Python 引导器（迁移期的回退路径）
+	LocalStackMode string
+
 	// DisableXerj 对应 options.xerj === false。
 	DisableXerj bool
 	// NoReuseExisting 对应 options.reuseExisting === false。
@@ -236,7 +248,7 @@ type Options struct {
 
 	// SkipGateway 为 true 时不拉起网关子进程：P4-2 之后网关 handler 树跑在 Wails
 	// 进程内（gatewayboot 构建，前端走绑定、引擎走回环 HTTP）。端口仍然分配，
-	// 因为引擎要用 GATEWAY_INTERNAL_URL 回调。见 docs/plans/04-gateway.md「双通道」。
+	// 因为引擎要用 GATEWAY_INTERNAL_URL 回调。见 docs/plans.md 附录 A 第 2 条。
 	SkipGateway bool
 
 	OnEngineExit       func(EngineExitInfo)
@@ -300,6 +312,10 @@ type restartContext struct {
 
 // Started 是 Start 的返回值（对应 startLocalStack 的对象字面量）。
 type Started struct {
+	// LocalStackPath 是本次启动实际走的本地栈实现：
+	//   "native"   Go 原生（PG/Redis 由 Go 拉起）
+	//   "launcher" Python 引导器（**已弃用**，仅存量资源环境回退时出现）
+	LocalStackPath string           `json:"localStackPath,omitempty"`
 	BaseURL        string           `json:"baseUrl"`
 	Port           int              `json:"port"`
 	Ready          ReadyState       `json:"ready"`
@@ -325,15 +341,18 @@ type Stack struct {
 	opt Options
 	tr  Timings
 
-	launcher     *process
-	engine       *process
-	extraEngines []*process
-	knowledge    *knowledgeRecord
-	xerj         *process
-	gateway      *process
-	attached     *attachedInfo
-	supervisor   *Supervisor
-	restartCtx   *restartContext
+	launcher    *process
+	nativeStack *nativeStack
+	// localStackPath 记录本次启动实际走的路（native / launcher）。
+	localStackPath string
+	engine         *process
+	extraEngines   []*process
+	knowledge      *knowledgeRecord
+	xerj           *process
+	gateway        *process
+	attached       *attachedInfo
+	supervisor     *Supervisor
+	restartCtx     *restartContext
 
 	stopping      bool
 	engineFailure *EngineResult
@@ -717,12 +736,16 @@ func BuildEngineEnv(info LauncherInfo, opt EngineEnvOptions) (map[string]string,
 		env["SANDBOX_ISOLATION_ALLOW_DOWNGRADE"] = "true"
 	}
 
-	if _, ok := opt.Env["PLAYWRIGHT_BROWSERS_PATH"]; !ok {
-		if resourcesDir := ResolveResourcesDir(opt.ResourcesDir); resourcesDir != "" {
-			bundled := filepath.Join(resourcesDir, "playwright-browsers", resourcePlatformKey())
-			if fileExists(bundled) {
-				env["PLAYWRIGHT_BROWSERS_PATH"] = bundled
-			}
+	// **Playwright 已移除**（按迁移目标：浏览器能力后续由扩展实现）。
+	//
+	// 原来这里会在 `<resources>/playwright-browsers/<platform>` 存在时注入
+	// `PLAYWRIGHT_BROWSERS_PATH`。现在不再注入——安装包也不再打包浏览器。
+	// 若旧资源目录里还留着那批文件，只是**被忽略**，这里留一条 WARN 免得用户
+	// 以为"浏览器还在用"，同时也方便排查"为什么浏览器工具没了"。
+	if resourcesDir := ResolveResourcesDir(opt.ResourcesDir); resourcesDir != "" {
+		if legacy := filepath.Join(resourcesDir, "playwright-browsers"); fileExists(legacy) {
+			// 只在**显式传入**资源目录残留时提示一次，不阻断启动。
+			env["CHIRON_LEGACY_PLAYWRIGHT_DIR"] = legacy
 		}
 	}
 
@@ -1726,7 +1749,7 @@ type EngineResult struct {
 func (s *Stack) startEngine(ctx context.Context, info LauncherInfo, opt EngineStartOptions) EngineResult {
 	launch := s.opt.Engine
 	if launch == nil || strings.TrimSpace(launch.Command) == "" {
-		return EngineResult{Reason: "no-launch", Message: "未找到 python-engine 启动信息"}
+		return EngineResult{Reason: "no-launch", Message: "未找到引擎启动信息"}
 	}
 	attempts := PortAttempts
 	if !opt.RetryPortConflict {
@@ -2445,7 +2468,7 @@ func (s *Stack) Start(ctx context.Context) (*Started, error) {
 		}
 	}
 
-	info, err := s.startLauncher(ctx)
+	info, err := s.startLocalStack(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -2455,7 +2478,7 @@ func (s *Stack) Start(ctx context.Context) (*Started, error) {
 		// 源文件 catch 分支：先收引擎再收引导器，再抛。
 		s.note("start.failed")
 		s.stopEngine(ctx)
-		s.stopLauncher(s.tr.LauncherGrace)
+		s.stopLocalStack(s.tr.LauncherGrace)
 		return nil, err
 	}
 	return started, nil
@@ -2529,12 +2552,15 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		Port: enginePort, GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
 		TrackAsPrimary: true, RetryPortConflict: true,
 	})
-	if !engineResult.OK {
+	// **引擎可选**（P7-5 第 1 步）：
+	// - `no-launch`（根本没有引擎启动信息）且开关打开 → 继续，纯 Go 运行
+	// - 有启动信息但**崩溃** → 仍然致命（配了却起不来必须暴露，不能静默降级）
+	if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngine()) {
 		s.mu.Lock()
 		copied := engineResult
 		s.engineFailure = &copied
 		s.mu.Unlock()
-		return nil, fmt.Errorf("python-engine 未能启动（%s）：%s%s",
+		return nil, fmt.Errorf("引擎未能启动（%s）：%s%s",
 			firstNonEmpty(engineResult.Reason, "unknown"),
 			firstNonEmpty(engineResult.Message, "原因未知"),
 			withStderr(engineResult.StderrTail))
@@ -2612,35 +2638,33 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 	}, extraPorts)
 
 	if dataDir != "" {
-		WriteRuntimeState(dataDir, map[string]any{
-			"instanceId":       instanceID,
-			"instanceProtocol": InstanceProtocol,
-			"dataDirKey":       dataDirKey,
-			"gatewayPort":      gatewayResult.Port,
-			"enginePort":       engineResult.Port,
-			"enginePorts":      append([]int{engineResult.Port}, extraPorts...),
-			"pgPort":           info.PgPort,
-			"redisPort":        info.RedisPort,
-			"pgBackend":        info.PgBackend,
-			"redisBackend":     info.RedisBackend,
-			"launcher": map[string]any{
-				"pgPort": info.PgPort, "redisPort": info.RedisPort,
-				"pgBackend": info.PgBackend, "redisBackend": info.RedisBackend,
-			},
-			"engine": map[string]any{"ok": true, "address": engineResult.Address, "port": engineResult.Port},
-		})
+		WriteRuntimeState(dataDir, RuntimeStatePayload(RuntimeStateInput{
+			InstanceID:    instanceID,
+			DataDirKey:    dataDirKey,
+			GatewayPort:   gatewayResult.Port,
+			EnginePort:    engineResult.Port,
+			EnginePorts:   append([]int{engineResult.Port}, extraPorts...),
+			EngineAddress: engineResult.Address,
+			Launcher:      info,
+		}))
 	}
 	s.mu.Lock()
 	s.ownedDataDir = dataDir
 	s.mu.Unlock()
 
 	started := &Started{
+		LocalStackPath: s.LocalStackPath(),
 		BaseURL:        gatewayResult.BaseURL,
 		Port:           gatewayResult.Port,
 		Ready:          gatewayResult.Ready,
 		SchemaMismatch: gatewayResult.SchemaMismatch,
 		Launcher:       info,
-		Engine:         EngineState{OK: true, Address: engineResult.Address, Port: engineResult.Port},
+		Engine: EngineState{
+			OK: engineResult.OK, Address: engineResult.Address, Port: engineResult.Port,
+			// Reason/Message 让前端能区分"没配引擎"与"引擎挂了"。
+			Reason:  expectedReason(engineResult, allowNoEngine()),
+			Message: expectedMessage(engineResult, allowNoEngine()),
+		},
 	}
 	if s.opt.Knowledge != nil {
 		copied := knowledgeResult
@@ -2687,7 +2711,7 @@ func (s *Stack) Stop(ctx context.Context) StopResult {
 	engineStopped := s.stopEngine(ctx)
 	knowledgeStopped := s.stopKnowledgeService(ctx)
 	s.stopXerj()
-	launcherStopped := s.stopLauncher(s.tr.LauncherGrace)
+	launcherStopped := s.stopLocalStack(s.tr.LauncherGrace)
 
 	s.mu.Lock()
 	owned := s.ownedDataDir
@@ -2854,4 +2878,61 @@ func base64RawURL(buf []byte) string {
 		}
 	}
 	return out.String()
+}
+
+// AllowNoEngineEnv 是"允许无 python engine 运行"的开关名。
+//
+// **与 `internal/shell/gatewayboot.AllowNoEngineEnv` 是同一个变量名**：
+// 两处都读同一环境，否则会出现"启动器允许、网关拒绝"的割裂。
+// 这里不 import 那个包，是为了避免 stack ↔ gatewayboot 的依赖方向倒置。
+const AllowNoEngineEnv = "CHIRON_ALLOW_NO_ENGINE"
+
+// allowNoEngine 判断是否允许在没有引擎的情况下启动。
+func allowNoEngine() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(AllowNoEngineEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+// EngineReasonNoLaunch 表示"没有引擎启动信息"。
+const EngineReasonNoLaunch = "no-launch"
+
+// engineFailureIsFatal 判断一次引擎启动失败是否应当终止整个栈。
+//
+// 判据只有两条，刻意写得窄：
+//
+//  1. `no-launch` + 开关打开 → 不致命（纯 Go 运行是合法形态）
+//  2. 其它一切失败 → 致命（配了却起不来，静默降级会让用户以为功能坏了）
+func engineFailureIsFatal(result EngineResult, allowNo bool) bool {
+	if result.OK {
+		return false
+	}
+	if allowNo && result.Reason == EngineReasonNoLaunch {
+		return false
+	}
+	return true
+}
+
+// expectedReason 计算对外暴露的引擎状态原因。
+func expectedReason(result EngineResult, allowNo bool) string {
+	if result.OK {
+		return ""
+	}
+	if allowNo && result.Reason == EngineReasonNoLaunch {
+		return "not-configured"
+	}
+	return result.Reason
+}
+
+// expectedMessage 计算对外暴露的引擎状态说明。
+func expectedMessage(result EngineResult, allowNo bool) string {
+	if result.OK {
+		return ""
+	}
+	if allowNo && result.Reason == EngineReasonNoLaunch {
+		return "以纯 Go 模式运行（未配置引擎）"
+	}
+	return result.Message
 }

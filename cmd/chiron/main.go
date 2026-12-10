@@ -73,6 +73,18 @@ func main() {
 			db.Pool = router.Write()
 			pgConnected = true
 			defer router.Close()
+			// **Go 侧建库（可选）**：CHIRON_SQL_BOOTSTRAP=1 时先用静态 SQL 建/补 schema，
+			// 让网关不再依赖 Alembic（Python）建库。开关关闭时行为不变。
+			if bootstrapped, bootErr := db.BootstrapSchema(ctx, db.Pool, func(format string, args ...any) {
+				slog.Info(fmt.Sprintf(format, args...), "step", "sql-bootstrap")
+			}); bootErr != nil {
+				slog.Error("schema bootstrap failed", "error", bootErr, "dir", db.StaticSQLDir())
+				if !cfg.AllowSchemaDrift {
+					return
+				}
+			} else if bootstrapped {
+				slog.Info("schema bootstrapped from static SQL", "dir", db.StaticSQLDir())
+			}
 			drift = verifySchemaVersion(ctx, cfg)
 			slog.Info("database router enabled", "read_replicas", len(cfg.PostgresReadDSNs))
 		}
@@ -84,6 +96,18 @@ func main() {
 		}
 		pgConnected = true
 		defer db.ClosePostgres()
+		// **Go 侧建库（可选）**：CHIRON_SQL_BOOTSTRAP=1 时先用静态 SQL 建/补 schema，
+		// 让网关不再依赖 Alembic（Python）建库。开关关闭时行为不变。
+		if bootstrapped, bootErr := db.BootstrapSchema(ctx, db.Pool, func(format string, args ...any) {
+			slog.Info(fmt.Sprintf(format, args...), "step", "sql-bootstrap")
+		}); bootErr != nil {
+			slog.Error("schema bootstrap failed", "error", bootErr, "dir", db.StaticSQLDir())
+			if !cfg.AllowSchemaDrift {
+				fatalExit("FATAL: schema bootstrap failed — refusing to start", "error", bootErr)
+			}
+		} else if bootstrapped {
+			slog.Info("schema bootstrapped from static SQL", "dir", db.StaticSQLDir())
+		}
 		drift = verifySchemaVersion(ctx, cfg)
 	}
 

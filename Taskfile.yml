@@ -13,6 +13,21 @@ vars:
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 
 tasks:
+  refs:python:
+    desc: 盘点仍指向 python-engine 的引用（P7-5 删除前检查清单）
+    cmds:
+      - python scripts/inventory_python_engine_refs.py
+
+  refs:python-checklist:
+    desc: 按删除动作分组的清单（删 python-engine 那一轮照这个做）
+    cmds:
+      - python scripts/drill_remove_python_engine.py --checklist
+
+  refs:python-check:
+    desc: 运行时关键类仍有 python-engine 引用则失败（删除门槛）
+    cmds:
+      - python scripts/inventory_python_engine_refs.py --check
+
   sync-assets:
     desc: 把 frontend-vue/dist 同步到 cmd/chiron-desktop/dist（//go:embed 的源，产物不入库）
     cmds:
@@ -29,3 +44,15 @@ tasks:
     deps: [sync-assets]
     cmds:
       - go build -trimpath -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+
+  build:release:
+    desc: 发布构建（-s -w 去符号表，省约 20 MB），产物路径同 build；打安装包用这个
+    deps: [sync-assets]
+    cmds:
+      - go build -trimpath -ldflags="-s -w" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+
+  package:
+    desc: 装配 Windows 安装包（内含 PG/Redis/静态 SQL）；需要 makensis 与 CHIRON_PG_PACK_DIR
+    deps: [sync-assets]
+    cmds:
+      - powershell -NoProfile -ExecutionPolicy Bypass -File {{.DESKTOP_DIR}}/scripts/package-windows.ps1

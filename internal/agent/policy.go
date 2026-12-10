@@ -48,7 +48,9 @@ var readTools = stringSet(
 	"job_output", "job_list", "stderr_drain",
 	"lsp_definition", "lsp_diagnostics",
 	"requirement_validate", "task_decompose", "tech_design", "prd_generate",
-	"vision_analyze", "speech_to_text", "video_analyze",
+	// 语音/视频类工具（speech_to_text、video_analyze）随引擎退场已移除，
+	// 见 docs/plans.md「移除语音专业工具」。空名不再登记：未知工具走 LevelWrite（更严格）。
+	"vision_analyze",
 	"tool",
 )
 
@@ -57,7 +59,7 @@ var writeTools = stringSet(
 	"write_file", "edit_file", "replace_in_files",
 	"git_commit", "git_branch",
 	"remember", "media_create",
-	"image_generate", "text_to_speech", "skill_generate",
+	"image_generate", "skill_generate",
 	"subagent", "workflow_run", "graph_run",
 	"graph_create",
 	"rerun_subagent",

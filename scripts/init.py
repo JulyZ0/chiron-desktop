@@ -466,7 +466,7 @@ def _isolation_notice() -> None:
         return
     warn("执行隔离：当前未以管理员身份运行，restricted 档不可用")
     info("     将降级为 low_il（仍高于硬底线：写入工作区之外会被拒）。")
-    info("     启用 restricted：以管理员身份打开终端再跑 python run.py start。")
+    info("     启用 restricted：以管理员身份打开终端再跑 make run。")
 
 
 def _next_steps() -> None:
@@ -474,7 +474,7 @@ def _next_steps() -> None:
     info("1) 执行数据库迁移（若尚未执行）：")
     info("     python -m pip install -r requirements-migrate.txt")
     info("     python -m alembic upgrade head")
-    info("2) 启动服务：python run.py start   （或 docker compose up -d）")
+    info("2) 启动服务：make run（等价 go run ./cmd/chiron；或 docker compose up -d）")
     info("3) 打开前端到 /register 注册第一个账号 —— 它会自动成为系统管理员（owner）。")
     info("4) 裸机 / 本地开发：请在 .env 设 SANDBOX_BACKEND=local —— 引擎默认把工具执行")
     info("   下沉到独立受限容器（docker compose 的 sandbox-service），本地没有该容器时")

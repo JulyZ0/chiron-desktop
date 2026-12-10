@@ -5,14 +5,44 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	ctxcondense "github.com/JulyZ0/chiron-desktop/internal/context"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
 )
 
 const branchCondenseTimeout = 120 * time.Second
+
+// maxCondenseSourceMessages 与 Python 的 MAX_SOURCE_MESSAGES 一致。
+const maxCondenseSourceMessages = 400
+
+// localCondense 是本地上下文压缩的摘要器；为 nil 时压缩走引擎。
+//
+// 用包级原子值而不是改函数签名：`condenseBranchAsync` 是异步 goroutine，
+// 调用点分散在分支创建流程里，改签名会牵动一连串调用方；而这里本来就
+// 只有一个全局能力开关。
+var localCondense atomic.Value // 存 ctxcondense.CondenseSummaryFunc
+
+// SetLocalCondense 注入本地摘要器（router 装配时调用）。
+func SetLocalCondense(fn ctxcondense.CondenseSummaryFunc) {
+	if fn == nil {
+		localCondense = atomic.Value{}
+		return
+	}
+	localCondense.Store(fn)
+}
+
+func localCondenseFunc() ctxcondense.CondenseSummaryFunc {
+	loaded := localCondense.Load()
+	if loaded == nil {
+		return nil
+	}
+	fn, _ := loaded.(ctxcondense.CondenseSummaryFunc)
+	return fn
+}
 
 func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine.PythonClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -166,33 +196,43 @@ func condenseBranchAsync(
 		ctx, cancel := context.WithTimeout(context.Background(), branchCondenseTimeout)
 		defer cancel()
 
-		if pythonClient == nil {
-			slog.Warn("branch condense skipped: engine client unavailable", "session", sessionID)
-			_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
-			return
+		summary := ""
+		degraded := false
+		localUsed := false
+		if summarizer := localCondenseFunc(); summarizer != nil {
+			// 本地压缩：直接读会话消息，失败也只是降级（提取式摘要）。
+			summary = condenseLocally(ctx, sessionMgr, srcSessionID, fromIndex, keepTail, summarizer)
+			localUsed = summary != ""
 		}
+		if summary == "" {
+			if pythonClient == nil {
+				slog.Warn("branch condense skipped: engine client unavailable", "session", sessionID)
+				_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
+				return
+			}
 
-		var resp struct {
-			Summary        string `json:"summary"`
-			Condensed      bool   `json:"condensed"`
-			Degraded       bool   `json:"degraded"`
-			Reason         string `json:"reason"`
-			SourceMessages int    `json:"source_messages"`
+			var resp struct {
+				Summary        string `json:"summary"`
+				Condensed      bool   `json:"condensed"`
+				Degraded       bool   `json:"degraded"`
+				Reason         string `json:"reason"`
+				SourceMessages int    `json:"source_messages"`
+			}
+			body := map[string]any{
+				"session_id":        srcSessionID,
+				"from_index":        fromIndex,
+				"keep_tail":         keepTail,
+				"include_future":    false,
+				"target_session_id": sessionID,
+			}
+			if err := pythonClient.PostJSON(ctx, "/v1/context/condense", body, &resp); err != nil {
+				slog.Warn("branch condense request failed", "session", sessionID, "error", err)
+				_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
+				return
+			}
+			summary = strings.TrimSpace(resp.Summary)
+			degraded = resp.Degraded
 		}
-		body := map[string]any{
-			"session_id":        srcSessionID,
-			"from_index":        fromIndex,
-			"keep_tail":         keepTail,
-			"include_future":    false,
-			"target_session_id": sessionID,
-		}
-		if err := pythonClient.PostJSON(ctx, "/v1/context/condense", body, &resp); err != nil {
-			slog.Warn("branch condense request failed", "session", sessionID, "error", err)
-			_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
-			return
-		}
-
-		summary := strings.TrimSpace(resp.Summary)
 		if summary == "" {
 			if _, err := sessionMgr.MarkBranchState(ctx, sessionID, "ready"); err != nil {
 				slog.Warn("branch condense mark ready failed", "session", sessionID, "error", err)
@@ -208,6 +248,51 @@ func condenseBranchAsync(
 		}
 		slog.Info("branch condensed",
 			"session", sessionID, "source", srcSessionID,
-			"chars", len(summary), "degraded", resp.Degraded, "wrote", wrote)
+			"chars", len(summary), "degraded", degraded, "local", localUsed, "wrote", wrote)
 	}()
+}
+
+// condenseLocally 用本地摘要器压缩。返回空串表示"没压出东西"，调用方回退引擎。
+//
+// 消息来源是会话存储（`sessionMgr.GetMessages`），而不是 Python 侧的
+// `from_index` SQL 窗口：`from_index` 表达的是"保留到源会话第几条"，
+// 这里按它截断消息列表，语义等价。
+func condenseLocally(ctx context.Context, sessionMgr *session.Manager,
+	srcSessionID string, fromIndex, keepTail int,
+	summarizer ctxcondense.CondenseSummaryFunc) string {
+
+	if sessionMgr == nil || srcSessionID == "" {
+		return ""
+	}
+	limit := fromIndex
+	if limit <= 0 {
+		limit = maxCondenseSourceMessages
+	}
+	rows, err := sessionMgr.GetMessages(ctx, srcSessionID, limit)
+	if err != nil {
+		slog.Warn("branch condense: 读取源会话失败，回退引擎", "session", srcSessionID, "error", err)
+		return ""
+	}
+	// 存储层通常按时间正序返回；压缩要求同样顺序。
+	messages := make([]ctxcondense.CondenseMessage, 0, len(rows))
+	for _, row := range rows {
+		messages = append(messages, ctxcondense.CondenseMessage{
+			Role:    row.Role,
+			Content: row.Content,
+		})
+	}
+	if len(messages) > limit {
+		messages = messages[:limit]
+	}
+
+	result := ctxcondense.CondenseMessages(ctxcondense.CondenseRequest{
+		Messages: messages,
+		KeepTail: keepTail,
+	}, summarizer)
+	if !result.Condensed || strings.TrimSpace(result.Summary) == "" {
+		return ""
+	}
+	slog.Info("branch condense: 本地压缩完成", "session", srcSessionID,
+		"detail", ctxcondense.DescribeCondenseResult(result))
+	return strings.TrimSpace(result.Summary)
 }

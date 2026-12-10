@@ -485,11 +485,14 @@ func TestGuardWithDefaultPolicy(t *testing.T) {
 
 // 工具集合的数量与原文一致。
 func TestToolSetSizes(t *testing.T) {
-	if len(readTools) != 37 {
-		t.Fatalf("只读工具应有 37 个，实际 %d", len(readTools))
+	// 数量变化说明策略表被改动，**必须同步更新这里的期望值并说明原因**。
+	// 最近一次：语音/视频类工具（speech_to_text、video_analyze、text_to_speech）
+	// 随引擎退场移除 → 只读 37→35、写 16→15。见 docs/plans.md。
+	if len(readTools) != 35 {
+		t.Fatalf("只读工具应有 35 个，实际 %d", len(readTools))
 	}
-	if len(writeTools) != 16 {
-		t.Fatalf("写工具应有 16 个，实际 %d", len(writeTools))
+	if len(writeTools) != 15 {
+		t.Fatalf("写工具应有 15 个，实际 %d", len(writeTools))
 	}
 	if len(deleteTools) != 4 {
 		t.Fatalf("删除工具应有 4 个，实际 %d", len(deleteTools))

@@ -172,8 +172,16 @@ func TestMountDepsStatusShape(t *testing.T) {
 
 func TestStartLocalBackendWithoutLauncher(t *testing.T) {
 	// 没有随包源码也没有开发态源码时，StartLocalBackend 自己解析出「运行时不可用」。
+	// **显式隔离环境**：把 ResourcesDir / RepoRoot 都指到空目录，
+	// 否则本机装了 python 又有 desktop-local 源码时，这一路会真的把栈拉起来——
+	// 测试就变成"取决于机器状态"，绿的时候也没在测它想测的东西。
+	empty := t.TempDir()
 	service := &Service{dataDir: t.TempDir(), emit: func(string, any) {}}
-	result := service.StartLocalBackend(StartOptions{DataDir: t.TempDir()})
+	result := service.StartLocalBackend(StartOptions{
+		DataDir:      t.TempDir(),
+		ResourcesDir: empty,
+		RepoRoot:     empty,
+	})
 	if result["ok"] != false {
 		t.Fatalf("没有引导器时应当失败：%+v", result)
 	}

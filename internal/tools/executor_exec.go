@@ -1,0 +1,177 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// execute_command：在工作区里跑一条命令。
+//
+// 与 Python `core.execute_command` + `sandbox.run_in_sandbox` 的对齐点：
+//
+//	结果形状   {exit_code, stdout, stderr, truncated}，落盘时多 stdout_log/stderr_log/log_note
+//	超时       {error:"timeout", timeout:N}
+//	输出上限   512 KiB；超出时头部 8 KiB + 尾部 2 KiB，并把完整输出落到
+//	           `.chiron/exec/exec-<stamp>-<pid>-<kind>.log`，提示里给出相对路径
+//	环境       `SandboxedEnv`：白名单变量、剔除 PYTHON* 与代理、
+//	           把 HOME/TEMP 指向工作区
+//
+// **尚未接的一层**：操作系统级隔离（Job Object 的 CPU/内存/写入上限、
+// 受限令牌）在 `internal/isolation`，本工具目前只做「环境净化 + 输出约束」。
+// 对本地单机使用足够；要做多租户强隔离时需要把 isolation 接上。
+const (
+	// ExecuteCommandDefaultTimeout 是默认超时（秒）。
+	ExecuteCommandDefaultTimeout = 30
+	// ExecuteCommandMaxTimeout 是允许的最大超时（秒）。
+	ExecuteCommandMaxTimeout = 120
+)
+
+// executeCommand 执行命令并收集输出。
+func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[string]any, error) {
+	if strings.TrimSpace(command) == "" {
+		return nil, errors.New("command is required")
+	}
+	timeout := timeoutSeconds
+	if timeout <= 0 {
+		timeout = ExecuteCommandDefaultTimeout
+	}
+	if timeout > ExecuteCommandMaxTimeout {
+		timeout = ExecuteCommandMaxTimeout
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
+	defer cancel()
+
+	name, args := shellCommand(command)
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Dir = e.Root
+	cmd.WaitDelay = 5 * time.Second
+
+	sandboxTmp := filepath.Join(e.Root, ".tmp")
+	_ = os.MkdirAll(sandboxTmp, 0o755)
+	cmd.Env = envMapToSlice(SandboxedEnv(EnvOptions{
+		BaseEnv:       environMap(),
+		Workspace:     e.Root,
+		TmpDir:        sandboxTmp,
+		NetworkPolicy: NetworkDefault,
+	}))
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	runErr := cmd.Run()
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return map[string]any{"error": "timeout", "timeout": timeout}, nil
+	}
+
+	exitCode := 0
+	if runErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(runErr, &exitErr) {
+			return map[string]any{"error": "command unavailable: " + runErr.Error()}, nil
+		}
+		exitCode = cmd.ProcessState.ExitCode()
+	}
+
+	stamp := FormatExecuteOffloadStamp(time.Now())
+	pid := 0
+	if cmd.Process != nil {
+		pid = cmd.Process.Pid
+	}
+	folder := filepath.Join(e.Root, filepath.FromSlash(ExecOffloadDir))
+	writeLog := func(kind string, payload []byte) (string, error) {
+		if mkErr := os.MkdirAll(folder, 0o755); mkErr != nil {
+			return "", mkErr
+		}
+		fileName := BuildExecuteOffloadFileName(stamp, pid, kind, func(candidate string) bool {
+			_, statErr := os.Stat(filepath.Join(folder, candidate))
+			return statErr == nil
+		})
+		if writeErr := os.WriteFile(filepath.Join(folder, fileName), payload, 0o644); writeErr != nil {
+			return "", writeErr
+		}
+		return FormatExecuteOffloadRelativePath(fileName), nil
+	}
+
+	outOffload := OffloadExecuteOutput(stdout.String(), "stdout", stamp, pid, writeLog)
+	errOffload := OffloadExecuteOutput(stderr.String(), "stderr", stamp, pid, writeLog)
+
+	// 落盘目录按 mtime 保留最近 40 个，避免长会话堆满。
+	PruneExecuteLogs(folder, ExecOffloadKeep)
+
+	payload := map[string]any{
+		"exit_code": exitCode,
+		"stdout":    outOffload.Text,
+		"stderr":    errOffload.Text,
+		"truncated": outOffload.Truncated || errOffload.Truncated,
+	}
+	AttachExecuteLogPaths(payload, outOffload.RelPath, errOffload.RelPath)
+	return payload, nil
+}
+
+// shellCommand 返回平台 shell 的调用方式（与 internal/sandbox 保持一致）。
+func shellCommand(command string) (string, []string) {
+	if runtime.GOOS == "windows" {
+		return "cmd", []string{"/c", command}
+	}
+	return "sh", []string{"-c", command}
+}
+
+// environMap 把 os.Environ 转成 map（SandboxedEnv 的输入形态）。
+func environMap() map[string]string {
+	out := make(map[string]string, 64)
+	for _, entry := range os.Environ() {
+		key, value, ok := strings.Cut(entry, "=")
+		if !ok {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// envMapToSlice 把 map 转回 KEY=VALUE 列表（exec.Cmd 要的形式）。
+func envMapToSlice(env map[string]string) []string {
+	out := make([]string, 0, len(env))
+	for key, value := range env {
+		out = append(out, key+"="+value)
+	}
+	return out
+}
+
+// executeCommandSummary 生成一行可读摘要（供日志/诊断复用）。
+func executeCommandSummary(payload map[string]any) string {
+	if errText, ok := payload["error"].(string); ok && errText != "" {
+		return "执行失败：" + errText
+	}
+	exitCode, _ := payload["exit_code"].(int)
+	truncated, _ := payload["truncated"].(bool)
+	note := ""
+	if truncated {
+		note = "（输出已截断）"
+	}
+	return "exit=" + strconv.Itoa(exitCode) + note
+}
+
+// formatExecuteCommandResult 是给人类看的多行描述（排障用）。
+func formatExecuteCommandResult(payload map[string]any) string {
+	var b strings.Builder
+	b.WriteString(executeCommandSummary(payload))
+	if logPath, ok := payload["stdout_log"].(string); ok && logPath != "" {
+		b.WriteString(fmt.Sprintf("\nstdout 落盘：%s", logPath))
+	}
+	if logPath, ok := payload["stderr_log"].(string); ok && logPath != "" {
+		b.WriteString(fmt.Sprintf("\nstderr 落盘：%s", logPath))
+	}
+	return b.String()
+}

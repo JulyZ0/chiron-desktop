@@ -11,7 +11,7 @@ package webview
 //	   navigate/executeJavaScript/setNetworkPolicy/status 的等价物，运行在 Viewport
 //	   抽象上，因此可以用假 Viewport 完整单测。
 //
-// 与 Electron 的实质差异（能力缺口，见 docs/plans/gaps.md G5/G6/G8）：
+// 与 Electron 的实质差异（能力缺口，见 docs/plans.md 附录 A 第 5 条）：
 //   - WebContentsView 换成「独立 Wails 窗口 + Win32 重挂为子窗口」，见 viewport_windows.go；
 //   - session partition 与 webRequest 拦截没有等价物，networkPolicy 只在导航层生效。
 

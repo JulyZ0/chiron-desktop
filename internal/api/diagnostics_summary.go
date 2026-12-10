@@ -449,40 +449,41 @@ func checkpointsItem(st checkpointStats, err error) DiagSummaryCheck {
 	return item
 }
 
+// checkDeps 检查依赖管理通道。
+//
+// **P6-B 之后这一项不再问引擎**：`/v1/admin/deps/*` 已经是进程内实现，
+// 列包只依赖 Python 环境本身。诊断如果还去 ping 引擎的
+// `/internal/deps/list`，引擎不在时就会报出一个「其实没坏」的告警。
 func (h *AdminHandler) checkDeps(ctx context.Context) DiagSummaryCheck {
-	if h.pythonClient == nil {
-		return depsItem(errEngineNotConfigured)
-	}
 	ctx, cancel := context.WithTimeout(ctx, diagDepsTimeout)
 	defer cancel()
-	var out map[string]any
-	return depsItem(h.pythonClient.GetJSON(ctx, "/internal/deps/list", &out))
-}
 
-func depsItem(err error) DiagSummaryCheck {
 	item := DiagSummaryCheck{
 		Key:    "deps",
-		Title:  "Python 依赖通道",
+		Title:  "依赖管理通道",
 		Status: diagStateUnknown,
 	}
+	tool := depsResolveTool()
+	packages, err := CurrentDepsPackages(ctx)
 	switch {
 	case err == nil:
 		item.Status = diagStateOK
-		item.Detail = "引擎 /internal/deps/list 可达"
+		item.Detail = fmt.Sprintf("进程内列包可用：%d 个包（工具 %s）", len(packages), tool.Kind)
+		if tool.Kind == DepsToolMetadata {
+			item.Status = diagStateWarn
+			item.Detail += "；只读模式（没有 uv 也没有 pip），安装与卸载不可用"
+			item.Fix = "安装 uv 或设置 CHIRON_UV_BIN 后即可安装/卸载依赖。"
+		}
 		return item
-	case errors.Is(err, errEngineNotConfigured):
-		item.Detail = "引擎客户端未配置，无法探测依赖通道"
-		item.Fix = "配置引擎地址并启动 Python 引擎后重试。"
-		return item
-	case errors.Is(err, context.DeadlineExceeded):
+	case ctx.Err() != nil:
 		item.Status = diagStateWarn
-		item.Detail = fmt.Sprintf("依赖接口在 %s 内未响应（pip list 可能较慢，不代表不可用）", diagDepsTimeout)
-		item.Fix = "若「依赖管理」页能正常列出包，可忽略此项；否则检查引擎进程与 INTERNAL_TOKEN。"
+		item.Detail = fmt.Sprintf("列包在 %s 内未返回（包很多时 pip list 会慢，不代表不可用）", diagDepsTimeout)
+		item.Fix = "若「依赖管理」页能正常列出包，可忽略此项。"
 		return item
 	default:
 		item.Status = diagStateWarn
-		item.Detail = "引擎依赖接口不可达：" + truncErr(err, 200)
-		item.Fix = "确认引擎已启动、INTERNAL_TOKEN 与网关一致（未配置时引擎会 fail-closed 返回 503）。"
+		item.Detail = "列包失败：" + truncErr(err, 200)
+		item.Fix = "确认 Python 环境完好（pip 可运行）；必要时用 CHIRON_PYTHON 指向正确的解释器。"
 		return item
 	}
 }
@@ -515,8 +516,6 @@ func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse 
 }
 
 var errDiagnosticsNoDB = errors.New("database pool not initialized")
-
-var errEngineNotConfigured = errors.New("python engine client not configured")
 
 func probeDetail(detail string, statusCode int) string {
 	if s := strings.TrimSpace(detail); s != "" {

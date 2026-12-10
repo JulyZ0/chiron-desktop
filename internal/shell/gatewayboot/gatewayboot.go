@@ -1,7 +1,7 @@
 // Package gatewayboot 在桌面壳进程内复现 cmd/chiron 的进程级初始化，建出与独立网关
 // 等价的那一棵 handler 树（498 条路由、9 层中间件、7 个 NewGatewayRouter 参数）。
 //
-// 与 cmd/chiron/main.go 有意分歧的三处（docs/plans/04-gateway.md「P4-2」）：
+// 与 cmd/chiron/main.go 有意分歧的三处（见 docs/plans.md 附录 A 第 1、2 条）：
 //
 //  1. 不杀进程。原网关 PG / Redis 不可用即 fatalExit，桌面壳里等于窗口闪一下就没了。
 //     这里每一步失败都返回带步骤名的 error，壳照常开窗、前端展示原因、允许重试。
@@ -167,6 +167,17 @@ func Build(opts Options) (*Gateway, error) {
 		slog.Warn("ensure default tenant failed", "error", err)
 	}
 
+	// **Go 侧建库（可选）**：`CHIRON_SQL_BOOTSTRAP=1` 时先用静态 SQL 建/补 schema。
+	// 这是"安装包不再需要 Alembic"的入口——建库不再依赖 Python。
+	// 开关关闭时行为与原来完全一致。
+	if bootstrapped, err := db.BootstrapSchema(bootCtx, db.Pool, func(format string, args ...any) {
+		slog.Info(fmt.Sprintf(format, args...), "step", "sql-bootstrap")
+	}); err != nil {
+		return gw.abort("schema", err)
+	} else if bootstrapped {
+		slog.Info("schema bootstrapped from static SQL", "dir", db.StaticSQLDir())
+	}
+
 	// schema 漂移：原实现阻塞 serve 错误页，这里只降到 error 返回。
 	if drift := verifySchema(bootCtx, cfg); drift != nil {
 		return gw.abort("schema", drift)
@@ -292,7 +303,23 @@ func Build(opts Options) (*Gateway, error) {
 // 前端拿到的是 SPA 兜底的 200 index.html，比启动失败更难查。
 func buildPythonClient(lifecycleCtx context.Context, cfg *config.Config) (*engine.PythonClient, error) {
 	if strings.TrimSpace(cfg.PythonEngineAddress) == "" {
-		return nil, errors.New("PYTHON_ENGINE_ADDRESS 为空：pythonClient 为 nil 会让 9 条路由静默不注册")
+		// **引擎可选**（P7-5 第 1 步）。
+		//
+		// 原实现直接报错，理由是"pythonClient 为 nil 会让 9 条路由静默不注册"。
+		// 那条理由现在已经不成立：逐条查过，真正依赖注册的只剩
+		// `/v1/agent/output-controls` 一条；其余 44 条代理路由都**先注册、请求期判空**
+		// （nil 时回 503 `engine_not_configured`），统计类接口也都自带 nil 分支。
+		//
+		// 所以这里改成"可选"：默认仍要求配置（fail-closed，避免用户以为功能坏了却没人知道），
+		// 显式设 `CHIRON_ALLOW_NO_ENGINE=1` 才允许无引擎启动——这是"纯 Go 运行"的入口。
+		if !allowNoEngine() {
+			return nil, errors.New(
+				"PYTHON_ENGINE_ADDRESS 为空：需要引擎的代理路由会回 503。" +
+					"若确认只跑 Go 侧能力，设 CHIRON_ALLOW_NO_ENGINE=1")
+		}
+		slog.Warn("python engine not configured: running Go-only " +
+			"(engine-dependent routes answer 503 engine_not_configured)")
+		return nil, nil
 	}
 	var addrs []string
 	for _, a := range strings.Split(cfg.PythonEngineAddress, ",") {
@@ -508,4 +535,18 @@ func warnOnTimezoneMismatch(ctx context.Context) {
 	}
 	slog.Warn("database session timezone differs from host timezone: naive timestamp columns will hold MIXED semantics",
 		"db_offset_seconds", dbOffset, "host_offset_seconds", hostOffset)
+}
+
+// AllowNoEngineEnv 是"允许无引擎启动"的开关名。
+const AllowNoEngineEnv = "CHIRON_ALLOW_NO_ENGINE"
+
+// allowNoEngine 判断是否允许在没有 python engine 的情况下启动。
+//
+// 单独抽出来是为了可测：启动期行为不该只能靠"起真进程"验证。
+func allowNoEngine() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(AllowNoEngineEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }

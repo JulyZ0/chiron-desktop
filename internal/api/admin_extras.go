@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -156,7 +157,10 @@ func (h *AdminHandler) GetCacheStats(w http.ResponseWriter, r *http.Request) {
 
 type PerformanceStats struct {
 	Gateway GatewayStats `json:"gateway"`
-	Python  PythonStats  `json:"python_engine"`
+	// `python_engine` 是**对外 JSON 字段名**（前端已按此读取），
+	// 引擎退场后含义变为"运行时统计"：`mode=go-only` 表示纯 Go 运行。
+	// 改名需要前端同步发版，故保留字段名并在文档中说明。
+	Python PythonStats `json:"python_engine"`
 }
 
 type GatewayStats struct {
@@ -172,6 +176,13 @@ type GatewayStats struct {
 }
 
 type PythonStats struct {
+	// Mode 说明当前运行时形态：
+	//   "engine"   引擎已配置（下面的指标来自引擎）
+	//   "go-only"  纯 Go 模式（未配置引擎，指标只有网关侧）
+	//
+	// **为什么要这个字段**：管理面原来在 nil client 时显示一排 0，
+	// 看起来像"引擎挂了"；实际上这是合法的纯 Go 运行形态。
+	Mode           string  `json:"mode"`
 	Pods           int     `json:"pods"`
 	CPUPercent     float64 `json:"cpu_percent"`
 	MemoryMB       float64 `json:"memory_mb"`
@@ -182,8 +193,12 @@ type PythonStats struct {
 	Version        string  `json:"version"`
 }
 
-func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+// performanceStats 组装性能统计（从 GetPerformance 里抽出，便于测试）。
+//
+// 抽出的原因：纯 Go 模式与引擎模式的差别全在这段分支里，
+// 而 HTTP handler 不方便断言（要构造 request/recorder 再解 JSON）。
+func (h *AdminHandler) performanceStats(ctx context.Context) PerformanceStats {
+
 	snap := monitor.Snapshot()
 
 	stats := PerformanceStats{
@@ -211,6 +226,7 @@ func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if h.pythonClient != nil {
+		stats.Python.Mode = "engine"
 		stats.Python.Pods = len(h.pythonClient.StaticAddresses())
 		stats.Python.RedisLatencyMs = stats.Gateway.RedisLatencyMs
 		if info := h.fetchPyEngineInfo(ctx); info != nil {
@@ -231,8 +247,18 @@ func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
 				stats.Python.AvgInferenceMs = round2(sum / float64(n))
 			}
 		}
+	} else {
+		// 未配置引擎：这是**合法形态**，不是故障。Redis 延迟仍然有意义
+		// （网关自己也用 Redis），所以照常带上。
+		stats.Python.Mode = "go-only"
+		stats.Python.RedisLatencyMs = stats.Gateway.RedisLatencyMs
 	}
 
+	return stats
+}
+
+func (h *AdminHandler) GetPerformance(w http.ResponseWriter, r *http.Request) {
+	stats := h.performanceStats(r.Context())
 	OK(w, stats)
 }
 

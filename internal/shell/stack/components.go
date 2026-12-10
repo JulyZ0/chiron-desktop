@@ -195,9 +195,13 @@ func (c *Components) RepoRoot() string {
 	}
 	dir := defaultResourcesDir()
 	for depth := 0; depth < 5 && dir != ""; depth++ {
-		if fileExists(filepath.Join(dir, "desktop-local", "app", "launcher.py")) ||
-			fileExists(filepath.Join(dir, "python-engine", "app", "main.py")) {
-			return dir
+		// 用组件表判断"这是不是仓库根"：表里任何组件的入口存在就算。
+		// 这样删掉 python-engine 之后，仅凭 desktop-local 仍然认得出仓库根。
+		for _, component := range PythonSideComponents {
+			entry := filepath.Join(dir, component.SourceDir, filepath.FromSlash(component.EntryRel))
+			if fileExists(entry) {
+				return dir
+			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
@@ -214,72 +218,109 @@ func (c *Components) CoreSourceDir() string {
 	if root == "" {
 		return ""
 	}
-	return filepath.Join(root, "desktop-local")
+	// 语义与原来一致：**不校验入口文件**，只要有仓库根就给路径。
+	// （入口校验由 PackagedCoreDir / devPythonComponentDir 负责。）
+	component, ok := LookupPythonSideComponent("core")
+	if !ok {
+		return ""
+	}
+	return filepath.Join(root, component.SourceDir)
+}
+
+// PythonSideComponent 描述一个**随包的 Python 侧组件**。
+//
+// 为什么把它数据化：删除 python-engine 时，改动面应当只有"删掉一行 + 删掉目录"，
+// 而不是散落在五六个 resolver 里各改一次。resolver 全部从这张表推导，
+// 表里没有的目录在仓库/资源里出现也不会被当成组件。
+type PythonSideComponent struct {
+	// ID 是内部标识（也是安装目标名）。
+	ID string
+	// SourceDir 是仓库与 resources 下的目录名。
+	SourceDir string
+	// EntryRel 是判定"源码存在"的入口文件（相对 SourceDir）。
+	EntryRel string
+	// EnvName 是指向该组件 python 可执行文件的环境变量名（可空）。
+	EnvName string
+}
+
+// PythonSideComponents 是随包的 Python 侧组件表。
+//
+// **engine 已移除**（P7-5）：python-engine 的内容已从仓库删除，职责由 Go 接管。
+//
+// **删除 python-engine 时只需要从这里删掉 engine 那一行**，
+// 之后的 resolver 会自动把它当成"不存在"。
+var PythonSideComponents = []PythonSideComponent{
+	{ID: "core", SourceDir: "desktop-local", EntryRel: "app/launcher.py", EnvName: CoreEnvNames.Python},
+	{ID: "pageindex", SourceDir: "pageindex-service", EntryRel: "app/search_api.py"},
+}
+
+// LookupPythonSideComponent 按 ID 查组件；未知返回 false。
+func LookupPythonSideComponent(id string) (PythonSideComponent, bool) {
+	for _, component := range PythonSideComponents {
+		if component.ID == id {
+			return component, true
+		}
+	}
+	return PythonSideComponent{}, false
+}
+
+// packagedPythonComponentDir 在 resources 下解析组件源码目录。
+func (c *Components) packagedPythonComponentDir(id string) string {
+	component, ok := LookupPythonSideComponent(id)
+	if !ok {
+		return ""
+	}
+	resources := c.resourcesDir()
+	if resources == "" {
+		return ""
+	}
+	candidate := filepath.Join(resources, component.SourceDir)
+	if fileExists(filepath.Join(candidate, filepath.FromSlash(component.EntryRel))) {
+		return candidate
+	}
+	return ""
+}
+
+// devPythonComponentDir 在仓库根下解析组件源码目录。
+func (c *Components) devPythonComponentDir(id string) string {
+	component, ok := LookupPythonSideComponent(id)
+	if !ok {
+		return ""
+	}
+	root := c.RepoRoot()
+	if root == "" {
+		return ""
+	}
+	candidate := filepath.Join(root, component.SourceDir)
+	if fileExists(filepath.Join(candidate, filepath.FromSlash(component.EntryRel))) {
+		return candidate
+	}
+	return ""
 }
 
 // PackagedCoreDir 对应 packagedCoreDir。
 func (c *Components) PackagedCoreDir() string {
-	resources := c.resourcesDir()
-	if resources == "" {
-		return ""
-	}
-	candidate := filepath.Join(resources, "desktop-local")
-	if fileExists(filepath.Join(candidate, "app", "launcher.py")) {
-		return candidate
-	}
-	return ""
+	return c.packagedPythonComponentDir("core")
 }
 
 // PackagedEngineDir 对应 packagedEngineDir。
 func (c *Components) PackagedEngineDir() string {
-	resources := c.resourcesDir()
-	if resources == "" {
-		return ""
-	}
-	candidate := filepath.Join(resources, "python-engine")
-	if fileExists(filepath.Join(candidate, "app", "main.py")) {
-		return candidate
-	}
-	return ""
+	return c.packagedPythonComponentDir("engine")
 }
 
 // DevEngineDir 对应 devEngineDir。
 func (c *Components) DevEngineDir() string {
-	root := c.RepoRoot()
-	if root == "" {
-		return ""
-	}
-	candidate := filepath.Join(root, "python-engine")
-	if fileExists(filepath.Join(candidate, "app", "main.py")) {
-		return candidate
-	}
-	return ""
+	return c.devPythonComponentDir("engine")
 }
 
 // PackagedKnowledgeServiceDir 对应 packagedKnowledgeServiceDir。
 func (c *Components) PackagedKnowledgeServiceDir() string {
-	resources := c.resourcesDir()
-	if resources == "" {
-		return ""
-	}
-	candidate := filepath.Join(resources, "pageindex-service")
-	if fileExists(filepath.Join(candidate, "app", "search_api.py")) {
-		return candidate
-	}
-	return ""
+	return c.packagedPythonComponentDir("pageindex")
 }
 
 // DevKnowledgeServiceDir 对应 devKnowledgeServiceDir。
 func (c *Components) DevKnowledgeServiceDir() string {
-	root := c.RepoRoot()
-	if root == "" {
-		return ""
-	}
-	candidate := filepath.Join(root, "pageindex-service")
-	if fileExists(filepath.Join(candidate, "app", "search_api.py")) {
-		return candidate
-	}
-	return ""
+	return c.devPythonComponentDir("pageindex")
 }
 
 // InstalledRuntimePython 对应 installedRuntimePython：用户目录里装好的 core 解释器。
@@ -678,7 +719,7 @@ func (c *Components) EnsureEngineRuntime() (RuntimeSetupResult, error) {
 	}
 	userData, err := c.userDataPath()
 	if err != nil {
-		return RuntimeSetupResult{}, errors.New("确定本地数据目录失败，python-engine 的依赖无处可装")
+		return RuntimeSetupResult{}, errors.New("确定本地数据目录失败，引擎依赖无处可装")
 	}
 
 	inspect := func() InspectResult {
@@ -694,7 +735,7 @@ func (c *Components) EnsureEngineRuntime() (RuntimeSetupResult, error) {
 	result, err := c.installRuntime("engine", sources, c.opt.Force)
 	if err != nil {
 		return RuntimeSetupResult{}, fmt.Errorf("AI 引擎的依赖没能装好：%s\n\n"+
-			"本地模式的聊天、知识库、记忆与图谱都由 python-engine 实现，没有它这些功能都不可用。\n"+
+			"本地模式的聊天、知识库、记忆与图谱原本由引擎实现，引擎已随迁移退场。\n"+
 			"常见原因：\n"+
 			"  - 网络不通或过慢：可设 CHIRON_PIP_INDEX_URL 指向可用的镜像源后重启；\n"+
 			"  - 磁盘空间不足（引擎环境约需 1GB）：清理后重启应用会自动重试；\n"+
