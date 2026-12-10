@@ -11,6 +11,13 @@ schema: 1
 # 附件命名规范（见 docs/plans.md §7.1）：
 #   runtimes/index.json
 #   runtimes/<kind>/<file>
+# 核对状态（2026-12-11）：
+#   node 22.11.0  —— ✅ URL 有效，官方 SHASUMS256 里 win-x64.zip 的
+#                     sha256 = 905373a059aecaf7f48c1ce10ffbd5334457ca00f678747f19db5ea7d256c236
+#                     （仍以流水线算出的为准；这里留作人工比对）
+#   其余条目      —— ⚠️ 未在线核对：本机到 api.github.com 不通，只有 nodejs.org 可访问。
+#                     发布 job 是 fail-closed（下载失败即整步失败），所以写错的 URL
+#                     会在第一次开 PUBLISH_RUNTIMES 时暴露，不会静默发布坏附件。
 runtimes:
   - kind: node
     version: "22.11.0"
