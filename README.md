@@ -62,7 +62,7 @@ python scripts/check_doc_links.py
 | [docs/release.md](docs/release.md) | 版本号、发布步骤、产物构成、回滚、发布限制 |
 | [docs/ci.md](docs/ci.md) | CI/CD 流水线、本地等价命令、已知约束 |
 | [docs/contributing.md](docs/contributing.md) | 分支与提交、代码约定、文档约定、已知坑 |
-| [docs/plans.md](docs/plans.md) | 迁移计划与现状、决策记录、债务清单 |
+| [docs/plans.md](docs/plans.md) | **当前规划**：影子模式配套运行时（按需下载 / Python-UV 多环境 / Node / JDK） |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
 | [SECURITY.md](SECURITY.md) | 漏洞上报与安全边界 |
 

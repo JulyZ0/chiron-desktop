@@ -1,195 +1,452 @@
-# Chiron Desktop 迁移计划与现状（v3）
+> 本文件是**当前**规划，取代已完成的 P7 迁移计划（迁移结论见
+> [architecture.md](architecture.md) 与 [CHANGELOG.md](../CHANGELOG.md)，施工记录见 git 历史）。
+> 修改后请跑 `python scripts/check_doc_links.py`。
 
-> **迁移已完成**（2026-12-10）。本文件是唯一的计划与现状来源。
-> 逐轮施工记录（约 1900 行，含每次踩坑的原始证据）已随精简移出本文件，
-> 需要追溯时看 git 历史里本文件更早的版本。
-> 修改后请跑：`python scripts/check_doc_links.py`、`python scripts/check_doc_line_refs.py`。
+# 影子模式配套运行时：按需下载与多环境管理
 
-## 1. 结论
+## 1. 目标
 
-`python-engine` 的运行时职责已全部由 Go（标准库 + Go 库）接管，仓库里的
-`python-engine` 已删除（432 个跟踪文件），安装包不再包含任何 Python 运行时。
+让**影子工作区里能跑真实代码**——Python、Node、JDK——而**不把这些运行时塞进安装包**：
 
-| 完成判据 | 结果 |
+1. 安装包体积与 P7 结束时一致（`-GoOnly` 载荷只剩 `migrations / pg / redis / zcode-plugins`）。
+2. 运行时**按需下载**，作为 **GitHub Release 附件**分发；来源可替换为内网镜像。
+3. 同一台机器上**并存多版本**（Python 3.11/3.12/3.13、Node 20/22、JDK 17/21），
+   由工作区需求决定用哪个，不靠用户手工 `PATH` 折腾。
+4. Python 走 **uv 管理**：uv 负责下载 CPython、创建 venv、装依赖；
+   每个影子工作区（或项目）有独立的 venv，互不污染。
+5. 下载与解包**可校验、可复现、可离线导入**；任何失败都要给出可执行的下一步。
+
+### 非目标
+
+| 不做 | 原因 |
 |---|---|
-| 16 条转发路径由 Go 实现、引擎不再被调用 | ✅ 代理循环默认走 Go（`agent_loop_default.go` 缺省 true） |
-| 安装包内无 `python-runtime` / `uv` / `python-engine` | ✅ `-GoOnly` 载荷只剩 `migrations / pg / redis / zcode-plugins` |
-| 真实模型下对话 / 工具 / 知识库 / 检查点可跑通 | ⚠️ **未验证**：真实 LLM endpoint 与 key 始终没有提供（见 §8） |
+| 在安装包里内置 Python/Node/JDK | 体积与更新频率问题，正是本规划要解决的 |
+| 依赖用户系统里已装的 Python/Node/JDK | 版本不可控、路径不确定、无法复现 |
+| 用 `nvm-windows` / `pyenv` / `sdkman` 等外部管理器 | 引入额外依赖与交互；我们只需要"目录 + 注入" |
+| 支持 Windows 以外的运行时分发 | 当前只交付 Windows 壳（见 [architecture.md](architecture.md)） |
+| 静默后台下载大文件 | 几十到几百 MB 的下载必须让用户知情并可暂停 |
 
-另外三项需求的状态：
+## 2. 现状（实测，不是设想）
 
-| 需求 | 状态 |
+### 2.1 已有的东西
+
+| 东西 | 位置 | 现状 |
+|---|---|---|
+| 影子工作区机制 | `internal/isolation/shadow*.go`（10 个文件，约 3 500 行生产代码） | 已实现：路径、克隆、lazy 视图、git worktree、manifest、迁移闸门、配额、对账、应用 |
+| 影子配额常量 | `shadowquota.go` | 单项目 5 GiB、全局 20 GiB、TTL 14 天、保留最少 2 GiB 空闲 |
+| **按需下载雏形** | `internal/shell/stack/runtimepython.go` | 已实现：`runtime-python.json` 清单（version/platform/url/sha256/size/entry）→ 下载到临时文件 → sha256 校验 → 解压到 staging → 成功后 `rename` 原子替换；已装则直接复用 |
+| 运行时目录 | 同上 | `<userData>/runtimes/python/<version>/` |
+| venv 模型 | `internal/shell/stack/install.go` | `RuntimeTargets`（core / pageindex）+ `RuntimeRoot`(=`<userData>/local/<rootName>`)、`VenvPython`、`RebindVenvBinding` |
+| uv 解析 | `install.go` | `ResolveUv`：先找随包 `<resources>/uv/<platform>/uv.exe`，再找 `<userData>/local/core/bin/uv.exe` |
+| Release 流水线 | `.github/workflows/release.yml` | tag 触发，当前只上传 `chiron-desktop.exe` |
+
+`runtimepython.go` 的文件头注释已经写明："nodejs / jdk 只需要换清单与解压格式，
+校验逻辑相同"——**本规划就是把它泛化成 `runtime-*` 系列**。
+
+### 2.2 三个关键约束（先记住，否则方案会跑偏）
+
+**① 沙箱环境是白名单，不是继承**
+
+```go
+var envAllowlist = []string{
+    "PATH", "SYSTEMROOT", "WINDIR", "COMSPEC",
+    "TEMP", "TMP", "HOME", "USERPROFILE",
+}
+```
+
+`tools.SandboxedEnv` 还会**主动剥除** `PYTHONPATH` / `PYTHONHOME` / `PYTHONSTARTUP`
+与代理变量。含义：**运行时要生效，必须由我们显式注入**，不能指望宿主环境"自然带上"。
+这既是麻烦，也是安全边界——注入必须走受控 overlay，而不是把宿主 env 放行。
+
+**② 安装包已经没有 Python 运行时**
+
+P7 之后 `-GoOnly` 载荷里没有 `python-runtime` / `uv`。所以"知识库检索需要 Python"
+这件事今天就是靠**按需下载**解决的雏形在顶；本规划要把它变成通用能力。
+
+**③ 影子工作区有配额与 TTL**
+
+单项目 5 GiB / 全局 20 GiB / 14 天 TTL。运行时**不该计入**影子配额
+（运行时是共享的、跨工作区复用的），但 venv 与 `node_modules` **应该**计入——
+它们跟项目一起膨胀。这条边界要在实现里写死。
+
+## 3. 术语与目录布局
+
+| 术语 | 含义 |
 |---|---|
-| 安装包内置 PostgreSQL 与 Redis | ✅ 二进制随包，Go 直接 initdb / 启动 / 停止 |
-| 去掉语音专业工具（`av` / `ctranslate2` / `faster-whisper` / `onnxruntime`） | ✅ 不再随包；策略表里的工具名也已清理 |
-| 浏览器能力改为扩展 | ✅ 不再注入 `PLAYWRIGHT_BROWSERS_PATH`、不再打包 Chromium |
+| **runtime** | 一个可执行的工具链根目录（CPython、Node、JDK、uv 各自算一个） |
+| **kind** | 运行时种类：`python` / `node` / `jdk` / `uv` |
+| **version** | 具体版本；Python 用 `3.12.9`，Node 用 `22.11.0`，JDK 用 `21.0.5+11` |
+| **environment（env）** | 基于某个 runtime 派生出的可运行环境（Python 的 venv；Node/JDK 直接用 runtime 根） |
+| **profile** | 一组 runtime 绑定的集合，绑定到项目或影子工作区 |
 
-## 2. 目标架构（即当前实现）
+目录布局（`<userData>` 是平台数据目录）：
 
 ```
-chiron-desktop.exe（Wails 壳 + 内嵌前端）
-└── Go 进程（单进程）
-    ├── HTTP 网关（498 条路由，本地/远程两态共享同一 handler 树）
-    ├── 本地栈（Go 原生）
-    │   ├── resources/pg      ← 内置 PostgreSQL 二进制
-    │   ├── resources/redis   ← 内置 Redis 二进制
-    │   ├── initdb / 启动 / 健康检查 / 停止（Go 直接 exec）
-    │   └── 建库（静态 SQL，migrations/sql/0001..0026 + head.txt）
-    ├── agent 主循环、工具执行、会话、知识库、市场、检查点（全部 Go）
-    └── runtime 插件接口（预留，未实现）
-         runtime-python / runtime-nodejs / runtime-jdk
+<userData>/
+├── runtimes/                        ← 共享、跨工作区复用、不占影子配额
+│   ├── index.json                    已安装清单（版本、来源、校验、安装时间）
+│   ├── python/
+│   │   └── 3.12.9/                   CPython 解包根（含 python.exe）
+│   ├── node/
+│   │   └── 22.11.0/                  node.exe + npm + npx
+│   ├── jdk/
+│   │   └── 21.0.5+11/                bin/java.exe + include/ + lib/
+│   └── uv/
+│       └── 0.5.14/                   uv.exe
+├── envs/                            ← 派生的环境（计配额）
+│   └── python/<profile-id>/venv/     uv venv 产物（pyvenv.cfg 指向 runtimes/python/<ver>）
+└── local/                           现有本地栈（PG / Redis），不动
+```
+
+为什么 `runtimes/` 与 `envs/` 分开：runtime 可被多个 venv 共享（一份 CPython 供多个
+venv 使用是标准做法），而 venv 是项目级的、会装一堆依赖。
+
+## 4. 总体架构
+
+```
+                    ┌─────────────────────────────┐
+                    │  Release 附件（GitHub）      │
+                    │  runtimes/index.json         │
+                    │  runtimes/python/*.zip       │
+                    │  runtimes/node/*.zip         │
+                    │  runtimes/jdk/*.zip          │
+                    │  runtimes/uv/*.zip           │
+                    └──────────────┬──────────────┘
+                                   │ HTTPS（可换内网镜像）
+                    ┌──────────────▼──────────────┐
+                    │ 下载器 runtimeinstall        │  sha256 校验 / staging / 原子替换
+                    │ 断点+重试+进度+离线导入      │  已有雏形：runtimepython.go
+                    └──────────────┬──────────────┘
+                                   │ 解包到 runtimes/<kind>/<version>/
+                    ┌──────────────▼──────────────┐
+                    │ 解析器 runtimeresolve        │  需求表达式 → 具体版本
+                    │  ^3.12 / >=20 / lts / 21     │  读项目文件 + 锁文件
+                    └──────────────┬──────────────┘
+                                   │ profile（一组绑定）
+                    ┌──────────────▼──────────────┐
+                    │ 注入层 runtimeenv            │  受控 overlay：PATH / JAVA_HOME /
+                    │  与 tools.SandboxedEnv 协作   │  VIRTUAL_ENV / NODE_HOME / UV_*
+                    └──────────────┬──────────────┘
+                                   │ 沙箱子进程 env
+                    ┌──────────────▼──────────────┐
+                    │ 影子工作区（isolation）      │  探测需求 → 绑定 profile → 执行
+                    └─────────────────────────────┘
+```
+
+## 5. 组件设计
+
+### 5.1 Runtime kind 与 Spec
+
+```go
+type Kind string // "python" | "node" | "jdk" | "uv"
+
+type Spec struct {
+    Kind     Kind
+    Version  string   // 规范化版本："3.12.9" / "22.11.0" / "21.0.5+11" / "0.5.14"
+    Platform string   // "windows-x86_64"（与现有 runtime-python 清单一致）
+    URL      string
+    SHA256   string
+    SizeBytes int64
+    Entry    string   // 相对根的可执行文件："python.exe" / "node.exe" / "bin/java.exe" / "uv.exe"
+    Root     string   // 解包后真正的根（zip 常有一层目录，如 cpython-3.12.9-windows-x86_64-none/）
+    Env      map[string]string // 该运行时要求的环境变量（JAVA_HOME 等）
+    PathDirs []string           // 需要追加到 PATH 的目录（相对 Root）
+}
+```
+
+**Entry 与 Root 必须分开**：现有 `runtime-python.json` 的 `entry` 是
+`cpython-3.14.4-windows-x86_64-none/python.exe`（含一层目录），而 JDK 的 `bin/java.exe`
+同理。混成一个字段会让"解包根"和"可执行文件"语义打架。
+
+### 5.2 清单与签名
+
+`runtimes/index.json`（发布时生成，随 Release 上传）：
+
+```json
+{
+  "schema": 1,
+  "generated_at": "2026-12-10T12:00:00Z",
+  "base_url": "https://github.com/<owner>/<repo>/releases/download/<tag>",
+  "runtimes": [
+    {
+      "kind": "python", "version": "3.12.9", "platform": "windows-x86_64",
+      "file": "runtimes/python/cpython-3.12.9-windows-x86_64-none.zip",
+      "sha256": "…", "size_bytes": 0, "root": "cpython-3.12.9-windows-x86_64-none",
+      "entry": "python.exe", "source": "python-build-standalone"
+    }
+  ]
+}
+```
+
+- `base_url` + `file` 拼出真实下载地址；换镜像时只改 `base_url` 或整体替换 index。
+- **签名可选**：`index.json.sig`（minisign/ed25519）。默认**强制 sha256 校验**；
+  签名作为加固项，是否需要由发布方决定（见 §12 开放问题）。
+- 清单里**不允许**出现相对路径以外的 URL 拼接技巧；下载器只接受 https + 白名单主机。
+
+### 5.3 下载器
+
+在现有 `EnsureRuntimePython` 基础上泛化为 `EnsureRuntime(ctx, spec, opts)`：
+
+| 能力 | 要求 |
+|---|---|
+| 校验 | 下载流边写边算 sha256，不匹配删除临时文件并报错（**已有**） |
+| 原子性 | 解包到同盘 staging，成功后 `rename`；失败不留半成品（**已有**） |
+| 并发去重 | 同一 `kind+version` 同时只允许一个下载（进程内 `singleflight`） |
+| 断点续传 | `Range` + `.part` 文件；服务端不支持时退化为整包重下 |
+| 重试 | 指数退避，最多 3 次；401/403 不重试（那是配置问题） |
+| 进度 | 事件化：`runtime_download`（kind/version/received/total/phase），前端可显示 |
+| 上限 | 单包 ≤ 512 MiB（可配）；防止清单被写坏拖垮磁盘 |
+| 镜像 | `CHIRON_RUNTIME_BASE_URL` 覆盖 `base_url`；`CHIRON_RUNTIME_MIRROR_ALLOWED_HOSTS` 收紧 |
+| 离线导入 | `ImportRuntime(archivePath, kind, version)`：本地 zip 走同一条校验+解包路径 |
+| 暂停/取消 | 遵循 ctx；取消后保留 `.part`（下次续传）或清理（可配） |
+
+### 5.4 存储、配额与回收
+
+- `runtimes/` **不计**影子配额（共享资源）；`envs/` 与工作区的 `node_modules`
+  **计入**。
+- `runtime_installs` 记录：kind、version、platform、来源 URL、sha256、安装时间、
+  最后使用时间、大小。
+- 回收策略：`runtimes/` 只在**磁盘紧张**或用户显式清理时回收；
+  回收顺序 = 最后使用时间最久且**未被任何 profile 引用**。
+- `index.json` 与 DB 双写：DB 是权威（可查询/统计），`index.json` 是**可移植副本**
+  （换机/离线导入时可读）。
+
+### 5.5 版本解析
+
+需求表达式（尽量小，不引入 semver 库）：
+
+| 写法 | 语义 |
+|---|---|
+| `3.12` / `3.12.9` | 精确或前缀匹配（`3.12` → 最高的 3.12.x） |
+| `^3.12` | 兼容范围（`>=3.12 <4`） |
+| `>=20`、`<21` | 比较 |
+| `lts`（仅 node） | 取清单里标了 `lts: true` 的最新一个 |
+| `system` | 用 PATH 里已有的（**仅允许在用户显式请求时**，默认禁用） |
+
+来源优先级：
+
+1. **项目声明文件**：`.python-version`、`.nvmrc`/`.node-version`、`.java-version`、
+   `runtime.txt`、`package.json` 的 `engines`、`pyproject.toml` 的 `requires-python`、
+   `pom.xml`/`build.gradle` 的 `sourceCompatibility`
+2. **工作区配置**：`.chiron/runtimes.json`（显式绑定，最高优先级覆盖探测结果）
+3. **全局默认**：设置页里的默认版本
+4. 都没有 → 不给绑定（执行时用沙箱原有 PATH），并提示"未检测到运行时需求"
+
+解析结果写进**锁文件** `<workspace>/.chiron/runtimes.lock.json`，实现可复现：
+同一锁文件在另一台机器上解出同一版本（若该版本已下架，报错而不是悄悄换版本）。
+
+### 5.6 环境注入（与沙箱白名单协作）
+
+这是最容易做错的一层。原则：**白名单不放宽，overlay 显式构造**。
+
+```
+最终 env = SandboxedEnv(base, workspace, tmp, networkPolicy)   ← 现有逻辑不动
+         ⊕ runtimeOverlay(profile)                              ← 新增，受控
+```
+
+`runtimeOverlay` 只做三件事：
+
+1. `PATH` 前置（不是追加）：`<runtime>/bin`、`<runtime>`、`<env>/Scripts`
+2. 显式变量：`JAVA_HOME`、`VIRTUAL_ENV`、`UV_PYTHON_INSTALL_DIR`、`NODE_HOME`、
+   `NPM_CONFIG_PREFIX`（指向 `<env>/npm`，避免写全局）
+3. **清除**会破坏可复现性的变量：`PYTHONPATH`、`PYTHONHOME`、`NODE_OPTIONS`
+   （保持现有"剥离"策略，overlay 不把它们加回来）
+
+**路径必须落在受信任根内**：overlay 里的每个目录都要过 `isPathWithin(runtimeRoot)`，
+防止工作区里的 `.chiron/runtimes.json` 写一个 `C:\Windows` 进来。
+
+### 5.7 Python 多环境（uv）
+
+| 步骤 | 命令 | 说明 |
+|---|---|---|
+| 取 uv | 先找 `<userData>/runtimes/uv/<ver>/uv.exe`，再找随包，最后走下载 | uv 本身也是一个 runtime |
+| 装 CPython | **优先用 `uv python install --install-dir=<userData>/runtimes/python`** | 若可用则不必自己托管 zip；否则回落到 §5.3 的 zip 下载 |
+| 建 venv | `uv venv --python <runtime>/python.exe <userData>/envs/python/<profile>/venv` | venv 与 runtime 解耦，可重建 |
+| 装依赖 | `uv sync` / `uv pip install -r requirements.txt` | 装到该 venv，不写全局 |
+| 复用 | venv 的 `pyvenv.cfg` 指向 runtime 路径（现有 `RebindVenvBinding` 已处理重绑） | runtime 升级后 venv 需重建或重绑 |
+
+**为什么两种路径都要**：`uv python install` 省事，但它自己去外网拉；
+企业内网环境下我们要能"用我们发布在 Release 上的 zip"。两条路都走同一套校验。
+
+### 5.8 Node 多环境
+
+- 形态：官方 win-x64 zip（`node.exe` + `npm.cmd` + `node_modules/npm`）解包即用。
+- "nvm 语义"用**目录 + overlay** 实现，不装 nvm-windows：
+  版本目录互不干扰，PATH 指向所选版本。
+- npm 全局装包：`NPM_CONFIG_PREFIX` 指向 `<envs>/node/<profile>/npm-global`，
+  避免污染共享 runtime 目录（多个 profile 共用 runtime 时这是必须的）。
+- 只支持 win-x64（当前交付形态）；arm64 留作后续。
+
+### 5.9 JDK
+
+- 形态：Temurin（或内网镜像的等效发行版）win-x64 zip，解包即用。
+- 注入：`JAVA_HOME=<runtime root>`、`PATH` 前置 `<runtime>/bin`。
+- 不提供 `gradle`/`maven` 的自动安装（它们通常由项目 wrapper 自带：
+  `gradlew` / `mvnw`）；只在文档里说明。
+
+## 6. 与影子模式的集成
+
+```
+影子工作区创建/首次执行
+  → 探测需求（§5.5 的文件优先级）
+  → 解析版本（本地已装则直接命中，否则进入"待下载"）
+  → 按需下载（用户确认后；进度事件；失败给可执行提示）
+  → 生成/更新 profile 与锁文件
+  → 执行命令时注入 overlay（§5.6）
 ```
 
 要点：
 
-- **没有 Python 运行时**：`resources/` 里没有 `python-runtime`、`uv`、`python-engine`。
-- **PG/Redis 由 Go 启动**：数据目录 `<userData>/local/pg`、`<userData>/local/redis`，
-  端口动态分配并写回 `runtime-state.json`（沿用原格式，前端无需改）。
-- **纯 Go 模式的入口**：`CHIRON_ALLOW_NO_ENGINE=1`（无引擎启动）+ 默认开启的 Go 代理循环。
-- **本地栈两条路**：内置 PG/Redis 齐备时 100% 走 native；缺失时回退 Python 引导器
-  并打 WARN（`CHIRON_ALLOW_PY_LAUNCHER=0` 可禁止回退）。回退路径的实际走向会以
-  `localStackPath` 暴露出来。
-
-## 3. 迁移矩阵（16 条路径 → 现状）
-
-口径：`internal/api` 非测试文件、排除行注释。**全部已本地化或明确降级**。
-
-| # | 路径 | 现状 |
-|---|---|---|
-| 1–4 | `/v1/agent/{answer,approval,interrupt,steer}` | Go 代理循环（`internal/agent` + `internal/llm`），默认路径 |
-| 5 | `/v1/agents/dispatch` | `RunSubagent` 进程内委派（同步；后台委派明确不支持） |
-| 6 | `/v1/context/condense` | `internal/context` 压缩，接入循环（`compaction` 事件） |
-| 7 | `/v1/internal/session/title` | Go 本地生成（`llm.TitleRuntime`） |
-| 8 | `/v1/tools` | Go 工具目录（`internal/tools`），20 个工具 |
-| 9 | `/v1/kb`（列表/详情/创建/更新/删除/文档） | Go 本地实现（`kb_*_local.go`） |
-| 10–11 | `/v1/checkpoints/{restore,gc}`、`/v1/checkpoints/{index,patch}` | Go 本地（plain + git 双后端） |
-| 12–13 | `/v1/internal/market/{fetch,kb-import}` | Go 本地（`market_fetch_local.go` 等） |
-| 14 | `/v1/internal/shadow/active-root` | Go 本地（`shadow_active_root.go`） |
-| 15 | `/info` | 已退出使用面：监控面板改 `engine` 词条，纯 Go 模式标 `go-only` |
-| 16 | `/internal/diagnostics/extensions` | 未移植（`internal/plugins` 有扫描逻辑，未接线） |
-
-**仍走代理、没有本地实现**的路径会返回 `503 engine_not_configured`（未配置引擎）
-或 `503 engine_unreachable`（配置了但连不上）。这两类**不再是 500**——
-依赖不可用不等于服务器故障。
-
-## 4. 关键决策（含被推翻的判断）
-
-| 议题 | 决定 | 理由 |
-|---|---|---|
-| 迁移范围 | `python-engine` + `desktop-local` + `sandbox-service/service.py` + `migrations/*.py`；`pageindex-service` 不含 | pageindex 依赖第三方 `pageindex==0.4.4`（纯 Python SDK），无 Go 等价物 |
-| `pageindex-service` 归宿 | 保留 Python，首次用知识库时按需下载 `runtime-python` | 重写它等于重写那个 SDK |
-| 离线要求 | 本地栈全离线；只有调模型需要网络 | — |
-| PG/Redis 形态 | 二进制随包，Go 直接 initdb / 启动 / 停止 | 去掉首启下载与 Python 依赖 |
-| 依赖政策 | 标准库优先；新增第三方 Go 库逐条批准 | — |
-| 引擎删除时机 | **先让 Go 成为默认路径，再删** | 见下方"被推翻的判断" |
-
-### 被推翻的判断（值得记住的三个）
-
-1. **删除顺序**：原计划"先删引用、最后删目录"是错的。那些管理面标签当时**是准确的**
-   （引擎确实还在跑），先删等于谎报现状。正确顺序是"先切默认路径→再删"。
-
-2. **建库靠谁**：一直以为"静态 SQL 已随包"就够了。端到端冒烟才发现
-   `migrations/sql/*.sql` **没有执行者**——`schema_version.go` 只解析 Alembic 的
-   `.py` 算 head，真正建表靠 `alembic upgrade head`（Python）。这是"安装包仍依赖
-   Python"的真残留，补齐后才算删得掉。
-
-3. **恒假的红灯**：`check_tool_policy_parity.py` 早已失效（读一个不存在的符号），
-   却一直报 FAIL。曾拿它当"不许改策略表"的理由——那是偷懒。**永久红的检查比没有
-   检查更糟**，它会掩盖真正的漂移。已改为"对照物不存在时明确 SKIP"。
-
-## 5. 依赖矩阵（两种安装形态）
-
-| 功能 | 完整包 | `-GoOnly` 包 |
-|---|---|---|
-| 聊天 / 工具 / 检查点 / 目标续跑 / 子代理 | ✅ | ✅ |
-| 建库（静态 SQL）、PG、Redis | ✅ | ✅ |
-| 知识库检索（pageindex） | ✅ | ❌ 需 `runtime-python` |
-
-`-GoOnly` 的载荷只有四项：`migrations`（纯 SQL）、`pg`、`redis`、`zcode-plugins`。
-`pythondeps_test.go` 把这条矩阵钉死，其中 `TestKnowledgeServiceRequiresPythonRuntime`
-**恒为 true**——改成 false 的前提是完成 SDK 移植。
-
-## 6. 体积账（实测）
-
-| 项 | 数值 |
+| 决定 | 说明 |
 |---|---|
-| 完整包（含 `desktop-local` + `pageindex-service` 源码） | 85.2 MB |
-| `-GoOnly` 包 | **60.3 MB** |
-| `-GoOnly` 载荷（未压缩） | 241.5 MB |
-| 相比迁移前（71.0 MB 且 PG 靠首启下载） | 体积下降 24.7 MB，且不再需要任何 Python |
+| 下载由谁触发 | **首次执行需要该运行时的命令时**触发；也可在设置页手动预装 |
+| 是否阻塞命令 | 未装时**不执行**，返回明确错误（`runtime_required` + 建议动作），不"先跑失败再说" |
+| 多工作区共享 | runtime 共享；venv 按 profile 隔离；两个项目要求同版本时复用同一 runtime |
+| 影子配额 | runtime 不计；venv/node_modules 计入（避免"运行时不占地方"造成误判） |
+| TTL 清理 | 清理影子工作区时**不删 runtime**；只删 venv（若该 profile 不再被引用） |
+| 并发 | 同一 runtime 下载去重；同一 venv 同时只允许一个依赖安装（文件锁） |
 
-**与原目标 ≤40 MB 有差距，如实说明原因**：前端资产内嵌在 exe 里（去重后 ~111 MB 原始），
-PG 二进制原始 53 MB。要降到 40 MB 需把前端改按需加载或把 PG 拆成可选组件——
-那是产品决策，不在本次迁移范围。
+## 7. 分发与发布
 
-## 7. 验证与 CI
+### 7.1 附件命名规范
 
-质量门禁与构建流水线见 [ci.md](ci.md)（`ci.yml` / `wails-build.yml`）。
-
-本地一条命令级别的检查：
-
-```powershell
-go build ./... ; go test ./internal/... ./cmd/... -count=1 ; gofmt -l internal cmd
-python scripts/check_doc_links.py ; python scripts/check_doc_line_refs.py
-python scripts/inventory_python_engine_refs.py --check
+```
+runtimes/index.json
+runtimes/python/cpython-<version>-windows-x86_64-none.zip
+runtimes/node/node-v<version>-win-x64.zip
+runtimes/jdk/temurin-<version>-windows-x64.zip
+runtimes/uv/uv-<version>-windows-x64.zip
 ```
 
-迁移相关的一次性证据（已记录在 git 历史的早期版本里，此处只留结论）：
+`file` 字段与 zip 内一层目录（`root`）都要在 index 里写明，避免"解包后发现多一层目录"。
 
-- 空库 → Go 静态 SQL 建到 `0026_sessions_list_indexes` → `required tables verified count=9`
-  → `/health` 200、`/v1/kb` 200、`/v1/tools` 200、`/v1/capabilities` 503。
-- `internal/db` 的真库测试 `TestApplyStaticSQLOnRealDatabase`（需 `CHIRON_TEST_PG_DSN`）：
-  建库 → 断言关键表 → 断言版本=head → 再跑一次幂等。
+### 7.2 发布流水线改动
 
-## 8. 已知残留与债务
+`release.yml` 增加一个 **不依赖仓库内大文件** 的 job：
 
-| 项 | 说明 | 建议 |
+1. 从上游官方源下载各 runtime（固定版本 + 固定 URL + 固定 sha256，写在
+   `scripts/runtimes/manifest.yaml` 里，**入库**）
+2. 重打包为统一 zip（去掉不需要的目录，例如 Python 的 `__pycache__`、JDK 的 `jmods`）
+3. 计算 sha256，生成 `runtimes/index.json`
+4. 作为 Release 附件上传
+
+好处：仓库里只有**清单**（几 KB），二进制在 Release 上；发布可复现（URL 与
+sha256 都固定）。
+
+### 7.3 体积预算
+
+| runtime | 预算（压缩后） | 备注 |
 |---|---|---|
-| 真实模型未验证 | 整个迁移期间没有提供真实 LLM endpoint / key，所以"多轮对话、审批、中断、steer 在真实模型下的行为"**没有实测** | 提供一套 endpoint 后跑一轮端到端 |
-| 空的 `python-engine/` 目录 | 内容已删（`git ls-files python-engine` 为 0），但目录对象被某进程当工作目录锁住，`rmdir` 要等它退出 | 进程退出后 `rd /q python-engine` |
-| `json:"python_engine"` 字段名 | 对外 JSON 契约，前端按此读取；语义已变为"运行时统计"（`mode=go-only`） | 改名需前端同步发版 |
-| `PYTHON_ENGINE_ADDRESS` 环境变量名 | 同样是既有契约，保留 | 同上 |
-| `/internal/diagnostics/extensions` | 未移植 | 需要时接 `internal/plugins` |
-| 子代理后台委派 | 明确不支持（返回错误），同步委派可用 | 需要时补运行存储 + 进度查询 |
-| `prune_refs`（检查点 GC） | 返回 `ref prune not implemented in Go yet` | — |
-| `golangci-lint unused` 7 条 | 全在本迁移未触碰的文件（auth / code_store / instance_identity / media / oauth_profiles / im.cards / market.external），各属独立功能 | 独立清理，别顺手删 |
-| `check_comment_hygiene.py` 既存 error | 注释分隔线一类，已作为 CI 非门槛项 | 债务清理完再收紧 |
+| CPython 3.12（精简） | ~10 MB | 参考 P7 记录：随包 CPython 37 MB 原始 / 8.1 MB 压缩 |
+| uv | ~9 MB | 参考 P7 记录：uv.exe 30.3 MB 原始 / 9.0 MB 压缩 |
+| Node 22 win-x64 | **待实测**（P8-0 填入） | 公开 win-x64 zip 通常几十 MB |
+| JDK 21 win-x64 | **待实测**（P8-0 填入） | 通常比 Node 更大 |
 
-## 9. 风险
+**不在文档里猜数字**：P8-0 先实测再回填，超预算就砍（例如 JDK 只提供 JRE 级镜像）。
 
-1. **office/pptx 与 typst 渲染**：Go 侧无等价库，前端 wasm 只能覆盖预览，导出/转换可能降级。
-2. **`pageindex-service` 仍是 Python**：知识库检索依赖首次按需下载的 `runtime-python`；
-   未下载时必须给出明确降级提示，而不是笼统报错。
-3. **PG 内置的许可与体积**：PostgreSQL License（可再分发），原始 53 MB。
-4. **CI 的 Go 工具链**：`go.mod` 要求 `go 1.26.6`。runner 上没有该版本时 `setup-go`
-   会失败——这是故意的（更旧工具链会带已知 stdlib CVE）。
+## 8. 安全
 
-## 附录 A 设计约束（仍然有效）
-
-1. **handler 树只构建一次**：`ServeMux` 重复 pattern 会 panic；本地/远程两态共享同一实例。
-2. **双通道**：本地模式不开监听端口，但网关仍分配端口供回调（`GATEWAY_INTERNAL_URL`）。
-3. **498 条路由三档桥**：httptest 桥 / 流式 `Write` 回调 / SSE-WS。
-4. **只交付 Windows 壳**，非 Windows 走降级分支。
-5. **能力缺口 G5/G6/G8**：Wails 与 Electron 在若干窗口能力上不等价，已在壳层做替代实现。
-6. **方法论**：实现序=拓扑序、删除序=反向拓扑；先定口径再数数；
-   纯函数要读透"它假设调用方已经做了什么"。
-7. **已证伪的旧判断**：Wails 不需要 CGO；`dist` 全量嵌入可行。
-
-## 附录 B 文档变迁
-
-| 文件 | 现状 |
+| 面 | 要求 |
 |---|---|
-| `plans.md`（本文件） | 计划与现状来源；P7-1..P7-5 全部并入 §1/§2/§3/§5 |
-| `architecture.md` | 当前实现：进程模型、依赖方向、对话路径、本地栈、建库、检查点 |
-| `development.md` | 本地开发与提交前检查 |
-| `configuration.md` | 环境变量分组与枚举方法 |
-| `troubleshooting.md` | 按现象排障 |
-| `release.md` | 版本号、发布步骤、产物、回滚、发布限制 |
-| `ci.md` | CI/CD 流水线、本地等价命令、已知约束 |
-| `contributing.md` | 分支与提交、代码与文档约定、已知坑 |
-| P0–P6 时期的 15 份计划文档 | 已删除（历史在 git）；约束进附录 A |
-| 旧 `inventory-*.md` | 清单已过期；结论并入 §3 |
+| 传输 | 仅 https；`CHIRON_RUNTIME_MIRROR_ALLOWED_HOSTS` 收紧可信主机 |
+| 完整性 | sha256 强制校验（不匹配即删）；签名作为加固项 |
+| 来源 | 只从 index.json 的 `file` 取，不接受任意 URL 参数 |
+| 解包 | 防 zip-slip（拒绝 `..`、绝对路径、符号链接）；限制解包总大小与文件数 |
+| 执行 | runtime 目录**只读**使用；npm/pip 全局安装改写到 `envs/` 下 |
+| 注入 | overlay 路径必须落在 `runtimes/`、`envs/` 根内（`isPathWithin`） |
+| 审计 | 每次下载/导入写一条审计记录（谁、什么时候、哪个版本、校验值） |
+| 知情 | 大于 50 MiB 的下载必须先让用户确认（默认） |
 
-逐轮施工记录（P7-3 逐条路径、P7-4 十二步、P7-5 每一步的取证与踩坑）
-保留在 git 历史中本文件的 v2 版本里——**代码与测试是它的最终产物**，
-文档本身不该继续膨胀。
+## 9. 分阶段计划
+
+| 阶段 | 内容 | 验收 |
+|---|---|---|
+| **P8-0** 测量与定型 | 实测 Node/JDK 体积；确认上下载源与固定 URL；敲定 index.json 结构 | 预算表填上真实数字；index schema 冻结 |
+| **P8-1** 泛化下载器 | `EnsureRuntime` + `Spec` + kind；把 `EnsureRuntimePython` 改为调用它（行为不变） | 原 runtime-python 用例全绿；新增 node/jdk 的 manifest 解析与 zip-slip 用例 |
+| **P8-2** 存储与解析 | `runtimes/`、`envs/` 布局；`index.json` 本地副本；DB 表 `runtime_installs`；版本解析 + 锁文件 | 同一需求在两条路径（已装/未装）解析出同一版本；锁文件可复现 |
+| **P8-3** 注入层 | `runtimeOverlay`；与 `SandboxedEnv` 合并；`isPathWithin` 校验 | 未绑定 profile 时命令环境与今天完全一致（回归测试）；绑定后 `python --version`/`node -v`/`java -version` 正确 |
+| **P8-4** 影子集成 | 需求探测、按需下载事件、`runtime_required` 错误、配额与 TTL 联动 | 新建影子工作区跑 `python -c` 能在未预装时给出可执行提示并下载成功 |
+| **P8-5** Python 多环境 | uv 接入；`uv venv` 每 profile；依赖安装走 uv | 两个项目要 3.11 与 3.12 并存互不影响 |
+| **P8-6** 发布 | `scripts/runtimes/manifest.yaml`；`release.yml` 附件 job；文档与设置页 | tag 发布后能从 Release 装上 node/jdk/python；离线导入可用 |
+
+顺序理由：P8-1/2 是纯后端、可单测；P8-3 会碰执行路径，风险最高，所以放在有
+P8-1/2 的地基之后；P8-4 才接影子；P8-5 的 uv 依赖外网行为，放后面便于单独验证。
+
+## 10. 数据模型
+
+```sql
+-- 已安装的运行时（权威记录；index.json 是可移植副本）
+CREATE TABLE runtime_installs (
+    id            uuid PRIMARY KEY,
+    kind          text NOT NULL,          -- python | node | jdk | uv
+    version       text NOT NULL,
+    platform      text NOT NULL,
+    root_path     text NOT NULL,
+    entry_path    text NOT NULL,
+    sha256        text NOT NULL,
+    source_url    text NOT NULL,
+    size_bytes    bigint NOT NULL,
+    installed_at  timestamptz NOT NULL,
+    last_used_at  timestamptz,
+    UNIQUE (kind, version, platform)
+);
+
+-- 绑定（profile）：某个工作区/项目用哪些 runtime
+CREATE TABLE runtime_bindings (
+    id            uuid PRIMARY KEY,
+    scope_kind    text NOT NULL,          -- workspace | project | global
+    scope_id      text NOT NULL,
+    kind          text NOT NULL,
+    version       text NOT NULL,
+    created_at    timestamptz NOT NULL,
+    UNIQUE (scope_kind, scope_id, kind)
+);
+```
+
+迁移脚本按现有规矩写到 `migrations/sql/0027_runtime_installs.sql`，并在
+`migrations/sql/head.txt` 里更新版本——**Go 侧建库会发现它**（见
+[architecture.md](architecture.md) §5）。
+
+## 11. 管理面与遥测
+
+- `/v1/runtimes`：列出已安装（kind/version/大小/最后使用）、可用（index 里但未装）
+- `POST /v1/runtimes/{kind}/{version}/install`：触发下载（进度走事件）
+- `DELETE /v1/runtimes/{kind}/{version}`：删除（被绑定引用时拒绝，或要求 `force`）
+- `POST /v1/runtimes/import`：离线 zip 导入
+- 事件：`runtime_download`（phase: resolving/downloading/verifying/extracting/done）
+
+## 12. 风险与未决问题
+
+### 风险
+
+1. **体积失控**：JDK 与 Node 都大。缓解：P8-0 先实测；超预算就只提供"最小可用"
+   （JDK → JRE 级；Node 去掉 npm 缓存）。
+2. **uv 的外网依赖**：`uv python install` 自己去下载。企业内网需要能拦住它并走
+   我们发布的 zip——所以 P8-5 必须保留 zip 回落路径。
+3. **注入层回归**：`SandboxedEnv` 是安全边界，改错会放宽沙箱。缓解：P8-3 必须
+   先写"未绑定 profile 时环境完全一致"的回归测试。
+4. **版本下架**：锁文件要求的版本从 Release 消失。缓解：报错并列出可用版本，
+   **不静默替换**。
+5. **多用户共享机器**：`<userData>` 是每用户的，多用户会重复下载。缓解：先按用户
+   隔离（简单、安全）；需要共享时再做"机器级 runtime 缓存"（后续）。
+
+### 需要拍板的开放项
+
+| 问题 | 选项 | 建议 |
+|---|---|---|
+| 清单签名 | 只 sha256 / 加 ed25519 签名 | 先 sha256；有内网分发再补签名 |
+| 下载源 | GitHub Release / 内网对象存储 | 默认 GitHub，用 `CHIRON_RUNTIME_BASE_URL` 可换 |
+| Node/JDK 是否默认下载 | 首次需要时下载 / 仅手动预装 | 首次需要时**确认后**下载（不是静默） |
+| `system` 运行时 | 永久禁用 / 允许显式启用 | 允许但默认关，并在 UI 标注"不可复现" |
+| arm64 | 现在支持 / 以后 | 以后（当前只交付 x64） |
+
+## 13. 与已完成工作的衔接
+
+| 已有的 | 本规划怎么用 |
+|---|---|
+| `runtimepython.go` 的下载/校验/原子替换 | 直接泛化（P8-1），不重写 |
+| `install.go` 的 venv 模型与 `RebindVenvBinding` | Python env 复用它，避免再造一套 venv 逻辑 |
+| `runtime-state.json` | 不动；runtime 不需要写进它 |
+| `tools.SandboxedEnv` | **不放宽白名单**，只在上层叠加 overlay（P8-3） |
+| `internal/isolation` 影子机制 | 只加"需求探测 + 绑定"，不改克隆/配额核心 |
+| `release.yml` | 增加附件 job，不动现有 exe 构建 |
