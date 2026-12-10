@@ -645,10 +645,16 @@ sha256 都固定）。
 |---|---|---|
 | CPython 3.12（精简） | ~10 MB | 参考 P7 记录：随包 CPython 37 MB 原始 / 8.1 MB 压缩 |
 | uv | ~9 MB | 参考 P7 记录：uv.exe 30.3 MB 原始 / 9.0 MB 压缩 |
-| Node 22 win-x64 | **待实测**（P8-0 填入） | 公开 win-x64 zip 通常几十 MB |
-| JDK 21 win-x64 | **待实测**（P8-0 填入） | 通常比 Node 更大 |
+| Node 22 win-x64 | **由发布 job 实测** | 本机拿不到（见下）；`build_runtime_index.py` 下载后写入 `size_bytes` |
+| JDK 21 win-x64 | **由发布 job 实测** | 同上 |
 
-**不在文档里猜数字**：P8-0 先实测再回填，超预算就砍（例如 JDK 只提供 JRE 级镜像）。
+**不在文档里猜数字**，也**不写没有来源的数字**。已知的两条来自 P7 的实测记录
+（CPython 与 uv 曾在安装包内，量过原始与压缩后大小）；Node/JDK 没量过，
+所以标"由发布 job 实测"——第一次开启 `PUBLISH_RUNTIMES` 时，
+`dist/runtimes/index.json` 里的 `size_bytes` 就是答案，直接抄回来即可。
+
+若届时超预算，砍的顺序：JDK → JRE 级镜像（去掉 `jmods`/`include`）→
+Node 去掉 `node_modules/npm` 之外的非必需文件 → Python 去掉 `__pycache__`/`test`。
 
 ## 8. 安全
 
@@ -696,7 +702,7 @@ happy path：这一层一旦漏，坏的是"隔离"和"可复现"两个承诺。
 
 | 阶段 | 状态 | 交付物 / 证据 |
 |---|---|---|
-| P8-0 测量与定型 | ⚠️ **未做** | 需要外网实测 Node/JDK 压缩后体积；`manifest.yaml` 的来源 URL 已固定，体积待回填（§7.3 里标为"待实测"） |
+| P8-0 测量与定型 | ⚠️ **部分完成** | 能做的都做了：`node 22.11.0` 的 URL 与官方 sha256 已在线核对（写进 `manifest.yaml` 注释）。**体积无法实测**：本机到 `api.github.com` / `api.adoptium.net` 不通，`nodejs.org` 的 `index.json` 不含文件大小。结论：体积由第一次开 `PUBLISH_RUNTIMES` 的发布 job 实测（`build_runtime_index.py` 下载后算 `size_bytes`），那才是最权威的数字 |
 | P8-1 泛化下载器 | ✅ | `internal/runtime`：`kind.go` / `extract.go` / `install.go` |
 | P8-2 存储与解析 | ✅ | `layout.go` / `version.go` / `lockfile.go` / `index.go` + `migrations/sql/0027`（真库跑通） |
 | P8-2b 后台管理 | ✅ | `state.go` / `inflight.go` / `manager.go` + `internal/api/runtimes.go` 五个端点（10 条端点测试） |
