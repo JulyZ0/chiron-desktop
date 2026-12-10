@@ -27,6 +27,11 @@ type SessionOptions struct {
 	Scope LockProfile
 	// ProfileKey 覆盖默认的 profile 键（multi-root 时每个根一个）。
 	ProfileKey string
+	// Root 非 nil 时按该根探测与绑定（monorepo 子项目）。
+	//
+	// 不继承工作区根的声明：否则 monorepo 里每个子项目都会被根目录的
+	// `.python-version` 覆盖，"两个子根各用不同版本"就无从实现。
+	Root *RootEntry
 	// Manifest 是可用运行时清单（含下载地址与校验）。
 	Manifest Manifest
 	// Policy 是策略；HasPolicy=false 表示从未下发（放行）。
@@ -79,11 +84,20 @@ func Prepare(ctx context.Context, opt SessionOptions) (*Session, error) {
 	session := &Session{manager: opt.Manager, opts: opt}
 	session.envKey = opt.ProfileKey
 	if session.envKey == "" {
-		session.envKey = ProfileKey(opt.Scope.ScopeID)
+		if opt.Root != nil {
+			// 每个根一个 key：两个子根要不同 Python 版本时，env 目录必须分开。
+			session.envKey = ProfileKeyForRoot(opt.Workspace, opt.Root.Relative)
+		} else {
+			session.envKey = ProfileKey(opt.Scope.ScopeID)
+		}
 	}
 
-	// 1) 探测
-	session.Detected = DetectRequirements(opt.Workspace)
+	// 1) 探测（指定了 Root 就只探测该根）
+	if opt.Root != nil {
+		session.Detected = DetectForRoot(opt.Workspace, *opt.Root)
+	} else {
+		session.Detected = DetectRequirements(opt.Workspace)
+	}
 	if len(session.Detected) == 0 {
 		// 没有声明 → 不绑定任何运行时。这是**正常**路径（多数项目没有声明）。
 		return session, nil
@@ -127,6 +141,14 @@ func Prepare(ctx context.Context, opt SessionOptions) (*Session, error) {
 		}
 		session.Resolved.NeedsInstall = nil
 	}
+
+	// 4.5) 把作用域与键补进 Profile（锁文件与 env 目录都依赖它们）
+	session.Resolved.Profile.Scope = opt.Scope.ScopeKind
+	if session.Resolved.Profile.Scope == "" {
+		session.Resolved.Profile.Scope = "workspace"
+	}
+	session.Resolved.Profile.ScopeID = opt.Scope.ScopeID
+	session.Resolved.Profile.Key = session.envKey
 
 	// 5) 装配运行时位置
 	locations, err := session.buildLocations()
@@ -203,6 +225,9 @@ func (s *Session) buildLocations() ([]RuntimeLocation, error) {
 
 // kindOrderFor 与探测层保持同一固定次序。
 func kindOrderFor(kind Kind) int { return kindOrder(string(kind)) }
+
+// EnvKey 返回该会话的 profile 键（env 目录的最后一段）。
+func (s *Session) EnvKey() string { return s.envKey }
 
 // Overlay 构造注入 overlay（含 R1 校验）。
 func (s *Session) Overlay(writableDir string) (Overlay, error) {
