@@ -1,14 +1,12 @@
 package stack
 
 import (
-	"archive/zip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"github.com/JulyZ0/chiron-desktop/internal/runtime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -106,177 +104,41 @@ func EnsureRuntimePython(ctx context.Context, opt EnsureRuntimePythonOptions) (s
 	if strings.TrimSpace(opt.UserDataDir) == "" {
 		return "", errors.New("userDataDir 为空")
 	}
-	target := RuntimePythonDir(opt.UserDataDir, opt.Manifest.Version)
-	exe := RuntimePythonExe(opt.UserDataDir, opt.Manifest)
-	if fileExists(exe) {
-		return exe, nil
+	// **转调 internal/runtime**（P8-1）：下载/校验/原子落盘只有一份实现，
+	// node/jdk/uv 共用同一条路径。这里保留旧签名，是为了让调用方与存量测试
+	// 不受影响——行为与旧实现逐条对齐（含 2 GiB 上限、15 分钟超时）。
+	//
+	// 布局兼容：旧路径是 `<userData>/local/runtimes/python/<version>/`，
+	// 所以 prefix 取 `<userData>/local`，新包算出的目标目录与旧的一模一样，
+	// **已安装的 runtime 会直接命中并复用**，不会因为重构而重下一次。
+	root, entry := runtime.SplitLegacyEntry(opt.Manifest.Entry)
+	spec := runtime.Spec{
+		Kind:      runtime.KindPython,
+		Version:   opt.Manifest.Version,
+		Platform:  opt.Manifest.Platform,
+		URL:       opt.Manifest.URL,
+		SHA256:    opt.Manifest.SHA256,
+		SizeBytes: opt.Manifest.SizeBytes,
+		Root:      root,
+		Entry:     entry,
 	}
-
-	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-		return "", fmt.Errorf("建运行时目录失败：%w", err)
-	}
-	archive, err := downloadToTemp(ctx, opt)
+	layout := runtime.NewLayout(filepath.Join(opt.UserDataDir, "local"))
+	result, err := runtime.Install(ctx, spec, runtime.InstallOptions{
+		Layout:   &layout,
+		Client:   opt.HTTPClient,
+		Progress: opt.OnProgress,
+		Timeout:  RuntimePythonTimeout,
+		MaxBytes: RuntimePythonMaxDownload,
+		Logf: func(format string, args ...any) {
+			// 旧实现没有日志回调，这里保持安静：只在必要时由调用方打印。
+			_ = format
+			_ = args
+		},
+	})
 	if err != nil {
 		return "", err
 	}
-	defer func() { _ = os.Remove(archive) }()
-
-	staging, err := os.MkdirTemp(filepath.Dir(target), ".staging-"+opt.Manifest.Version+"-")
-	if err != nil {
-		return "", fmt.Errorf("建临时解包目录失败：%w", err)
-	}
-	defer func() { _ = os.RemoveAll(staging) }()
-
-	if err := extractZip(archive, staging); err != nil {
-		return "", err
-	}
-	stagedExe := filepath.Join(staging, filepath.FromSlash(opt.Manifest.Entry))
-	if !fileExists(stagedExe) {
-		return "", fmt.Errorf("解包后找不到入口 %s（清单 entry 写错了？）", opt.Manifest.Entry)
-	}
-
-	// 目标已存在（并发下载先到一步）：直接复用，不覆盖。
-	if fileExists(exe) {
-		return exe, nil
-	}
-	if err := os.Rename(staging, target); err != nil {
-		if fileExists(exe) {
-			return exe, nil
-		}
-		return "", fmt.Errorf("落盘运行时失败：%w", err)
-	}
-	return exe, nil
-}
-
-// downloadToTemp 下载并校验 sha256，返回临时文件路径。
-func downloadToTemp(ctx context.Context, opt EnsureRuntimePythonOptions) (string, error) {
-	client := opt.HTTPClient
-	if client == nil {
-		client = &http.Client{Timeout: RuntimePythonTimeout}
-	}
-	runCtx, cancel := context.WithTimeout(ctx, RuntimePythonTimeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(runCtx, http.MethodGet, opt.Manifest.URL, nil)
-	if err != nil {
-		return "", fmt.Errorf("构造下载请求失败：%w", err)
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("下载运行时失败：%w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("下载运行时失败：HTTP %d", resp.StatusCode)
-	}
-	if resp.ContentLength > RuntimePythonMaxDownload {
-		return "", fmt.Errorf("运行时体积异常（%d 字节），拒绝下载", resp.ContentLength)
-	}
-
-	file, err := os.CreateTemp("", "runtime-python-*.zip")
-	if err != nil {
-		return "", fmt.Errorf("建临时文件失败：%w", err)
-	}
-	path := file.Name()
-	success := false
-	defer func() {
-		if !success {
-			_ = file.Close()
-			_ = os.Remove(path)
-		}
-	}()
-
-	hasher := sha256.New()
-	written := int64(0)
-	buf := make([]byte, 1<<20)
-	total := resp.ContentLength
-	if total <= 0 && opt.Manifest.SizeBytes > 0 {
-		total = opt.Manifest.SizeBytes
-	}
-	for {
-		n, readErr := resp.Body.Read(buf)
-		if n > 0 {
-			if written+int64(n) > RuntimePythonMaxDownload {
-				_ = file.Close()
-				return "", errors.New("运行时超过体积上限，已中止")
-			}
-			if _, werr := file.Write(buf[:n]); werr != nil {
-				_ = file.Close()
-				return "", fmt.Errorf("写临时文件失败：%w", werr)
-			}
-			hasher.Write(buf[:n])
-			written += int64(n)
-			if opt.OnProgress != nil {
-				opt.OnProgress(written, total)
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			_ = file.Close()
-			return "", fmt.Errorf("读响应失败：%w", readErr)
-		}
-	}
-	if err := file.Close(); err != nil {
-		return "", fmt.Errorf("关闭临时文件失败：%w", err)
-	}
-
-	sum := hex.EncodeToString(hasher.Sum(nil))
-	if sum != opt.Manifest.SHA256 {
-		return "", fmt.Errorf("运行时校验失败：sha256 %s ≠ 清单 %s", sum, opt.Manifest.SHA256)
-	}
-	success = true
-	return path, nil
-}
-
-// extractZip 解包到目标目录，拒绝穿越路径。
-func extractZip(archivePath, targetDir string) error {
-	reader, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return fmt.Errorf("打开运行时压缩包失败：%w", err)
-	}
-	defer func() { _ = reader.Close() }()
-
-	cleanTarget := filepath.Clean(targetDir)
-	for _, entry := range reader.File {
-		name := filepath.Clean(filepath.FromSlash(entry.Name))
-		if strings.HasPrefix(name, "..") || filepath.IsAbs(name) {
-			return fmt.Errorf("压缩包里有越界路径：%s", entry.Name)
-		}
-		dest := filepath.Join(cleanTarget, name)
-		if !strings.HasPrefix(dest, cleanTarget) {
-			return fmt.Errorf("压缩包条目逃出目标目录：%s", entry.Name)
-		}
-		if entry.FileInfo().IsDir() {
-			if err := os.MkdirAll(dest, 0o755); err != nil {
-				return fmt.Errorf("建目录失败：%w", err)
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-			return fmt.Errorf("建目录失败：%w", err)
-		}
-		src, err := entry.Open()
-		if err != nil {
-			return fmt.Errorf("打开条目失败（%s）：%w", entry.Name, err)
-		}
-		out, err := os.OpenFile(dest, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, entry.Mode().Perm())
-		if err != nil {
-			_ = src.Close()
-			return fmt.Errorf("写文件失败（%s）：%w", entry.Name, err)
-		}
-		if _, err := io.Copy(out, src); err != nil {
-			_ = src.Close()
-			_ = out.Close()
-			return fmt.Errorf("复制失败（%s）：%w", entry.Name, err)
-		}
-		_ = src.Close()
-		if err := out.Close(); err != nil {
-			return fmt.Errorf("关闭失败（%s）：%w", entry.Name, err)
-		}
-	}
-	return nil
+	return result.EntryPath, nil
 }
 
 // RuntimePythonManifestFor 从 resources 读按需下载清单。
