@@ -34,6 +34,14 @@ func (l Layout) Dir(kind Kind, version string) string {
 	return filepath.Join(l.Root(), string(kind), SanitizeComponent(version))
 }
 
+// ComponentDir 返回某子组件的目录（`<prefix>/runtimes/components/<name>/<version>`）。
+func (l Layout) ComponentDir(name, version string) string {
+	return filepath.Join(l.Root(), "components", SanitizeComponent(name), SanitizeComponent(version))
+}
+
+// ComponentsRoot 返回子组件根目录。
+func (l Layout) ComponentsRoot() string { return filepath.Join(l.Root(), "components") }
+
 // EnvRoot 返回派生环境根（`<prefix>/envs`）。
 func (l Layout) EnvRoot() string { return filepath.Join(l.Prefix, "envs") }
 

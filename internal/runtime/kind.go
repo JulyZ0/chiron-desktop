@@ -51,7 +51,13 @@ func ParseKind(value string) (Kind, error) {
 
 // Spec 是一份"可安装的运行时"描述。
 type Spec struct {
-	Kind      Kind
+	Kind Kind
+	// Name 非空表示这是**子组件**（pnpm / npm / corepack …），
+	// 装到 `<prefix>/runtimes/components/<name>/<version>/`，与运行时分开登记。
+	//
+	// 为什么要单独一层：同一个 node 22 可能挂 pnpm 9.12，也可能挂 9.13。
+	// 把组件塞进 runtime 目录会让"同一 runtime 两种环境"无法共存（§5.11）。
+	Name      string
 	Version   string
 	Platform  string
 	URL       string
@@ -91,6 +97,14 @@ func (s Spec) Validate() error {
 	if len(strings.TrimSpace(s.SHA256)) != 64 {
 		return fmt.Errorf("%s %s: sha256 必须是 64 位十六进制（实际 %d 位）",
 			s.Kind, s.Version, len(strings.TrimSpace(s.SHA256)))
+	}
+	if name := strings.TrimSpace(s.Name); name != "" {
+		if err := checkRelative(name); err != nil {
+			return fmt.Errorf("组件名 %w", err)
+		}
+		if strings.ContainsAny(name, "/\\") {
+			return fmt.Errorf("组件名不能含路径分隔符：%q", name)
+		}
 	}
 	if strings.TrimSpace(s.Entry) == "" {
 		return fmt.Errorf("%s %s: entry 为空", s.Kind, s.Version)
@@ -217,6 +231,10 @@ func joinBaseURL(baseURL string, spec *Spec) string {
 func (m Manifest) Lookup(kind Kind, version, platform string) (Spec, bool) {
 	want := strings.TrimSpace(platform)
 	for _, spec := range m.Runtimes {
+		// 组件不是运行时：跳过，否则 "node 9.12.3" 会被 pnpm 的版本号误命中。
+		if spec.Name != "" {
+			continue
+		}
 		if spec.Kind != kind || spec.Version != version {
 			continue
 		}
@@ -228,10 +246,48 @@ func (m Manifest) Lookup(kind Kind, version, platform string) (Spec, bool) {
 	return Spec{}, false
 }
 
+// LookupComponent 在清单里找指定名字 + 版本的子组件。
+//
+// 组件与运行时共用 `Runtimes` 列表，靠 `Name` 非空区分——
+// 这样发布时只有一份清单，不需要两套解析逻辑。
+func (m Manifest) LookupComponent(name, version, platform string) (Spec, bool) {
+	want := strings.TrimSpace(platform)
+	for _, spec := range m.Runtimes {
+		if spec.Name != name || spec.Version != version {
+			continue
+		}
+		if want != "" && spec.Platform != "" && spec.Platform != want {
+			continue
+		}
+		return spec, true
+	}
+	return Spec{}, false
+}
+
+// Components 返回清单里的全部子组件（按名字 + 版本排序）。
+func (m Manifest) Components() []Spec {
+	var out []Spec
+	for _, spec := range m.Runtimes {
+		if spec.Name != "" {
+			out = append(out, spec)
+		}
+	}
+	sort.Slice(out, func(a, b int) bool {
+		if out[a].Name != out[b].Name {
+			return out[a].Name < out[b].Name
+		}
+		return CompareVersions(out[a].Version, out[b].Version) < 0
+	})
+	return out
+}
+
 // Versions 返回某 kind 的全部可用版本（升序）。
 func (m Manifest) Versions(kind Kind) []string {
 	seen := map[string]struct{}{}
 	for _, spec := range m.Runtimes {
+		if spec.Name != "" {
+			continue
+		}
 		if spec.Kind == kind {
 			seen[spec.Version] = struct{}{}
 		}

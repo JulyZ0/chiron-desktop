@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 集成层（P8-4，见 docs/plans.md §6）。
@@ -41,8 +42,26 @@ type SessionOptions struct {
 	LTS map[Kind][]string
 	// AutoInstall 为真时对 required 项直接安装。
 	AutoInstall bool
+	// Venv 非 nil 时为 Python 建/复用一个 venv，并注入 VIRTUAL_ENV 与 Scripts。
+	//
+	// 不做"默认开"：建 venv 要执行子进程（可能几十秒），
+	// 工作区没声明 Python 需求时不该付这个代价。
+	Venv *VenvOptions
 	// Logf 是可选日志。
 	Logf func(format string, args ...any)
+}
+
+// VenvOptions 是 Python 环境（venv）的创建参数。
+type VenvOptions struct {
+	// UvPath / BundledUvDir 决定用哪个 uv（找不到就回落 `python -m venv`）。
+	UvPath       string
+	BundledUvDir string
+	// RequirementsFile 非空时建完 venv 顺带装依赖（相对工作区或绝对路径）。
+	RequirementsFile string
+	// Run 覆盖子进程执行（测试用）。
+	Run RunFunc
+	// Timeout 是单条命令超时。
+	Timeout time.Duration
 }
 
 // Session 是一个工作区绑定好的运行时集合。
@@ -53,6 +72,10 @@ type Session struct {
 	Resolved Resolution
 	// Locations 是已就绪的运行时（可直接注入）。
 	Locations []RuntimeLocation
+	// Envs 是派生的环境（venv 等），按 PATH 优先级排在运行时之后。
+	Envs []EnvLocation
+	// Venv 是本次的 venv 结果（未启用时为 nil）。
+	Venv *VenvResult
 	// envKey 是 profile 键。
 	envKey string
 }
@@ -156,7 +179,118 @@ func Prepare(ctx context.Context, opt SessionOptions) (*Session, error) {
 		return session, err
 	}
 	session.Locations = locations
+
+	// 5.5) 子组件（pnpm 等）：Profile 里带 components 时按版本安装并暴露到 PATH
+	if err := session.installComponents(ctx); err != nil {
+		return session, err
+	}
+
+	// 6) Python venv（可选）
+	if opt.Venv != nil {
+		pythonLocation, hasPython := findLocation(locations, KindPython)
+		if !hasPython {
+			session.logf("没有绑定 Python 运行时，跳过 venv")
+		} else if err := session.setupVenv(ctx, pythonLocation); err != nil {
+			return session, err
+		}
+	}
 	return session, nil
+}
+
+// installComponents 安装 Profile 里声明的子组件，并把它们加进注入位置。
+//
+// 组件的 PATH 排在**运行时之后**：`python`/`node` 必须先从运行时解析，
+// 否则一个叫 `node` 的组件会把解释器抢走。
+func (s *Session) installComponents(ctx context.Context) error {
+	layout := s.manager.Layout()
+	for _, ref := range s.Resolved.Profile.Runtimes {
+		if len(ref.Components) == 0 {
+			continue
+		}
+		names := make([]string, 0, len(ref.Components))
+		for name := range ref.Components {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			version := ref.Components[name]
+			spec, ok := s.opts.Manifest.LookupComponent(name, version, platform())
+			if !ok {
+				return fmt.Errorf("清单里没有子组件 %s %s（%s 需要）", name, version, ref.Kind)
+			}
+			if _, err := s.manager.Ensure(ctx, spec); err != nil {
+				return fmt.Errorf("安装子组件 %s %s 失败：%w", name, version, err)
+			}
+			dir := layout.ComponentDir(name, version)
+			s.Locations = append(s.Locations, RuntimeLocation{
+				Kind:     ref.Kind,
+				Version:  version,
+				RootDir:  filepath.Join(dir, filepath.FromSlash(strings.Trim(spec.Root, "/"))),
+				Entry:    filepath.Join(dir, spec.EntryPath()),
+				PathDirs: spec.PathDirsFromRoot(dir),
+				Env:      spec.Env,
+			})
+		}
+	}
+	return nil
+}
+
+// setupVenv 创建/复用 venv，并注册为注入位置。
+func (s *Session) setupVenv(ctx context.Context, python RuntimeLocation) error {
+	venvOpt := UvOptions{
+		Layout:       s.manager.Layout(),
+		Workspace:    workspaceSegment(s.opts.Scope.ScopeID),
+		ProfileKey:   s.envKey,
+		PythonEntry:  python.Entry,
+		UvPath:       s.opts.Venv.UvPath,
+		BundledUvDir: s.opts.Venv.BundledUvDir,
+		Run:          s.opts.Venv.Run,
+		Timeout:      s.opts.Venv.Timeout,
+		Logf:         s.opts.Logf,
+	}
+	result, err := EnsureVenv(ctx, venvOpt)
+	if err != nil {
+		return err
+	}
+	s.Venv = &result
+	s.Envs = append(s.Envs, EnvLocationFor(result.Dir))
+
+	if requirements := strings.TrimSpace(s.opts.Venv.RequirementsFile); requirements != "" {
+		path := requirements
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(s.opts.Workspace, filepath.FromSlash(requirements))
+		}
+		if err := InstallRequirements(ctx, venvOpt, path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// logf 是会话日志（opts.Logf 的容错封装）。
+func (s *Session) logf(format string, args ...any) {
+	if s.opts.Logf != nil {
+		s.opts.Logf(format, args...)
+	}
+}
+
+// findLocation 找某 kind 的运行时位置。
+func findLocation(locations []RuntimeLocation, kind Kind) (RuntimeLocation, bool) {
+	for _, location := range locations {
+		if location.Kind == kind {
+			return location, true
+		}
+	}
+	return RuntimeLocation{}, false
+}
+
+// workspaceSegment 把工作区标识变成 env 目录的一段（空则用全局占位）。
+func workspaceSegment(scopeID string) string {
+	trimmed := strings.TrimSpace(scopeID)
+	if trimmed == "" {
+		return GlobalScopeID
+	}
+	return trimmed
 }
 
 // inventory 读"本地已装"与"清单可用"。
@@ -236,6 +370,7 @@ func (s *Session) Overlay(writableDir string) (Overlay, error) {
 	}
 	return BuildOverlay(OverlayOptions{
 		Runtimes:     s.Locations,
+		Envs:         s.Envs,
 		RuntimesRoot: s.manager.Layout().Root(),
 		EnvsRoot:     s.manager.Layout().EnvRoot(),
 		WritableDir:  writableDir,
@@ -270,7 +405,11 @@ func (s *Session) EnvProvider() func(base map[string]string, workspace string) (
 		}); err != nil {
 			return nil, nil, err
 		}
-		summary := BuildSummary(s.envKey, overlay, s.Locations, "")
+		envDir := ""
+		if s.Venv != nil {
+			envDir = s.Venv.Dir
+		}
+		summary := BuildSummary(s.envKey, overlay, s.Locations, envDir)
 		return Apply(base, overlay), summary.Dict(), nil
 	}
 }

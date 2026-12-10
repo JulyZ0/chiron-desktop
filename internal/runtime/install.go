@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -72,6 +73,10 @@ func Install(ctx context.Context, spec Spec, opt InstallOptions) (InstallResult,
 		return InstallResult{}, errors.New("prefix 为空：不知道运行时装到哪")
 	}
 	targetDir := layout.Dir(spec.Kind, spec.Version)
+	if name := strings.TrimSpace(spec.Name); name != "" {
+		// 子组件独立目录：同一 runtime 可共存多个版本的同一工具。
+		targetDir = layout.ComponentDir(name, spec.Version)
+	}
 	entryPath := filepath.Join(targetDir, spec.EntryPath())
 
 	logf := opt.Logf
