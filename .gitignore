@@ -65,7 +65,10 @@ stderr.log
 stdout.log
 
 third_party/
-sandbox/
+# 只忽略仓库根下的 runtime sandbox 目录。
+# 写成 `sandbox/` 会把 `internal/sandbox/` 一起排除——那个包是
+# cmd/chiron-sandbox 的依赖，漏入库会让 CI 编译失败。
+/sandbox/
 /plugins.json
 /frontend-vue/public/vendor/
 

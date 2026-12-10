@@ -4,6 +4,14 @@ import pathlib
 import re
 import sys
 
+
+# Windows CI 的 Python 默认 stdout 是 cp1252，中文 print 会直接
+# UnicodeEncodeError 把脚本打成失败（本地 UTF-8 终端下看不出来）。
+# 这里显式切到 UTF-8；workflow 里的 PYTHONUTF8=1 是第二道保险。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 DEFAULT_DIR = pathlib.Path("migrations/versions")
 REVISION_RE = re.compile(r"^revision\s*(?::[^=\n]+)?=\s*[\"']([^\"']+)[\"']", re.M)
 DOWN_RE = re.compile(r"^down_revision\s*(?::[^=\n]+)?=\s*(.+)$", re.M)

@@ -5,10 +5,17 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 import urllib.error
 import urllib.request
 
 
+
+# Windows CI 的 Python 默认 stdout 是 cp1252，中文 print 会 UnicodeEncodeError。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 def default_runtime_state() -> str:
     appdata = os.environ.get("APPDATA", "")
     dir_name = (

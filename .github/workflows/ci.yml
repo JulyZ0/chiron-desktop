@@ -12,6 +12,13 @@ on:
 permissions:
   contents: read
 
+env:
+  # Windows runner 的 Python stdout 默认 cp1252：脚本里的中文 print 会
+  # UnicodeEncodeError 直接失败（本地 UTF-8 终端看不出来）。脚本内部也做了
+  # reconfigure，这里是双保险——两处都留着，因为"什么时候加新脚本"不可控。
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: 'utf-8'
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,6 +40,20 @@ jobs:
           go-version-file: go.mod
           check-latest: true
           cache: true
+
+      - name: 准备前端 embed 目录
+        # `cmd/chiron-desktop/assets.go` 有 `//go:embed all:dist`：
+        # 目录不存在时 `go build ./...` 与 `go vet ./...` 都会失败，
+        # 但这个 job 不构建前端（前端在单独的 frontend job）。
+        # 放一个占位文件即可——它只影响 CI 的编译校验，不进产物。
+        shell: pwsh
+        run: |
+          $dir = 'cmd/chiron-desktop/dist'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          if (-not (Test-Path (Join-Path $dir '.ci-placeholder'))) {
+            Set-Content -Path (Join-Path $dir '.ci-placeholder') -Value 'ci placeholder'
+          }
+          Get-ChildItem $dir -Force | Select-Object -First 5 | ForEach-Object { $_.Name }
 
       - name: go build
         run: go build ./...

@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+
 import re
 from pathlib import Path
 
+
+# Windows CI 的 Python 默认 stdout 是 cp1252，中文 print 会 UnicodeEncodeError。
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 ROOT = Path(__file__).resolve().parents[1]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
 GO_VERSION = ROOT / ".go-version"
