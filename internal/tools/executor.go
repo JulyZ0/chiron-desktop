@@ -49,7 +49,22 @@ type Executor struct {
 	// jobs 是后台作业登记表（懒初始化）。
 	jobs  *JobManager
 	jobMu sync.Mutex
+	// RuntimeEnv 可选：把沙箱 env 变成「最终 env」，并回灌环境摘要。
+	//
+	// **nil 表示未绑定运行时 profile**，此时执行路径与引入该字段前完全一致
+	// （零分支、零额外分配）。注入逻辑由 api 层用 runtime.BuildOverlay/Apply
+	// 组装好后交进来——tools 不认识 overlay，也不需要认识。
+	RuntimeEnv RuntimeEnvProvider
 }
+
+// RuntimeEnvProvider 由上层提供运行时注入。
+//
+// 契约：
+//
+//	base   沙箱过滤后的 env（SandboxedEnv 的结果，**只读**）
+//	返回   最终 env（可以是同一个 map）+ 要合并进工具结果的摘要
+//	error  非 nil 时命令**不执行**（fail-closed，R2）
+type RuntimeEnvProvider func(base map[string]string, workspace string) (map[string]string, map[string]any, error)
 
 // NewExecutor 构造执行器。
 func NewExecutor(root string) (*Executor, error) {

@@ -58,12 +58,29 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 
 	sandboxTmp := filepath.Join(e.Root, ".tmp")
 	_ = os.MkdirAll(sandboxTmp, 0o755)
-	cmd.Env = envMapToSlice(SandboxedEnv(EnvOptions{
+	finalEnv := SandboxedEnv(EnvOptions{
 		BaseEnv:       environMap(),
 		Workspace:     e.Root,
 		TmpDir:        sandboxTmp,
 		NetworkPolicy: NetworkDefault,
-	}))
+	})
+	var runtimeSummary map[string]any
+	if e.RuntimeEnv != nil {
+		// fail-closed（R2）：注入失败就不执行命令。
+		// 让命令在半个环境里跑，agent 只会把「环境缺东西」读成「命令写错了」。
+		injected, summary, injectErr := e.RuntimeEnv(finalEnv, e.Root)
+		if injectErr != nil {
+			return map[string]any{
+				"error":            "runtime unavailable: " + injectErr.Error(),
+				"runtime_required": true,
+			}, nil
+		}
+		if injected != nil {
+			finalEnv = injected
+		}
+		runtimeSummary = summary
+	}
+	cmd.Env = envMapToSlice(finalEnv)
 
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -116,6 +133,11 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		"truncated": outOffload.Truncated || errOffload.Truncated,
 	}
 	AttachExecuteLogPaths(payload, outOffload.RelPath, errOffload.RelPath)
+	// R6：把「实际用了哪个解释器 / 哪个 profile」回灌给 agent。
+	// 没有它，`ModuleNotFoundError` 无法区分「没装」与「装到另一个 venv」。
+	if len(runtimeSummary) > 0 {
+		payload["runtime"] = runtimeSummary
+	}
 	return payload, nil
 }
 
