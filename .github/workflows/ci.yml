@@ -1,0 +1,120 @@
+name: CI
+
+# 质量门禁：构建 + 测试 + 格式 + lint + 文档检查。
+# 说明见 docs/ci.md。发布构建见 wails-build.yml（手动触发）。
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go（build / vet / test / fmt / lint）
+    # Windows runner 是必需的：本地栈用 PG/Redis 的进程语义、
+    # 进程树终止等逻辑都是 Windows 行为，Linux 上跑不出等价结论。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          # 版本来自 go.mod（1.26.6）。runner 上若缺这个工具链会直接失败——
+          # 这是故意的：更旧的工具链会构建出带已知 stdlib CVE 的二进制。
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: go build
+        run: go build ./...
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./internal/... ./cmd/... -count=1
+
+      - name: gofmt
+        shell: pwsh
+        run: |
+          $unformatted = @(gofmt -l internal cmd)
+          if ($unformatted.Count -gt 0) {
+            Write-Host "::error::以下文件未格式化（运行 gofmt -w）："
+            $unformatted | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          Write-Host "gofmt: 全部已格式化"
+
+      - name: golangci-lint (unused)
+        shell: pwsh
+        run: |
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+          $bin = Join-Path (go env GOPATH) 'bin'
+          $env:PATH = "$bin;$env:PATH"
+          golangci-lint run --no-config --default=none --enable=unused ./internal/... ./cmd/...
+
+  frontend:
+    name: 前端（build / test）
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend-vue
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend-vue/pnpm-lock.yaml
+
+      - name: pnpm install
+        run: pnpm install --frozen-lockfile
+
+      - name: pnpm build
+        # build 脚本内含 check:ui + vue-tsc 类型检查 + vite 打包。
+        run: pnpm run build
+
+      - name: pnpm test
+        run: pnpm run test
+
+  docs:
+    name: 文档（链接 / 行号引用 / 迁移口径）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: 文档链接
+        run: python scripts/check_doc_links.py
+
+      - name: 文档行号引用
+        run: python scripts/check_doc_line_refs.py
+
+      - name: 注释卫生（只报告，不 gate）
+        # 当前有既存 error（注释分隔线）。作为硬门槛会掩盖新增问题，
+        # 所以这里只打印结论，等债务清理完再收紧。
+        continue-on-error: true
+        run: python scripts/check_comment_hygiene.py
+
+      - name: 迁移口径（python-engine 残留）
+        run: python scripts/inventory_python_engine_refs.py --check

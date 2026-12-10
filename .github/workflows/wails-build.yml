@@ -1,0 +1,78 @@
+name: Wails Build
+
+# 手动构建 Windows 可执行文件并上传 artifact。
+#
+# **不产出安装包**：安装包需要 PostgreSQL 与 Redis 的 Windows 二进制
+# （不进仓库，见 .gitignore）。要出包在有这些资源的环境里跑
+# `cmd/chiron-desktop/scripts/package-windows.ps1`，见 docs/ci.md。
+
+on:
+  workflow_dispatch:
+    inputs:
+      go_only:
+        description: '出包时是否只含 Go 侧（需要本机跑打包脚本，此项仅记录意图）'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wails-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build（windows/amd64）
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+          run_install: false
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: frontend-vue/pnpm-lock.yaml
+
+      - name: 安装前端依赖并构建
+        working-directory: frontend-vue
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: 同步前端产物到 embed 目录
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+
+      - name: 安装 Wails CLI
+        shell: pwsh
+        run: |
+          go install github.com/wailsapp/wails/v3/cmd/wails3@latest
+          $bin = Join-Path (go env GOPATH) 'bin'
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+
+      - name: wails3 build:release
+        shell: pwsh
+        run: wails3 task build:release
+
+      - name: 上传可执行文件
+        uses: actions/upload-artifact@v4
+        with:
+          name: chiron-desktop-windows-amd64
+          path: cmd/chiron-desktop/bin/chiron-desktop.exe
+          if-no-files-found: error
+          retention-days: 14

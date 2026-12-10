@@ -1,0 +1,52 @@
+# Chiron Desktop
+
+Windows 桌面 AI 工作台：Wails v3 壳 + 内嵌前端 + **纯 Go 运行时**（内置 PostgreSQL 与 Redis）。
+
+## 现状（一句话）
+
+`python-engine` 已删除，代理循环、工具、检查点、知识库、市场抓取全部由 Go 实现；
+安装包不含任何 Python 运行时。详见 [docs/plans.md](docs/plans.md)。
+
+## 构建
+
+需要 Go 1.26.6（见 `go.mod`）、Node ≥ 22、pnpm。
+
+```powershell
+# 前端
+cd frontend-vue; pnpm install --frozen-lockfile; pnpm run build; cd ..
+
+# 桌面壳（wails3 内嵌 go-task，不需要另装 task）
+wails3 task build:release
+```
+
+安装包（需要 PG/Redis 的 Windows 二进制，不进仓库）：
+
+```powershell
+$env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
+powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
+```
+
+不含任何 Python 侧目录的验证包：追加 `-GoOnly`。
+
+## 验证
+
+```powershell
+go build ./... ; go vet ./...
+go test ./internal/... ./cmd/... -count=1
+gofmt -l internal cmd
+```
+
+## 关键开关
+
+| 环境变量 | 作用 |
+|---|---|
+| `CHIRON_ALLOW_NO_ENGINE=1` | 允许无引擎启动（纯 Go 模式）；引擎相关的代理路径回 `503 engine_not_configured` |
+| `CHIRON_GO_AGENT_LOOP=1/0` | 显式覆盖代理循环开关（缺省已开启） |
+| `CHIRON_SQL_BOOTSTRAP=0` | 关闭 Go 侧自动建库（缺省开启） |
+| `CHIRON_ALLOW_PY_LAUNCHER=0` | 禁止回退 Python 引导器（缺省允许，回退会打 WARN） |
+| `CHIRON_ALLOW_SCHEMA_DRIFT` | 诊断用：schema 不匹配时仍启动 |
+
+## 文档
+
+- [docs/plans.md](docs/plans.md) — 计划、现状、迁移矩阵、决策与债务
+- [docs/ci.md](docs/ci.md) — CI/CD 流水线、本地等价命令、已知约束
