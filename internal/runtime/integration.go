@@ -1,0 +1,304 @@
+package runtime
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+// 集成层（P8-4，见 docs/plans.md §6）。
+//
+// 职责：把一个工作区的"需求"变成"可执行的注入"，即：
+//
+//	探测 → 解析 → （可选）安装 → 装配 overlay → 预检 → 交给 tools.Executor
+//
+// 它**不**决定要不要下载：`AutoInstall=false` 时只返回"需要安装"，
+// 由上层（前端/用户确认）发起安装。静默下载几十到几百 MB 不可接受。
+
+// SessionOptions 是一次会话绑定的输入。
+type SessionOptions struct {
+	// Manager 负责安装与索引；必需。
+	Manager *Manager
+	// Workspace 是项目根目录（绝对路径）。
+	Workspace string
+	// Scope 是作用域（决定 env 目录与锁文件归属）。
+	Scope LockProfile
+	// ProfileKey 覆盖默认的 profile 键（multi-root 时每个根一个）。
+	ProfileKey string
+	// Manifest 是可用运行时清单（含下载地址与校验）。
+	Manifest Manifest
+	// Policy 是策略；HasPolicy=false 表示从未下发（放行）。
+	Policy    Policy
+	HasPolicy bool
+	// LTS 是标记为 LTS 的版本（Node）。
+	LTS map[Kind][]string
+	// AutoInstall 为真时对 required 项直接安装。
+	AutoInstall bool
+	// Logf 是可选日志。
+	Logf func(format string, args ...any)
+}
+
+// Session 是一个工作区绑定好的运行时集合。
+type Session struct {
+	manager  *Manager
+	opts     SessionOptions
+	Detected []Detected
+	Resolved Resolution
+	// Locations 是已就绪的运行时（可直接注入）。
+	Locations []RuntimeLocation
+	// envKey 是 profile 键。
+	envKey string
+}
+
+// 安装相关错误。
+var (
+	// ErrInstallRequired 表示有运行时未安装且未允许自动安装。
+	ErrInstallRequired = fmt.Errorf("runtime install required")
+	// ErrRuntimeBlockedByPolicy 表示被策略禁用。
+	ErrRuntimeBlockedByPolicy = fmt.Errorf("runtime blocked by policy")
+)
+
+// Prepare 探测并解析工作区需求；`AutoInstall` 为真时顺带安装。
+//
+// 返回的 Session 即使有阻塞项也可用：调用方可以先用它能给的部分，
+// 同时把 `Resolved.Reasons()` 报给用户。
+func Prepare(ctx context.Context, opt SessionOptions) (*Session, error) {
+	if opt.Manager == nil {
+		return nil, fmt.Errorf("manager 为空")
+	}
+	if strings.TrimSpace(opt.Workspace) == "" {
+		return nil, fmt.Errorf("工作区为空")
+	}
+	logf := opt.Logf
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+
+	session := &Session{manager: opt.Manager, opts: opt}
+	session.envKey = opt.ProfileKey
+	if session.envKey == "" {
+		session.envKey = ProfileKey(opt.Scope.ScopeID)
+	}
+
+	// 1) 探测
+	session.Detected = DetectRequirements(opt.Workspace)
+	if len(session.Detected) == 0 {
+		// 没有声明 → 不绑定任何运行时。这是**正常**路径（多数项目没有声明）。
+		return session, nil
+	}
+	// 显式配置写坏了要报出来（探测本身会跳过它）
+	if err := ValidateExplicitConfig(opt.Workspace); err != nil {
+		logf("`.chiron/runtimes.json` 不可用，已忽略：%v", err)
+	}
+
+	// 2) 本地已装 + 清单可用
+	installed, available := session.inventory()
+
+	// 3) 解析
+	session.Resolved = ResolveRequirements(ResolveOptions{
+		Detected:  session.Detected,
+		Available: available,
+		Installed: installed,
+		LTS:       opt.LTS,
+		Policy:    opt.Policy,
+		HasPolicy: opt.HasPolicy,
+		Scope:     opt.Scope,
+	})
+
+	// 4) 需要安装的：按需（或拒绝）
+	if len(session.Resolved.NeedsInstall) > 0 {
+		if !opt.AutoInstall {
+			return session, fmt.Errorf("%w：%s", ErrInstallRequired, describeItems(session.Resolved.NeedsInstall))
+		}
+		for _, item := range session.Resolved.NeedsInstall {
+			spec, ok := opt.Manifest.Lookup(item.Kind, item.Version, platform())
+			if !ok {
+				return session, fmt.Errorf("清单里没有 %s %s（来源 %s）",
+					item.Kind, item.Version, item.Source)
+			}
+			if _, err := opt.Manager.Ensure(ctx, spec); err != nil {
+				return session, fmt.Errorf("安装 %s %s 失败：%w", item.Kind, item.Version, err)
+			}
+			// 装完即视为可用，补进 Profile（顺序与探测一致）
+			session.Resolved.Profile.Runtimes = append(session.Resolved.Profile.Runtimes,
+				RuntimeRef{Kind: item.Kind, Version: item.Version})
+		}
+		session.Resolved.NeedsInstall = nil
+	}
+
+	// 5) 装配运行时位置
+	locations, err := session.buildLocations()
+	if err != nil {
+		return session, err
+	}
+	session.Locations = locations
+	return session, nil
+}
+
+// inventory 读"本地已装"与"清单可用"。
+func (s *Session) inventory() (map[Kind][]string, map[Kind][]string) {
+	installed := map[Kind][]string{}
+	available := map[Kind][]string{}
+
+	if index, err := ReadIndex(s.manager.Layout()); err == nil {
+		installed = index.AvailableByKind()
+	}
+	for _, spec := range s.opts.Manifest.Runtimes {
+		available[spec.Kind] = append(available[spec.Kind], spec.Version)
+	}
+	// 清单里没有某 kind 时用已装版本兜底（离线也能解析）
+	for kind := range installed {
+		if len(available[kind]) == 0 {
+			available[kind] = append([]string(nil), installed[kind]...)
+		}
+	}
+	for kind := range installed {
+		installed[kind] = sortedVersions(installed[kind])
+	}
+	for kind := range available {
+		available[kind] = sortedVersions(available[kind])
+	}
+	return installed, available
+}
+
+// buildLocations 把 Profile 里的绑定装配成 RuntimeLocation。
+//
+// 规格来源优先级：清单 → 索引记录（离线/清单缺失时仍能注入）。
+func (s *Session) buildLocations() ([]RuntimeLocation, error) {
+	out := make([]RuntimeLocation, 0, len(s.Resolved.Profile.Runtimes))
+	layout := s.manager.Layout()
+	for _, ref := range s.Resolved.Profile.Runtimes {
+		spec, ok := s.opts.Manifest.Lookup(ref.Kind, ref.Version, platform())
+		dir := layout.Dir(ref.Kind, ref.Version)
+		if !ok {
+			// 没有清单条目：至少给出根目录与子目录（entry 由调用方从索引补）
+			entry := ""
+			if index, err := ReadIndex(layout); err == nil {
+				if record, found := findIndexEntry(index, ref.Kind, ref.Version, platform()); found {
+					entry = filepath.Join(layout.Prefix, filepath.FromSlash(record.EntryPath))
+					out = append(out, RuntimeLocation{
+						Kind: ref.Kind, Version: ref.Version,
+						RootDir: dir, Entry: entry,
+						PathDirs: []string{dir},
+					})
+					continue
+				}
+			}
+			return nil, fmt.Errorf("运行时 %s %s 既不在清单里也没有安装记录", ref.Kind, ref.Version)
+		}
+		out = append(out, RuntimeLocation{
+			Kind:     ref.Kind,
+			Version:  ref.Version,
+			RootDir:  filepath.Join(dir, filepath.FromSlash(strings.Trim(spec.Root, "/"))),
+			Entry:    filepath.Join(dir, spec.EntryPath()),
+			PathDirs: spec.PathDirsFromRoot(dir),
+			Env:      spec.Env,
+		})
+	}
+	sort.SliceStable(out, func(a, b int) bool { return kindOrderFor(out[a].Kind) < kindOrderFor(out[b].Kind) })
+	return out, nil
+}
+
+// kindOrderFor 与探测层保持同一固定次序。
+func kindOrderFor(kind Kind) int { return kindOrder(string(kind)) }
+
+// Overlay 构造注入 overlay（含 R1 校验）。
+func (s *Session) Overlay(writableDir string) (Overlay, error) {
+	if len(s.Locations) == 0 {
+		return Overlay{}, nil
+	}
+	return BuildOverlay(OverlayOptions{
+		Runtimes:     s.Locations,
+		RuntimesRoot: s.manager.Layout().Root(),
+		EnvsRoot:     s.manager.Layout().EnvRoot(),
+		WritableDir:  writableDir,
+	})
+}
+
+// EnvProvider 返回可直接挂到 `tools.Executor.RuntimeEnv` 的回调。
+//
+// 语义：
+//
+//	没有绑定    → 返回 (nil, nil, nil)，执行路径与未接注入完全一致
+//	预检失败    → 返回错误（fail-closed，命令不执行）
+//	正常        → 返回合并后的 env + 摘要（R6）
+func (s *Session) EnvProvider() func(base map[string]string, workspace string) (map[string]string, map[string]any, error) {
+	return func(base map[string]string, workspace string) (map[string]string, map[string]any, error) {
+		if len(s.Locations) == 0 {
+			return nil, nil, nil
+		}
+		overlay, err := s.Overlay(workspace)
+		if err != nil {
+			return nil, nil, err
+		}
+		expected := make([]RuntimeRef, 0, len(s.Resolved.Profile.Runtimes))
+		expected = append(expected, s.Resolved.Profile.Runtimes...)
+		if _, err := Preflight(PreflightOptions{
+			Overlay:       overlay,
+			RuntimesRoot:  s.manager.Layout().Root(),
+			EnvsRoot:      s.manager.Layout().EnvRoot(),
+			WorkspaceRoot: workspace,
+			Expected:      expected,
+			Actual:        s.Locations,
+		}); err != nil {
+			return nil, nil, err
+		}
+		summary := BuildSummary(s.envKey, overlay, s.Locations, "")
+		return Apply(base, overlay), summary.Dict(), nil
+	}
+}
+
+// Lockfile 生成锁文件内容（可复现单位）。
+func (s *Session) Lockfile(project LockProject) Lockfile {
+	return NewLockfile(optLockProfile(s.opts.Scope), s.Resolved.Profile.Runtimes, project)
+}
+
+// WriteLock 把锁文件写到工作区（`<workspace>/.chiron/runtimes.lock.json`）。
+func (s *Session) WriteLock(project LockProject) error {
+	return WriteLockfile(s.opts.Workspace, s.Lockfile(project))
+}
+
+// VerifyAgainstLock 校验工作区锁文件与当前解析结果一致。
+//
+// 不一致时**不自动改写锁文件**：锁文件是"上次确认过的环境"，
+// 悄悄改它等于把"复现"变成"每次都不一样"。
+func (s *Session) VerifyAgainstLock() ([]LockMismatch, error) {
+	lock, err := ReadLockfile(s.opts.Workspace)
+	if err != nil {
+		return nil, err
+	}
+	if lock == nil {
+		return nil, nil
+	}
+	installed, _ := s.inventory()
+	blocked := map[Kind]map[string]bool{}
+	if s.opts.HasPolicy {
+		blocked = s.opts.Policy.BlockedMap(installed)
+	}
+	return VerifyLock(*lock, installed, blocked)
+}
+
+// describeItems 把待安装项拼成一行，供错误信息使用。
+func describeItems(items []ResolutionItem) string {
+	parts := make([]string, 0, len(items))
+	for _, item := range items {
+		parts = append(parts, fmt.Sprintf("%s %s（%s）", item.Kind, item.Version, item.Source))
+	}
+	return strings.Join(parts, "；")
+}
+
+// platform 返回当前平台标识（与清单/布局里的约定一致）。
+func platform() string { return "windows-x86_64" }
+
+// optLockProfile 归一化作用域。
+func optLockProfile(scope LockProfile) LockProfile {
+	if scope.ScopeKind == "" {
+		scope.ScopeKind = "workspace"
+	}
+	if scope.Key == "" {
+		scope.Key = ProfileKey(scope.ScopeID)
+	}
+	return scope
+}

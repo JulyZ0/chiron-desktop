@@ -23,6 +23,23 @@ type PreflightOptions struct {
 	Expected []RuntimeRef
 	// Actual 是实际注入的 runtime 列表（用于与 Expected 对照）。
 	Actual []RuntimeLocation
+	// WorkspaceRoot 是工作区根：**纯写入类**变量（缓存目录）允许指向它。
+	//
+	// 这个字段存在的理由：R1 的意图是"不能执行任意位置的可执行文件/模块"，
+	// 而 R3 要求把包管理器的缓存重定向到工作区。两者不是同一条边界——
+	// 把缓存也算作"越界"会让 R3 永远无法满足。
+	WorkspaceRoot string
+}
+
+// writeOnlyVars 是**只影响写入位置**的变量（不参与代码/模块加载）。
+//
+// 它们可以指向工作区；一旦越出工作区就必须拒绝（否则等于允许写任意位置）。
+var writeOnlyVars = map[string]bool{
+	"PIP_CACHE_DIR":         true,
+	"NPM_CONFIG_CACHE":      true,
+	"UV_CACHE_DIR":          true,
+	"NPM_CONFIG_PREFIX":     true,
+	"UV_PYTHON_INSTALL_DIR": true,
 }
 
 // PreflightResult 是预检结果摘要（成功时用于回灌 R6）。
@@ -57,7 +74,18 @@ func Preflight(opt PreflightOptions) (PreflightResult, error) {
 		}
 	}
 	for key, value := range opt.Overlay.Env {
-		if looksLikePath(value) && !trusted(value) {
+		if !looksLikePath(value) {
+			continue
+		}
+		if writeOnlyVars[key] {
+			// 缓存/前缀目录：允许工作区（R3 的目标），但必须在工作区或受信根内。
+			if !trusted(value) && !IsWithin(opt.WorkspaceRoot, value) {
+				return result, fmt.Errorf("overlay 写入类变量 %s 指向了工作区之外：%s", key, value)
+			}
+			continue
+		}
+		// 其余路径型变量参与执行/加载，只能在受信根内（R1）。
+		if !trusted(value) {
 			return result, fmt.Errorf("overlay 变量 %s 的值不在受信根内：%s", key, value)
 		}
 	}
