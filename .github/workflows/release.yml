@@ -11,7 +11,10 @@ name: Release
 on:
   push:
     tags:
+      # 大小写都接受：`v1.2.3` 与 `V0.261211.01` 都是我们自己的版本号写法
+      # （日期版用大写 V）。只认小写会让"打了标签却没触发发布"发生得毫无提示。
       - 'v*'
+      - 'V*'
 
 permissions:
   contents: write
@@ -34,7 +37,7 @@ jobs:
         run: |
           $tag = "${{ github.ref_name }}"
           Write-Host "tag: $tag"
-          if ($tag -notmatch '^v\d+\.\d+\.\d+') {
+          if ($tag -notmatch '^[vV]\d+\.\d+\.\d+') {
             Write-Host "::error::tag 必须是 vX.Y.Z 形式，实际：$tag"
             exit 1
           }
