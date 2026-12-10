@@ -184,6 +184,28 @@ type Spec struct {
 `cpython-3.14.4-windows-x86_64-none/python.exe`（含一层目录），而 JDK 的 `bin/java.exe`
 同理。混成一个字段会让"解包根"和"可执行文件"语义打架。
 
+**一个 profile 是"多 kind 的向量"，不是一个 kind。** 混合语言项目（Python + Node + JDK
+在同一仓库）必须能同时绑定三套运行时，所以绑定模型是：
+
+```go
+type RuntimeRef struct {
+    Kind    Kind
+    Version string
+    // Components 是该 kind 下的子组件版本（§5.11），如 node 下的 pnpm 9.12.3
+    Components map[string]string
+}
+
+type Profile struct {
+    Scope     Scope      // workspace | project-root | global
+    ScopeID   string
+    Runtimes  []RuntimeRef // 按声明顺序，决定 PATH 组装顺序
+    EnvDir    string       // envs/<ws>/<profile-key>/，唯一可写处
+}
+```
+
+`Runtimes` 的**顺序有意义**：它决定 overlay 里 PATH 的拼接顺序，也决定了同名可执行
+文件冲突时谁生效（见 §5.12 S5）。
+
 ### 5.2 清单与签名
 
 `runtimes/index.json`（发布时生成，随 Release 上传）：
@@ -467,6 +489,68 @@ type Component struct {
 **冲突优先级**：项目声明（wrapper / lock / engines）> 工作区 `.chiron/runtimes.json`
 > 全局默认。可复现优先于"用户偏好"。
 
+### 5.12 隔离模型与五个污染场景
+
+团队模式下多个用户共用一个 Chiron 进程（同一 OS 账户），隔离**不能靠文件权限**，
+只能靠"什么可变、什么不可变"的分层。这是本节的全部内容。
+
+#### 5.12.1 三层可变性
+
+| 层 | 位置 | 可变性 | 谁写 | 装什么 |
+|---|---|---|---|---|
+| runtime | `runtimes/<kind>/<ver>/`（机器级 + 用户级） | **不可变**（sha256 定版） | 仅安装/预置 | 只有编译器/解释器本体，**没有任何依赖** |
+| env | `envs/<scope>/…` | 可写、可丢弃 | 该作用域的安装动作 | 全部依赖（venv site-packages、npm-global） |
+| 影子工作区 | `shadow/<component>/…` | 可写、TTL 回收 | agent | 项目文件 + 项目自带 `node_modules` |
+
+**关键结论：共享 runtime 之所以安全，是因为依赖不装在 runtime 里。**
+可被污染的唯一途径是"往 runtime 目录写"——所以只要把包管理器全部重定向（R3）、
+且在使用期校验 runtime 未被改动（Preflight），跨用户污染就不存在。
+
+#### 5.12.2 五个场景的答案
+
+| # | 场景 | 机制 | 失败时 |
+|---|---|---|---|
+| 1 | 用户 A 两个项目依赖版本不同 | 两个 `project-root` 作用域 → 两个 env 目录 → 两个 `pyvenv.cfg` **指向同一份 runtime**（省盘），site-packages 各自独立 | 若某项目的锁无法满足 → 报错并列出可用版本，不静默复用另一项目的 env |
+| 2 | B 的影子升级依赖，是否影响 C | 作用域键里**没有"用户"这一维**：默认只到 workspace / project-root。B 与 C 不同 workspace → 各自 env，互不影响 | 若 B、C 在**同一 workspace** 协作 → 共享该 workspace 的 env，此时影响是**预期内**的：变更前加 env 文件锁、写审计、向在线成员发 `environment_changed` 事件 |
+| 3 | D 的 multi-root 项目依赖混乱 | 每 root 一个 profile（§6.1）；cwd **最长前缀**归属；锁文件按 root 存 | cwd 不属于任何 root → 用 workspace 默认 profile 并**在结果里注明**（不能装作命中了） |
+| 4 | E 的混合语言项目 | Profile 是**多 kind 向量**（§5.1），PATH 按声明顺序确定性拼装，同名冲突写进环境摘要 | 缺少某个 kind 的 runtime → 该 kind 的命令返回 `runtime_required`（带 source），其余 kind 仍可用 |
+| 5 | F 引用了机器级已装但被管理员禁用的版本 | **策略层优先于物理可用**（§5.12.3）：解析候选先过滤 `disabled/revoked`，命中被禁版本直接 fail-closed | 返回 `runtime_blocked`，列出：锁文件要求的版本、被禁原因、可用的替代版本；**不自动换版本** |
+
+第 2 条要特别说清：**"同一 workspace 共享 env" 是特性不是缺陷**——团队成员在同一项目
+里就应该看到同一套依赖，否则"在我机器上能跑"会变成"在同一个人另一个会话里能跑"。
+
+第 5 条的"标记为未安装"与"禁用"在实现上是同一个状态：目录可能还在磁盘上，但
+**不许执行**。物理存在不等于可用。
+
+#### 5.12.3 策略层（服务端下发）
+
+团队模式下"哪些运行时允许用"是**策略**，不是本地文件：
+
+```
+runtime_policy（按 tenant / 全局）
+├── allowed:  [ {kind, version 范围} … ]      白名单（空 = 不限）
+├── disabled: [ {kind, version} … ]           禁用（优先于 allowed）
+└── required_min: { python: "3.11", node: "20" }   最低版本（安全基线）
+```
+
+解析顺序：`候选 ← 需求解析` → 过滤 `disabled` → 过滤 `required_min` 不满足 →
+若 `allowed` 非空则再取交集 → 有解则绑定，无解则 `runtime_blocked`。
+
+策略随心跳下发并缓存；**离线时用最后一次的策略**（不是"无策略 = 全部允许"）。
+策略变更后，已绑定的 profile **不自动重建**，但下一次 `Preflight` 会失败并提示。
+
+#### 5.12.4 隔离不变量（S1–S7，每条都要有测试）
+
+| 编号 | 不变量 |
+|---|---|
+| **S1** | runtime 目录在使用期不可被写：包管理器全重定向（R3）+ Preflight 校验未变化 |
+| **S2** | env 作用域键不含"用户"维；只有显式 `global` 才跨 workspace |
+| **S3** | 同一 env 的依赖变更必须：文件锁 → 原子（staging + rename）→ 审计 → 通知在线成员 |
+| **S4** | multi-root 按**最长前缀**归属；锁文件按 root 存放 |
+| **S5** | PATH 组装确定性：同一 profile 每次结果一致；同名冲突可见（摘要 + 日志） |
+| **S6** | 策略优先于物理可用：`disabled/revoked` 的 runtime 即使目录完整也拒绝执行 |
+| **S7** | 影子 TTL/GC 不触碰 `runtimes/`、`envs/`；env 回收只看引用计数 |
+
 ## 6. 与影子模式的集成
 
 ```
@@ -488,6 +572,39 @@ type Component struct {
 | 影子配额 | runtime 不计；venv/node_modules 计入（避免"运行时不占地方"造成误判） |
 | TTL 清理 | 清理影子工作区时**不删 runtime**；只删 venv（若该 profile 不再被引用） |
 | 并发 | 同一 runtime 下载去重；同一 venv 同时只允许一个依赖安装（文件锁） |
+
+### 6.1 作用域键：隔离靠这个，不靠目录名
+
+| 场景 | profile 作用域键 | env 路径 |
+|---|---|---|
+| 单根项目 | `project-root` = 工作区根 | `envs/<workspace>/<root-hash>/` |
+| **multi-root / monorepo** | 每个 root 一个：`project-root` = 该 root 的规范路径 | `envs/<workspace>/<root-hash>/` × N |
+| 工作区默认（无声明） | `workspace` | `envs/<workspace>/default/` |
+| 显式全局（需 opt-in） | `global` | `envs/_global/` |
+
+**multi-root 的归属判定**（用户 D 的场景）：
+
+1. 命令的 cwd → 在所有已声明 root 中取**最长前缀匹配**（最深的那个）。
+2. 不在任何 root 内 → 用工作区默认 profile，并在结果里注明"未命中 root，使用默认环境"。
+3. 锁文件按 root 存放：`<root>/.chiron/runtimes.lock.json`（不是工作区唯一一份）。
+4. 显式映射：工作区根 `.chiron/runtimes.json` 支持
+   `{"roots": {"services/api": {...}, "web": {...}}}`，路径相对工作区根。
+
+为什么"最长前缀"：monorepo 里 `services/api` 与 `services/api-common` 相邻，
+`api-common` 下执行命令时不能命中山 `api` 的那一套。
+
+**PATH 组装（用户 E 的混合语言场景）**：
+
+```
+PATH = 项目内工具目录（若有，如 node_modules/.bin）
+     + 按 Runtimes 声明顺序：每个 kind 的 PathDirs（runtime）→ env 的 bin
+     + 原有 PATH（沙箱白名单里那部分）
+```
+
+- 顺序**确定性**：同一份 profile 每次拼出的 PATH 完全一致（可复现）。
+- 同名冲突**可见**：拼装后若 `python`/`node`/`java` 出现多次，取第一个但把被遮蔽的
+  路径写进环境摘要（R6）并打日志，让 agent 知道"还有另一个 python 在 PATH 后面"。
+- **不追加系统 PATH 里的运行时**：沙箱原有 PATH 保留在末尾，作为最后兜底。
 
 ## 7. 分发与发布
 
@@ -551,7 +668,9 @@ sha256 都固定）。
 | **P8-2b** 后台管理 | 状态机（`state.json` + DB）、引用计数、并发锁、一致性自检、水位回收、`/v1/runtimes` 五个端点 | 有引用的 runtime 拒绝卸载；两个实例同时安装只下一次；入口被删后 `verify` 能判 broken 并修好 |
 | **P8-3** 注入层与保证 | `runtimeOverlay`；与 `SandboxedEnv` 合并；**R1–R7 七条不变量**（§5.6.1）；`Preflight` fail-closed；**R6 环境摘要回灌** | 未绑定 profile 时命令环境与今天**逐字节一致**（回归测试）；绑定后三条命令正确；把 overlay 指向工作区外/不存在的路径必须被拒绝；执行结果含解释器与 profile |
 | **P8-3b** 位置不变量 | L1–L3 三条（§3.2）：路径不相交检查、同盘 staging、GC 候选集排除 | 构造"runtime 落在影子根内"的配置 → 启动即报错；影子 GC 跑完 runtime 仍在 |
-| **P8-4** 影子集成 | 需求探测、按需下载事件、`runtime_required` 错误、配额与 TTL 联动 | 新建影子工作区跑 `python -c` 在未预装时给出可执行提示并下载成功；并存两个不同 Python 版本的项目同时可用 |
+| **P8-3c** 策略层 | `runtime_policy`（allowed / disabled / required_min）、随心跳下发与缓存、解析时过滤、`runtime_blocked` | 禁用某版本后：目录仍在但执行被拒绝；离线时沿用最后一次策略；策略变更不自作主张换版本 |
+| **P8-4** 影子集成 | 需求探测、按需下载事件、`runtime_required` 错误、配额与 TTL 联动、**S2/S7 不变量** | 新建影子工作区跑 `python -c` 在未预装时给出可执行提示并下载成功；并存两个不同 Python 版本的项目同时可用；两个 workspace 的 env 互不可见 |
+| **P8-4b** 多根与混合语言 | 多 kind profile、multi-root 最长前缀归属、按 root 的锁文件、确定性 PATH 组装与冲突可见（S4/S5） | monorepo 两个子根各用不同 Python 版本互不干扰；混合语言项目 `python`/`node`/`java` 三条命令同时正确；PATH 冲突出现在环境摘要里 |
 | **P8-5** Python 多环境 | uv 接入；`uv venv` 每 profile；依赖安装走 uv | 两个项目要 3.11 与 3.12 并存互不影响 |
 | **P8-5b** 子组件版本 | runtime/component 两层模型（§5.11）；`components/` 目录；Environment Manifest 锁文件；`corepack`/`pnpm` 独立版本 | 同一 node 22 能挂 pnpm 9.12 与 9.13 两个 profile；锁文件能复现 `node+npm+pnpm` 三元组 |
 | **P8-6** 发布 | `scripts/runtimes/manifest.yaml`；`release.yml` 附件 job；文档与设置页 | tag 发布后能从 Release 装上 node/jdk/python；离线导入可用 |
@@ -561,8 +680,11 @@ P8-1/2 的地基之后；**P8-3b 必须紧跟 P8-3**——位置不变量一旦�
 就是空话（runtime 落进影子根会被 TTL 删掉）；P8-4 才接影子；P8-5/5b 的 uv 与
 子组件依赖外网与组合行为，放后面便于单独验证。
 
-**每个阶段的验收都必须包含一条"不变量测试"**（L1–L3 / R1–R7），而不是只测 happy path：
-这一层一旦漏，坏的是"隔离"和"可复现"两个承诺。
+**每个阶段的验收都必须包含一条"不变量测试"**（L1–L3 / R1–R7 / S1–S7），而不是只测
+happy path：这一层一旦漏，坏的是"隔离"和"可复现"两个承诺。
+
+`P8-4b` 排在 `P8-4` 之后而不是之前：多根与混合语言是"作用域与 PATH 的组合复杂度"，
+它依赖 `P8-4` 已经跑通单根单语言的端到端；先简单后复杂，出问题时能确定是哪一层。
 
 ## 10. 数据模型
 
@@ -583,15 +705,29 @@ CREATE TABLE runtime_installs (
     UNIQUE (kind, version, platform)
 );
 
--- 绑定（profile）：某个工作区/项目用哪些 runtime
+-- 绑定（profile）：某个工作区/项目**根**用哪些 runtime（多 kind = 多行）
 CREATE TABLE runtime_bindings (
     id            uuid PRIMARY KEY,
-    scope_kind    text NOT NULL,          -- workspace | project | global
-    scope_id      text NOT NULL,
-    kind          text NOT NULL,
+    scope_kind    text NOT NULL,          -- workspace | project-root | global
+    scope_id      text NOT NULL,          -- project-root 时是 root 的规范路径
+    kind          text NOT NULL,          -- python | node | jdk | uv
     version       text NOT NULL,
+    components    jsonb NOT NULL DEFAULT '{}',  -- 该 kind 的子组件版本
+    position      int  NOT NULL,          -- 声明顺序，决定 PATH 拼装次序
     created_at    timestamptz NOT NULL,
     UNIQUE (scope_kind, scope_id, kind)
+);
+
+-- 策略：团队模式下"哪些运行时允许用"由服务端下发
+CREATE TABLE runtime_policy (
+    id            uuid PRIMARY KEY,
+    tenant_id     text NOT NULL DEFAULT '',
+    kind          text NOT NULL,
+    version       text NOT NULL,
+    state         text NOT NULL,          -- allowed | disabled | required_min
+    note          text,                   -- 禁用原因（会显示给用户）
+    updated_at    timestamptz NOT NULL,
+    UNIQUE (tenant_id, kind, version, state)
 );
 
 -- 子组件（§5.11）：同一 runtime 可挂多个可独立升级的工具
@@ -650,8 +786,13 @@ CREATE TABLE environment_manifests (
    先写"未绑定 profile 时环境完全一致"的回归测试。
 4. **版本下架**：锁文件要求的版本从 Release 消失。缓解：报错并列出可用版本，
    **不静默替换**。
-5. **多用户共享机器**：`<userData>` 是每用户的，多用户会重复下载。缓解：先按用户
-   隔离（简单、安全）；需要共享时再做"机器级 runtime 缓存"（后续）。
+5. **团队模式下文件系统层无法区分应用用户**：多个应用用户共用一个 OS 账户，
+   A 与 B 的 `envs/` 在磁盘上互相可读（API 层仍有 workspace 鉴权）。**强隔离需要
+   OS 级边界**（每用户/每 workspace 一个进程或容器），那是架构级决定，不在本规划内。
+   缓解：env 路径不按"用户"而是按 workspace，且 API 不暴露任何跨 workspace 的 env 操作。
+6. **同一 workspace 协作共享 env**：队友同时改依赖会互相影响（这是有意的）。
+   缓解：文件锁 + 审计 + `environment_changed` 事件；需要"完全独立"时可给会话开
+   `ephemeral env`（影子内临时 venv，不写回 workspace env）。
 
 ### 需要拍板的开放项
 
@@ -662,6 +803,9 @@ CREATE TABLE environment_manifests (
 | Node/JDK 是否默认下载 | 首次需要时下载 / 仅手动预装 | 首次需要时**确认后**下载（不是静默） |
 | `system` 运行时 | 永久禁用 / 允许显式启用 | 允许但默认关，并在 UI 标注"不可复现" |
 | arm64 | 现在支持 / 以后 | 以后（当前只交付 x64） |
+| 强隔离的边界 | 应用层（现状）/ OS 级（进程或容器隔离） | 先应用层；若团队要求"互相不可读"，再评估 OS 级 |
+| 同一 workspace 的依赖变更 | 共享 env + 通知 / 每人独立 env | 共享（符合团队语义），提供 `ephemeral env` 作为逃生口 |
+| 机器级只读层的价值确认 | 需要 / 不需要 | **需要**：团队模式已确认，机器级可省多实例与多 OS 账户的重复下载 |
 
 ## 13. 与已完成工作的衔接
 
