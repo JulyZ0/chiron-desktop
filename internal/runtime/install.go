@@ -114,13 +114,39 @@ func Install(ctx context.Context, spec Spec, opt InstallOptions) (InstallResult,
 		logf("runtime %s %s 已由并发安装完成，复用", spec.Kind, spec.Version)
 		return InstallResult{Dir: targetDir, EntryPath: entryPath, Reused: true}, nil
 	}
+
+	// **目标目录存在但入口缺失**（半损坏/被删过部分文件）：
+	// Windows 上 `rename` 到已存在的目录会直接 "Access is denied"，
+	// 所以必须先把它挪开。这也是 repair 路径（§5.10 的 broken → 重装）唯一的可行顺序。
+	//
+	// 挪开而不是直接删：挪开是可回滚的，删掉就没了——万一后面的 rename 失败，
+	// 我们还能把旧的挪回来。
+	var quarantined string
+	if dirExists(targetDir) {
+		quarantined = fmt.Sprintf("%s.broken-%d", targetDir, time.Now().UnixNano())
+		if err := os.Rename(targetDir, quarantined); err != nil {
+			return InstallResult{}, fmt.Errorf(
+				"目标目录已存在且无法挪开（可能有进程正在使用它）：%w", err)
+		}
+		logf("runtime %s %s 的旧目录已隔离到 %s", spec.Kind, spec.Version, quarantined)
+	}
+
 	if err := os.Rename(staging, targetDir); err != nil {
-		// rename 失败但目标已存在：说明另一进程/用户刚建好，直接复用。
+		// 失败时把隔离的旧目录放回去，尽量回到进入本函数前的状态。
+		if quarantined != "" {
+			_ = os.Rename(quarantined, targetDir)
+		}
+		// rename 失败但目标已有入口：说明另一进程刚建好，直接复用。
 		if fileExists(entryPath) {
 			logf("runtime %s %s 并发安装，复用已存在目录", spec.Kind, spec.Version)
 			return InstallResult{Dir: targetDir, EntryPath: entryPath, Reused: true}, nil
 		}
 		return InstallResult{}, fmt.Errorf("落盘失败（staging → 目标）：%w", err)
+	}
+	if quarantined != "" {
+		if removeErr := os.RemoveAll(quarantined); removeErr != nil {
+			logf("清理隔离目录失败（不影响使用）：%v", removeErr)
+		}
 	}
 	logf("runtime %s %s 安装完成：%s", spec.Kind, spec.Version, targetDir)
 	return InstallResult{Dir: targetDir, EntryPath: entryPath}, nil
@@ -254,4 +280,10 @@ func ThrottledProgress(notice func(string)) func(received, total int64) {
 		lastTenth = tenth
 		notice(fmt.Sprintf("下载中 %d%%（%d/%d 字节）", tenth*10, received, total))
 	}
+}
+
+// dirExists 判断目录存在。
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

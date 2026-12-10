@@ -36,6 +36,11 @@ type IndexEntry struct {
 	LastUsedAt  string `json:"last_used_at,omitempty"`
 	// SizeOnDiskBytes 是实测占用（解包后可能与 SizeBytes 不同）。
 	SizeOnDiskBytes int64 `json:"size_on_disk_bytes,omitempty"`
+	// EntrySizeBytes 是入口可执行文件的字节数。
+	//
+	// 它是**最便宜的完整性信号**：全量 sha256 需要把几百 MB 读一遍，
+	// 而"入口大小变了"通常已经能说明目录被改过/被清过。
+	EntrySizeBytes int64 `json:"entry_size_bytes,omitempty"`
 }
 
 // Index 是索引文件内容。
