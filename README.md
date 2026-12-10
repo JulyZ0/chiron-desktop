@@ -33,8 +33,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/p
 ```powershell
 go build ./... ; go vet ./...
 go test ./internal/... ./cmd/... -count=1
-gofmt -l internal cmd
+python scripts/check_gofmt.py          # 按 git blob 校验，避开 CRLF 假红灯
+python scripts/check_text_encoding.py
+python scripts/check_doc_links.py
 ```
+
+> 直接 `gofmt -l internal cmd` 在 Windows 上会把每个 `.go` 都报成未格式化——
+> 工作区是 CRLF（autocrlf），而 gofmt 期望 LF。用上面的脚本判断真实格式问题。
 
 ## 关键开关
 

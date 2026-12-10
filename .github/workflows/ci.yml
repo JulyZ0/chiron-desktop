@@ -44,15 +44,13 @@ jobs:
         run: go test ./internal/... ./cmd/... -count=1
 
       - name: gofmt
+        # 按 **git 存储内容**（LF）校验，而不是工作区：Windows runner 的
+        # core.autocrlf 会把 .go 变成 CRLF，直接 `gofmt -l` 会把每个文件都判为
+        # 需要格式化（假红灯）。脚本见 scripts/check_gofmt.py。
         shell: pwsh
         run: |
-          $unformatted = @(gofmt -l internal cmd)
-          if ($unformatted.Count -gt 0) {
-            Write-Host "::error::以下文件未格式化（运行 gofmt -w）："
-            $unformatted | ForEach-Object { Write-Host "  $_" }
-            exit 1
-          }
-          Write-Host "gofmt: 全部已格式化"
+          git config --global core.autocrlf false
+          python scripts/check_gofmt.py
 
       - name: golangci-lint (unused)
         shell: pwsh
@@ -118,3 +116,6 @@ jobs:
 
       - name: 迁移口径（python-engine 残留）
         run: python scripts/inventory_python_engine_refs.py --check
+
+      - name: 文本编码（UTF-8 / BOM / U+FFFD）
+        run: python scripts/check_text_encoding.py
