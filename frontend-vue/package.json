@@ -44,7 +44,7 @@
   "dependencies": {
     "@ant-design/icons-vue": "^7.0.1",
     "@file-viewer/preset-all": "^2.4.0",
-    "@file-viewer/vue3": "^2.4.0",
+    "@file-viewer/vue3": "^3.3.7",
     "@fontsource-variable/geist": "^5.3.0",
     "@lucide/vue": "^1.86.0",
     "@types/markdown-it": "^14.1.2",
