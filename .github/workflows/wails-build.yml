@@ -8,11 +8,6 @@ name: Wails Build
 
 on:
   workflow_dispatch:
-    inputs:
-      go_only:
-        description: '出包时是否只含 Go 侧（需要本机跑打包脚本，此项仅记录意图）'
-        type: boolean
-        default: false
 
 permissions:
   contents: read
