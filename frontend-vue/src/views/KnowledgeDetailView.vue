@@ -227,8 +227,11 @@ const importingMedia = ref(false)
 const mediaSearchQuery = ref('')
 
 const mediaBreadcrumbs = ref<{ id: string; name: string }[]>([{ id: '', name: '' }])
+// 空数组会让 `[length - 1]` 取到 undefined，再 `.id` 就是渲染期 TypeError
+// （整页被 ErrorBoundary 兜成"页面渲染出错"）。虽然当前所有调用方都保证非空，
+// 但面包屑是"可被任意导航操作改写"的状态，这里不做假设。
 const mediaParentId = computed(
-  () => mediaBreadcrumbs.value[mediaBreadcrumbs.value.length - 1].id,
+  () => mediaBreadcrumbs.value.at(-1)?.id ?? '',
 )
 
 const pickedMedia = ref<Record<string, MediaFileItem>>({})
@@ -423,7 +426,13 @@ async function enterMediaFolder(item: MediaFileItem) {
 }
 
 async function goMediaBreadcrumb(idx: number) {
-  mediaBreadcrumbs.value = mediaBreadcrumbs.value.slice(0, idx + 1)
+  // idx 为 -1 时 slice(0, 0) 会得到空数组，之后 mediaParentId 就炸。
+  // 面包屑至少要保留根节点（id 为空串表示根）。
+  const end = Math.max(0, idx) + 1
+  mediaBreadcrumbs.value = mediaBreadcrumbs.value.slice(0, end)
+  if (mediaBreadcrumbs.value.length === 0) {
+    mediaBreadcrumbs.value = [{ id: '', name: '' }]
+  }
   await loadMediaFiles()
 }
 

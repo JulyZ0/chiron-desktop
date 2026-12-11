@@ -238,7 +238,9 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 	}
 
 	engine := opts.Engine
-	if engine == nil {
+	if engine == nil && !opts.SkipGateway {
+		// 进程内网关模式不解析引擎：它不会被启动（见 Stack.Start），
+		// 解析出来只会让人以为"引擎配好了"，实际上一步都用不到。
 		if resolved, ok := components.ResolveEngineLaunch(); ok {
 			spec := resolved.Spec()
 			engine = &spec

@@ -296,6 +296,8 @@ export default {
   admin_permission_required_or_the_backend_was_not_restarted_the_new_v1_admin_models_route_needs_a_restart_to_take_effect: "Admin permission required; or the backend was not restarted (the new /v1/admin/models route needs a restart to take effect)",
   page_not_found: "Page not found",
   page_render_error: "Page render error",
+  copy_detail: "Copy details",
+  copied: "Error details copied",
   failed_to_remove_tag: "Failed to remove tag",
   move_failed: "Move failed",
   timed_out_you_can_continue_the_conversation: "Timed out, you can continue the conversation",

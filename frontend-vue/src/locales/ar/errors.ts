@@ -296,6 +296,8 @@ export default {
   admin_permission_required_or_the_backend_was_not_restarted_the_new_v1_admin_models_route_needs_a_restart_to_take_effect: "يلزم صلاحية مشرف؛ أو لم يُعَد تشغيل الواجهة الخلفية (مسار /v1/admin/models الجديد يحتاج إعادة تشغيل لتصبح سارية)",
   page_not_found: "الصفحة غير موجودة",
   page_render_error: "خطأ في عرض الصفحة",
+  copy_detail: "نسخ التفاصيل",
+  copied: "تم نسخ تفاصيل الخطأ",
   failed_to_remove_tag: "فشل إزالة الوسم",
   move_failed: "فشل النقل",
   timed_out_you_can_continue_the_conversation: "انتهت المهلة، يمكنك متابعة المحادثة",

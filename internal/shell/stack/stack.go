@@ -2548,29 +2548,39 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		s.logf("[knowledge] 检索服务未启动（%s）：%s%s", firstNonEmpty(knowledgeResult.Reason, "unknown"), knowledgeResult.Message, tail)
 	}
 
-	engineResult := s.startEngine(ctx, info, EngineStartOptions{
-		Port: enginePort, GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
-		TrackAsPrimary: true, RetryPortConflict: true,
-	})
-	// SkipGateway 模式下 Python engine 是**可选**的：
-	//   进程内网关（gatewayboot.Build）自己构建 handler 树，agent loop 在
-	//   internal/agent 里跑，engine 原本提供的两件事都不再需要它。
-	// 之前只认环境变量 CHIRON_ALLOW_NO_ENGINE，而安装包不会设它 →
-	// 纯 Go 包启动时 `no-launch` 被判致命 → 栈起不来 → 前端满屏 gateway not ready。
-	allowNoEngineNow := allowNoEngine() || s.opt.SkipGateway
-	// **引擎可选**（P7-5 第 1 步）：
-	// - `no-launch`（根本没有引擎启动信息）且开关打开 → 继续，纯 Go 运行
-	// - 有启动信息但**崩溃** → 仍然致命（配了却起不来必须暴露，不能静默降级）
-	if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngineNow) {
-		s.mu.Lock()
-		copied := engineResult
-		s.engineFailure = &copied
-		s.mu.Unlock()
-		return nil, fmt.Errorf("引擎未能启动（%s）：%s%s",
-			firstNonEmpty(engineResult.Reason, "unknown"),
-			firstNonEmpty(engineResult.Message, "原因未知"),
-			withStderr(engineResult.StderrTail))
+	// Python 引擎：**进程内网关模式下整段跳过**。
+	//
+	// engine 原本只提供两件事：给网关提供 agent 执行、给前端暴露引擎状态。
+	// P7 之后 handler 树在 gatewayboot 里就地构建、agent loop 在 internal/agent 里跑，
+	// 进程内网关一个都不需要它。所以这里不是"启动失败后放行"，而是根本不启动、
+	// 不探测、不等待——安装包里没有 python-engine，任何探测都只会白等一轮超时。
+	//
+	// 非 SkipGateway（外部网关子进程）时保持原逻辑：`no-launch` + 开关打开 → 纯 Go 运行；
+	// 其余失败仍致命（引擎明明有启动信息却起不来，沉默会把问题暴露给用户）。
+	var engineResult EngineResult
+	if s.opt.SkipGateway {
+		engineResult = EngineResult{
+			Reason:  EngineReasonNoLaunch,
+			Message: "进程内网关模式：不启动 Python 引擎（agent loop 在 Go 侧）",
+		}
+		s.logf("[local-stack] 进程内网关模式：跳过 Python 引擎启动与检查")
+	} else {
+		engineResult = s.startEngine(ctx, info, EngineStartOptions{
+			Port: enginePort, GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
+			TrackAsPrimary: true, RetryPortConflict: true,
+		})
+		if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngine()) {
+			s.mu.Lock()
+			copied := engineResult
+			s.engineFailure = &copied
+			s.mu.Unlock()
+			return nil, fmt.Errorf("引擎未能启动（%s）：%s%s",
+				firstNonEmpty(engineResult.Reason, "unknown"),
+				firstNonEmpty(engineResult.Message, "原因未知"),
+				withStderr(engineResult.StderrTail))
+		}
 	}
+	allowNoEngineNow := allowNoEngine() || s.opt.SkipGateway
 	s.mu.Lock()
 	s.engineFailure = nil
 	s.restartCtx = &restartContext{
@@ -2585,9 +2595,13 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 	s.mu.Unlock()
 
 	supervisor := s.installSupervisor(ctx)
-	s.watchEngineExit(engineResult.Record, s.opt.OnEngineExit)
-	supervisor.MarkAlive("engine")
-	s.watchEngineRestart(engineResult.Record, supervisor)
+	if engineResult.OK {
+		// 只有真起了引擎才登记：否则 supervisor 会盯一个永远不存在的角色，
+		// 进程退出时还会去打"engine 异常退出"的日志。
+		s.watchEngineExit(engineResult.Record, s.opt.OnEngineExit)
+		supervisor.MarkAlive("engine")
+		s.watchEngineRestart(engineResult.Record, supervisor)
+	}
 
 	var gatewayResult *GatewayResult
 	if s.opt.SkipGateway {

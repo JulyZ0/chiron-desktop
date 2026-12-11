@@ -296,6 +296,8 @@ export default {
   admin_permission_required_or_the_backend_was_not_restarted_the_new_v1_admin_models_route_needs_a_restart_to_take_effect: "需要管理员权限；或后端未重启（新增的 /v1/admin/models 路由要重启才生效）",
   page_not_found: "页面不存在",
   page_render_error: "页面渲染出错",
+  copy_detail: "复制详情",
+  copied: "已复制错误详情",
   failed_to_remove_tag: "移除标签失败",
   move_failed: "移动失败",
   timed_out_you_can_continue_the_conversation: "已超时，可继续对话",
