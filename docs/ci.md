@@ -43,7 +43,8 @@ powershell -NoProfile -File scripts/ci_local.ps1 -SkipWails    # 跳过最慢的
 ```
 
 分组：`go`（build/vet/test/gofmt/lint）、`frontend`（install/build/test）、
-`docs`（五个检查脚本）、`wails`（embed 占位 → sync-assets → `wails3 build:release`）。
+`docs`（五个检查脚本）、`wails`（embed 占位 → sync-assets → `wails3 build:release`）、
+`runtime`（用假文件验证 `runtime-assets` job 的 index 生成与完整性校验，含负向验证）。
 
 它会优先使用 `tmp/toolchain/` 下按 CI 版本准备好的 node/pnpm（见
 `tmp/setup_node26.py`）；找不到就退回系统版本，并在开头提示"可能与 CI 不一致"。

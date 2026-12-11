@@ -70,6 +70,10 @@ third_party/
 # cmd/chiron-sandbox 的依赖，漏入库会让 CI 编译失败。
 /sandbox/
 /plugins.json
+# 构建时由 file-viewer 的 vite 插件从依赖复制进来的资源。
+# 和上面的 public/vendor/ 同理：不该入库——它们每次 build 都会重新生成，
+# 入库会让"构建一次就脏一次 worktree"，而且体积不小（cad 那套 wasm 约 30 MB）。
+/frontend-vue/public/wasm/cad/
 /frontend-vue/public/vendor/
 
 /frontend-vue/public/flyfish-viewer-assets.json

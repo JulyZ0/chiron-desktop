@@ -14,10 +14,11 @@
 #   powershell -NoProfile -File scripts/ci_local.ps1 -SkipWails     # 跳过耗时最长的构建
 #   powershell -NoProfile -File scripts/ci_local.ps1 -Only go,docs  # 只跑指定分组
 #
-# 分组：go / frontend / docs / wails
+# 分组：go / frontend / docs / wails / runtime
+#   runtime 用假文件验证 release.yml 的 runtime-assets job（不联网下载二进制）
 
 param(
-    [string[]]$Only = @('go', 'frontend', 'docs', 'wails'),
+    [string[]]$Only = @('go', 'frontend', 'docs', 'wails', 'runtime'),
     [switch]$SkipWails
 )
 
@@ -144,6 +145,44 @@ if ($Only -contains 'wails') {
         if (-not (Test-Path $exe)) { throw "产物不存在：$exe" }
         $size = [math]::Round((Get-Item $exe).Length / 1MB, 1)
         Write-Host "  产物：$exe（$size MB）"
+    }
+}
+
+# ── runtime（release.yml 的 runtime-assets job，用假文件不联网）────
+if ($Only -contains 'runtime') {
+    $vendor = Join-Path $root 'tmp/ci-runtime-vendor'
+    $indexPath = Join-Path $root 'tmp/ci-runtime-index.json'
+    Invoke-Step runtime '铺假文件并生成 index' {
+        python -c @"
+import io, os, sys
+sys.path.insert(0, r'$root/scripts')
+import build_runtime_index as b
+m = b.parse_manifest(b.MANIFEST)
+vendor = r'$vendor'
+for entry in (m.get('runtimes') or []) + (m.get('components') or []):
+    target = os.path.join(vendor, entry['file'].replace('/', os.sep))
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    io.open(target, 'wb').write(b'fake-' + entry.get('version','x').encode())
+"@
+        python scripts/build_runtime_index.py --vendor-dir $vendor --out $indexPath --base-url 'https://example.test/releases/download/v1'
+    }
+    Invoke-Step runtime 'index 完整性校验应通过' {
+        python scripts/check_runtime_index.py $indexPath
+    }
+    Invoke-Step runtime '破坏后应被拦住（负向验证）' {
+        python -c @"
+import io, json
+path = r'$indexPath'
+data = json.load(io.open(path, encoding='utf-8'))
+data['runtimes'][0]['sha256'] = 'tooshort'
+json.dump(data, io.open(path, 'w', encoding='utf-8'))
+"@
+        python scripts/check_runtime_index.py $indexPath
+        if ($LASTEXITCODE -eq 0) {
+            throw 'index.json 被破坏后校验竟然通过——负向验证失败'
+        }
+        # 负向验证"失败"才是正确结果，这里把退出码改回 0
+        $global:LASTEXITCODE = 0
     }
 }
 

@@ -212,22 +212,10 @@ jobs:
           }
 
       - name: 校验 index.json 完整性
-        shell: pwsh
-        run: |
-          # 客户端会强制校验 sha256/size_bytes：缺字段等于装不上，所以这里先拦。
-          $json = Get-Content dist/runtimes/index.json -Raw | ConvertFrom-Json
-          $bad = @()
-          foreach ($item in $json.runtimes) {
-            $name = if ($item.name) { $item.name } else { $item.kind }
-            if (-not $item.sha256 -or $item.sha256.Length -ne 64) { $bad += "$name $($item.version): sha256" }
-            if (-not $item.size_bytes -or $item.size_bytes -le 0) { $bad += "$name $($item.version): size_bytes" }
-            if (-not $item.file) { $bad += "$name $($item.version): file" }
-          }
-          if ($bad.Count -gt 0) {
-            Write-Host "::error::index.json 不完整：$($bad -join '; ')"
-            exit 1
-          }
-          Write-Host "index.json 校验通过（$($json.runtimes.Count) 条）"
+        # 客户端会强制校验 sha256 / size_bytes：缺字段等于那一条装不上。
+        # 逻辑在 scripts/check_runtime_index.py 里——抽成脚本才好在本地验证
+        # （内联在 workflow 里的那段，本地根本跑不到）。
+        run: python scripts/check_runtime_index.py dist/runtimes/index.json
 
       - name: 上传附件
         uses: softprops/action-gh-release@v3
