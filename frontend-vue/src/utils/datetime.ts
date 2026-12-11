@@ -23,11 +23,6 @@ export function formatTime(value: DateInput, fallback = '-'): string {
   return d ? d.format('HH:mm') : fallback
 }
 
-export function formatMonthDay(value: DateInput, fallback = '-'): string {
-  const d = parse(value)
-  return d ? d.format('MMM D') : fallback
-}
-
 export function formatSmart(value: DateInput, fallback = '-'): string {
   const d = parse(value)
   if (!d) return fallback

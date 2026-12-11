@@ -98,15 +98,6 @@ export function buildWorkbenchContext(chips: readonly ContextChip[]): Record<str
   return Object.keys(ctx).length ? ctx : undefined
 }
 
-export function buildContextQuery(chips: readonly ContextChip[]): Record<string, string[]> {
-  const query: Record<string, string[]> = {}
-  for (const { param, type } of PARAMS) {
-    const values = valuesOf(chips, type)
-    if (values.length) query[param] = values
-  }
-  return query
-}
-
 export function chipsFromWorkbenchContext(
   ctx: Record<string, unknown> | null | undefined,
 ): ContextChip[] {

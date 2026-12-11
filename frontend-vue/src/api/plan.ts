@@ -38,18 +38,6 @@ export async function getPlan(sessionId: string): Promise<PlanView> {
   return normalizePlanView(data?.data)
 }
 
-export async function revisePlan(
-  sessionId: string,
-  payload: { content: string; planId?: string; turnId?: string },
-): Promise<PlanView> {
-  const { data } = await api.post(`/v1/conversations/${encodeURIComponent(sessionId)}/plan`, {
-    plan_id: payload.planId ?? '',
-    content: payload.content,
-    turn_id: payload.turnId ?? '',
-  })
-  return normalizePlanView(data?.data)
-}
-
 export interface DecideResult {
   applied: boolean
   view: PlanView
@@ -74,13 +62,6 @@ export async function decidePlan(
     }
     throw err
   }
-}
-
-export async function getPlanEpoch(sessionId: string): Promise<number> {
-  if (!sessionId) return 0
-  const { data } = await api.get(`/v1/conversations/${encodeURIComponent(sessionId)}/plan/epoch`)
-  const raw = data?.data?.epoch
-  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? raw : 0
 }
 
 export function isRevisionConflict(err: unknown): boolean {

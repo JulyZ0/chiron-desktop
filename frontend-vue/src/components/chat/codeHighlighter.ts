@@ -11,11 +11,6 @@ export const LINE_NUMBER_MIN_LINES = 5
 let injected: HighlightAdapter | null = null
 let loader: Promise<HighlightAdapter> | null = null
 
-export function setHighlightAdapter(adapter: HighlightAdapter | null): void {
-  injected = adapter
-  loader = null
-}
-
 function loadAdapter(): Promise<HighlightAdapter> {
   if (injected) return Promise.resolve(injected)
   if (!loader) {

@@ -24,32 +24,10 @@ export interface LayoutResolution {
   workbenchDefaultOpen: boolean
 }
 
-export function resolveLayout(width: number): LayoutResolution {
-  const w = normalizeWidth(width)
-  const drawer = w <= LAYOUT_BREAKPOINTS.sidebarDrawer
-  return {
-    width: w,
-    phone: w <= LAYOUT_BREAKPOINTS.mobile,
-    compact: w <= LAYOUT_BREAKPOINTS.compact,
-    drawer,
-    collapseSidebar: drawer,
-    workbenchDefaultOpen: w >= LAYOUT_BREAKPOINTS.workbenchWide,
-  }
-}
-
 export function narrowSidebarQuery(): string {
   return `(max-width: ${LAYOUT_BREAKPOINTS.sidebarDrawer}px)`
 }
 
 export function workbenchWideQuery(): string {
   return `(min-width: ${LAYOUT_BREAKPOINTS.workbenchWide}px)`
-}
-
-export function splitPaneMaxWidth(containerWidth: number): number {
-  const w = normalizeWidth(containerWidth)
-  return Math.max(PANEL_WIDTHS.splitPaneMin, Math.round(w * PANEL_WIDTHS.splitPaneMaxRatio))
-}
-
-export function sidePanelWidth(containerWidth: number): number {
-  return Math.min(PANEL_WIDTHS.sidePanelMax, normalizeWidth(containerWidth))
 }

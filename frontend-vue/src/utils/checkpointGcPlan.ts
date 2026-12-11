@@ -21,10 +21,6 @@ export function resolveGcPlanDigest(plan: CheckpointGcResult, workspaceId: strin
   return serverDigest || computeGcPlanDigest(plan, workspaceId)
 }
 
-export function hasServerSignedDigest(plan: CheckpointGcResult): boolean {
-  return typeof plan.plan_digest === 'string' && plan.plan_digest.trim().length > 0
-}
-
 export function computeGcPlanDigest(plan: CheckpointGcResult, workspaceId: string): string {
   const canonical = JSON.stringify({
     v: 1,

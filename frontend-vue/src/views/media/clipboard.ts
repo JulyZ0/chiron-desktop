@@ -69,46 +69,11 @@ export interface Conflict {
   name: string
 }
 
-export function detectConflicts(
-  sources: readonly { id: string; name: string }[],
-  existingNames: ReadonlySet<string>,
-): Conflict[] {
-  return sources
-    .filter((s) => existingNames.has(s.name))
-    .map((s) => ({ id: s.id, name: s.name }))
-}
-
 export interface PastePlanItem {
   id: string
   sourceName: string
   choice: ConflictChoice
   finalName: string
-}
-
-export function planPaste(
-  sources: readonly { id: string; name: string }[],
-  existingNames: ReadonlySet<string>,
-  choices: ReadonlyMap<string, ConflictChoice>,
-): PastePlanItem[] {
-  const taken = new Set(existingNames)
-  const plan: PastePlanItem[] = []
-
-  for (const source of sources) {
-    const conflicted = existingNames.has(source.name)
-    const choice: ConflictChoice = conflicted ? (choices.get(source.id) ?? 'skip') : 'replace'
-
-    if (choice === 'skip') {
-      continue
-    }
-    if (choice === 'keep-both') {
-      const finalName = uniqueName(source.name, taken)
-      taken.add(finalName)
-      plan.push({ id: source.id, sourceName: source.name, choice, finalName })
-      continue
-    }
-    plan.push({ id: source.id, sourceName: source.name, choice, finalName: source.name })
-  }
-  return plan
 }
 
 export function pasteBlockedReason(

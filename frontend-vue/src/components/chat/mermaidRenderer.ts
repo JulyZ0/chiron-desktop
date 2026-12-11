@@ -15,11 +15,6 @@ let injected: MermaidAdapter | null = null
 let loader: Promise<MermaidAdapter> | null = null
 let seq = 0
 
-export function setMermaidAdapter(adapter: MermaidAdapter | null): void {
-  injected = adapter
-  loader = null
-}
-
 function loadAdapter(): Promise<MermaidAdapter> {
   if (injected) return Promise.resolve(injected)
   if (!loader) {

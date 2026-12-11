@@ -25,6 +25,9 @@ func registerPublicEndpoints(
 
 	mux.Handle("GET /health", http.HandlerFunc(handleHealth))
 	mux.Handle("GET /metrics", rlMW(metricsAuthMW(cfg, authMW, systemHandler.PrometheusMetrics)))
+	mux.Handle("GET /v1/admin/metrics/catalogue", authMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(systemHandler.MetricCatalogue))))
+	mux.Handle("GET /v1/admin/memory/backfill/preview", authMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(systemHandler.MemoryBackfillPreview))))
+	mux.Handle("GET /v1/admin/capabilities/meta", authMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(systemHandler.CapabilityMeta))))
 	mux.Handle("GET /docs/", authMW(RequirePermission(auth.PermAdminRead)(
 		http.StripPrefix("/docs/", http.FileServer(http.Dir("docs"))))))
 	mux.Handle("GET /ready", http.HandlerFunc(handleReadiness))

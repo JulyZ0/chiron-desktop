@@ -147,88 +147,9 @@ export async function getMetrics(): Promise<AdminMetrics> {
 }
 
 
-export async function listUsers(): Promise<AdminUser[]> {
-  const { data } = await api.get('/v1/admin/users')
-  return data.data?.users || []
-}
-
-export async function getUser(id: string): Promise<AdminUser> {
-  const { data } = await api.get(`/v1/admin/users/${id}`)
-  return data.data?.user
-}
-
-export async function updateUser(id: string, updates: Partial<AdminUser>): Promise<void> {
-  await api.put(`/v1/admin/users/${id}`, updates)
-}
-
-export async function deleteUser(id: string): Promise<void> {
-  await api.delete(`/v1/admin/users/${id}`)
-}
-
-
-export async function getSystemInfo(): Promise<SystemInfo> {
-  const { data } = await api.get('/v1/admin/system')
-  return data.data
-}
-
-export async function triggerMaintenance(action: 'vacuum' | 'reindex' | 'analyze' | 'flush_cache'): Promise<void> {
-  await api.post('/v1/admin/maintenance', { action })
-}
-
-
 
 export async function getStorage(): Promise<StorageConfig> {
   const { data } = await api.get('/v1/admin/storage')
-  return data.data
-}
-
-export async function updateStorage(config: { backend: string; [key: string]: unknown }): Promise<void> {
-  await api.put('/v1/admin/storage', config)
-}
-
-export async function testStorage(): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.post('/v1/admin/storage/test')
-  return data.data
-}
-
-
-export async function getRedis(): Promise<RedisInfo> {
-  const { data } = await api.get('/v1/admin/redis')
-  return data.data
-}
-
-export async function updateRedis(config: { mode: string; [key: string]: unknown }): Promise<void> {
-  await api.put('/v1/admin/redis', config)
-}
-
-export async function testRedis(): Promise<{ success: boolean; message: string }> {
-  const { data } = await api.post('/v1/admin/redis/test')
-  return data.data
-}
-
-
-export async function getQueueStats(): Promise<QueueStats> {
-  const { data } = await api.get('/v1/admin/queue')
-  return data.data
-}
-
-export async function flushQueue(): Promise<void> {
-  await api.post('/v1/admin/queue/flush')
-}
-
-export async function pauseQueue(pause: boolean): Promise<void> {
-  await api.post('/v1/admin/queue/pause', { pause })
-}
-
-
-export async function getCacheStats(): Promise<CacheStats> {
-  const { data } = await api.get('/v1/admin/cache/stats')
-  return data.data
-}
-
-
-export async function getPerformance(): Promise<PerformanceStats> {
-  const { data } = await api.get('/v1/admin/performance')
   return data.data
 }
 
@@ -262,11 +183,6 @@ export async function getMonitorHistory(hours = 24): Promise<MonitorHistory> {
 
 export async function getRetention(): Promise<AdminRetentionInfo> {
   const { data } = await api.get('/v1/admin/retention')
-  return data.data
-}
-
-export async function runRetention(dryRun = true): Promise<RetentionRunStats> {
-  const { data } = await api.post('/v1/admin/retention/run', { dry_run: dryRun })
   return data.data
 }
 
@@ -847,21 +763,6 @@ export interface UsageCatalog {
   total: UsageBucket
   bucket_cnt: number
   note: string
-}
-
-export async function getUsageCatalog(params: {
-  groupBy: 'day' | 'model' | 'user'
-  from?: string
-  to?: string
-}): Promise<UsageCatalog> {
-  const { data } = await api.get('/v1/admin/usage/catalog', {
-    params: { group_by: params.groupBy, from: params.from, to: params.to },
-  })
-  return data?.data ?? {
-    group_by: params.groupBy, from: '', to: '',
-    buckets: [], total: { bucket: '', input_tokens: 0, output_tokens: 0, cost_cents: 0, records: 0 },
-    bucket_cnt: 0, note: '',
-  }
 }
 
 

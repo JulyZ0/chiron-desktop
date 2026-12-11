@@ -34,7 +34,3 @@ export const WORKSTATION_ROUTES: Record<WorkstationType, string> = {
   knowledge: '/knowledge',
   plugin: '/plugins',
 }
-
-export function isWorkstation(value: unknown): value is WorkstationType {
-  return typeof value === 'string' && (WORKSTATIONS as readonly string[]).includes(value)
-}

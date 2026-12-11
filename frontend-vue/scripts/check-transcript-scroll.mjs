@@ -13,7 +13,6 @@ const SANCTIONED = {
 const NOT_TRANSCRIPT = {
   'components/AgentCollabPanel.vue': 'Agent 协作日志自己的 logContainer',
   'components/chat/ReasoningBlock.vue': '思考块自己的滚动框',
-  'composables/useVirtualList.ts': '通用虚拟列表（非消息列表）',
   'views/ChatView.vue':
     '统一任务模式的 .unified-list（**第二条渲染路径**，不经 transcriptViewport；' +
     '属已知问题，修法是把该模式也复用 MessageList）',

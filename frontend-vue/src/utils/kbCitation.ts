@@ -82,9 +82,3 @@ export function kbCitationViews(
 }
 
 const INTERNAL_KB_LINK_PREFIXES = ['/knowledge', '/chat', '/agents', '/kb/']
-
-export function isInternalAppLink(href: string): boolean {
-  const value = asString(href)
-  if (!value || !value.startsWith('/')) return false
-  return INTERNAL_KB_LINK_PREFIXES.some(prefix => value === prefix || value.startsWith(`${prefix}/`) || value.startsWith(`${prefix}?`))
-}

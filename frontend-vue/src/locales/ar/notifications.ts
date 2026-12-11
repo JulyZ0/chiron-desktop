@@ -15,7 +15,6 @@ export default {
   load_failed: 'تعذّر تحميل الإشعارات',
   view_detail: 'فتح الجلسة',
   refresh: 'تحديث',
-  unknown_title: 'إشعار',
 
   kind: {
     subagent_failed: 'فشل وكيل فرعي',

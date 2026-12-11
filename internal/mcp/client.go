@@ -229,7 +229,8 @@ func isPrivateAddress(address net.IP) bool {
 	if address == nil {
 		return false
 	}
-	return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast()
+	return address.IsPrivate() || address.IsLoopback() || address.IsLinkLocalUnicast() ||
+		address.IsLinkLocalMulticast() || address.IsUnspecified()
 }
 
 // ---------- 服务器定义 ----------

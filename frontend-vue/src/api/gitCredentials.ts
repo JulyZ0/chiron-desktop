@@ -76,14 +76,6 @@ export async function createGitCredential(input: GitCredentialInput): Promise<Gi
   return listOf([data?.data])[0] ?? ({} as GitCredential)
 }
 
-export async function updateGitCredential(
-  id: string,
-  patch: { label?: string; project_ids?: string[] },
-): Promise<GitCredential> {
-  const { data } = await api.patch(`/v1/git/credentials/${encodeURIComponent(id)}`, patch)
-  return listOf([data?.data])[0] ?? ({} as GitCredential)
-}
-
 export async function rotateGitCredential(
   id: string,
   rotation: GitCredentialRotation,

@@ -139,12 +139,6 @@ export interface DeleteScope {
   descendantCount: number | null
 }
 
-export function deleteDanger(scope: DeleteScope): DangerLevel {
-  if (scope.hasFolder) return 'strong'
-  if (scope.selectedCount > 5) return 'strong'
-  return 'plain'
-}
-
 
 export const LABEL_KEYS: Record<MenuAction, string> = {
   open: 'media.menu_open',

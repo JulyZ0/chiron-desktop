@@ -15,7 +15,6 @@ export default {
   load_failed: '通知加载失败',
   view_detail: '查看会话',
   refresh: '刷新',
-  unknown_title: '通知',
   delete_confirm: '永久删除这条通知？',
   deleted: '已删除',
   delete_failed: '删除通知失败',

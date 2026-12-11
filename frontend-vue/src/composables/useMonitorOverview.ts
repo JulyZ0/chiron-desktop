@@ -88,19 +88,6 @@ export function setMonitorAutoRefresh(on: boolean): void {
   }
 }
 
-export function resetMonitorOverviewForTest(): void {
-  stopTimer()
-  inFlight = null
-  consumers = 0
-  overview.value = null
-  loading.value = false
-  error.value = null
-  windowRange.value = '15m'
-  autoRefresh.value = true
-  updatedAt.value = null
-  history.value = { queueDepth: [], redisHitRate: [], llmHitRate: [] }
-}
-
 export function useMonitorOverview() {
   consumers++
   startTimer()

@@ -3,21 +3,13 @@ export default {
   nav: 'Market',
   subtitle: 'Browse agents / skills / knowledge / mcp by source and install locally',
   search_placeholder: 'Search name, description or ID',
-  tags_all: 'All tags',
 
   kind: {
     all: 'All',
-    agent: 'Agents',
-    skill: 'Skills',
-    knowledge: 'Collection',
-    mcp: 'MCP',
   },
 
   source: {
     builtin: 'Built-in source',
-    type_builtin: 'built-in',
-    type_operator: 'operator',
-    type_user: 'user',
     count: '{n} items',
     disabled_source: 'Disabled',
     error_source: 'Fetch failed',
@@ -54,12 +46,10 @@ export default {
   },
 
   install: 'Install',
-  installing: 'Installing…',
   install_confirm_title: 'Install “{name}”?',
   install_confirm_hint: 'You can uninstall it at any time. If it needs credentials, fill in the environment variables below first.',
   install_confirm_permissions: "Permissions required: {summary}",
   uninstall: 'Uninstall',
-  uninstalling: 'Uninstalling…',
   uninstall_confirm_title: 'Uninstall “{name}”?',
   install_success: 'Installed “{name}”',
   uninstall_success: 'Uninstalled “{name}”',
@@ -68,7 +58,6 @@ export default {
 
   detail: {
     title: 'Item details',
-    version: 'Version',
     author: 'Author',
     homepage: 'Homepage',
     manifest_url: 'Manifest URL',

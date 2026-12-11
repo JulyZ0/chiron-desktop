@@ -153,14 +153,6 @@ class RequestManager {
 
 export const requestManager = new RequestManager()
 
-export function isSlowNetwork(): boolean {
-  const conn = (navigator as Navigator & { connection?: { effectiveType?: string; saveData?: boolean } }).connection
-  if (!conn) return false
-  
-  const slowTypes = ['slow-2g', '2g', '3g']
-  return slowTypes.includes(conn.effectiveType) || conn.saveData
-}
-
 export function setupRequestInterceptors(instance: AxiosInstance): void {
   instance.interceptors.request.use(config => {
     requestManager.addRequest(config)

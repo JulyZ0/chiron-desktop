@@ -203,14 +203,6 @@ function load(force: boolean): Promise<void> {
   return inFlight
 }
 
-export function resetSelfCheckForTest(): void {
-  inFlight = null
-  items.value = []
-  loading.value = false
-  error.value = ''
-  fetchedAt.value = 0
-}
-
 
 export function useSelfCheck() {
   const auth = useAuthStore()

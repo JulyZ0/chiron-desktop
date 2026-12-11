@@ -3,21 +3,13 @@ export default {
   nav: 'السوق',
   subtitle: 'تصفّح الوكلاء / المهارات / المعرفة / MCP حسب المصدر وثبّتها على الجهاز',
   search_placeholder: 'ابحث بالاسم أو الوصف أو المعرّف',
-  tags_all: 'كل الوسوم',
 
   kind: {
     all: 'الكل',
-    agent: 'الوكلاء',
-    skill: 'المهارات',
-    knowledge: 'مجموعة مستندات',
-    mcp: 'MCP',
   },
 
   source: {
     builtin: 'المصدر المدمج',
-    type_builtin: 'مدمج',
-    type_operator: 'المشغّل',
-    type_user: 'المستخدم',
     count: '{n} عنصر',
     disabled_source: 'معطّل',
     error_source: 'فشل الجلب',
@@ -54,12 +46,10 @@ export default {
   },
 
   install: 'تثبيت',
-  installing: 'جارٍ التثبيت…',
   install_confirm_title: 'تثبيت «{name}»؟',
   install_confirm_hint: 'يمكنك إلغاء التثبيت في أي وقت. إذا احتاج العنصر إلى بيانات اعتماد، فاملأ متغيّرات البيئة أدناه أولًا.',
   install_confirm_permissions: "الأذونات المطلوبة: {summary}",
   uninstall: 'إلغاء التثبيت',
-  uninstalling: 'جارٍ إلغاء التثبيت…',
   uninstall_confirm_title: 'إلغاء تثبيت «{name}»؟',
   install_success: 'تم تثبيت «{name}»',
   uninstall_success: 'تم إلغاء تثبيت «{name}»',
@@ -68,7 +58,6 @@ export default {
 
   detail: {
     title: 'تفاصيل العنصر',
-    version: 'الإصدار',
     author: 'المؤلف',
     homepage: 'الصفحة الرئيسية',
     manifest_url: 'عنوان البيان',

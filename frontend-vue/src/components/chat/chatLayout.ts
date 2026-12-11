@@ -20,50 +20,6 @@ export interface DockLayout {
   collapsed: string[]
 }
 
-export function computeDockLayout(
-  containerWidth: number,
-  panes: readonly DockPaneRequest[],
-  options: {
-    mainMin?: number
-    maxAuxRatio?: number
-    maxDockRatio?: number
-  } = {},
-): DockLayout {
-  const mainMin = options.mainMin ?? CHAT_MAIN_MIN_WIDTH
-  const maxAuxRatio = options.maxAuxRatio ?? CHAT_AUX_MAX_RATIO
-  const maxDockRatio = options.maxDockRatio ?? CHAT_DOCK_MAX_RATIO
-  const container = Math.max(0, Math.floor(containerWidth))
-  const auxBudget = Math.max(0, Math.min(container * maxAuxRatio, container - mainMin))
-  const perDockBudget = Math.max(0, Math.floor(container * maxDockRatio))
-
-  const ordered = [...panes].sort(
-    (a, b) => (a.priority ?? 100) - (b.priority ?? 100) || a.id.localeCompare(b.id),
-  )
-
-  const widths: Record<string, number> = {}
-  const collapsed: string[] = []
-  let used = 0
-
-  for (const pane of ordered) {
-    const min = Math.max(1, pane.minWidth ?? CHAT_DOCK_MIN_WIDTH)
-    const preferred = Math.max(min, pane.preferredWidth ?? min)
-    const available = Math.floor(auxBudget - used)
-    if (available < min) {
-      collapsed.push(pane.id)
-      continue
-    }
-    const width = Math.min(preferred, perDockBudget, available)
-    widths[pane.id] = width
-    used += width
-  }
-
-  return {
-    main: Math.max(0, container - used),
-    widths,
-    collapsed,
-  }
-}
-
 export function clampDockWidth(input: {
   next: number
   pane: HTMLElement | null

@@ -70,11 +70,6 @@ export async function listSubagentRuns(params: {
   return { runs: data?.data?.runs || [], source: data?.data?.source || 'db' }
 }
 
-export async function getSubagentRun(runId: string): Promise<SubagentRunView | null> {
-  const { data } = await api.get(`/v1/subagent/runs/${encodeURIComponent(runId)}`)
-  return data?.data?.run || null
-}
-
 export async function getSubagentRunEvents(runId: string, limit = 200): Promise<SubagentEventsResponse> {
   const { data } = await api.get(`/v1/subagent/runs/${encodeURIComponent(runId)}/events`, {
     params: { limit },

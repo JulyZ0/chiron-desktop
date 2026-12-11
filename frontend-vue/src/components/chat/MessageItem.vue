@@ -364,7 +364,12 @@ md.renderer.rules.image = (tokens, idx) => {
 
 function renderMarkdown(src: string): string {
   const hit = mdCache.get(src)
-  if (hit !== undefined) return hit
+  if (hit !== undefined) {
+    // LRU touch: keep hot messages at the tail of the eviction order.
+    mdCache.delete(src)
+    mdCache.set(src, hit)
+    return hit
+  }
   let out: string
   try {
     out = DOMPurify.sanitize(md.render(src), {

@@ -49,11 +49,6 @@ export function loadProjectWorkspace(userId: string): void {
   resetInPlace(parsed)
 }
 
-export function resetProjectWorkspace(): void {
-  resetInPlace()
-  persist()
-}
-
 export function pruneProjectWorkspace(knownProjectIds: Iterable<string>): void {
   const known = new Set(knownProjectIds)
   const open = state.open.filter(id => known.has(id))
@@ -199,9 +194,4 @@ export function hasProjectWorkbench(projectId: string): boolean {
 
 export function useProjectWorkspace(): ProjectWorkspaceState {
   return state
-}
-
-export function __resetProjectWorkspaceForTests(): void {
-  storageKey = STORAGE_PREFIX
-  resetInPlace()
 }

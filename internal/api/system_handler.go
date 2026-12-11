@@ -15,6 +15,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
+	"github.com/JulyZ0/chiron-desktop/internal/observability"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -145,6 +146,34 @@ func (h *SystemHandler) PrometheusMetrics(w http.ResponseWriter, r *http.Request
 				inst.ID, inst.URL, inst.CPUPercent)
 		}
 	}
+
+	// 进程指标：旁路采集，失败静默跳过（与 observability.RecordProcessMetrics 的语义一致）。
+	writeProcessMetrics(w)
+}
+
+// MetricCatalogue 返回指标目录契约（指标名、类型、标签）。
+func (h *SystemHandler) MetricCatalogue(w http.ResponseWriter, r *http.Request) {
+	OK(w, map[string]any{
+		"summary": observability.DescribeCatalogue(),
+		"metrics": observability.MetricCatalogue,
+	})
+}
+
+// writeProcessMetrics 输出进程级 gauge。
+func writeProcessMetrics(w http.ResponseWriter) {
+	cpuPercent, rssBytes, vmsBytes, _, err := observability.DefaultProcessProbe()()
+	if err != nil {
+		return
+	}
+	fmt.Fprint(w, "# HELP chiron_process_cpu_percent Process CPU usage percent (0 when unavailable)\n")
+	fmt.Fprint(w, "# TYPE chiron_process_cpu_percent gauge\n")
+	fmt.Fprintf(w, "chiron_process_cpu_percent %v\n", cpuPercent)
+	fmt.Fprint(w, "# HELP chiron_process_memory_rss_bytes Process resident memory in bytes\n")
+	fmt.Fprint(w, "# TYPE chiron_process_memory_rss_bytes gauge\n")
+	fmt.Fprintf(w, "chiron_process_memory_rss_bytes %d\n", rssBytes)
+	fmt.Fprint(w, "# HELP chiron_process_memory_vms_bytes Process virtual memory in bytes\n")
+	fmt.Fprint(w, "# TYPE chiron_process_memory_vms_bytes gauge\n")
+	fmt.Fprintf(w, "chiron_process_memory_vms_bytes %d\n", vmsBytes)
 }
 
 func (h *SystemHandler) Spans(w http.ResponseWriter, r *http.Request) {
@@ -381,16 +410,7 @@ func parsePromGauge(text, name string) (float64, bool) {
 }
 
 func (h *SystemHandler) PriceSync(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
-		InternalError(w, "python engine not available")
-		return
-	}
-	var resp map[string]interface{}
-	if err := h.pythonClient.PostJSON(r.Context(), "/v1/system/price-sync", map[string]interface{}{}, &resp); err != nil {
-		logAndRespond(w, err, http.StatusBadGateway, "python engine error")
-		return
-	}
-	OK(w, resp)
+	OK(w, runModelPriceSync(r.Context()))
 }
 
 func (h *SystemHandler) DatabaseHealth(w http.ResponseWriter, r *http.Request) {

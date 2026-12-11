@@ -1,5 +1,7 @@
 package model
 
+import "github.com/JulyZ0/chiron-desktop/internal/core"
+
 type WorkstationType string
 
 const (
@@ -21,10 +23,5 @@ func AllWorkstations() []WorkstationType {
 }
 
 func IsValidWorkstation(s WorkstationType) bool {
-	for _, w := range AllWorkstations() {
-		if w == s {
-			return true
-		}
-	}
-	return false
+	return core.IsKnownWorkstation(string(s))
 }

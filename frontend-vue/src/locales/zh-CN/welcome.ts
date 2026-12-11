@@ -13,7 +13,6 @@ export default {
   back: "上一步",
   skip_step: "跳过这一步",
   recheck: "重新检查",
-  completed_badge: "已记录",
   models_title: "配置一个可用模型",
   models_desc: "对话、Agent 与工作台都依赖模型。列表来自网关的 /v1/models，只包含已启用的模型。",
   models_loading: "正在读取模型列表…",

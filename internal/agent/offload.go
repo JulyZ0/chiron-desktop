@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/media"
 )
 
 // 媒体下放的常量。对应 media_offload.py:12-14。
@@ -181,6 +183,15 @@ func RewriteDataURL(mime, payload string, persister MediaPersister) string {
 	if err != nil {
 		// 留下痕迹但不猜内容
 		return OmittedMediaTag(OmitInvalidBase64, mime, approx)
+	}
+
+	// 给视觉模型的图片先压到 MaxDim 内：超限图会超出模型输入上限。
+	// Fit 对合法且不超限的图原样返回；压不动（格式不支持/像素超限）保持原图，
+	// 落盘行为与之前一致。
+	if media.IsAccepted(mime) {
+		if fitted, fittedMime, fitErr := media.Fit(data, mime); fitErr == nil {
+			data, mime = fitted, fittedMime
+		}
 	}
 
 	if persister == nil {

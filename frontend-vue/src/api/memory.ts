@@ -138,19 +138,6 @@ export async function deleteMemory(id: string): Promise<MemoryDeleteResult> {
   }
 }
 
-export async function purgeMemory(id: string): Promise<{ purged: boolean; remaining: number }> {
-  const { data } = await api.post(
-    `/v1/memory/profile/${encodeURIComponent(id)}/purge`,
-    { confirm: true },
-    { params: projectParams() },
-  )
-  const body = unwrap(data) as Record<string, unknown>
-  return {
-    purged: !!body?.purged,
-    remaining: typeof body?.remaining === 'number' ? body.remaining : 0,
-  }
-}
-
 export async function purgeExpiredMemory(): Promise<{ purged: number; remaining: number }> {
   const { data } = await api.post(
     '/v1/memory/purge',

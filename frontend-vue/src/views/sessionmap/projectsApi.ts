@@ -47,15 +47,6 @@ export async function createProject(draft: ProjectDraft & { root_path: string })
   return normalizeProject(data?.data)
 }
 
-export async function patchProject(id: string, draft: ProjectDraft): Promise<void> {
-  await api.patch(`/v1/session-map/projects/${encodeURIComponent(id)}`, draft)
-}
-
-export async function getDeviceWriteLease(id: string): Promise<boolean> {
-  const { data } = await api.get(`/v1/session-map/projects/${encodeURIComponent(id)}/device-write`)
-  return Boolean(data?.data?.allowed)
-}
-
 export async function setDeviceWriteLease(id: string, allow: boolean): Promise<boolean> {
   const { data } = await api.post(`/v1/session-map/projects/${encodeURIComponent(id)}/device-write`, { allow })
   return Boolean(data?.data?.allowed)

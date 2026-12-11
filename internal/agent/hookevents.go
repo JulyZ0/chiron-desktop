@@ -3,6 +3,8 @@ package agent
 import (
 	"strconv"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/hooks"
 )
 
 // 八种钩子事件。对应 hooks/events.py:5-12。
@@ -259,34 +261,13 @@ type HookRedactor func(text string) string
 // 然后脱敏、截断。脱敏在截断之前：先脱敏再截断可能让
 // 密钥被切成两半而躲过检测。
 func ExtractHookContext(outcome HookOutcome, redact HookRedactor) string {
-	if !outcome.Success {
-		return ""
-	}
-
-	object, ok := outcome.Output.(map[string]any)
-	if !ok {
-		return ""
-	}
-
-	raw, ok := object[HookContextField].(string)
-	if !ok {
-		return ""
-	}
-
-	text := trimSpaceText(raw)
-	if text == "" {
-		return ""
-	}
-
-	if redact != nil {
-		text = redact(text)
-	}
-
-	runes := []rune(text)
-	if len(runes) > HookMaxItemChars {
-		return string(runes[:HookMaxItemChars]) + "...(truncated)"
-	}
-	return text
+	// 提取/脱敏/截断的实现在 internal/hooks，agent 与 API 共用同一份，
+	// 避免两条路径对「什么算可注入上下文」产生分歧。
+	output, _ := outcome.Output.(map[string]any)
+	return hooks.ExtractHookContext(
+		hooks.HookOutcome{Success: outcome.Success, Output: output},
+		hooks.HookRedactor(redact),
+	)
 }
 
 // CollectHookContexts 把钩子输出收集进任务上下文。
@@ -500,11 +481,6 @@ func RecordHook(entry AuditEntry, enabled bool, redact HookRedactor, writer Hook
 		return err
 	}
 	return nil
-}
-
-// trimSpaceText 去首尾空白。
-func trimSpaceText(text string) string {
-	return strings.TrimSpace(text)
 }
 
 // joinLines 用换行拼接。

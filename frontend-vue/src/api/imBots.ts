@@ -122,12 +122,6 @@ export interface IMChat {
   LastActiveAt: string
 }
 
-export async function listIMChats(id: string): Promise<IMChat[]> {
-  const { data } = await api.get(`/v1/im/connections/${encodeURIComponent(id)}/chats`)
-  const list = data?.data?.chats
-  return Array.isArray(list) ? list : []
-}
-
 export interface WeixinLoginStart {
   session_key: string
   qrcode: string

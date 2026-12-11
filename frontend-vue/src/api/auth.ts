@@ -16,27 +16,6 @@ export interface CaptchaAdminConfig {
   enabled: boolean
 }
 
-export async function getCaptchaPublicConfig(): Promise<CaptchaPublicConfig> {
-  const { data } = await api.get('/v1/auth/captcha/config')
-  return data?.data ?? { enabled: false }
-}
-
-export async function getCaptchaAdminConfig(): Promise<CaptchaAdminConfig> {
-  const { data } = await api.get('/v1/ent/captcha/config')
-  return data?.data
-}
-
-export async function updateCaptchaConfig(body: Partial<{
-  provider: string
-  site_key: string
-  secret: string
-  verify_url: string
-  enabled: boolean
-}>): Promise<CaptchaAdminConfig> {
-  const { data } = await api.put('/v1/ent/captcha/config', body)
-  return data?.data
-}
-
 
 export interface SsoPublicProvider {
   id: string
@@ -84,25 +63,6 @@ export interface SsoProvider {
   updated_at?: string
 }
 
-export async function listSsoProviders(): Promise<SsoProvider[]> {
-  const { data } = await api.get('/v1/ent/sso/providers')
-  return data?.data ?? []
-}
-
-export async function createSsoProvider(body: Partial<SsoProvider>): Promise<SsoProvider> {
-  const { data } = await api.post('/v1/ent/sso/providers', body)
-  return data?.data
-}
-
-export async function updateSsoProvider(id: string, body: Partial<SsoProvider>): Promise<SsoProvider> {
-  const { data } = await api.put(`/v1/ent/sso/providers/${encodeURIComponent(id)}`, body)
-  return data?.data
-}
-
-export async function deleteSsoProvider(id: string): Promise<void> {
-  await api.delete(`/v1/ent/sso/providers/${encodeURIComponent(id)}`)
-}
-
 export function ssoLoginURL(providerId: string, mode?: 'bind'): string {
   const base = (api.defaults?.baseURL || '').replace(/\/$/, '')
   const u = `${base}/v1/auth/sso/login/${encodeURIComponent(providerId)}`
@@ -115,35 +75,10 @@ export interface SmsStatus {
   login_enabled: boolean
 }
 
-export async function getSmsStatus(): Promise<SmsStatus> {
-  const { data } = await api.get('/v1/auth/sms/status')
-  return data?.data ?? { enabled: false, login_enabled: false }
-}
-
 export interface SendSmsCodeResult {
   status: string
   expire_seconds: number
   interval: number
-}
-
-export async function sendSmsCode(body: {
-  phone: string
-  purpose?: 'login' | 'bind'
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<SendSmsCodeResult> {
-  const { data } = await api.post('/v1/auth/sms/code', body)
-  return data?.data
-}
-
-export async function smsLogin(body: {
-  phone: string
-  code: string
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<{ token: string; user: AuthUser }> {
-  const { data } = await api.post('/v1/auth/sms/login', body)
-  return data?.data
 }
 
 export interface SmsAdminConfig {
@@ -162,44 +97,6 @@ export interface SmsAdminConfig {
   exists?: boolean
 }
 
-export async function getSmsAdminConfig(): Promise<SmsAdminConfig> {
-  const { data } = await api.get('/v1/ent/sms/config')
-  const cfg: SmsAdminConfig = data?.data
-  if (cfg && cfg.secret && cfg.secret.length > 6) {
-    cfg.secret = cfg.secret.slice(0, 2) + '***' + cfg.secret.slice(-2)
-  }
-  return cfg
-}
-
-export async function updateSmsConfig(body: Partial<{
-  provider: string
-  sign_name: string
-  template_id: string
-  access_key_id: string
-  secret: string
-  endpoint: string
-  code_ttl_seconds: number
-  send_interval_seconds: number
-  daily_limit: number
-  login_enabled: boolean
-  auto_register: boolean
-  enabled: boolean
-}>): Promise<SmsAdminConfig> {
-  const { data } = await api.put('/v1/ent/sms/config', body)
-  const cfg: SmsAdminConfig = data?.data
-  if (cfg && cfg.secret && cfg.secret.length > 6) {
-    cfg.secret = cfg.secret.slice(0, 2) + '***' + cfg.secret.slice(-2)
-  }
-  return cfg
-}
-
-export function isValidPhone(phone: string): boolean {
-  const p = (phone || '').trim()
-  if (!p || p.length > 21) return false
-  const digits = p.startsWith('+') ? p.slice(1) : p
-  return /^\d{5,20}$/.test(digits)
-}
-
 
 export interface EmailStatus {
   enabled: boolean
@@ -208,53 +105,10 @@ export interface EmailStatus {
   reset_enabled: boolean
 }
 
-export async function getEmailStatus(): Promise<EmailStatus> {
-  const { data } = await api.get('/v1/auth/email/status')
-  return data?.data ?? { enabled: false, login_enabled: false, register_verify: false, reset_enabled: false }
-}
-
 export interface SendEmailCodeResult {
   status: string
   expire_seconds: number
   interval: number
-}
-
-export async function sendEmailCode(body: {
-  email: string
-  purpose?: 'login' | 'register'
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<SendEmailCodeResult> {
-  const { data } = await api.post('/v1/auth/email/code', body)
-  return data?.data
-}
-
-export async function emailLogin(body: {
-  email: string
-  code: string
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<{ token: string; user: AuthUser }> {
-  const { data } = await api.post('/v1/auth/email/login', body)
-  return data?.data
-}
-
-export async function requestPasswordReset(body: {
-  email: string
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<{ status: string; expire_seconds: number }> {
-  const { data } = await api.post('/v1/auth/password/reset/request', body)
-  return data?.data
-}
-
-export async function confirmPasswordReset(body: {
-  token: string
-  password: string
-  captcha_token?: string
-  captcha_randstr?: string
-}): Promise<void> {
-  await api.post('/v1/auth/password/reset/confirm', body)
 }
 
 export interface MailAdminConfig {
@@ -291,30 +145,6 @@ export interface MailAdminConfig {
   daily_limit: number
   timeout_seconds: number
   exists?: boolean
-}
-
-export async function getMailAdminConfig(): Promise<MailAdminConfig> {
-  const { data } = await api.get('/v1/ent/mail/config')
-  return data?.data
-}
-
-export async function updateMailConfig(body: Partial<MailAdminConfig>): Promise<MailAdminConfig> {
-  const { data } = await api.put('/v1/ent/mail/config', body)
-  return data?.data
-}
-
-export async function sendMailTest(to: string): Promise<{ status: string; to: string }> {
-  const { data } = await api.post('/v1/ent/mail/test', { to })
-  return data?.data
-}
-
-export function isValidEmail(email: string): boolean {
-  const e = (email || '').trim()
-  if (!e || e.length > 254 || /[\r\n]/.test(e)) return false
-  const at = e.lastIndexOf('@')
-  if (at <= 0 || at === e.length - 1) return false
-  const domain = e.slice(at + 1)
-  return domain.includes('.') && !domain.startsWith('.') && !domain.endsWith('.') && !/\s/.test(e)
 }
 
 export async function acceptInvite(token: string, password: string): Promise<void> {

@@ -15,7 +15,6 @@ export default {
   load_failed: 'Failed to load notifications',
   view_detail: 'Open session',
   refresh: 'Refresh',
-  unknown_title: 'Notification',
   delete_confirm: 'Permanently delete this notification?',
   deleted: 'Deleted',
   delete_failed: 'Failed to delete notification',

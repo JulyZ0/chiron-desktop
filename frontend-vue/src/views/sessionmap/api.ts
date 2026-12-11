@@ -57,25 +57,6 @@ export async function deleteWorkspace(id: string): Promise<void> {
   await api.delete(`/v1/session-map/workspaces/${encodeURIComponent(id)}`)
 }
 
-export async function requestForkNode(
-  workspaceId: string,
-  params: { node_id: string; from_index: number; title?: string },
-): Promise<ForkNodeHint> {
-  const { data } = await api.post(
-    `/v1/session-map/workspaces/${encodeURIComponent(workspaceId)}/fork-node`,
-    params,
-  )
-  return data?.data as ForkNodeHint
-}
-
-export async function forkConversation(
-  sessionId: string,
-  params: { from_index: number; title?: string },
-): Promise<ForkResult> {
-  const { data } = await api.post(`/v1/conversations/${encodeURIComponent(sessionId)}/fork`, params)
-  return data?.data as ForkResult
-}
-
 export async function getForkPoints(sessionId: string): Promise<ForkPointsResult> {
   const { data } = await api.get(`/v1/conversations/${encodeURIComponent(sessionId)}/fork-points`)
   const raw = (data?.data ?? {}) as Partial<ForkPointsResult>
@@ -95,8 +76,4 @@ export async function branchConversation(
     body,
   )
   return data?.data as BranchResult
-}
-
-export async function retryBranchCondense(sessionId: string): Promise<void> {
-  await api.post(`/v1/conversations/${encodeURIComponent(sessionId)}/branch/retry`)
 }

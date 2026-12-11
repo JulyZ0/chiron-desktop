@@ -161,25 +161,6 @@ export async function getMarketItem(source: string, id: string): Promise<MarketI
 }
 
 
-export async function listMarketSources(): Promise<MarketSourcesResponse> {
-  const { data } = await api.get('/v1/market/sources')
-  const body = (data?.data ?? {}) as Partial<MarketSourcesResponse>
-  return {
-    sources: body.sources ?? [],
-    limits: body.limits ?? EMPTY_MARKET_LIMITS,
-  }
-}
-
-export async function createMarketSource(body: { url: string; name?: string }): Promise<MarketSource | undefined> {
-  const { data } = await api.post('/v1/market/sources', body)
-  return (data?.data?.source ?? data?.data) as MarketSource | undefined
-}
-
-export async function deleteMarketSource(id: string): Promise<void> {
-  await api.delete(`/v1/market/sources/${encodeURIComponent(id)}`)
-}
-
-
 export async function installMarketItem(body: MarketInstallBody): Promise<MarketInstallResult> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(body.env ?? {})) {

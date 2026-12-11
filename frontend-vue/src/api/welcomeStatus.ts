@@ -161,11 +161,6 @@ export async function probeModels(): Promise<ModelsProbe> {
   }
 }
 
-export async function hasUsableModels(now = Date.now()): Promise<boolean> {
-  const count = await resolveModelCount(now)
-  return count !== null && count > 0
-}
-
 async function resolveModelCount(now: number): Promise<number | null> {
   if (modelsCache && now - modelsCache.at < MODELS_CACHE_TTL_MS) {
     return modelsCache.count

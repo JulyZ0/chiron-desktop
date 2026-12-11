@@ -133,10 +133,6 @@ export function toSegments(range: WindowRange): RenderSegment[] {
   return segs
 }
 
-export function rangeRowCount(range: WindowRange): number {
-  return (range.end - range.start) + Math.max(0, range.tailEnd - range.tailStart)
-}
-
 export function coversViewport(
   geo: WindowGeometry,
   range: WindowRange,
@@ -147,10 +143,4 @@ export function coversViewport(
   const top = geo.offsets[range.start] ?? 0
   const bottom = geo.offsets[range.end] ?? geo.total
   return top <= scrollTop + 1 && bottom >= scrollTop + Math.max(0, viewportHeight) - 1
-}
-
-export function keysInRange(keys: readonly string[], range: WindowRange): string[] {
-  const out: string[] = []
-  for (const seg of toSegments(range)) out.push(...keys.slice(seg.start, seg.end))
-  return out
 }

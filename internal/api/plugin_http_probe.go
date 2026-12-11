@@ -4,11 +4,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/mcp"
 )
 
 const mcpProbeMaxBody = 64 << 10
@@ -28,24 +29,9 @@ func pluginURLHostRestricted(host string) bool {
 	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
 		return true
 	}
-	if ip := net.ParseIP(host); ip != nil {
-		return isRestrictedIP(ip)
-	}
-	ips, err := net.LookupIP(host)
-	if err != nil {
-		return false
-	}
-	for _, ip := range ips {
-		if isRestrictedIP(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-func isRestrictedIP(ip net.IP) bool {
-	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	// SSRF 判定与 internal/mcp 共用一份：插件探测与 MCP 连接对
+	// “什么算受限地址”必须给出同一个答案。
+	return mcp.IsPrivateHost(host, nil)
 }
 
 func probeMCPHTTPServer(ctx context.Context, plugin MCPPlugin) (bool, string) {

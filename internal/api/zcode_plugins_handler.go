@@ -65,5 +65,7 @@ func (h *ZcodePluginsHandler) ListCommands(w http.ResponseWriter, r *http.Reques
 	// `command.descriptor()` 一一对应：name / plugin / version /
 	// description / argument_hint / skills / template / source。
 	root := plugins.ResolveZcodeRoot()
-	OK(w, map[string]any{"commands": plugins.ZcodeCommandDescriptors(root)})
+	items := plugins.ZcodeCommandDescriptors(root)
+	items = append(items, builtinCommandDescriptors()...)
+	OK(w, map[string]any{"commands": items})
 }

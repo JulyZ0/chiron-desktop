@@ -8,7 +8,7 @@
 - 读 [architecture.md](architecture.md) 的**包依赖方向**——违反它会直接 `go build` 失败，
   不要靠"先写再调 import"试出来。
 - 依赖政策：**标准库优先**。新增第三方 Go 库需要单独说明理由，并写进
-  [plans.md](plans.md) 的决策表。
+  [roadmap.md](roadmap.md) 的优化路线。
 - 这个项目只交付 Windows 壳。非 Windows 走降级分支，不要为了"跨平台好看"加抽象。
 
 ## 2. 分支与提交
@@ -59,7 +59,7 @@ python scripts/check_doc_line_refs.py
 
 | 文件 | 内容边界 |
 |---|---|
-| [plans.md](plans.md) | 计划、现状、决策、债务。**不要写成施工日志**——逐轮记录交给 git 历史 |
+| [roadmap.md](roadmap.md) | 产品方向与代码库优化路线（不写施工日志） |
 | [architecture.md](architecture.md) | 当前实现的机制。不写"将来会…" |
 | [development.md](development.md) | 本地怎么跑、怎么查 |
 | [configuration.md](configuration.md) | 环境变量。默认值以代码为准 |

@@ -58,15 +58,3 @@ export function parseToolNames(text: string): string[] {
     .map(name => name.trim())
     .filter(Boolean)
 }
-
-export function mergeToolNames(handwritten: string, picked: readonly string[]): string {
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const name of [...parseToolNames(handwritten), ...picked]) {
-    const trimmed = (name || '').trim()
-    if (!trimmed || seen.has(trimmed)) continue
-    seen.add(trimmed)
-    names.push(trimmed)
-  }
-  return names.join('\n')
-}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/subagent"
 )
 
 const subagentDispatchPath = "/v1/internal/subagent/dispatch"
@@ -42,6 +43,10 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 		NotFound(w, "session not found")
 		return
 	}
+	// 预算解析来自 internal/subagent：默认值/环境变量与引擎一致，
+	// 只用于可观测，不改变转发给引擎的 payload。
+	budget := subagent.ResolveTaskBudget(0, 0, 0, nil)
+	slog.Info("subagent dispatch budget", "session", sessionID, "budget", subagent.DescribeTaskBudget(budget))
 	if h.engine == nil {
 		JSON(w, http.StatusServiceUnavailable, APIResponse{
 			Success: false, Error: "dispatch unavailable", Code: CodeServiceUnavailable,
@@ -72,8 +77,9 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		redacted, _ := subagent.RedactText(string(raw), nil, nil)
 		slog.Warn("subagent dispatch rejected by engine", "session", sessionID,
-			"status", resp.StatusCode, "body", string(raw))
+			"status", resp.StatusCode, "body", redacted)
 		code := engineDetailCode(raw, "dispatch_refused")
 		status := http.StatusConflict
 		if resp.StatusCode == http.StatusServiceUnavailable {

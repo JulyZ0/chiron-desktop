@@ -51,7 +51,7 @@ FATAL: refusing to start on mismatched schema … (serving /healthz diagnostics 
 
 - **原因**：知识库检索依赖 `pageindex-service`（Python），而 `-GoOnly` 包不含 Python 运行时。
 - **表现**：知识库能创建、能上传文档，但"建立索引/检索"不可用。
-- **处理**：用完整包；或按需下载 `runtime-python`（见 [plans.md](plans.md) §5 依赖矩阵）。
+- **处理**：用完整包；或按需下载 `runtime-python`（见 [roadmap.md](roadmap.md)）。
   这是**有意的取舍**，不是缺陷。
 
 ## 6. `gofmt` 报一堆文件需要格式化

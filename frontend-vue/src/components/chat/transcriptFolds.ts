@@ -56,17 +56,3 @@ export function writeFold(sessionKey: string, fold: FoldKey, open: boolean): voi
   store[sessionKey] = per
   writeStore(store)
 }
-
-export function replaceFolds(sessionKey: string, folds: ReadonlyMap<FoldKey, boolean>): void {
-  const per: SessionFolds = {}
-  for (const [key, open] of folds) per[key] = open
-  const store = readStore()
-  store[sessionKey] = per
-  writeStore(store)
-}
-
-export function clearFolds(sessionKey: string): void {
-  const store = readStore()
-  delete store[sessionKey]
-  writeStore(store)
-}

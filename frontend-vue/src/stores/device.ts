@@ -269,13 +269,6 @@ export function syncDevAuthBypassFromUrl(): void {
   }
 }
 
-export function clearDevAuthBypass(): void {
-  try {
-    globalThis.localStorage?.removeItem(DEV_AUTH_BYPASS_STORAGE_KEY)
-  } catch {
-  }
-}
-
 export function readMirroredMode(): ChironMode | null {
   try {
     const raw = globalThis.localStorage?.getItem(DEVICE_MODE_STORAGE_KEY) ?? null

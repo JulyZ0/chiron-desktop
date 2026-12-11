@@ -75,35 +75,9 @@ export function createTallyCache(defaultTtl: number = TALLY_TTL_MS): TallyCache 
   return { load, peek, inFlight, invalidate }
 }
 
-export const tallyCache: TallyCache = createTallyCache()
-
 export interface TallyScheduleOptions {
   delayMs?: number
   onStart?: () => void
   onError?: (error: unknown) => void
   now?: () => number
-}
-
-export function scheduleTally<T>(
-  cache: TallyCache,
-  key: string,
-  fetcher: () => Promise<T>,
-  onValue: (value: T) => void,
-  options: TallyScheduleOptions = {},
-): () => void {
-  const known = cache.peek<T>(key, { now: options.now })
-  if (known !== undefined) {
-    onValue(known)
-    return () => {}
-  }
-  options.onStart?.()
-
-  const handle = setTimeout(() => {
-    cache.load(key, fetcher, { now: options.now }).then(
-      (value) => { onValue(value) },
-      (error) => { options.onError?.(error) },
-    )
-  }, options.delayMs ?? TALLY_DELAY_MS)
-
-  return () => { clearTimeout(handle) }
 }

@@ -13,7 +13,6 @@ export default {
   back: "Back",
   skip_step: "Skip this step",
   recheck: "Check again",
-  completed_badge: "Recorded",
   models_title: "Configure an available model",
   models_desc: "Chat, agents and workspaces all depend on a model. The list comes from /v1/models and only contains enabled models.",
   models_loading: "Reading the model list…",

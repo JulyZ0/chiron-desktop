@@ -3,21 +3,13 @@ export default {
   nav: '市场',
   subtitle: '按来源浏览 agents / skills / knowledge / mcp，装到本机工作台',
   search_placeholder: '搜索名称、描述或 ID',
-  tags_all: '全部标签',
 
   kind: {
     all: '全部',
-    agent: 'Agent',
-    skill: '技能',
-    knowledge: '文档合集',
-    mcp: 'MCP',
   },
 
   source: {
     builtin: '内置源',
-    type_builtin: '内置',
-    type_operator: '运维',
-    type_user: '用户',
     count: '{n} 个条目',
     disabled_source: '已停用',
     error_source: '拉取失败',
@@ -54,12 +46,10 @@ export default {
   },
 
   install: '安装',
-  installing: '安装中…',
   install_confirm_title: '确认安装「{name}」？',
   install_confirm_hint: '安装后可随时卸载；需要凭据的条目请先在下方填写环境变量。',
   install_confirm_permissions: "将需要的权限：{summary}",
   uninstall: '卸载',
-  uninstalling: '卸载中…',
   uninstall_confirm_title: '确认卸载「{name}」？',
   install_success: '已安装「{name}」',
   uninstall_success: '已卸载「{name}」',
@@ -68,7 +58,6 @@ export default {
 
   detail: {
     title: '条目详情',
-    version: '版本',
     author: '作者',
     homepage: '主页',
     manifest_url: '清单地址',

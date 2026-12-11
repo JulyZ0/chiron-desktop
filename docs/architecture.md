@@ -150,7 +150,7 @@ SSE 事件类型以 `frontend-vue/src/composables/useChatSse.ts` 与 `sseProject
 ## 9. 下一步
 
 影子模式要能在隔离工作区里跑真实代码（Python / Node / JDK），但安装包不内置这些
-运行时。设计见 [plans.md](plans.md)：按需下载、多版本并存、受控环境注入。
+运行时。设计见 [roadmap.md](roadmap.md)：按需下载、多版本并存、受控环境注入。
 
 **动手前请先读它的 §2.2**——`tools.SandboxedEnv` 是白名单过滤且主动剥离
 `PYTHONPATH` 等变量，"让运行时可用"必须走受控 overlay，不能放宽白名单。

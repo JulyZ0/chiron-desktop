@@ -107,17 +107,6 @@ export function parseRetryAfter(header: unknown, now: number = Date.now()): numb
   return Math.max(0, at - now)
 }
 
-export function resolveWaitMs(
-  attempt: number,
-  retryAfterHeader?: unknown,
-  random: () => number = Math.random,
-  now: number = Date.now(),
-): number {
-  const fromServer = parseRetryAfter(retryAfterHeader, now)
-  const wait = fromServer ?? backoffDelay(attempt, random)
-  return Math.min(Math.max(0, wait), BACKOFF_CAP_MS)
-}
-
 export function parseRetryAfterParams(body: unknown): number | null {
   const raw = (body as { params?: { retry_after_seconds?: unknown } } | undefined)?.params
     ?.retry_after_seconds

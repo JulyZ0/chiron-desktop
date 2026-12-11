@@ -72,10 +72,6 @@ export function isCaptchaProviderEnabled(
   return enabledCaptchaProviders(env).includes(provider)
 }
 
-export function captchaScriptUrl(provider: string): string | null {
-  return CAPTCHA_PROVIDERS[provider]?.scriptUrls[0] ?? null
-}
-
 export function buildCaptchaCsp(enabled: readonly string[]): CaptchaCspOrigins {
   const script = new Set<string>()
   const frame = new Set<string>()
@@ -88,13 +84,4 @@ export function buildCaptchaCsp(enabled: readonly string[]): CaptchaCspOrigins {
     spec.connect.forEach(o => connect.add(o))
   }
   return { script: [...script], frame: [...frame], connect: [...connect] }
-}
-
-export function renderCaptchaCspDirectives(enabled: readonly string[] = enabledCaptchaProviders()): string[] {
-  const { script, frame, connect } = buildCaptchaCsp(enabled)
-  const directives: string[] = []
-  if (script.length) directives.push(`script-src 'self' ${script.join(' ')}`)
-  if (frame.length) directives.push(`frame-src 'self' blob: ${frame.join(' ')}`)
-  if (connect.length) directives.push(`connect-src 'self' ws: wss: ${connect.join(' ')}`)
-  return directives
 }

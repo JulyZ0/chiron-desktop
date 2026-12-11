@@ -309,15 +309,6 @@ export interface QuickExecuteResult {
   }
 }
 
-export async function quickExecute(body: {
-  message: string
-  session_id?: string
-  mode?: 'auto' | 'agent' | 'workflow'
-}): Promise<QuickExecuteResult> {
-  const { data } = await api.post('/v1/quick-execute', body)
-  return data
-}
-
 export async function getChatSessionMessages(sessionId: string) {
   const { data } = await api.get(`/v1/chat/sessions/${encodeURIComponent(sessionId)}/messages`)
   return data
@@ -665,43 +656,6 @@ export interface AudioAvailability {
   reason: string
   model: string
   loaded: boolean
-}
-
-export async function getAudioAvailability(): Promise<AudioAvailability> {
-  try {
-    const resp = await api.get('/v1/audio/availability')
-    const d = (resp.data ?? {}) as Partial<AudioAvailability>
-    return {
-      available: Boolean(d.available),
-      reason: typeof d.reason === 'string' ? d.reason : '',
-      model: typeof d.model === 'string' ? d.model : '',
-      loaded: Boolean(d.loaded),
-    }
-  } catch (error) {
-    return {
-      available: false,
-      reason: serverErrorDetail(error, ''),
-      model: '',
-      loaded: false,
-    }
-  }
-}
-
-export async function transcribeAudio(blob: Blob, language: string): Promise<{
-  text: string
-  language: string
-  duration: number
-}> {
-  const form = new FormData()
-  form.append('file', blob, 'voice-input.webm')
-  form.append('language', language || '')
-  const resp = await api.post('/v1/audio/transcribe', form, { timeout: 120000 })
-  const d = (resp.data ?? {}) as { text?: unknown; language?: unknown; duration?: unknown }
-  return {
-    text: typeof d.text === 'string' ? d.text : '',
-    language: typeof d.language === 'string' ? d.language : '',
-    duration: Number(d.duration) || 0,
-  }
 }
 
 export interface SSEConnectionOptions {
@@ -1156,18 +1110,6 @@ export interface Capability {
   status?: string
   version?: string
   stats?: { call_count?: number; success_rate?: number; avg_duration_ms?: number }
-}
-
-export async function listCapabilities(workstation?: string): Promise<Capability[]> {
-  const resp = await api.get('/v1/capabilities', {
-    params: workstation ? { workstation } : undefined,
-  })
-  return Array.isArray(resp.data?.capabilities) ? resp.data.capabilities : []
-}
-
-export async function searchCapabilities(query: string, limit = 20): Promise<Capability[]> {
-  const resp = await api.post('/v1/capabilities/search', { query, limit })
-  return Array.isArray(resp.data?.capabilities) ? resp.data.capabilities : []
 }
 
 export async function listTools(): Promise<ToolInfo[]> {

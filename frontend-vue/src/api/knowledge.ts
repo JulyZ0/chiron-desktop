@@ -110,25 +110,6 @@ export async function createKnowledgeBase(body: {
   return unwrap<KnowledgeBase>(resp)
 }
 
-export async function getKnowledgeBase(id: string): Promise<KnowledgeBase> {
-  const resp = await api.get(`/v1/kb/${id}`)
-  return unwrap<KnowledgeBase>(resp)
-}
-
-export async function updateKnowledgeBase(
-  id: string,
-  body: {
-    name?: string
-    description?: string
-    visibility?: KbVisibility
-    index_model?: string
-    chat_model?: string
-  },
-): Promise<unknown> {
-  const resp = await api.put(`/v1/kb/${id}`, body)
-  return unwrap<unknown>(resp)
-}
-
 
 export interface KbStatsWindow {
   queries: number
@@ -166,39 +147,11 @@ export async function deleteKnowledgeBase(id: string): Promise<unknown> {
   return unwrap<unknown>(resp)
 }
 
-export async function setKnowledgeBaseVisibility(
-  id: string,
-  visibility: KbVisibility,
-): Promise<unknown> {
-  const resp = await api.put(`/v1/kb/${id}/visibility`, { visibility })
-  return unwrap<unknown>(resp)
-}
-
 export async function setKnowledgeBaseEnabled(
   id: string,
   enabled: boolean,
 ): Promise<unknown> {
   const resp = await api.put(`/v1/kb/${id}/status`, { enabled })
-  return unwrap<unknown>(resp)
-}
-
-
-export async function listDocuments(kbId: string): Promise<KnowledgeDocument[]> {
-  const resp = await api.get(`/v1/kb/${kbId}/documents`)
-  const body = unwrap<{ documents?: KnowledgeDocument[] }>(resp)
-  return body?.documents ?? []
-}
-
-export async function uploadDocument(
-  kbId: string,
-  body: { name: string; file_type?: string; file_size_bytes?: number; content: string },
-): Promise<KnowledgeDocument> {
-  const resp = await api.post(`/v1/kb/${kbId}/documents`, body)
-  return unwrap<KnowledgeDocument>(resp)
-}
-
-export async function deleteDocument(kbId: string, docId: string): Promise<unknown> {
-  const resp = await api.delete(`/v1/kb/${kbId}/documents`, { params: { doc_id: docId } })
   return unwrap<unknown>(resp)
 }
 
@@ -233,11 +186,6 @@ export async function buildKnowledgeBase(
 ): Promise<{ status: string; task_id: string; provider: string }> {
   const resp = await api.post(`/v1/kb/${kbId}/build`, {})
   return unwrap<{ status: string; task_id: string; provider: string }>(resp)
-}
-
-export async function queryKnowledgeBase(kbId: string, query: string): Promise<KnowledgeAnswer> {
-  const resp = await api.post(`/v1/kb/${kbId}/query`, { query })
-  return unwrap<KnowledgeAnswer>(resp)
 }
 
 
