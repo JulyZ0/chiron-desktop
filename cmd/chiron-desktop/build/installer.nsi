@@ -9,6 +9,7 @@
 unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "LogicLib.nsh"
 
 !ifndef STAGE
   !error "必须通过 /DSTAGE=<staging 目录> 指定载荷目录"
@@ -25,6 +26,9 @@ unicode true
 !define PUBLISHER "JulyZ0"
 !define REGROOT "Software\${PUBLISHER}\ChironDesktop"
 !define UNREGROOT "Software\Microsoft\Windows\CurrentVersion\Uninstall\ChironDesktop"
+
+; 卸载时是否保留用户资料（0=删除，1=保留）。静默卸载默认保留。
+Var KeepUserData
 
 Name "${APPNAME}"
 BrandingText "${APPNAME}"
@@ -48,6 +52,21 @@ ShowUninstDetails show
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+; 卸载前询问是否保留用户资料。
+;
+; 静默卸载（/S）不能弹窗，默认保留——删除数据必须是显式选择。
+; 用户数据在 %APPDATA%\Chiron（数据库、会话、配置、日志）。
+Function un.onInit
+  IfSilent keep_data
+  StrCpy $0 "是否保留用户资料？$\r$\n$\r$\n是：保留数据库、会话、配置与日志，重新安装后可继续使用（推荐）。$\r$\n否：永久删除这些数据。$\r$\n$\r$\n请先退出 Chiron 再继续卸载。"
+  MessageBox MB_YESNO|MB_ICONQUESTION "$0" IDYES keep_data
+  StrCpy $KeepUserData "0"
+  Goto done
+  keep_data:
+    StrCpy $KeepUserData "1"
+  done:
+FunctionEnd
 
 Section "Chiron Desktop" SEC_MAIN
   SectionIn RO
@@ -84,6 +103,10 @@ Section "Uninstall"
   DeleteRegKey HKCU "${UNREGROOT}"
   DeleteRegKey HKCU "${REGROOT}"
 
-  ; 用户数据在 %APPDATA%\Chiron，卸载不删。
+  ${If} $KeepUserData != "1"
+    ; 用户选择删除资料：数据库、会话、配置与日志都在这里。
+    RMDir /r "$APPDATA\Chiron"
+  ${EndIf}
+
   RMDir /r "$INSTDIR"
 SectionEnd

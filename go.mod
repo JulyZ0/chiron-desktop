@@ -1,9 +1,9 @@
 module github.com/JulyZ0/chiron-desktop
 
-// 最低工具链 1.26.6：govulncheck 在 go1.26.4 上报告的 24 个 stdlib CVE
-// （crypto/tls、net/http、encoding/asn1 等）在 1.26.5/1.26.6 修复。写在这里
-// 意味着用更旧的工具链构建会直接失败，而不是静默产出带洞的二进制。
-go 1.26.6
+// 最低工具链 1.26.9：govulncheck 在 go1.26.6 上仍报告 20 个 stdlib 漏洞
+// （html/template、net/http 等），它们在 1.26.9 修复。写在这里意味着用
+// 更旧的工具链构建会直接失败，而不是静默产出带洞的二进制。
+go 1.26.9
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0

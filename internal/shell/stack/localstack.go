@@ -148,11 +148,15 @@ func BuildPGStopArgs(dataDir string) []string {
 }
 
 // BuildPGDSN 构造连接串（无口令，trust 认证）。
+//
+// 显式 sslmode=disable：本地栈只监听 127.0.0.1 且用 trust 认证，TLS 没有
+// 可信对象。不写时 pgx 默认 prefer，每次连接都会先做一次必然失败的 TLS
+// 握手，既慢又会把 "server refused TLS connection" 混进真正的错误里。
 func BuildPGDSN(port int, database string) string {
 	if strings.TrimSpace(database) == "" {
 		database = LocalPGDatabase
 	}
-	return "postgresql://" + LocalPGSuperuser + "@127.0.0.1:" + strconv.Itoa(port) + "/" + database
+	return "postgresql://" + LocalPGSuperuser + "@127.0.0.1:" + strconv.Itoa(port) + "/" + database + "?sslmode=disable"
 }
 
 // PGDataInitialized 判断数据目录是否已经 initdb 过。

@@ -15,10 +15,10 @@ import (
 // 也不能在目标库自身上执行。`IF NOT EXISTS` 对 DATABASE 不被支持，
 // 所以先查 pg_database 再建。
 func ensurePGDatabase(ctx context.Context, port int, database string) error {
-	connectCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	connectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	conn, err := pgx.Connect(connectCtx, BuildPGDSN(port, "postgres"))
+	conn, err := connectPGRetry(connectCtx, BuildPGDSN(port, "postgres"))
 	if err != nil {
 		return fmt.Errorf("连接 PostgreSQL 维护库失败：%w", err)
 	}
@@ -36,6 +36,27 @@ func ensurePGDatabase(ctx context.Context, port int, database string) error {
 		return fmt.Errorf("创建数据库 %s 失败：%w", database, err)
 	}
 	return nil
+}
+
+// connectPGRetry 反复尝试连接，直到成功或 ctx 到期。
+//
+// 端口可连不等于 PG 可用：实例在恢复阶段会返回
+// FATAL 57P03（the database system is starting up）。
+// 一次失败就回滚会把「正在启动」误判成「启动失败」。
+func connectPGRetry(ctx context.Context, dsn string) (*pgx.Conn, error) {
+	var lastErr error
+	for {
+		conn, err := pgx.Connect(ctx, dsn)
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return nil, lastErr
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
 }
 
 // quoteIdent 给标识符加双引号并转义内部双引号。

@@ -35,10 +35,10 @@ func TestBuildPostgresArgs(t *testing.T) {
 }
 
 func TestBuildPGDSN(t *testing.T) {
-	if got := BuildPGDSN(55432, "chiron"); got != "postgresql://postgres@127.0.0.1:55432/chiron" {
+	if got := BuildPGDSN(55432, "chiron"); got != "postgresql://postgres@127.0.0.1:55432/chiron?sslmode=disable" {
 		t.Fatalf("DSN 形状不对：%s", got)
 	}
-	if got := BuildPGDSN(1, ""); !strings.HasSuffix(got, "/"+LocalPGDatabase) {
+	if got := BuildPGDSN(1, ""); !strings.Contains(got, "/"+LocalPGDatabase+"?sslmode=disable") {
 		t.Fatalf("空库名应当回落到 %s：%s", LocalPGDatabase, got)
 	}
 }
