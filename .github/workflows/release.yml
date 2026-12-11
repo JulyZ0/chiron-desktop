@@ -114,6 +114,35 @@ jobs:
         shell: pwsh
         run: wails3 task build:release
 
+      - name: 下载 PostgreSQL / Redis 二进制
+        shell: pwsh
+        # 这两个二进制不进仓库（PG 解包后 53 MB），但没有它们打不出能跑的安装包。
+        # 来源是官方/上游固定版本的 zip；sha256 常量留空时会打印实际值便于锁定。
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
+
+      - name: 装配安装包（NSIS）
+        shell: pwsh
+        # `-GoOnly`：不带 python-engine / python-runtime / uv / desktop-local /
+        # pageindex-service。P7 之后这些不再是运行必需（agent loop 在 Go 里，
+        # 网关在进程内构建），代价是知识库检索需要 runtime-python 按需下载。
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart('v', 'V')
+          powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1 `
+            -PGDir tmp/web-deps/pg `
+            -RedisDir tmp/web-deps/redis `
+            -GoOnly `
+            -Version $version
+          $setup = Get-ChildItem dist/Chiron-Desktop-Setup-*.exe | Select-Object -First 1
+          if (-not $setup) {
+            Write-Host "::error::没有产出安装包"
+            exit 1
+          }
+          $mb = [math]::Round($setup.Length / 1MB, 1)
+          Write-Host "安装包：$($setup.Name)（$mb MB）"
+          "SETUP_NAME=$($setup.Name)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SETUP_SIZE_MB=$mb" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: 记录产物信息
         shell: pwsh
         run: |
@@ -130,7 +159,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: chiron-desktop-${{ github.ref_name }}-windows-amd64
-          path: cmd/chiron-desktop/bin/chiron-desktop.exe
+          path: |
+            cmd/chiron-desktop/bin/chiron-desktop.exe
+            dist/Chiron-Desktop-Setup-*.exe
           if-no-files-found: error
           retention-days: 30
 
@@ -141,7 +172,9 @@ jobs:
           name: ${{ github.ref_name }}
           draft: false
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
-          files: cmd/chiron-desktop/bin/chiron-desktop.exe
+          files: |
+            dist/Chiron-Desktop-Setup-*.exe
+            cmd/chiron-desktop/bin/chiron-desktop.exe
           body: |
             ## 构建信息
 
@@ -149,17 +182,31 @@ jobs:
             - 可执行文件：`chiron-desktop.exe`（${{ env.EXE_SIZE_MB }} MB）
             - 构建提交：${{ github.sha }}
 
-            ## 安装包说明
+            ## 安装包（推荐）
 
-            本 Release **不含安装包**。安装包需要 PostgreSQL 与 Redis 的 Windows 二进制
-            （不进仓库），请在有资源的环境构建后手工上传：
+            **请用安装包装，不要直接跑那个 `chiron-desktop.exe`。** 单个 exe 缺
+            `resources/`（PostgreSQL / Redis / migrations / 插件），启动后会因为
+            起不了本地栈而一直报 `gateway not ready`——那是缺资源，不是网络问题。
+
+            安装包：`${{ env.SETUP_NAME }}`（${{ env.SETUP_SIZE_MB }} MB）
+
+            静默安装并指定目录：
 
             ```powershell
-            $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
-            powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
+            .\Chiron-Desktop-Setup-<version>.exe /S /D=C:\Chiron
             ```
 
-            `-GoOnly` 模式产出的载荷不含任何 Python 侧目录。
+            载荷（242.7 MB）包含：
+
+            - `chiron-desktop.exe`
+            - `resources/pg`：PostgreSQL 18（内置，端口每次启动随机选）
+            - `resources/redis`：Redis（内置）
+            - `resources/migrations/sql`：静态 SQL，Go 侧自己建库（不再需要 Alembic）
+            - `resources/zcode-plugins`：内置插件
+
+            **本包是 `-GoOnly` 载荷**：不含 python-engine / python-runtime / uv /
+            desktop-local / pageindex-service。聊天、工具、检查点、目标续跑、子代理、
+            内置 PG/Redis 全部可用；**知识库检索需要 runtime-python 按需下载**。
 
             ## 运行时附件（按需下载）
 
