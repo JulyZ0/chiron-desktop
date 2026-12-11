@@ -48,15 +48,22 @@ def check(path: str) -> list[str]:
         return []
 
     if data.startswith(BOM):
-        # PowerShell 5.1 按系统 ANSI 代码页读取无 BOM 的 .ps1：中文注释/字符串会变乱码，
-        # 甚至直接 parser error（实测：sync-assets.ps1 的 `throw` 被判成非法 token）。
-        # 所以 .ps1 必须留 BOM，这是唯一例外；其余文件一律禁止。
-        if path.lower().endswith(".ps1"):
+        # 两类"脚本"需要 BOM 才能被各自的解释器正确读中文，其余一律禁止：
+        #
+        #   .ps1  PowerShell 5.1 按系统 ANSI 代码页读无 BOM 的 .ps1：中文注释/字符串
+        #         会变乱码，甚至直接 parser error（实测：sync-assets.ps1 的 `throw`
+        #         被判成非法 token）。
+        #   .nsi  NSIS 3 只有在文件带 UTF-8 BOM 时才按 UTF-8 解析；`unicode true`
+        #         的脚本里有中文（安装包界面文案），去掉 BOM 会变成乱码。
+        #
+        # 与 scripts/check_text_encoding.py 的 BOM_ALLOWED 保持一致——两套规则
+        # 不一致的后果是：本地 pre-commit 过不了，而 CI 的 docs job 认为没问题。
+        if path.lower().endswith((".ps1", ".nsi")):
             return []
         return [
             "文件以 UTF-8 BOM（U+FEFF）开头 —— 用**不带 BOM** 的 UTF-8 重写。"
             "BOM 会让 Dockerfile 的首个指令 / Makefile 的首行 / 严格解析器出问题"
-            "（例外：.ps1 必须带 BOM，见上）"
+            "（例外：.ps1 与 .nsi 必须带 BOM，见上）"
         ]
 
     try:

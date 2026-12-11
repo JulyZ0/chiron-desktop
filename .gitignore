@@ -5,7 +5,12 @@
 *.test
 *.out
 go.work
+# 通用的 build/ 产物目录（各语言/工具都会生成）
 build/
+# 例外：Wails 的构建配置放在 cmd/chiron-desktop/build/，是**源文件**不是产物。
+# `installer.nsi` 没有它打不出安装包。跟 internal/sandbox 被 `sandbox/` 误伤同一类问题。
+!cmd/chiron-desktop/build/
+!cmd/chiron-desktop/build/**
 
 __pycache__/
 *.py[cod]

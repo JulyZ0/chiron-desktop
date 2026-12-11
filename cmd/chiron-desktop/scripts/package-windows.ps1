@@ -40,7 +40,10 @@ function Fail($message) { throw "package-windows: $message" }
 # ---------- 1. 前置检查 ----------
 
 if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
-    Fail '找不到 makensis。先执行：scoop install nsis'
+    Fail ('找不到 makensis（NSIS 编译器）。安装方式：' +
+          'Windows 上 `choco install nsis -y` 或 `scoop install nsis`；' +
+          '装完如果仍找不到，把安装目录（如 C:\Program Files (x86)\NSIS）加进 PATH。' +
+          'CI 里还需要把它写进 GITHUB_PATH，否则下一个 step 仍看不到。')
 }
 $exe = Join-Path $desktopDir 'bin\chiron-desktop.exe'
 if (-not (Test-Path $exe)) {

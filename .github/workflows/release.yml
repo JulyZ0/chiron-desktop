@@ -121,6 +121,33 @@ jobs:
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
 
+      - name: 安装 NSIS（makensis）
+        shell: pwsh
+        # windows-latest **没有预装** NSIS，而 package-windows.ps1 第一步就要求它。
+        # 用 Chocolatey（runner 自带）装，再把安装目录写进 GITHUB_PATH——
+        # choco 装完不会刷新当前进程的 PATH，不写这行下个 step 仍然找不到 makensis。
+        run: |
+          choco install nsis --no-progress -y
+          $candidates = @(
+            'C:\Program Files (x86)\NSIS',
+            'C:\Program Files\NSIS'
+          )
+          $nsis = $candidates | Where-Object { Test-Path (Join-Path $_ 'makensis.exe') } | Select-Object -First 1
+          if (-not $nsis) {
+            $found = Get-ChildItem 'C:\Program Files*\NSIS\makensis.exe' -ErrorAction SilentlyContinue |
+              Select-Object -First 1
+            if ($found) { $nsis = Split-Path -Parent $found.FullName }
+          }
+          if (-not $nsis) {
+            Write-Host "::error::装了 NSIS 但找不到 makensis.exe"
+            exit 1
+          }
+          Write-Host "NSIS: $nsis"
+          # 用 Add-Content 而不是 Out-File -Encoding utf8：后者会写 BOM，
+          # GITHUB_PATH 里带 BOM 的那一行路径会解析失败（行为上表现为"下一 step 还是没有 makensis"）。
+          Add-Content -Path $env:GITHUB_PATH -Value $nsis
+          & (Join-Path $nsis 'makensis.exe') /VERSION
+
       - name: 装配安装包（NSIS）
         shell: pwsh
         # `-GoOnly`：不带 python-engine / python-runtime / uv / desktop-local /
@@ -133,9 +160,16 @@ jobs:
             -RedisDir tmp/web-deps/redis `
             -GoOnly `
             -Version $version
-          $setup = Get-ChildItem dist/Chiron-Desktop-Setup-*.exe | Select-Object -First 1
+          # 前面失败时 dist/ 根本不存在，直接 Get-ChildItem 会抛一句"路径不存在"
+          # 盖住真正的原因（比如 NSIS 缺失 / PG 目录不全）。先判目录再判文件。
+          if (-not (Test-Path 'dist')) {
+            Write-Host "::error::dist/ 不存在——打包脚本提前失败了，看上一步的输出"
+            exit 1
+          }
+          $setup = Get-ChildItem 'dist/Chiron-Desktop-Setup-*.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
           if (-not $setup) {
-            Write-Host "::error::没有产出安装包"
+            Write-Host "::error::dist/ 里没有 Chiron-Desktop-Setup-*.exe"
             exit 1
           }
           $mb = [math]::Round($setup.Length / 1MB, 1)
