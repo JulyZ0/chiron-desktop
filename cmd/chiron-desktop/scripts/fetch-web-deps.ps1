@@ -18,10 +18,10 @@ param(
     [string]$OutDir = 'tmp/web-deps',
     [string]$PGVersion = '18.6-1',
     [string]$PGUrl = '',
-    [string]$PGSha256 = '',
+    [string]$PGSha256 = 'fbe23da234ee31547bf8a36d29dfd81e82b849df2d2b78d2eecb43d360252f8c',
     [string]$RedisVersion = '5.0.14.1',
     [string]$RedisUrl = '',
-    [string]$RedisSha256 = '',
+    [string]$RedisSha256 = '018ea18a35876383cbb5f4cd0258adfc87747cf9d619bce1cf73a2e36f720ccf',
     [string]$PGSource = '',
     [string]$RedisSource = ''
 )
@@ -101,21 +101,95 @@ if ($PGSource) {
     $zip = Join-Path $stage "pg-$PGVersion.zip"
     Get-Archive $PGUrl $zip
     Assert-Sha256 $zip $PGSha256 'PostgreSQL'
-    $extract = Join-Path $stage 'pg-extract'
-    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-    Write-Host '[fetch] 解包 PostgreSQL'
-    Expand-Archive -Path $zip -DestinationPath $extract -Force
-    $found = Find-DirContaining $extract 'bin\initdb.exe'
-    if (-not $found) { Fail "解包里找不到 bin\initdb.exe：$extract" }
-    if (Test-Path $pgTarget) { Remove-Item $pgTarget -Recurse -Force }
-    Move-Item $found $pgTarget
-    Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host '[fetch] 解包 PostgreSQL（只取 bin/lib/share）'
+    # 不能用 Expand-Archive：EnterpriseDB 的 zip 里 pgAdmin 那部分路径很深，
+    # PowerShell 5.1 的 Expand-Archive 解到一半会抛
+    # "Cannot find path ...\pgsql\bin\clusterdb.exe because it does not exist"，
+    # 因为它自己的中间清理逻辑在超长路径上失败（实测复现）。
+    # 直接读 zip 条目、只解我们要的三个子目录：既绕开超长路径，也省掉
+    # pgAdmin / StackBuilder / doc / include / symbols 这些用不上的 200+ MB。
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    # 先解到临时目录，成功了再整体替换。直接往 $pgTarget 写会撞上
+    # "The process cannot access the file ... because it is being used by another
+    #  process"——Defender 会立刻扫描刚落盘的 .exe，或者上一次失败留下句柄。
+    $staging = Join-Path $stage 'pg-new'
+    if (Test-Path $staging) { Remove-Item $staging -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Force -Path $staging | Out-Null
+    $pgTarget = $staging
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zip)
+    try {
+        $wanted = @('bin/', 'lib/', 'share/')
+        $entries = $archive.Entries | Where-Object {
+            # 条目形如 pgsql/bin/initdb.exe；顶层目录名可能变，所以按"第二段"判断
+            $parts = $_.FullName -split '/'
+            if ($parts.Count -lt 3) { return $false }
+            $sub = $parts[1] + '/'
+            return ($wanted -contains $sub) -and ($_.Name -ne '')
+        }
+        if (-not $entries) { Fail "zip 里找不到 bin/lib/share：$zip" }
+        $count = 0
+        foreach ($entry in $entries) {
+            $parts = $entry.FullName -split '/'
+            # 去掉顶层目录（pgsql/），落到 pgTarget 下
+            $relative = ($parts[1..($parts.Count - 1)] -join [System.IO.Path]::DirectorySeparatorChar)
+            $dest = Join-Path $pgTarget $relative
+            $destDir = Split-Path -Parent $dest
+            if (-not (Test-Path $destDir)) { New-Item -ItemType Directory -Force -Path $destDir | Out-Null }
+            $attempt = 0
+            while ($true) {
+                try {
+                    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $true)
+                    break
+                } catch {
+                    # 文件被杀软/索引器短暂占用时重试几次；连续失败才认输
+                    $attempt++
+                    if ($attempt -ge 4) { throw }
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+            $count++
+        }
+        Write-Host "[fetch] 解出 $count 个文件"
+    } finally {
+        $archive.Dispose()
+    }
+    # 整体替换：先把旧的挪开（删不掉就改名，Windows 允许对占用目录改名）
+    $pgTarget = Join-Path $stage 'pg'
+    if (Test-Path $pgTarget) {
+        $trash = Join-Path $stage ("pg-old-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+        try {
+            Move-Item $pgTarget $trash -ErrorAction Stop
+            Remove-Item $trash -Recurse -Force -ErrorAction SilentlyContinue
+        } catch {
+            Remove-Item $pgTarget -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Move-Item $staging $pgTarget
+    $found = $pgTarget
 } else {
     Write-Host "[fetch] 复用已解包的 PG：$pgTarget"
 }
-if (-not (Test-Path (Join-Path $pgTarget 'bin\initdb.exe'))) {
-    Fail "PG 目录不完整（缺 bin\initdb.exe）：$pgTarget"
+# **只查 initdb.exe 是不够的**：一次被中断的 Expand-Archive 会留下"只有部分 bin/"的
+# 残骸，initdb.exe 在、postgres.exe 和 lib/share 都不在。这种半成品能通过弱校验、
+# 被打进安装包，装完就报 `gateway not ready`——因为运行时 LocalPGBinaries 找不到
+# postgres.exe，于是判定"内置 PG 缺失"并回退到已删除的 Python 引导器。
+# 所以这里把运行时真正需要的四样都验一遍。
+$pgRequired = @(
+    'bin\initdb.exe',
+    'bin\postgres.exe',
+    'bin\pg_ctl.exe',
+    'bin\pg_isready.exe'
+)
+foreach ($rel in $pgRequired) {
+    if (-not (Test-Path (Join-Path $pgTarget $rel))) {
+        Fail "PG 目录不完整（缺 $rel）：$pgTarget"
+    }
 }
+$pgLib = (Get-ChildItem (Join-Path $pgTarget 'lib') -File -ErrorAction SilentlyContinue | Measure-Object).Count
+$pgShare = (Get-ChildItem (Join-Path $pgTarget 'share') -Recurse -File -ErrorAction SilentlyContinue | Measure-Object).Count
+if ($pgLib -lt 10) { Fail "PG lib/ 不完整（$pgLib 个文件，至少要 10 个）：$pgTarget" }
+if ($pgShare -lt 100) { Fail "PG share/ 不完整（$pgShare 个文件，至少要 100 个）：$pgTarget" }
+Write-Host "[fetch] PG 完整性通过（lib $pgLib 个 / share $pgShare 个）"
 
 # ---------- Redis ----------
 $redisTarget = Join-Path $stage 'redis'
@@ -127,10 +201,11 @@ if ($RedisSource) {
     $zip = Join-Path $stage "redis-$RedisVersion.zip"
     Get-Archive $RedisUrl $zip
     Assert-Sha256 $zip $RedisSha256 'Redis'
+    Write-Host '[fetch] 解包 Redis'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
     $extract = Join-Path $stage 'redis-extract'
     if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
-    Write-Host '[fetch] 解包 Redis'
-    Expand-Archive -Path $zip -DestinationPath $extract -Force
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
     $found = Find-DirContaining $extract 'redis-server.exe'
     if (-not $found) { Fail "解包里找不到 redis-server.exe：$extract" }
     if (Test-Path $redisTarget) { Remove-Item $redisTarget -Recurse -Force }

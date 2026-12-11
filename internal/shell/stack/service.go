@@ -215,7 +215,19 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 		if !nativeStackAvailable(resources) {
 			resolved, err := components.PrepareCoreLaunch()
 			if err != nil {
-				return map[string]any{"ok": false, "reason": "runtime-unavailable", "message": err.Error()}
+				// 两条路都不通。**必须把 native 具体缺什么说出来**：
+				// 只报"未找到本地引导器"会把人引向 Python 引导器（早已删除），
+				// 而真实原因往往是安装包里的 PG 不完整（比如只有 bin/initdb.exe，
+				// 缺 postgres.exe 与 lib/share）。实测踩过：残缺 PG 的安装包装完
+				// 只报 gateway not ready，日志里却提示去找 chiron-local.exe。
+				return map[string]any{
+					"ok":     false,
+					"reason": "runtime-unavailable",
+					"message": fmt.Sprintf(
+						"内置 PG/Redis 不可用（%s），且找不到回退用的 Python 引导器（%v）；"+
+							"请用完整的安装包（resources/pg 需含 bin/postgres.exe 与 lib、share）",
+						describeNativeUnavailable(resources), err),
+				}
 			}
 			launcher = resolved.Spec()
 		}
@@ -582,6 +594,28 @@ func (c *installControl) Finish() {
 	c.running = false
 	c.cancelFn = nil
 	c.mu.Unlock()
+}
+
+// describeNativeUnavailable 说清内置 PG/Redis 到底缺什么。
+//
+// 为什么值得单独写：`nativeStackAvailable` 只回一个 bool，而用户/维护者需要知道
+// 是 PG 缺文件、Redis 缺文件，还是资源目录整个没找对。残缺的安装包（PG 只有
+// bin/ 的一部分）是最常见的情况，报"缺 postgres.exe"比报"引导器未找到"有用得多。
+func describeNativeUnavailable(resourcesDir string) string {
+	if strings.TrimSpace(resourcesDir) == "" {
+		return "资源目录未解析出来"
+	}
+	var problems []string
+	if _, err := LocalPGBinaries(resourcesDir); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if _, err := LocalRedisBinary(resourcesDir); err != nil {
+		problems = append(problems, err.Error())
+	}
+	if len(problems) == 0 {
+		return "PG/Redis 均已就绪（不该走到这里）"
+	}
+	return strings.Join(problems, "；")
 }
 
 // nativeStackAvailable 判断资源目录里是否备齐了内置 PG 与 Redis。

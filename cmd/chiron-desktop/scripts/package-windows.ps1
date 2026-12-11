@@ -55,15 +55,30 @@ if (-not $SkipFrontendCheck) {
         Fail "缺少 $distIndex。先执行：wails3 task sync-assets（或 build:release，它会带上）"
     }
 }
-if (-not $PGDir -or -not (Test-Path (Join-Path $PGDir 'bin\initdb.exe'))) {
-    Fail "PostgreSQL 二进制目录无效（需要 bin\initdb.exe）。用 -PGDir 或 CHIRON_PG_PACK_DIR 指定；" + `
+if (-not $PGDir) {
+    Fail "PostgreSQL 二进制目录未指定。用 -PGDir 或 CHIRON_PG_PACK_DIR 指定；" + `
          "可从 PyPI 包 embedded_postgres 的 pginstall 目录取，或用官方 zip 解压。"
+}
+# 逐项校验，**不能只查 initdb.exe**：一次被中断的解包会留下"initdb 在、
+# postgres 与 lib/share 不在"的残骸。弱校验会把它打进安装包，装完就报
+# `gateway not ready`（运行时 LocalPGBinaries 找不到 postgres.exe → 判定
+# 内置 PG 缺失 → 回退到已删除的 Python 引导器）。
+foreach ($rel in @('bin\initdb.exe', 'bin\postgres.exe', 'bin\pg_ctl.exe', 'bin\pg_isready.exe')) {
+    if (-not (Test-Path (Join-Path $PGDir $rel))) {
+        Fail "PostgreSQL 目录不完整（缺 $rel）：$PGDir"
+    }
+}
+$pgLibCount = (Get-ChildItem (Join-Path $PGDir 'lib') -File -ErrorAction SilentlyContinue | Measure-Object).Count
+if ($pgLibCount -lt 10) {
+    Fail "PostgreSQL lib/ 不完整（$pgLibCount 个文件）：$PGDir"
 }
 if (-not $RedisDir) {
     $RedisDir = Join-Path $repoRoot 'desktop-local\bin\redis'
 }
-if (-not (Test-Path (Join-Path $RedisDir 'redis-server.exe'))) {
-    Fail "Redis 目录无效（需要 redis-server.exe）：$RedisDir"
+foreach ($rel in @('redis-server.exe', 'redis-cli.exe')) {
+    if (-not (Test-Path (Join-Path $RedisDir $rel))) {
+        Fail "Redis 目录不完整（缺 $rel）：$RedisDir"
+    }
 }
 
 # ---------- 1.5 纯 Go 打包开关（P7-5 第 3 步） ----------

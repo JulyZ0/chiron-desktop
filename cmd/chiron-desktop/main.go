@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -110,6 +111,40 @@ func desktopOptions(services []application.Service, assets http.Handler) applica
 	return opts
 }
 
+// recordFailure 把启动失败的原因写进 <userData>/logs/startup.log。
+//
+// 为什么必须落盘：`gateway not ready` 是前端能看到的唯一信息，而真正的原因
+// （缺 PG/Redis、端口占用、schema 不匹配、安装包资源不全）只在 stderr 里。
+// 用户装完打开就报错，却拿不到 stderr——这是产品缺陷，不是用户的问题。
+// 日志路径固定、追加写入，出问题时让用户直接把这个文件发过来即可。
+func (b *backendBootstrap) recordFailure(stage, detail string) {
+	dir := filepath.Join(b.stack.UserDataDir(), "logs")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Warn("startup log dir unavailable", "err", err)
+		return
+	}
+	path := filepath.Join(dir, "startup.log")
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		slog.Warn("startup log open failed", "path", path, "err", err)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	stamp := time.Now().Format(time.RFC3339)
+	_, _ = fmt.Fprintf(file, "%s [%s] %s\n", stamp, stage, detail)
+	slog.Warn("startup failure recorded", "path", path, "stage", stage)
+}
+
+// describeBackendFailure 把 StartLocalBackend 返回的 map 压成一行可读文本。
+func describeBackendFailure(result map[string]any) string {
+	reason, _ := result["reason"].(string)
+	message, _ := result["message"].(string)
+	if reason == "" && message == "" {
+		return fmt.Sprintf("%v", result)
+	}
+	return reason + ": " + message
+}
+
 // backendBootstrap 在 Wails 装配完成后拉起本地栈与进程内网关。
 //
 // Wails v3 没有公开的 OnStartup 回调，ServiceStartup 是唯一「应用就绪、事件出口
@@ -135,6 +170,7 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		port, err := stack.PickFreePort()
 		if err != nil {
 			slog.Error("gateway port unavailable", "err", err)
+			b.recordFailure("port", err.Error())
 			return
 		}
 		placeholder := startPlaceholder(port)
@@ -144,6 +180,7 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		result := b.stack.StartLocalBackend(stack.StartOptions{SkipGateway: true, Port: port})
 		if ok, _ := result["ok"].(bool); !ok {
 			slog.Warn("local backend unavailable", "result", result)
+			b.recordFailure("local-stack", describeBackendFailure(result))
 			return
 		}
 
@@ -163,7 +200,9 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		gw, err := gatewayboot.Build(gatewayboot.Options{LifecycleCtx: ctx})
 		if err != nil {
 			// 带上步骤名：前端要能说清是 postgres / redis / schema / config 哪一步挂的。
-			slog.Error("gateway boot failed", "step", gatewayboot.Step(err), "err", err)
+			step := gatewayboot.Step(err)
+			slog.Error("gateway boot failed", "step", step, "err", err)
+			b.recordFailure("gateway:"+step, err.Error())
 			return
 		}
 
