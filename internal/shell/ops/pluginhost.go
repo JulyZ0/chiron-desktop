@@ -257,6 +257,7 @@ func ResolveAsset(root, pluginName, assetPath string) *ResolvedAsset {
 	if realTarget != realRoot && !strings.HasPrefix(realTarget, realRoot+string(os.PathSeparator)) {
 		return nil
 	}
+	// #nosec G703 —— realTarget 已 EvalSymlinks 且通过前缀校验，确认在 uiRoot 内。
 	info, err := os.Stat(realTarget)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > PluginMaxAssetBytes {
 		return nil

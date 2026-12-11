@@ -93,6 +93,7 @@ func encodePowerShellCommand(script string) string {
 	units := utf16.Encode([]rune(script))
 	buf := make([]byte, 0, len(units)*2)
 	for _, unit := range units {
+		// #nosec G115 —— 有意拆分 UTF-16 code unit 的低/高 8 位。
 		buf = append(buf, byte(unit), byte(unit>>8))
 	}
 	return base64.StdEncoding.EncodeToString(buf)

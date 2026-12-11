@@ -457,6 +457,7 @@ func (s *Service) restartNow() {
 		slog.Error("重启失败：拿不到可执行文件路径", "err", err)
 		return
 	}
+	// #nosec G702 —— 参数是本进程自己的 argv，用于重启自身，不来自外部输入。
 	cmd := exec.Command(executable, os.Args[1:]...)
 	cmd.Dir = mustGetwd()
 	cmd.Env = append(os.Environ(), relaunchEnv+"=1")

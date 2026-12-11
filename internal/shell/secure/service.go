@@ -179,7 +179,7 @@ func defaultRelaunch() {
 		slog.Warn("模式切换后无法重启：取不到可执行文件路径", "err", err.Error())
 		return
 	}
-	// #nosec G204 —— 参数是本进程自己的 argv，不做外部拼接。
+	// #nosec G204 G702 —— 参数是本进程自己的 argv，不做外部拼接。
 	cmd := exec.Command(executable, os.Args[1:]...)
 	if err := cmd.Start(); err != nil {
 		slog.Warn("模式切换后无法重启：拉起新进程失败", "err", err.Error())

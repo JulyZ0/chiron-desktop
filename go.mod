@@ -1,9 +1,9 @@
 module github.com/JulyZ0/chiron-desktop
 
-// 最低工具链 1.26.9：govulncheck 在 go1.26.6 上仍报告 20 个 stdlib 漏洞
-// （html/template、net/http 等），它们在 1.26.9 修复。写在这里意味着用
-// 更旧的工具链构建会直接失败，而不是静默产出带洞的二进制。
-go 1.26.9
+// 最低工具链 1.26.12：govulncheck 在 go1.26.9 上仍报告 7 个 stdlib 漏洞
+// （net/http、crypto/x509、mime/multipart 等），它们在 1.26.10–1.26.12 修复。
+// 写在这里意味着用更旧的工具链构建会直接失败，而不是静默产出带洞的二进制。
+go 1.26.12
 
 require (
 	github.com/coreos/go-oidc/v3 v3.21.0
@@ -18,9 +18,9 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/wailsapp/wails/v3 v3.1.0
 	go.opentelemetry.io/otel v1.47.0
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.62.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1

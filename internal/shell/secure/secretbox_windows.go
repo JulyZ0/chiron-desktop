@@ -52,6 +52,7 @@ func blobFromBytes(src []byte) dataBlob {
 	if len(src) == 0 {
 		return dataBlob{}
 	}
+	// #nosec G115 —— DPAPI blob 大小受系统上限约束，远小于 4 GiB。
 	return dataBlob{size: uint32(len(src)), data: &src[0]}
 }
 

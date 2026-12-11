@@ -17,7 +17,7 @@
 
 | 组件 | 版本 | 谁决定 |
 |---|---|---|
-| Go | `go.mod` 里的 1.26.9 | `go-version-file: go.mod`，升级 Go 就改 go.mod |
+| Go | `go.mod` 里的 1.26.12 | `go-version-file: go.mod`，升级 Go 就改 go.mod |
 | Node | **26**（LTS） | `frontend-vue/.nvmrc` + `package.json` 的 `engines.node` + workflow 的 `node-version`，三处必须一致 |
 | pnpm | **12.29.0** | `package.json` 的 `packageManager`（corepack 按它切版本），workflow 里写 `version: 12` |
 | Python | **3.14** | workflow 的 `python-version` |
@@ -111,7 +111,7 @@ Taskfile 里也有对应入口：`wails3 task build` / `build:release` / `packag
 
 | 约束 | 说明 |
 |---|---|
-| Go 版本 | `go.mod` 要求 `go 1.26.9`。runner 上若还没有这个工具链，`setup-go` 会失败并明确报错——这是**故意的**：用更旧的工具链会构建出带已知 stdlib CVE 的二进制（见 `go.mod` 头部注释）。 |
+| Go 版本 | `go.mod` 要求 `go 1.26.12`。runner 上若还没有这个工具链，`setup-go` 会失败并明确报错——这是**故意的**：用更旧的工具链会构建出带已知 stdlib CVE 的二进制（见 `go.mod` 头部注释）。 |
 | 前端包管理器 | 仓库只有 `pnpm-lock.yaml`，没有 `package-lock.json`。`package.json` 里的 `build` 脚本内部用 `npm run check:ui`，在 pnpm 环境下等价可用。 |
 | 需要 PG/Redis 的测试 | `internal/db` 的真库测试（`CHIRON_TEST_PG_DSN`）默认 skip；CI 不提供数据库，因此这些测试在 CI 里不执行。要覆盖需在 CI 加 service container。 |
 | 既存 flake | `internal/shell/stack` 的 `TestKillProcessTreeByPID`、`TestSchemaMismatchIsReportedButNotFatal` 在并行全量下偶发失败（单独跑稳定）。CI 若因此红，先重跑确认是否 flake。 |

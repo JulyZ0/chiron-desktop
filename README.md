@@ -3,7 +3,7 @@
 **Windows 桌面 AI 工作台：纯 Go 运行时，本地优先，开箱即用。**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/Go-1.26.9-00ADD8.svg)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8.svg)](go.mod)
 [![Wails](https://img.shields.io/badge/Wails-v3-DF0000.svg)](https://wails.io)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](docs/contributing.md)
 
@@ -29,7 +29,7 @@ Windows 安装包，运行后按向导完成初始化。
 
 ### 从源码构建
 
-需要 **Go 1.26.9**（见 `go.mod`）、**Node 26**、**pnpm 12** 与 `wails3`：
+需要 **Go 1.26.12**（见 `go.mod`）、**Node 26**、**pnpm 12** 与 `wails3`：
 
 ```powershell
 # 前端

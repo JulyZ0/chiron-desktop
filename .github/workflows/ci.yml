@@ -81,6 +81,16 @@ jobs:
           $env:PATH = "$bin;$env:PATH"
           golangci-lint run --no-config --default=none --enable=unused ./internal/... ./cmd/...
 
+      - name: govulncheck
+        # 依赖与标准库漏洞门禁。工具链版本由 go.mod 决定（1.26.9），
+        # 这样 stdlib 漏洞不会因为 runner 装了旧 Go 而漏报。
+        shell: pwsh
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          $bin = Join-Path (go env GOPATH) 'bin'
+          $env:PATH = "$bin;$env:PATH"
+          govulncheck ./...
+
   frontend:
     name: 前端（build / test）
     runs-on: ubuntu-latest

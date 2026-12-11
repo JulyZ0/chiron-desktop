@@ -64,6 +64,7 @@ func collectProcessMetrics() ([]processMetric, error) {
 	tree := processTree(os.Getpid(), entries)
 	metrics := make([]processMetric, 0, len(tree))
 	for _, pid := range tree {
+		// #nosec G115 —— pid 来自 snapshotEntry（uint32），转回 uint32 不会溢出。
 		workingSet, private, memoryErr := processMemory(uint32(pid))
 		if memoryErr != nil {
 			// 拿不到就跳过：Electron 也不会给出无权限进程的行。
@@ -116,7 +117,9 @@ func processTree(root int, entries []snapshotEntry) []int {
 	for _, entry := range entries {
 		children[entry.parent] = append(children[entry.parent], entry.pid)
 	}
+	// #nosec G115 —— root 是 os.Getpid()，Windows PID 为 DWORD（uint32）。
 	queue := []uint32{uint32(root)}
+	// #nosec G115 —— 同上。
 	seen := map[uint32]bool{uint32(root): true}
 	out := make([]int, 0, 8)
 	for len(queue) > 0 {
@@ -139,6 +142,7 @@ func classifyProcess(pid int, names map[uint32]string) string {
 	if pid == os.Getpid() {
 		return "Browser"
 	}
+	// #nosec G115 —— pid 来自 processTree，其值域来自 uint32。
 	if strings.HasPrefix(strings.ToLower(names[uint32(pid)]), "msedgewebview2") {
 		return "Tab"
 	}

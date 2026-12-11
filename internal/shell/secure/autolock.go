@@ -134,6 +134,7 @@ func (w *autolockWatcher) evaluate(snapshot sessionSnapshot) []string {
 		wallDelta := snapshot.Wall.Sub(w.lastWall)
 		var tickDelta time.Duration
 		if snapshot.UptimeMillis >= w.lastUptime {
+			// #nosec G115 —— 开机计时差值（毫秒）远小于 int64 上限。
 			tickDelta = time.Duration(snapshot.UptimeMillis-w.lastUptime) * time.Millisecond
 		}
 		// 开机计时不含睡眠时间，墙钟含：差额超过阈值说明中间睡了一觉。

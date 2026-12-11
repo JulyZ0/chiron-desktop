@@ -78,6 +78,7 @@ func utf16LE(text string) []byte {
 	units := utf16.Encode([]rune(text))
 	out := make([]byte, 0, len(units)*2)
 	for _, unit := range units {
+		// #nosec G115 —— 有意拆分 UTF-16 code unit 的低/高 8 位。
 		out = append(out, byte(unit), byte(unit>>8))
 	}
 	return out

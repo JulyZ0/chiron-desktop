@@ -7,7 +7,7 @@
 
 | 依赖 | 版本 | 说明 |
 |---|---|---|
-| Go | **1.26.9** | 最低工具链，见 `go.mod` 头部注释。更旧的工具链会构建出带已知 stdlib CVE 的二进制 |
+| Go | **1.26.12** | 最低工具链，见 `go.mod` 头部注释。更旧的工具链会构建出带已知 stdlib CVE 的二进制 |
 | Node | ≥ 26 | 前端构建（与 `package.json` 的 `engines.node` 一致） |
 | pnpm | 12 | 由 `package.json` 的 `packageManager` 固定 |
 | wails3 | latest | `go install github.com/wailsapp/wails/v3/cmd/wails3@latest` |
