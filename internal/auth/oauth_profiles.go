@@ -145,6 +145,8 @@ func wechatEffectiveAuthURL(authURL string, extra map[string]string) string {
 //
 // **当前状态：实现完整、未接线。** 整个 OAuth 授权码流程
 // （发起授权 → 回调→ 换 token）尚未迁移，而这个函数是第一步。
+//
+//nolint:unused // 保留：OAuth 授权 URL 拼接，见上方说明（待授权码流程接线）
 func buildAuthURL(base, clientID, redirectURL string, scopes []string, state string, extraParams url.Values) string {
 	q := url.Values{}
 	q.Set("client_id", clientID)

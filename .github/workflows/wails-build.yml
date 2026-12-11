@@ -21,25 +21,25 @@ jobs:
     name: Build（windows/amd64）
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           check-latest: true
           cache: true
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 9
+          version: 12
           run_install: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
@@ -65,7 +65,7 @@ jobs:
         run: wails3 task build:release
 
       - name: 上传可执行文件
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: chiron-desktop-windows-amd64
           path: cmd/chiron-desktop/bin/chiron-desktop.exe

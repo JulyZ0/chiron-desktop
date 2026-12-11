@@ -47,6 +47,8 @@ func instanceProtocolFromEnv() int {
 //
 // **当前状态：实现完整、未接线。** 用途是让同一个数据目录在
 // 不同情景下得到同一个短键（避免把完整路径写进对外响应）。
+//
+//nolint:unused // 保留：数据目录指纹，见上方说明（待实例身份落库接线）
 func localDataDirKey(dataDir string) string {
 	cleaned := strings.TrimSpace(dataDir)
 	if cleaned == "" {

@@ -11,6 +11,8 @@ import (
 //
 // **当前状态：实现完整、未接线。** 调用方是工具执行前的审批流程（等待
 // 用户点击后才继续），属于组装层。
+//
+//nolint:unused // 保留：IM 审批卡片，见上方说明（待工具执行前审批接线）
 func (r *Runtime) sendApproval(ctx context.Context, st *connState, msg InboundMessage, text, short string) error {
 	if st.adapter.Platform() == PlatformQQ {
 		sctx, cancel := context.WithTimeout(ctx, r.cfg.SendTimeout)

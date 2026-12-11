@@ -13,6 +13,44 @@
 | `frontend` | `ubuntu-latest` | `pnpm install --frozen-lockfile`、`pnpm run build`（含 `vue-tsc`）、`pnpm run test`（vitest） |
 | `docs` | `ubuntu-latest` | `check_doc_links.py`、`check_doc_line_refs.py`、`check_comment_hygiene.py`、`check_text_encoding.py`、`inventory_python_engine_refs.py --check` |
 
+## 工具链版本（2026-12-11 对齐到各上游最高可用版本）
+
+| 组件 | 版本 | 谁决定 |
+|---|---|---|
+| Go | `go.mod` 里的 1.26.6 | `go-version-file: go.mod`，升级 Go 就改 go.mod |
+| Node | **26**（LTS） | `frontend-vue/.nvmrc` + `package.json` 的 `engines.node` + workflow 的 `node-version`，三处必须一致 |
+| pnpm | **12.29.0** | `package.json` 的 `packageManager`（corepack 按它切版本），workflow 里写 `version: 12` |
+| Python | **3.14** | workflow 的 `python-version` |
+| Actions | 全部当前 major | `checkout@v7`、`setup-go@v7`、`setup-node@v7`、`setup-python@v7`、`upload-artifact@v7`、`pnpm/action-setup@v6`、`action-gh-release@v3` |
+
+两处容易踩的版本联动：
+
+1. **`packageManager` 会让 pnpm 要求 lockfile 记录 `packageManagerDependencies`**。
+   加了这个字段后必须重新生成 lockfile（`pnpm install --lockfile-only`），
+   否则 `--frozen-lockfile` 报 `ERR_PNPM_FROZEN_LOCKFILE_WITH_OUTDATED_LOCKFILE`。
+2. **`engines.node` 是硬门槛**：写 `>=26` 后，node 22/24 的机器上 `pnpm install`
+   会直接失败。本地切版本用 `nvm use`（读 `.nvmrc`），或 `corepack use pnpm@12`。
+
+## 本地跑通全流程
+
+推到远端等 CI 一轮要几分钟，失败点还藏在日志里。`scripts/ci_local.ps1`
+按 workflow 的**同一步骤顺序**在本地执行：
+
+```powershell
+powershell -NoProfile -File scripts/ci_local.ps1               # 全部四组
+powershell -NoProfile -File scripts/ci_local.ps1 -Only go,docs # 只跑指定组
+powershell -NoProfile -File scripts/ci_local.ps1 -SkipWails    # 跳过最慢的构建
+```
+
+分组：`go`（build/vet/test/gofmt/lint）、`frontend`（install/build/test）、
+`docs`（五个检查脚本）、`wails`（embed 占位 → sync-assets → `wails3 build:release`）。
+
+它会优先使用 `tmp/toolchain/` 下按 CI 版本准备好的 node/pnpm（见
+`tmp/setup_node26.py`）；找不到就退回系统版本，并在开头提示"可能与 CI 不一致"。
+
+**前端目前没有测试文件**，所以 `test` 脚本是 `vitest run --passWithNoTests`：
+保留测试入口，将来加用例就能跑，但"暂无测试"不算失败。
+
 **为什么 Go 用 windows runner**：本仓库的本地栈（PG/Redis 启停、
 `KillProcessTreeByPID` 之类的进程树逻辑）是 Windows 语义，Linux 上跑不出等价结论。
 代价是 CI 慢一些。

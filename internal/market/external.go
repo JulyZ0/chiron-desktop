@@ -259,6 +259,8 @@ func (f *RemoteFetcher) degrade(src Source, err error) FetchResult {
 //
 // **这是 Python 源里没有的功能**（`python-engine` 没有 market 目录），
 // 所以不是迁移遗漏，是 Go 侧新写但未完成的安全能力。
+//
+//nolint:unused // 保留：市场签名校验，见上方长注释（缺逐项原始字节，接线前无法生效）
 func (f *RemoteFetcher) verify(sig *Signature, digest [32]byte) error {
 	if f.trustedKeys == nil {
 		return fmt.Errorf("no trusted keys configured")

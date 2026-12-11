@@ -29,6 +29,7 @@ const (
 	codeDailyWindow = 24 * time.Hour
 )
 
+//nolint:unused // 保留：短信/邮件验证码存储抽象，待注册/登录流程接线
 type codeStore interface {
 	SetCode(ctx context.Context, id, code string, ttl time.Duration) error
 	GetCode(ctx context.Context, id string) (string, error)

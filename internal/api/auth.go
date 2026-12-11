@@ -41,6 +41,8 @@ func maskEmail(email string) string {
 //
 // 保留而不删除：脱敏是必需功能（手机号落到日志里是数据泄露），
 // 丢掉这个实现只会让将来重写时忘了「保留前 3 后 2」这个约定。
+//
+//nolint:unused // 保留：手机号脱敏，见上方说明（待日志/响应装配接线）
 func maskPhone(phone string) string {
 	if len(phone) < 7 {
 		return "***"

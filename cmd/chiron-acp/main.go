@@ -73,7 +73,7 @@ type conn struct {
 
 	mu      sync.Mutex
 	out     *bufio.Writer
-	nextID  int
+	nextID  int //nolint:unused // 与 callClient 配套的双向调用机制，待接线
 	waiters map[int]chan json.RawMessage
 
 	cancelMu   sync.Mutex
@@ -121,6 +121,7 @@ func (c *conn) notifySessionUpdate(sessionID string, update map[string]any) {
 	})
 }
 
+//nolint:unused // 保留：ACP 反向调用（server→client）的封装，当前只处理正向请求
 func (c *conn) callClient(ctx context.Context, method string, params any) (json.RawMessage, error) {
 	c.mu.Lock()
 	c.nextID++

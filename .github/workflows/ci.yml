@@ -30,10 +30,10 @@ jobs:
     # 进程树终止等逻辑都是 Windows 行为，Linux 上跑不出等价结论。
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           # 版本来自 go.mod（1.26.6）。runner 上若缺这个工具链会直接失败——
           # 这是故意的：更旧的工具链会构建出带已知 stdlib CVE 的二进制。
@@ -88,18 +88,18 @@ jobs:
       run:
         working-directory: frontend-vue
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
         with:
-          version: 9
+          version: 12
           run_install: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
@@ -117,11 +117,11 @@ jobs:
     name: 文档（链接 / 行号引用 / 迁移口径）
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
-          python-version: '3.12'
+          python-version: '3.14'
 
       - name: 文档链接
         run: python scripts/check_doc_links.py

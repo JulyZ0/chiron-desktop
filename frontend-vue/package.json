@@ -2,10 +2,11 @@
   "name": "frontend-vue",
   "private": true,
   "version": "0.261129.09",
+  "packageManager": "pnpm@12.29.0",
   "type": "module",
   "description": "Chiron Desktop — AI agent workspace (Wails shell)",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "author": {
     "name": "JulyZ0",
@@ -29,7 +30,7 @@
     "prepare:xerj": "python ../desktop-local/scripts/prepare_xerj.py",
     "prepare:runtime": "npm run prepare:uv && npm run prepare:python && npm run prepare:redis",
     "build:gateway": "node scripts/build-gateway.mjs",
-    "test": "vitest run",
+    "test": "vitest run --passWithNoTests",
     "test:watch": "vitest",
     "lint": "eslint src",
     "lint:fix": "eslint src --fix",

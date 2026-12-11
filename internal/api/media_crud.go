@@ -443,6 +443,8 @@ func (h *MediaHandler) Update(w http.ResponseWriter, r *http.Request) {
 //
 // **当前状态：实现完整、未接线。** 调用方是媒体下载/删除
 // 处理器，属于组装层。
+//
+//nolint:unused // 保留：媒体对象键推导，见上方说明（待上传/删除接线）
 func (h *MediaHandler) assetObjectKey(r *http.Request, id string) (string, error) {
 	var fileName, filePath, userID string
 	err := db.GlobalDBManager.QueryRow(r.Context(),
