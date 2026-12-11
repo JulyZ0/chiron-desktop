@@ -26,11 +26,17 @@ func TestSQLBootstrapEnabledDefaultsOn(t *testing.T) {
 	}
 }
 
-func TestExpectedSchemaHeadPrefersAlembic(t *testing.T) {
+// 静态 SQL 是**唯一权威**：Alembic 那套已随 python-engine 删除。
+//
+// 这条曾经反过来（alembic 优先），后果是真事故：`migrations/versions` 停在 0026
+// 而 `sql/head.txt` 已到 0027 时，Go 侧拿 0026 去和数据库比，报
+// "数据库 schema 与本次构建不匹配"，但数据库其实是对的。
+func TestExpectedSchemaHeadPrefersStaticSQL(t *testing.T) {
+	// 两套源都在，且刻意给出**不同**的版本号。
 	versions := t.TempDir()
 	writeRevision(t, versions, "0026_sessions_list_indexes.py", "0026_sessions_list_indexes", "0025_git_network_policy")
 	sqlDir := t.TempDir()
-	writeFileStr(t, filepath.Join(sqlDir, "head.txt"), "0099_other\n")
+	writeFileStr(t, filepath.Join(sqlDir, "head.txt"), "0027_runtime_installs\n")
 
 	t.Setenv(config.MigrationsDirEnv, versions)
 	t.Setenv(StaticSQLDirEnv, sqlDir)
@@ -39,8 +45,28 @@ func TestExpectedSchemaHeadPrefersAlembic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("不该失败：%v", err)
 	}
+	if head != "0027_runtime_installs" || source != "static-sql" {
+		t.Fatalf("两套源都在时必须静态 SQL 优先：%q %q", head, source)
+	}
+}
+
+// 兼容旧环境：只有 Alembic 修订文件、没有静态 SQL 时仍然能算出 head。
+//
+// 保留这条是为了"装了旧版资源"的环境不至于直接起不来——它的 MIGRATIONS_DIR
+// 由 BuildGatewayEnv 显式设置（新包已不设）。
+func TestExpectedSchemaHeadFallsBackToAlembic(t *testing.T) {
+	versions := t.TempDir()
+	writeRevision(t, versions, "0026_sessions_list_indexes.py", "0026_sessions_list_indexes", "0025_git_network_policy")
+
+	t.Setenv(config.MigrationsDirEnv, versions)
+	t.Setenv(StaticSQLDirEnv, filepath.Join(t.TempDir(), "nope"))
+
+	head, source, err := ExpectedSchemaHead()
+	if err != nil {
+		t.Fatalf("只有 alembic 时应当回落到它：%v", err)
+	}
 	if head != "0026_sessions_list_indexes" || source != "alembic" {
-		t.Fatalf("有 .py 时应当以 Alembic 为准：%q %q", head, source)
+		t.Fatalf("应当报 alembic：%q %q", head, source)
 	}
 }
 

@@ -201,11 +201,24 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 
 	launcher := opts.Launcher
 	if launcher.Command == "" {
-		resolved, err := components.PrepareCoreLaunch()
-		if err != nil {
-			return map[string]any{"ok": false, "reason": "runtime-unavailable", "message": err.Error()}
+		// **只在"没有内置 PG/Redis、必须回退 Python 引导器"时才要求 launcher。**
+		//
+		// launcher 的唯一用途是 `startLauncher`（见 localstack_select.go）：
+		// 内置 PG/Redis 缺失时的兜底。安装包自带 resources/pg 与 resources/redis，
+		// 走的是 native 路径，launcher 一行代码都用不到。
+		//
+		// 之前这里无条件要求 `PrepareCoreLaunch()`，于是**带内置 PG/Redis 的安装包
+		// 也起不来**：解析 core 失败 → `runtime-unavailable` → 栈不启动 → 网关不注入
+		// → 前端满屏 `gateway not ready`。而 dev 模式因为仓库里有 desktop-local，
+		// 从来没暴露过这个问题。
+		resources := ResolveResourcesDir(opts.ResourcesDir)
+		if !nativeStackAvailable(resources) {
+			resolved, err := components.PrepareCoreLaunch()
+			if err != nil {
+				return map[string]any{"ok": false, "reason": "runtime-unavailable", "message": err.Error()}
+			}
+			launcher = resolved.Spec()
 		}
-		launcher = resolved.Spec()
 	}
 	gatewayExe := opts.GatewayExe
 	if gatewayExe == "" {
@@ -569,4 +582,21 @@ func (c *installControl) Finish() {
 	c.running = false
 	c.cancelFn = nil
 	c.mu.Unlock()
+}
+
+// nativeStackAvailable 判断资源目录里是否备齐了内置 PG 与 Redis。
+//
+// 与 `Stack.useNativeLocalStack` 同一判据（都走 LocalPGBinaries / LocalRedisBinary），
+// 但这里需要在不构造 Stack 之前就知道答案：决定"要不要去找 Python 引导器"。
+func nativeStackAvailable(resourcesDir string) bool {
+	if strings.TrimSpace(resourcesDir) == "" {
+		return false
+	}
+	if _, err := LocalPGBinaries(resourcesDir); err != nil {
+		return false
+	}
+	if _, err := LocalRedisBinary(resourcesDir); err != nil {
+		return false
+	}
+	return true
 }

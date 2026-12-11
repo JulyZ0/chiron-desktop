@@ -1192,7 +1192,7 @@ func (s *Stack) probeSchemaMismatch(ctx context.Context, baseURL string) *Schema
 	}
 	fix := body.Fix
 	if fix == "" {
-		fix = "run alembic upgrade head"
+		fix = "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包"
 	}
 	return &SchemaMismatch{
 		Expected: body.Expected,
@@ -2552,10 +2552,16 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		Port: enginePort, GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
 		TrackAsPrimary: true, RetryPortConflict: true,
 	})
+	// SkipGateway 模式下 Python engine 是**可选**的：
+	//   进程内网关（gatewayboot.Build）自己构建 handler 树，agent loop 在
+	//   internal/agent 里跑，engine 原本提供的两件事都不再需要它。
+	// 之前只认环境变量 CHIRON_ALLOW_NO_ENGINE，而安装包不会设它 →
+	// 纯 Go 包启动时 `no-launch` 被判致命 → 栈起不来 → 前端满屏 gateway not ready。
+	allowNoEngineNow := allowNoEngine() || s.opt.SkipGateway
 	// **引擎可选**（P7-5 第 1 步）：
 	// - `no-launch`（根本没有引擎启动信息）且开关打开 → 继续，纯 Go 运行
 	// - 有启动信息但**崩溃** → 仍然致命（配了却起不来必须暴露，不能静默降级）
-	if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngine()) {
+	if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngineNow) {
 		s.mu.Lock()
 		copied := engineResult
 		s.engineFailure = &copied
@@ -2662,8 +2668,8 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		Engine: EngineState{
 			OK: engineResult.OK, Address: engineResult.Address, Port: engineResult.Port,
 			// Reason/Message 让前端能区分"没配引擎"与"引擎挂了"。
-			Reason:  expectedReason(engineResult, allowNoEngine()),
-			Message: expectedMessage(engineResult, allowNoEngine()),
+			Reason:  expectedReason(engineResult, allowNoEngineNow),
+			Message: expectedMessage(engineResult, allowNoEngineNow),
 		},
 	}
 	if s.opt.Knowledge != nil {

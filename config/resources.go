@@ -11,7 +11,12 @@ const (
 	ResourcesDirEnv  = "CHIRON_RESOURCES_DIR"
 	MigrationsDirEnv = "MIGRATIONS_DIR"
 
-	migrationsRelPath = "migrations/versions"
+	// repoMarkerRelPath 用来判断"某个目录是不是仓库根"。
+	//
+	// 判据用 `migrations/sql`（静态 SQL，Go 侧建库的唯一来源），
+	// **不能再用 `migrations/versions`**：Alembic 那套已随 python-engine 一起删除，
+	// 用它当判据会让 `findRepoRoot` 永远找不到仓库根，从仓库跑 dev 就找不到 sql。
+	repoMarkerRelPath = "migrations/sql"
 )
 
 func ResourceRoots() []string {
@@ -150,7 +155,7 @@ func findRepoRoot(starts ...string) string {
 			continue
 		}
 		for {
-			if isDir(filepath.Join(dir, migrationsRelPath)) {
+			if isDir(filepath.Join(dir, repoMarkerRelPath)) {
 				return dir
 			}
 			parent := filepath.Dir(dir)

@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/config"
 	"os"
 	"path/filepath"
 	"sort"
@@ -15,14 +16,18 @@ import (
 // 静态 SQL 引导：让 Go 侧**自己**把库建起来，不再依赖 Alembic（Python）。
 //
 // 背景：`migrations/sql/*.sql` 一直随包，但仓库里没有人执行它们——
-// schema 校验读的是 `migrations/versions/*.py`（Alembic 的修订文件），
+// schema 校验读的是 `migrations/sql/head.txt`（静态 SQL 的终点版本）。
+//
+// 历史：这里曾以 `migrations/versions/*.py`（Alembic 修订）为准。那套文件已随
+// python-engine 一起删除——留着两套源只会互相打架（versions 停在 0026、
+// head.txt 已到 0027 时，校验拿旧值比数据库，报错指向完全错误的方向）。
 // 建表实际靠 `alembic upgrade head`。这正是"安装包仍依赖 Python"的残留之一：
 // 包里有 SQL，却必须装 Python 才能建库。
 //
 // 这里补上执行路径。设计与 Alembic 的兼容点：
 //
 //	alembic_version  0001 脚本自己会建这张表并写入版本，保持与 Alembic 一致
-//	head.txt         静态 SQL 的终点版本（0026_sessions_list_indexes）
+//	head.txt         静态 SQL 的终点版本（唯一权威）
 //
 // 不做的事（明确边界）：
 //   - 不实现 down/回滚（静态 SQL 只有 upgrade 方向；要回滚用备份恢复）
@@ -39,7 +44,24 @@ func StaticSQLDir() string {
 	if v := strings.TrimSpace(os.Getenv(StaticSQLDirEnv)); v != "" {
 		return v
 	}
-	return filepath.Join(filepath.Dir(MigrationsDir()), "sql")
+	// 兼容旧语义：MIGRATIONS_DIR 指向 `.../migrations/versions` 时，sql 是它的兄弟目录。
+	// （旧安装包的 BuildGatewayEnv 会这样设；新包已不设。）
+	if migrations := strings.TrimSpace(MigrationsDir()); migrations != "" {
+		sibling := filepath.Join(filepath.Dir(migrations), "sql")
+		if info, err := os.Stat(sibling); err == nil && info.IsDir() {
+			return sibling
+		}
+	}
+	// 正常路径：直接从资源根解析 `migrations/sql`。
+	//
+	// **不能再用 `filepath.Join(filepath.Dir(MigrationsDir()), "sql")`**：
+	// Alembic 修订目录删掉之后 MigrationsDir() 返回空，`Dir("")` 是 "."，
+	// 会拼出一个相对 cwd 的 "sql"——在安装目录里必然找不到，报出来的却是
+	// "schema head not resolved"，离根因很远。
+	if resolved := config.ResourcePath("migrations/sql"); resolved != "" {
+		return resolved
+	}
+	return filepath.Join("migrations", "sql")
 }
 
 // StaticSQLHead 读 head.txt（静态 SQL 的终点版本）。

@@ -207,7 +207,7 @@ func helperHTTP(kind string, args []string) int {
 		switch {
 		case kind == "gateway" && os.Getenv("STACK_SCHEMA_MISMATCH") == "1":
 			fmt.Fprint(w, `{"status":"schema_mismatch","expected":"0009","actual":"0007",`+
-				`"reason":"missing table","missing_tables":["conversations"],"fix":"alembic upgrade head"}`)
+				`"reason":"missing table","missing_tables":["conversations"],"fix":"schema 由 Go 侧 bootstrap 建立"}`)
 		case kind == "knowledge":
 			fmt.Fprint(w, `{"service":"pageindex-search","engine":"pageindex==1.2.3",`+
 				`"schema":"1","worker_alive":true}`)

@@ -91,17 +91,17 @@ func schemaItem(expected, actual string, match bool, err error) DiagSummaryCheck
 		return item
 	case err != nil:
 		item.Detail = fmt.Sprintf("读取 alembic_version 失败（期望 head %s）：%s", expected, truncErr(err, 200))
-		item.Fix = "确认库可达且当前账号能读 alembic_version；必要时执行 `alembic upgrade head`。"
+		item.Fix = "确认库可达且当前账号能读 alembic_version；schema 由 Go 侧 bootstrap 建立，无需 Alembic。"
 		return item
 	case actual == "":
 		item.Status = diagStateError
 		item.Detail = fmt.Sprintf("数据库从未迁移（期望 head %s，alembic_version 不存在或为空）", expected)
-		item.Fix = "执行 `python -m alembic -c alembic.ini upgrade head` —— 应用自身不执行迁移。"
+		item.Fix = "应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整。"
 		return item
 	case !match:
 		item.Status = diagStateError
 		item.Detail = fmt.Sprintf("版本不一致：期望 head %s，实际 %s", expected, actual)
-		item.Fix = "执行 `python -m alembic -c alembic.ini upgrade head` 把 schema 升到 head。"
+		item.Fix = "应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整。"
 		return item
 	default:
 		item.Status = diagStateOK
@@ -159,7 +159,7 @@ func (h *AdminHandler) checkTables(ctx context.Context) DiagSummaryCheck {
 
 	detail := ""
 	if len(missing) > 0 {
-		detail = "缺少表，请先执行 alembic upgrade head"
+		detail = "缺少表：Go 侧 bootstrap 未执行或 migrations/sql 未随包"
 	}
 	return tablesItem(engineTablesResult{
 		Checked:       true,
@@ -190,7 +190,7 @@ func tablesItem(res engineTablesResult, err error) DiagSummaryCheck {
 		item.Status = diagStateError
 		item.Detail = fmt.Sprintf("缺少 %d 张必需表：%s",
 			maxOf(len(res.Missing), res.MissingCount), strings.Join(res.Missing, ", "))
-		item.Fix = "执行 `python -m alembic -c alembic.ini upgrade head`；应用不建表。"
+		item.Fix = "应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整。"
 		return item
 	default:
 		item.Status = diagStateOK
@@ -415,7 +415,7 @@ func checkpointsItem(st checkpointStats, err error) DiagSummaryCheck {
 			return item
 		}
 		item.Detail = "查询 project_checkpoints 失败：" + truncErr(err, 200)
-		item.Fix = "若提示表/列不存在，先执行 `alembic upgrade head`；否则检查库连接与权限。"
+		item.Fix = "若提示表/列不存在，确认 Go 侧 bootstrap 已执行（resources/migrations/sql 在包内）；否则检查库连接与权限。"
 		return item
 	}
 

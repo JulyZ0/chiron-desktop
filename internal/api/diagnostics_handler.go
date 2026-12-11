@@ -29,7 +29,7 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 		ID:    "dep.postgres",
 		Title: "PostgreSQL",
 		Fix: "检查 POSTGRES_DSN 与数据库可达性。注意：**应用不执行迁移** —— " +
-			"需先用 `python -m alembic -c alembic.ini upgrade head` 把 schema 升到位，否则启动会因必需表缺失而拒绝。",
+			"需让 Go 侧 bootstrap 把 schema 建到位：应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整，否则启动会因必需表缺失而拒绝。",
 	}
 	switch {
 	case db.Pool == nil:
@@ -46,7 +46,7 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 				} else {
 					pg.Reached = false
 					pg.Detail = "ping 成功，但 schema 版本 " + actual + " 与代码期望的 head 不一致"
-					pg.Fix = "执行 `python -m alembic -c alembic.ini upgrade head` 升级 schema —— " +
+					pg.Fix = "应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整 —— " +
 						"应用自身不执行迁移；版本不匹配时启动会因必需表/列缺失而失败。"
 				}
 			}

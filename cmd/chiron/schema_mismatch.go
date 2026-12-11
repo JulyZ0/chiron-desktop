@@ -13,7 +13,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/config"
 )
 
-const schemaMismatchFix = "run alembic upgrade head"
+const schemaMismatchFix = "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包"
 
 type schemaMismatch struct {
 	Expected string   `json:"expected"`

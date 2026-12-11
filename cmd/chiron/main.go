@@ -462,7 +462,7 @@ func verifySchemaVersion(ctx context.Context, cfg *config.Config) *schemaMismatc
 	}
 	slog.Error("database schema does not match this build",
 		"expected_migration", expected, "database_migration", actual,
-		"hint", "run `alembic upgrade head` (see requirements-migrate.txt) before starting")
+		"hint", "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包")
 	if cfg.AllowSchemaDrift {
 		slog.Warn("ALLOW_SCHEMA_DRIFT=true — continuing despite schema drift")
 		return nil
@@ -502,7 +502,7 @@ func verifyRequiredTables(ctx context.Context, cfg *config.Config, expected, act
 	}
 	slog.Error("database is missing required tables",
 		"missing", strings.Join(missing, ", "),
-		"hint", "run `alembic upgrade head` (see requirements-migrate.txt) before starting")
+		"hint", "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包")
 	if cfg.AllowSchemaDrift {
 		slog.Warn("ALLOW_SCHEMA_DRIFT=true — continuing despite missing tables")
 		return nil

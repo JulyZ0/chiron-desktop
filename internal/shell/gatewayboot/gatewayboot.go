@@ -463,11 +463,11 @@ type SchemaDrift struct {
 func (d *SchemaDrift) Error() string {
 	switch d.Reason {
 	case SchemaDriftMissingTables:
-		return fmt.Sprintf("数据库缺少必需的表：%s（run alembic upgrade head）", strings.Join(d.Missing, ", "))
+		return fmt.Sprintf("数据库缺少必需的表：%s（%s）", strings.Join(d.Missing, ", "), "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包")
 	case SchemaDriftUnverified:
-		return "无法校验数据库 schema（run alembic upgrade head）：" + d.Detail
+		return "无法校验数据库 schema（schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包）：" + d.Detail
 	default:
-		return fmt.Sprintf("数据库 schema 与本次构建不匹配：期望 %s，实际 %q（run alembic upgrade head）", d.Expected, d.Actual)
+		return fmt.Sprintf("数据库 schema 与本次构建不匹配：期望 %s，实际 %q（%s）", d.Expected, d.Actual, "schema 由 Go 侧 bootstrap 建立；确认 resources/migrations/sql 随包")
 	}
 }
 

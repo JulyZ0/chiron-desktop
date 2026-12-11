@@ -92,18 +92,22 @@ func ParseMigrationHead(dir string) (string, error) {
 // 校验会直接报 "migration dir not resolved"——那是把"文件不在"误报成"库不对"。
 // 两条都能算时**以 .py 为准**：它是迁移的真实来源，SQL 是它的导出产物。
 func ExpectedSchemaHead() (string, string, error) {
-	if head, err := ParseMigrationHead(MigrationsDir()); err == nil {
-		return head, "alembic", nil
-	}
+	// **顺序很重要**：静态 SQL 是 Go 侧建库的唯一来源，Alembic 修订文件已随
+	// python-engine 删除。之前反过来（alembic 优先），两套源一旦不同步
+	// （versions 停在 0026、head.txt 已到 0027）就会拿旧值去和数据库比，
+	// 报出"数据库 schema 与本次构建不匹配"——而数据库其实是对的。
 	if head, err := StaticSQLHead(StaticSQLDir()); err == nil {
 		return head, "static-sql", nil
+	}
+	if head, err := ParseMigrationHead(MigrationsDir()); err == nil {
+		return head, "alembic", nil
 	}
 	// 两条都没有：报错，但把两个位置都写出来，方便判断是打包漏了还是路径没配。
 	_, alembicErr := ParseMigrationHead(MigrationsDir())
 	_, sqlErr := StaticSQLHead(StaticSQLDir())
 	return "", "", fmt.Errorf(
-		"schema head not resolved: alembic(%s): %v; static sql(%s): %v",
-		MigrationsDir(), alembicErr, StaticSQLDir(), sqlErr)
+		"schema head not resolved: static sql(%s): %v; alembic(%s): %v",
+		StaticSQLDir(), sqlErr, MigrationsDir(), alembicErr)
 }
 
 func CheckSchemaVersion(ctx context.Context) (expected, actual string, match bool, err error) {

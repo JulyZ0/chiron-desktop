@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -227,9 +228,22 @@ func startPlaceholder(port int) *placeholderServer {
 			_, _ = w.Write([]byte(`{"error":"gateway starting"}`))
 		}),
 	}
+	// **必须同步绑定**，不能直接 `go p.srv.ListenAndServe()`。
+	//
+	// 调用方紧接着就调 `StartLocalBackend`，而原生栈内部用
+	// `net.Listen("127.0.0.1:0")` 现选 PG/Redis 端口。异步启动的窗口里
+	// 那个端口还没被占住，同一个端口号会被分给 PostgreSQL —— 于是 PG
+	// 绑不上自己的端口，`WaitTCPReady` 干等 60 秒超时，栈启动失败，
+	// 网关永不注入，前端满屏 `gateway not ready`。
+	// 实测在安装包里稳定复现（pgPort 与网关端口同为 57649）。
+	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		slog.Error("placeholder gateway listen failed", "port", port, "err", err)
+		return p
+	}
 	go func() {
-		if err := p.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("placeholder gateway server failed", "port", port, "err", err)
+		if serveErr := p.srv.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			slog.Error("placeholder gateway server failed", "port", port, "err", serveErr)
 		}
 	}()
 	return p

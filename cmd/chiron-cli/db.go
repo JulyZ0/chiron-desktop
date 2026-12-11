@@ -17,11 +17,11 @@ var dbCmd = &cobra.Command{
 	Short: "Database diagnostics (read-only)",
 	Long: `Read-only database diagnostics.
 
-Chiron never runs migrations from this CLI: Alembic is the single migration
+Chiron never runs migrations from this CLI: the Go bootstrap is the single migration
 entry point. Run it from the repository root (see requirements-migrate.txt):
 
-    alembic upgrade head     # fresh database
-    alembic stamp head       # existing database
+    # schema 由 Go 侧 bootstrap 自动建立（CHIRON_SQL_BOOTSTRAP=1，默认开）
+    # 已有库：启动应用即可校验收口
 `,
 }
 
@@ -88,8 +88,8 @@ func runDBStatus(cmd *cobra.Command, args []string) error {
 
 	var revision string
 	if err := db.Pool.QueryRow(ctx, `SELECT version_num FROM alembic_version`).Scan(&revision); err != nil {
-		fmt.Println("Migrations: (alembic_version 不存在或为空 —— 数据库尚未迁移)")
-		fmt.Println("            执行: alembic upgrade head（全新库）/ alembic stamp head（已有库）")
+		fmt.Println("Migrations: (alembic_version 不存在或为空 —— 数据库尚未由 Go 侧 bootstrap 建立)")
+		fmt.Println("            执行: 启动应用即可（Go 侧 bootstrap 会建库/升级）")
 		return nil
 	}
 	fmt.Printf("\nApplied migration: %s\n", revision)
