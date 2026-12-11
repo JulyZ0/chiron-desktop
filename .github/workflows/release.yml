@@ -62,6 +62,18 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
+      - name: 准备前端 embed 目录
+        # 质量门禁里的 `go build ./...` 会编译 cmd/chiron-desktop，
+        # 它有 `//go:embed all:dist`。但前端要到后面几步才构建，
+        # 此时 dist 还不存在 → `pattern all:dist: no matching files found`。
+        # 放一个占位文件让编译能过；真实产物由 sync-assets 覆盖，
+        # 占位在同步后删除，不会进最终产物。
+        shell: pwsh
+        run: |
+          $dir = 'cmd/chiron-desktop/dist'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          Set-Content -Path (Join-Path $dir '.ci-placeholder') -Value 'ci placeholder'
+
       - name: 质量门禁（与 ci.yml 同口径）
         shell: pwsh
         run: |
@@ -82,7 +94,15 @@ jobs:
 
       - name: 同步前端产物到 embed 目录
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+          # 占位文件只服务于质量门禁的编译校验：真实产物到位后必须删掉，
+          # 否则它会被 //go:embed 打进 exe（多一个无意义文件）。
+          $placeholder = 'cmd/chiron-desktop/dist/.ci-placeholder'
+          if (Test-Path $placeholder) {
+            Remove-Item $placeholder -Force
+            Write-Host '已移除 embed 占位文件'
+          }
 
       - name: 安装 Wails CLI
         shell: pwsh
