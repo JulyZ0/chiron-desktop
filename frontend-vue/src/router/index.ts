@@ -242,11 +242,13 @@ const routes = [
         meta: { title: t('admin.market.page_title') },
       },
       {
-        path: 'deps',
-        name: 'AdminDeps',
-        component: () => import('../views/admin/DepsView.vue'),
-        meta: { requiresPlatformOwner: true, title: t('admin.deps_title') },
+        path: 'runtimes',
+        name: 'AdminRuntimes',
+        component: () => import('../views/admin/RuntimeManagerView.vue'),
+        meta: { requiresPlatformOwner: true, title: t('admin.shadow_title') },
       },
+      // 旧路径保留重定向：改名前有书签/外链的仍然能用。
+      { path: 'deps', redirect: '/admin/runtimes' },
       { path: 'redis', redirect: { path: '/admin/datastores', query: { tab: 'redis' } } },
       { path: 'database', redirect: { path: '/admin/datastores', query: { tab: 'database' } } },
     ],

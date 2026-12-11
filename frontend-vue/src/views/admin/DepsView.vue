@@ -509,6 +509,13 @@
 </template>
 
 <script setup lang="ts">
+// 已不再挂路由：`/admin/deps` 现在重定向到 `/admin/runtimes`（影子模式运行时管理，
+// 见 RuntimeManagerView.vue）。
+//
+// 这个文件**故意保留**：它是 Python 包级管理（pip 依赖列表、安装任务、快照回滚）
+// 的完整实现，而新的运行时管理只覆盖"语言版本"这一层。两者是不同粒度——
+// 版本层（装哪个 Python）已经迁到新页面，包层（这个 Python 里装哪些库）还没迁。
+// 后续把这里的内容并进新页面的 Python tab 时，别重新发明一遍。
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   Alert,
