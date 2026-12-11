@@ -118,6 +118,23 @@ if ($Only -contains 'frontend') {
         Push-Location frontend-vue
         try { pnpm run test } finally { Pop-Location }
     }
+    Invoke-Step frontend '清理构建副作用' {
+        # 插件会真的创建这个目录；不清理它，下次 `git add -A` 就会误提交。
+        $junk = Join-Path $root 'frontend-vue/dummy-non-existing-folder'
+        if (Test-Path $junk) { Remove-Item -Recurse -Force $junk }
+        # public/wasm/model 下的文件被构建覆盖，是**预期**的（仓库里那份是
+        # 上一次提交的快照）。这里只提示，不自动 checkout——万一本地有真实改动，
+        # 自动还原会把它一起丢掉。
+        Push-Location $root
+        try {
+            $dirty = git status --porcelain frontend-vue/public/wasm/model 2>$null
+            if ($dirty) {
+                Write-Host '  提示：public/wasm/model 被构建改写（预期）。如需还原：' -ForegroundColor Yellow
+                Write-Host '        git checkout -- frontend-vue/public/wasm/model'
+            }
+        } finally { Pop-Location }
+        $global:LASTEXITCODE = 0
+    }
 }
 
 # ── docs（ci.yml 的 docs job）──────────────────────────────────────

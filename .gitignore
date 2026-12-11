@@ -74,6 +74,10 @@ third_party/
 # 和上面的 public/vendor/ 同理：不该入库——它们每次 build 都会重新生成，
 # 入库会让"构建一次就脏一次 worktree"，而且体积不小（cad 那套 wasm 约 30 MB）。
 /frontend-vue/public/wasm/cad/
+# file-viewer 的 vite 插件在构建/测试时会真的创建这个目录
+# （它的本意大概是在测"目标目录不存在"的分支）。名字就说明了它是垃圾，
+# 不该进仓库，也不该每次 build 都出现在 git status 里。
+/frontend-vue/dummy-non-existing-folder/
 /frontend-vue/public/vendor/
 
 /frontend-vue/public/flyfish-viewer-assets.json
