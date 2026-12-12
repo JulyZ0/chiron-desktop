@@ -381,6 +381,7 @@ func (s *HelperServer) Serve() (int, error) {
 	server := &http.Server{
 		Handler:           s.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	s.mu.Lock()

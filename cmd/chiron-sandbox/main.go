@@ -36,6 +36,7 @@ func main() {
 		Addr:              cfg.Addr,
 		Handler:           service.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	lifecycle, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

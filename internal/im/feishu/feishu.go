@@ -952,6 +952,7 @@ func (a *adapter) runWebhook(ctx context.Context) {
 		Addr:              fmt.Sprintf(":%d", port),
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       90 * time.Second,
 	}

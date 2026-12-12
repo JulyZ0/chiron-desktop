@@ -687,6 +687,12 @@ func normalizeGitHost(raw string) (string, error) {
 }
 
 var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerprint string, err error) {
+	host = strings.TrimSpace(host)
+	// ssh-keyscan 会把 `-` 开头的 host 当选项；host 来自用户填写的远程地址，
+	// 这里拒绝选项形状、空白与列表分隔符，避免参数注入或扫描额外主机。
+	if host == "" || strings.HasPrefix(host, "-") || strings.ContainsAny(host, " \t\r\n,;") {
+		return "", "", fmt.Errorf("invalid ssh host")
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitCredentialScanTimeout)
 	defer cancel()
 	args := []string{"-T", "8", "-t", "ed25519,rsa"}

@@ -49,7 +49,7 @@ FATAL: refusing to start on mismatched schema … (serving /healthz diagnostics 
 
 ## 5. 知识库检索不可用
 
-- **原因**：知识库检索依赖 `pageindex-service`（Python），而 `-GoOnly` 包不含 Python 运行时。
+- **原因**：知识库检索改由外部 `pageindex-service` 提供，安装包不再内置该服务。
 - **表现**：知识库能创建、能上传文档，但"建立索引/检索"不可用。
 - **处理**：用完整包；或按需下载 `runtime-python`（见 [roadmap.md](roadmap.md)）。
   这是**有意的取舍**，不是缺陷。

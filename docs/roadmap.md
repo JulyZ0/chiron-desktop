@@ -9,7 +9,7 @@
 
 ### 目标
 
-1. 安装包体积不变：`-GoOnly` 载荷只有 `migrations / pg / redis / zcode-plugins`。
+1. 安装包保持纯 Go：载荷只有 `migrations / pg / redis / zcode-plugins`，不含 Python 运行时。
 2. 运行时**按需下载**，作为 GitHub Release 附件分发；来源可替换为内网镜像。
 3. 同一台机器多版本并存（Python 3.11/3.12/3.13、Node 20/22、JDK 17/21）。
 4. Python 由 **uv** 管理：下载 CPython、创建 venv、装依赖，每个工作区独立。

@@ -234,6 +234,7 @@ func main() {
 		Handler:           router,
 		ReadTimeout:       cfg.ReadTimeout,
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,
 	}

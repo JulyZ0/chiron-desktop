@@ -1333,95 +1333,12 @@ type KnowledgeResult struct {
 	Health     map[string]any `json:"health,omitempty"`
 }
 
-// KnowledgeStartOptions 对应 startKnowledgeService 的 options。
-type KnowledgeStartOptions struct {
-	Port              int
-	GatewayPort       int
-	ReuseExisting     bool
-	RetryPortConflict bool
-	Timeout           time.Duration
-}
-
-func (s *Stack) spawnKnowledgeServiceOnce(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions) KnowledgeResult {
-	launch := s.opt.Knowledge
-	baseURL := fmt.Sprintf("http://%s:%d", DefaultHost, opt.Port)
-	env := BuildKnowledgeServiceEnv(info, KnowledgeEnvOptions{
-		Env:              s.opt.Env,
-		Port:             opt.Port,
-		AppSecret:        s.opt.AppSecret,
-		DataDir:          s.opt.DataDir,
-		GatewayPort:      opt.GatewayPort,
-		KnowledgeSecrets: s.opt.KnowledgeSecrets,
-	})
-
-	args := append([]string{}, launch.Args...)
-	if len(args) == 0 {
-		args = []string{}
-	}
-	args = append(args, "--port", strconv.Itoa(opt.Port))
-
-	p, err := spawnProcess(ctx, spawnSpec{
-		Command: launch.Command,
-		Args:    args,
-		Dir:     launch.Cwd,
-		Env:     envSlice(env),
-	})
-	if err != nil {
-		return KnowledgeResult{
-			Reason: "spawn-failed", Message: err.Error(), Port: opt.Port, BaseURL: baseURL,
-		}
-	}
-	p.port = opt.Port
-	p.baseURL = baseURL
-
-	record := &knowledgeRecord{service: p, port: opt.Port, baseURL: baseURL}
-	s.mu.Lock()
-	s.knowledge = record
-	s.mu.Unlock()
-	s.note(fmt.Sprintf("knowledge.start port=%d", opt.Port))
-
-	// 运行中退出 → 按 3 次上限重启（源文件的 child.once('exit') 分支）。
-
-	deadline := time.Now().Add(opt.Timeout)
-	for time.Now().Before(deadline) {
-		if p.hasExited() {
-			code, _ := p.exitStatus()
-			return KnowledgeResult{
-				Reason: "exited", Message: fmt.Sprintf("知识库服务启动后立即退出（退出码 %d）", code),
-				StderrTail: p.stderr(), Port: opt.Port, BaseURL: baseURL,
-			}
-		}
-		if s.probeHTTP(ctx, baseURL, KnowledgeServiceHealthPath) {
-			p.setReady(true)
-			s.note(fmt.Sprintf("knowledge.ready port=%d", opt.Port))
-			return KnowledgeResult{OK: true, Port: opt.Port, BaseURL: baseURL, Address: fmt.Sprintf("%s:%d", DefaultHost, opt.Port)}
-		}
-		if !sleepCtx(ctx, s.tr.Poll) {
-			break
-		}
-	}
-	return KnowledgeResult{
-		Reason:     "timeout",
-		Message:    fmt.Sprintf("知识库服务在 %ds 内未开始监听", int(opt.Timeout/time.Second)),
-		StderrTail: p.stderr(), Port: opt.Port, BaseURL: baseURL,
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Python 引擎
 // ---------------------------------------------------------------------------
 
-// EngineStartOptions 对应 startEngine / spawnEngineOnce 的 options。
-type EngineStartOptions struct {
-	Port                 int
-	GatewayPort          int
-	KnowledgeServicePort int
-	AdvertiseURL         string
-	TrackAsPrimary       bool
-	RetryPortConflict    bool
-	Timeout              time.Duration
-	Env                  map[string]string
-}
+// EngineReasonNoLaunch 表示"没有引擎启动信息"。
+const EngineReasonNoLaunch = "no-launch"
 
 // EngineResult 对应 startEngine / spawnEngineOnce 的返回。
 type EngineResult struct {
@@ -2197,41 +2114,6 @@ func base64RawURL(buf []byte) string {
 		}
 	}
 	return out.String()
-}
-
-// AllowNoEngineEnv 是"允许无 python engine 运行"的开关名。
-//
-// **与 `internal/shell/gatewayboot.AllowNoEngineEnv` 是同一个变量名**：
-// 两处都读同一环境，否则会出现"启动器允许、网关拒绝"的割裂。
-// 这里不 import 那个包，是为了避免 stack ↔ gatewayboot 的依赖方向倒置。
-const AllowNoEngineEnv = "CHIRON_ALLOW_NO_ENGINE"
-
-// allowNoEngine 判断是否允许在没有引擎的情况下启动。
-func allowNoEngine() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(AllowNoEngineEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}
-
-// EngineReasonNoLaunch 表示"没有引擎启动信息"。
-const EngineReasonNoLaunch = "no-launch"
-
-// engineFailureIsFatal 判断一次引擎启动失败是否应当终止整个栈。
-//
-// 判据只有两条，刻意写得窄：
-//
-//  1. `no-launch` + 开关打开 → 不致命（纯 Go 运行是合法形态）
-//  2. 其它一切失败 → 致命（配了却起不来，静默降级会让用户以为功能坏了）
-func engineFailureIsFatal(result EngineResult, allowNo bool) bool {
-	if result.OK {
-		return false
-	}
-	if allowNo && result.Reason == EngineReasonNoLaunch {
-		return false
-	}
-	return true
 }
 
 // expectedReason 计算对外暴露的引擎状态原因。

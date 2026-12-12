@@ -49,7 +49,7 @@ $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
 powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
 ```
 
-追加 `-GoOnly` 可构建不含任何 Python 侧目录的验证包。
+安装包始终是纯 Go 载荷；`-GoOnly` 保留为兼容开关，只影响打包自检。
 
 ## 验证
 

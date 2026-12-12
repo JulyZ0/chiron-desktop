@@ -248,6 +248,7 @@ func startPlaceholder(port int) *placeholderServer {
 	p.srv = &http.Server{
 		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p.mu.RLock()
 			h := p.next

@@ -453,6 +453,11 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 	if raw == "" {
 		return gitRemoteTarget{}, errGitRemoteInvalid
 	}
+	// git 会把以 `-` 开头的 URL 当成选项（如 --upload-pack=...）。远程地址
+	// 由用户填写，这里先拒绝选项形状，避免把参数注入传给 git。
+	if strings.HasPrefix(raw, "-") {
+		return gitRemoteTarget{}, fmt.Errorf("%w: option-like remote", errGitRemoteInvalid)
+	}
 	lower := strings.ToLower(raw)
 	if strings.HasPrefix(lower, "file:") || strings.HasPrefix(lower, "ext::") ||
 		strings.HasPrefix(lower, "git://") || strings.HasPrefix(lower, "http://") {

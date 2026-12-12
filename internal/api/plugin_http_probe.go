@@ -40,6 +40,9 @@ func probeMCPHTTPServer(ctx context.Context, plugin MCPPlugin) (bool, string) {
 	if err != nil || u.Hostname() == "" {
 		return false, "无效的 MCP 端点 URL"
 	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return false, "MCP 端点必须使用 http/https"
+	}
 	if pluginURLHostRestricted(u.Hostname()) {
 		return false, fmt.Sprintf(
 			"SSRF 防护：%s 解析到环回/私网地址，引擎侧会拒绝连接该 server",

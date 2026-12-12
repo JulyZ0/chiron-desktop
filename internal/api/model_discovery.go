@@ -149,6 +149,10 @@ func parseModelWindow(raw map[string]json.RawMessage) int {
 
 func fetchProviderModels(ctx context.Context, base, apiKey string) ([]discoveredModel, error) {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
+	lowerBase := strings.ToLower(base)
+	if !strings.HasPrefix(lowerBase, "http://") && !strings.HasPrefix(lowerBase, "https://") {
+		return nil, fmt.Errorf("provider base URL must use http/https")
+	}
 	url := base + "/models"
 	reqCtx, cancel := context.WithTimeout(ctx, modelFetchTimeout)
 	defer cancel()

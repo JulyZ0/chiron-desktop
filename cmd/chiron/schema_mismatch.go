@@ -81,6 +81,7 @@ func serveSchemaMismatchAndWait(cfg *config.Config, m schemaMismatch) {
 		Addr:              cfg.ListenAddr(),
 		Handler:           newSchemaMismatchHandler(m),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 		ReadTimeout:       cfg.ReadTimeout,
 		WriteTimeout:      cfg.WriteTimeout,
 		IdleTimeout:       cfg.IdleTimeout,

@@ -134,7 +134,7 @@ func StartHighlightServer(options HighlightServerOptions) (*HighlightServer, err
 		server.Port = tcp.Port
 	}
 	server.URL = fmt.Sprintf("http://%s:%d", host, server.Port)
-	server.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	server.srv = &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, MaxHeaderBytes: 64 << 10}
 	go func() {
 		// 关闭时的 ErrServerClosed 属正常退出；其它错误只影响高亮，不影响主流程。
 		_ = server.srv.Serve(listener)
