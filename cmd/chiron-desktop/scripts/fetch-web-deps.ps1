@@ -1,15 +1,15 @@
-﻿# 下载 Windows 安装包需要的两个二进制依赖：PostgreSQL 与 Redis。
+﻿# 下载 Windows 安装包需要的二进制依赖：PostgreSQL、Redis 与 ripgrep。
 #
-# 为什么需要它：`package-windows.ps1` 要求 `-PGDir`（含 bin\initdb.exe）与
-# `-RedisDir`（含 redis-server.exe），而这两个二进制都不进仓库（PG 解包后 53 MB）。
-# 仓库里没有它们，CI 就打不出安装包——这正是之前 release 只发一个 exe 的原因。
+# 为什么需要它：`package-windows.ps1` 要求 `-PGDir`（含 bin\initdb.exe）、
+# `-RedisDir`（含 redis-server.exe）与 `-RgDir`（含 rg.exe），而这些二进制
+# 都不进仓库（PG 解包后 53 MB）。仓库里没有它们，CI 就打不出安装包。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
-#   → 产出 tmp/web-deps/pg 与 tmp/web-deps/redis，路径打印在最后两行
+#   → 产出 tmp/web-deps/pg、tmp/web-deps/redis 与 tmp/web-deps/rg，路径打印在最后几行
 #
 # 本地已有二进制时跳过下载（不联网也能验证打包链路）：
-#   ... -PGSource <已有 pg 目录> -RedisSource <已有 redis 目录>
+#   ... -PGSource <已有 pg 目录> -RedisSource <已有 redis 目录> -RipgrepSource <已有 rg 目录>
 #
 # 版本与 sha256：sha256 留空表示"首次运行只计算并打印"，把打印值填回常量即可锁定。
 # 这是刻意的渐进硬化——先让流水线跑通，再锁字节。
@@ -22,8 +22,12 @@ param(
     [string]$RedisVersion = '5.0.14.1',
     [string]$RedisUrl = '',
     [string]$RedisSha256 = '018ea18a35876383cbb5f4cd0258adfc87747cf9d619bce1cf73a2e36f720ccf',
+    [string]$RipgrepVersion = '16.0.0',
+    [string]$RipgrepUrl = '',
+    [string]$RipgrepSha256 = 'f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931',
     [string]$PGSource = '',
-    [string]$RedisSource = ''
+    [string]$RedisSource = '',
+    [string]$RipgrepSource = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -40,6 +44,9 @@ if (-not $PGUrl) {
 }
 if (-not $RedisUrl) {
     $RedisUrl = "https://github.com/tporadowski/redis/releases/download/v$RedisVersion/Redis-x64-$RedisVersion.zip"
+}
+if (-not $RipgrepUrl) {
+    $RipgrepUrl = "https://github.com/BurntSushi/ripgrep/releases/download/$RipgrepVersion/ripgrep-$RipgrepVersion-x86_64-pc-windows-msvc.zip"
 }
 
 $stage = Join-Path $repoRoot $OutDir
@@ -218,6 +225,37 @@ if (-not (Test-Path (Join-Path $redisTarget 'redis-server.exe'))) {
     Fail "Redis 目录不完整（缺 redis-server.exe）：$redisTarget"
 }
 
+# ---------- ripgrep ----------
+#
+# 桌面安装包内置 rg.exe：grep_files 优先用它，找不到时自动回退内置扫描。
+# 放在 resources/bin 下，运行时按「可执行文件同目录/resources/bin/rg.exe」探测。
+$rgTarget = Join-Path $stage 'rg'
+if ($RipgrepSource) {
+    Write-Host "[fetch] 用现成的 ripgrep 目录：$RipgrepSource"
+    if (Test-Path $rgTarget) { Remove-Item $rgTarget -Recurse -Force }
+    Copy-Item $RipgrepSource $rgTarget -Recurse -Force
+} elseif (-not (Test-Path (Join-Path $rgTarget 'rg.exe'))) {
+    $zip = Join-Path $stage "ripgrep-$RipgrepVersion.zip"
+    Get-Archive $RipgrepUrl $zip
+    Assert-Sha256 $zip $RipgrepSha256 'ripgrep'
+    Write-Host '[fetch] 解包 ripgrep'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $extract = Join-Path $stage 'rg-extract'
+    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $extract)
+    $found = Find-DirContaining $extract 'rg.exe'
+    if (-not $found) { Fail "解包里找不到 rg.exe：$extract" }
+    if (Test-Path $rgTarget) { Remove-Item $rgTarget -Recurse -Force }
+    Move-Item $found $rgTarget
+    Remove-Item $extract -Recurse -Force -ErrorAction SilentlyContinue
+} else {
+    Write-Host "[fetch] 复用已解包的 ripgrep：$rgTarget"
+}
+if (-not (Test-Path (Join-Path $rgTarget 'rg.exe'))) {
+    Fail "ripgrep 目录不完整（缺 rg.exe）：$rgTarget"
+}
+
 Write-Host ''
 Write-Host "[fetch] PG=$pgTarget"
 Write-Host "[fetch] Redis=$redisTarget"
+Write-Host "[fetch] ripgrep=$rgTarget"

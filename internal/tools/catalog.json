@@ -1,7 +1,83 @@
 {
   "generatedFrom": "internal/tools/testdata/python_tools.json",
-  "count": 61,
+  "count": 63,
   "tools": [
+    {
+      "name": "computer_read",
+      "description": "读取桌面状态（应用列表、窗口、无障碍树、光标位置）。只读；需要 cua-driver 可用，驱动缺失时返回结构化失败。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["list_apps", "list_windows", "get_window_state", "get_cursor_position"],
+            "description": "要读取的内容"
+          },
+          "window": {
+            "type": "string",
+            "description": "窗口标题或 id（get_window_state 用）"
+          },
+          "app": {
+            "type": "string",
+            "description": "应用名（get_window_state 用）"
+          }
+        },
+        "required": ["action"]
+      },
+      "source": "builtin"
+    },
+    {
+      "name": "computer_act",
+      "description": "操作桌面（启动应用、点击、输入、按键、滚动、拖动）。写操作，需要二次确认；需要 cua-driver 可用。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["launch_app", "click", "right_click", "set_value", "type_text", "press_key", "hotkey", "scroll", "drag", "move_cursor"],
+            "description": "要执行的操作"
+          },
+          "app": {
+            "type": "string",
+            "description": "应用名"
+          },
+          "window": {
+            "type": "string",
+            "description": "窗口标题或 id"
+          },
+          "name": {
+            "type": "string",
+            "description": "控件名"
+          },
+          "automation_id": {
+            "type": "string",
+            "description": "控件 AutomationId"
+          },
+          "x": {
+            "type": "integer",
+            "description": "屏幕 x 坐标"
+          },
+          "y": {
+            "type": "integer",
+            "description": "屏幕 y 坐标"
+          },
+          "text": {
+            "type": "string",
+            "description": "输入文本"
+          },
+          "key": {
+            "type": "string",
+            "description": "按键或组合键"
+          },
+          "amount": {
+            "type": "integer",
+            "description": "滚动格数"
+          }
+        },
+        "required": ["action"]
+      },
+      "source": "builtin"
+    },
     {
       "name": "ask_user",
       "description": "向用户提出一个问题并等待其明确回答（可选答案见 options）。仅在确实需要用户决策、且无法从上下文推断时使用；已能自行判断的事情不要用它打断用户。",

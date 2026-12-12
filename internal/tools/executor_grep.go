@@ -58,6 +58,18 @@ func (e *Executor) grepFiles(query, root, globFilter string, maxResults, offset 
 		}
 	}
 
+	// 优先交给 ripgrep：大仓库下比逐文件 WalkDir + 全量读取快一个量级。
+	// 任何一种失败（未安装、超时、输出不可解析、版本不兼容）都回退到下面的
+	// 内置扫描，保证 grep_files 在没有 rg 的机器上行为不变。
+	if hits, mtimes, rgErr := e.ripgrep(query, base, root, globFilter, GrepCollectMaxHits); rgErr == nil {
+		ordered := OrderHits(hits, root, policy, mtimes)
+		result := BuildGrepResult(ordered, offset, maxResults)
+		if len(hits) >= GrepCollectMaxHits {
+			result["scan_truncated"] = true
+		}
+		return result, nil
+	}
+
 	pool := make([]GrepHit, 0, 64)
 	mtimes := map[string]float64{}
 	scanTruncated := false
@@ -126,9 +138,10 @@ func (e *Executor) grepFiles(query, root, globFilter string, maxResults, offset 
 
 // shouldSkipDir 判断是否跳过整个目录。
 func shouldSkipDir(name string) bool {
-	switch name {
-	case ".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache", "dist", "build":
-		return true
+	for _, dir := range grepSkipDirs {
+		if name == dir {
+			return true
+		}
 	}
 	return false
 }

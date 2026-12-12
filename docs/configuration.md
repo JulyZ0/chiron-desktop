@@ -21,8 +21,14 @@
 | `CHIRON_DATA_DIR` | 平台默认 | 数据根目录 |
 | `CHIRON_DESKTOP_LOCAL_DATA_DIR` | 同上 | 桌面端本地栈数据目录 |
 | `CHIRON_RESOURCES_DIR` | 由 exe 位置推导 | `resources/` 根（PG/Redis/migrations 都在这里） |
+| `CHIRON_CUA_DRIVER` | 自动探测 | 可选桌面驱动 `cua-driver` 的路径；不设则依次查 `resources/bin/cua-driver.exe`、PATH |
 | `MIGRATIONS_DIR` | `<resources>/migrations/versions` | Alembic 修订目录（仅在存在时用于算 head） |
 | `CONFIG_FILE` | — | 显式指定配置文件 |
+
+桌面工具 `computer_read` / `computer_act` 复用同一个 `cua-driver mcp` 进程（stdio JSON-RPC）。
+未安装驱动时返回 `{status:"unavailable", refusal:"computer.driver_missing"}`，不会尝试操作桌面；
+驱动空闲 5 分钟后自动退出，Windows 上放进 Job Object 以便回收整棵进程树。
+`computer_act` 在审批层按 write 处理，并强制二次确认。
 
 ## 3. 数据库与 Redis
 

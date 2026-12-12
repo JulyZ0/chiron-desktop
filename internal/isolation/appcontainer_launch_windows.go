@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"unsafe"
 
@@ -16,14 +17,16 @@ import (
 const (
 	// EXTENDED_STARTUPINFO_PRESENT：表示传的是 STARTUPINFOEX 而不是 STARTUPINFO。
 	extendedStartupInfoPresent = 0x00080000
-	// PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES = ProcThreadAttributeValue(2, FALSE, TRUE, FALSE)
-	//                                            = 2 | PROC_THREAD_ATTRIBUTE_INPUT(0x20000) = 0x00020002
+	// PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES =
+	//     ProcThreadAttributeValue(9, FALSE, TRUE, FALSE)
+	//   = 9 | PROC_THREAD_ATTRIBUTE_INPUT(0x20000) = 0x00020009
 	//
-	// **偏离源实现**：win_launch.py:34 写的是 0x0002_0009，那是错的。
-	// 用错的值 UpdateProcThreadAttribute 会接受（它只校验低位编号），但
-	// CreateProcessW 随后返回 ERROR_ENVVAR_NOT_FOUND(203)——一个和环境变量
-	// 毫无关系的误导性错误。可以推断 Python 的 AppContainer 启动路径从未跑通过。
-	procThreadAttributeSecurityCapabilities = 0x00020002
+	// 这个值以 Windows SDK 的 winnt.h 为准：ProcThreadAttributeSecurityCapabilities = 9。
+	// 之前写成 0x00020002（number=2，对应 PARENT_PROCESS），UpdateProcThreadAttribute
+	// 只校验低位编号所以不会报错，但 CreateProcessW 会把 SECURITY_CAPABILITIES
+	// 当成父进程句柄解释，在 EXTENDED_STARTUPINFO_PRESENT 下稳定返回
+	// ERROR_INVALID_PARAMETER(87)。这是 AppContainer 一直起不来的真正原因。
+	procThreadAttributeSecurityCapabilities = 0x00020009
 )
 
 // securityCapabilities 对应 SDK 的 SECURITY_CAPABILITIES。
@@ -104,6 +107,43 @@ type AppContainerLaunchOptions struct {
 	Cwd       string
 	Env       map[string]string
 	WithStdin bool
+	// TimeoutSeconds 超时后关闭 Job（杀整棵树）并返回 124；0 表示不限。
+	TimeoutSeconds float64
+	// JobLimits 非空时把容器进程树挂进 Job Object。
+	JobLimits *ResourceLimits
+	// Suspended 先挂起启动，挂完 Job 再恢复，避免竞态。
+	Suspended bool
+}
+
+// containerEnvDefaults 是 AppContainer 启动所必需的环境变量。
+//
+// CreateProcessW 在 AppContainer 下会用这些变量初始化容器进程的环境；
+// 缺任何一个都可能返回 ERROR_ENVVAR_NOT_FOUND(203)。只补调用方没给的键，
+// 不复制整份 os.Environ()——避免把 CHIRON_* 之类的密钥带进容器。
+var containerEnvDefaults = []string{
+	"SystemRoot", "WINDIR", "PATH", "PATHEXT", "TEMP", "TMP",
+	"USERPROFILE", "APPDATA", "LOCALAPPDATA", "HOMEDRIVE", "HOMEPATH", "COMSPEC",
+}
+
+// ensureContainerEnv 补齐 AppContainer 必需的环境变量。
+//
+// 只补缺失项，调用方显式给的值优先；键名按 Windows 语义忽略大小写。
+func ensureContainerEnv(env map[string]string) map[string]string {
+	out := make(map[string]string, len(env)+len(containerEnvDefaults))
+	present := make(map[string]struct{}, len(env))
+	for key, value := range env {
+		out[key] = value
+		present[strings.ToUpper(key)] = struct{}{}
+	}
+	for _, key := range containerEnvDefaults {
+		if _, ok := present[strings.ToUpper(key)]; ok {
+			continue
+		}
+		if value := os.Getenv(key); value != "" {
+			out[key] = value
+		}
+	}
+	return out
 }
 
 // LaunchAppContainer 在 AppContainer 里启动进程并等它结束。
@@ -138,6 +178,10 @@ func LaunchAppContainer(opts AppContainerLaunchOptions) LaunchResult {
 	if len(opts.Argv) == 0 {
 		return LaunchResult{SpawnError: "empty argv"}
 	}
+	if strings.TrimSpace(opts.Cwd) == "" {
+		return LaunchResult{SpawnError: "empty cwd"}
+	}
+	opts.Env = ensureContainerEnv(opts.Env)
 
 	name := AppContainerName("default")
 	sid, err := EnsureAppContainer(name)
@@ -221,6 +265,9 @@ func launchInContainer(opts AppContainerLaunchOptions, list *attributeList) Laun
 
 	var procInfo windows.ProcessInformation
 	flags := uint32(extendedStartupInfoPresent | createUnicodeEnvironment | createNoWindow)
+	if opts.Suspended {
+		flags |= createSuspended
+	}
 	if err := windows.CreateProcess(
 		nil,
 		commandLine,
@@ -238,6 +285,20 @@ func launchInContainer(opts AppContainerLaunchOptions, list *attributeList) Laun
 	defer func() { _ = windows.CloseHandle(procInfo.Process) }()
 	defer func() { _ = windows.CloseHandle(procInfo.Thread) }()
 
+	meta := LaunchResult{PID: int(procInfo.ProcessId)}
+	job := attachLaunchJob(meta.PID, opts.JobLimits, &meta)
+	defer func() {
+		if job != nil {
+			_ = job.Close()
+		}
+	}()
+	if opts.Suspended {
+		if _, err := windows.ResumeThread(procInfo.Thread); err != nil {
+			meta.SpawnError = fmt.Sprintf("isolation: ResumeThread: %v", err)
+			return meta
+		}
+	}
+
 	_ = windows.CloseHandle(outW)
 	outW = 0
 	_ = windows.CloseHandle(errW)
@@ -249,18 +310,38 @@ func launchInContainer(opts AppContainerLaunchOptions, list *attributeList) Laun
 	go func() { defer wg.Done(); stdout = drainPipe(outR, 1_000_000) }()
 	go func() { defer wg.Done(); stderr = drainPipe(errR, 1_000_000) }()
 
-	_, waitErr := windows.WaitForSingleObject(procInfo.Process, infinite)
+	waitMillis := uint32(infinite)
+	if opts.TimeoutSeconds > 0 {
+		waitMillis = uint32(opts.TimeoutSeconds * 1000)
+	}
+	event, waitErr := windows.WaitForSingleObject(procInfo.Process, waitMillis)
 	wg.Wait()
 	if waitErr != nil {
-		return LaunchResult{SpawnError: fmt.Sprintf("isolation: WaitForSingleObject: %v", waitErr)}
+		meta.SpawnError = fmt.Sprintf("isolation: WaitForSingleObject: %v", waitErr)
+		return meta
+	}
+	meta.Stdout = stdout
+	meta.Stderr = stderr
+
+	if event == uint32(windows.WAIT_TIMEOUT) {
+		if job != nil {
+			_ = job.Close()
+		}
+		_ = windows.TerminateProcess(procInfo.Process, 124)
+		_, _ = windows.WaitForSingleObject(procInfo.Process, 5000)
+		code := 124
+		meta.ExitCode = &code
+		return meta
 	}
 
 	var code uint32
 	if err := windows.GetExitCodeProcess(procInfo.Process, &code); err != nil {
-		return LaunchResult{SpawnError: fmt.Sprintf("isolation: GetExitCodeProcess: %v", err)}
+		meta.SpawnError = fmt.Sprintf("isolation: GetExitCodeProcess: %v", err)
+		return meta
 	}
 	exit := int(code)
-	return LaunchResult{ExitCode: &exit, Stdout: stdout, Stderr: stderr}
+	meta.ExitCode = &exit
+	return meta
 }
 
 // 确保用到的 unix 侧符号存在（占位，避免误删 os 导入）。

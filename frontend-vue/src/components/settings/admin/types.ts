@@ -1,6 +1,6 @@
 import type { AgentSettingsConfig } from '@/api/admin'
 
-export type SettingsTabKey = 'general' | 'models' | 'runtime' | 'mail' | 'data'
+export type SettingsTabKey = 'general' | 'models' | 'runtime' | 'search' | 'mail' | 'data'
 
 export interface RateLimitConfig {
   global: number
@@ -51,6 +51,13 @@ export interface MailConfigDraft {
   base_url: string
   api_key: string
   timeout_seconds: number
+}
+
+export interface SearchConfigDraft {
+  base_url: string
+  language: string
+  timeout_seconds: number
+  allow_private: boolean
 }
 
 export interface SettingsSectionState {

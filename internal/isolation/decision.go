@@ -40,9 +40,10 @@ func (d IsolationDecision) Describe() string {
 }
 
 var (
-	probeMu      sync.Mutex
-	jobProbeOK   *bool
-	lowILProbeOK *bool
+	probeMu          sync.Mutex
+	jobProbeOK       *bool
+	lowILProbeOK     *bool
+	containerProbeOK *bool
 )
 
 // ResetProbes 清掉探针缓存，下次决策重新探测。
@@ -51,6 +52,7 @@ func ResetProbes() {
 	defer probeMu.Unlock()
 	jobProbeOK = nil
 	lowILProbeOK = nil
+	containerProbeOK = nil
 }
 
 func probeJob() bool {
@@ -92,6 +94,28 @@ func probeLowIL() bool {
 	return ok
 }
 
+// probeContainer 探测 AppContainer 是否可创建进程。
+//
+// ProbeCapabilities 会建/删一个临时 AppContainer profile，开销明显；
+// 与 job/lowIL 一样缓存结果，避免每条命令都做一次。
+func probeContainer() bool {
+	probeMu.Lock()
+	if containerProbeOK != nil {
+		cached := *containerProbeOK
+		probeMu.Unlock()
+		return cached
+	}
+	probeMu.Unlock()
+
+	report := ProbeCapabilities()
+	ok := report.AppContainer
+
+	probeMu.Lock()
+	containerProbeOK = &ok
+	probeMu.Unlock()
+	return ok
+}
+
 // probeSafely 把探针的 panic/错误统一当作「该档不可用」。
 // 对应 __init__.py:151。探针失败不能挡住启动，但也不能当成成功。
 func probeSafely(probe func() bool) (ok bool) {
@@ -108,7 +132,7 @@ func probeSafely(probe func() bool) (ok bool) {
 // 对应 __init__.py:159 的 resolve_level。传空切片表示用配置里的级别。
 //
 // 决策顺序（每一步都能降级，但每一步都留 reason）：
-//  1. container：Windows 上走 Kiri 命名管道，未实现 → none
+//  1. container：Windows 上 AppContainer 可用则保留；不可用降级 low_il
 //  2. 非 Windows → none（走 POSIX setrlimit）
 //  3. 低于安全底线：用户显式选择则保留，否则提到 FLOOR
 //  4. Job Object 不可用 → none
@@ -125,19 +149,24 @@ func ResolveLevel(requested ...Level) IsolationDecision {
 	userSelected := false
 
 	if want == LevelContainer {
-		if runtime.GOOS == "windows" {
+		if runtime.GOOS != "windows" {
 			return IsolationDecision{
 				Requested:  want,
 				Effective:  LevelNone,
-				Reasons:    []string{"Windows 的 Kiri 通过命名管道提供 Docker API，本版未实现该驱动"},
+				Reasons:    []string{"非 Windows 平台的容器后端未迁移（kiri 尚未实现）"},
 				BelowFloor: true,
 			}
 		}
-		return IsolationDecision{
-			Requested:  want,
-			Effective:  LevelNone,
-			Reasons:    []string{"非 Windows 平台的容器后端未迁移（kiri 尚未实现）"},
-			BelowFloor: true,
+		if !probeSafely(probeContainer) {
+			reasons = append(reasons, "AppContainer 不可用，降级到低完整性")
+			want = LevelLowIL
+		} else {
+			return IsolationDecision{
+				Requested:  want,
+				Effective:  want,
+				Reasons:    reasons,
+				BelowFloor: want.BelowFloor(),
+			}
 		}
 	}
 

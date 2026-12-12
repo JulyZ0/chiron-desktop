@@ -10,6 +10,9 @@ import {
   getMailConfig,
   saveMailConfig,
   testMailConfig,
+  getSearchConfig,
+  saveSearchConfig,
+  testSearchConfig,
   exportTenantData,
   AGENT_SETTINGS_DEFAULTS,
   type AgentSettingsConfig,
@@ -22,6 +25,7 @@ import GeneralPanel from '@/components/settings/admin/GeneralPanel.vue'
 import ModelQuotaPanel from '@/components/settings/admin/ModelQuotaPanel.vue'
 import RuntimePanel from '@/components/settings/admin/RuntimePanel.vue'
 import MailPanel from '@/components/settings/admin/MailPanel.vue'
+import SearchPanel from '@/components/settings/admin/SearchPanel.vue'
 import DataPanel from '@/components/settings/admin/DataPanel.vue'
 import type {
   ApiKeyConfig,
@@ -30,13 +34,14 @@ import type {
   ModelRateConfig,
   QuotaConfig,
   RateLimitConfig,
+  SearchConfigDraft,
   SettingsTabKey,
 } from '@/components/settings/admin/types'
 
 const { t } = useI18n()
 const isDesktop = Boolean(desktopHost()?.isDesktop)
 
-const TAB_KEYS: readonly SettingsTabKey[] = ['general', 'models', 'runtime', 'mail', 'data']
+const TAB_KEYS: readonly SettingsTabKey[] = ['general', 'models', 'runtime', 'search', 'mail', 'data']
 const { activeTab, visited, select } = useTabbedQuery({
   routePath: '/admin/settings',
   defaultTab: 'general',
@@ -47,6 +52,7 @@ const tabs = computed<Array<{ key: SettingsTabKey; label: string }>>(() => [
   { key: 'general', label: t('settings.general_settings') },
   { key: 'models', label: t('admin.model_rate_config') },
   { key: 'runtime', label: t('admin.agent_runtime_config') },
+  { key: 'search', label: t('admin.search_config') },
   { key: 'mail', label: t('admin.mail_config') },
   { key: 'data', label: t('common.data_storage') },
 ])
@@ -93,6 +99,12 @@ const createMail = (): MailConfigDraft => ({
   api_key: '',
   timeout_seconds: 30,
 })
+const createSearch = (): SearchConfigDraft => ({
+  base_url: '',
+  language: 'auto',
+  timeout_seconds: 10,
+  allow_private: false,
+})
 
 const rateLimitConfig = ref(createRateLimit())
 const cacheConfig = ref(createCache())
@@ -101,6 +113,7 @@ const quotaConfig = ref(createQuota())
 const modelRateConfig = ref(createModelRate())
 const agentConfig = ref(createAgent())
 const mail = ref(createMail())
+const search = ref(createSearch())
 
 const rateLimitBaseline = ref(createRateLimit())
 const cacheBaseline = ref(createCache())
@@ -109,15 +122,18 @@ const quotaBaseline = ref(createQuota())
 const modelRateBaseline = ref(createModelRate())
 const agentBaseline = ref(createAgent())
 const mailBaseline = ref(createMail())
+const searchBaseline = ref(createSearch())
 
 const mailHasPassword = ref(false)
 const mailHasAPIKey = ref(false)
 const mailReady = ref(false)
 const mailProblem = ref('')
 const testingMail = ref(false)
+const searchProvider = ref<'searxng' | 'duckduckgo'>('duckduckgo')
+const testingSearch = ref(false)
 const exporting = ref(false)
 
-type SaveKey = 'rateLimit' | 'cache' | 'apiKey' | 'quota' | 'modelRate' | 'agent' | 'mail'
+type SaveKey = 'rateLimit' | 'cache' | 'apiKey' | 'quota' | 'modelRate' | 'agent' | 'mail' | 'search'
 const saving = reactive<Record<SaveKey, boolean>>({
   rateLimit: false,
   cache: false,
@@ -126,6 +142,7 @@ const saving = reactive<Record<SaveKey, boolean>>({
   modelRate: false,
   agent: false,
   mail: false,
+  search: false,
 })
 
 const loadedTabs = ref<Set<SettingsTabKey>>(new Set())
@@ -134,6 +151,7 @@ const tabLoading = reactive<Record<SettingsTabKey, boolean>>({
   general: false,
   models: false,
   runtime: false,
+  search: false,
   mail: false,
   data: false,
 })
@@ -141,6 +159,7 @@ const tabError = reactive<Record<SettingsTabKey, string>>({
   general: '',
   models: '',
   runtime: '',
+  search: '',
   mail: '',
   data: '',
 })
@@ -211,6 +230,18 @@ async function loadMail(): Promise<void> {
   mailBaseline.value = clone(mail.value)
 }
 
+async function loadSearch(): Promise<void> {
+  const cfg = await getSearchConfig()
+  search.value = {
+    base_url: cfg.base_url || '',
+    language: cfg.language || 'auto',
+    timeout_seconds: cfg.timeout_seconds || 10,
+    allow_private: Boolean(cfg.allow_private),
+  }
+  searchProvider.value = cfg.provider === 'searxng' ? 'searxng' : 'duckduckgo'
+  searchBaseline.value = clone(search.value)
+}
+
 async function loadData(): Promise<void> {
   mergeConfig(cacheConfig.value, await getSettings('cache'))
   cacheBaseline.value = clone(cacheConfig.value)
@@ -231,6 +262,9 @@ async function loadTab(tab: SettingsTabKey, retry = false): Promise<void> {
         break
       case 'runtime':
         await loadRuntime()
+        break
+      case 'search':
+        await loadSearch()
         break
       case 'mail':
         await loadMail()
@@ -257,6 +291,7 @@ const sectionDirty = computed(() => ({
   modelRate: !equal(modelRateConfig.value, modelRateBaseline.value),
   agent: !equal(agentConfig.value, agentBaseline.value),
   mail: !equal(mail.value, mailBaseline.value),
+  search: !equal(search.value, searchBaseline.value),
 }))
 
 const hasUnsaved = computed(() => Object.values(sectionDirty.value).some(Boolean))
@@ -270,6 +305,8 @@ function tabDirty(tab: SettingsTabKey): boolean {
       return sectionDirty.value.apiKey || sectionDirty.value.modelRate || sectionDirty.value.quota
     case 'runtime':
       return sectionDirty.value.agent
+    case 'search':
+      return sectionDirty.value.search
     case 'mail':
       return sectionDirty.value.mail
     case 'data':
@@ -377,6 +414,37 @@ async function sendTestMail(): Promise<void> {
   }
 }
 
+async function saveSearch(): Promise<void> {
+  saving.search = true
+  try {
+    const snapshot = clone(search.value)
+    const cfg = await saveSearchConfig(snapshot)
+    searchProvider.value = cfg.provider === 'searxng' ? 'searxng' : 'duckduckgo'
+    searchBaseline.value = snapshot
+    message.success(t('admin.search_saved'))
+  } catch (err) {
+    message.error(t('errors.save_failed_error', { error: errorText(err) }))
+  } finally {
+    saving.search = false
+  }
+}
+
+async function sendTestSearch(): Promise<void> {
+  testingSearch.value = true
+  try {
+    const res = await testSearchConfig(search.value)
+    if (res.probe?.ok) {
+      message.success(t('admin.search_test_ok', { count: res.probe.result_count ?? 0 }))
+    } else {
+      message.error(t('admin.search_test_failed', { error: res.probe?.error || t('errors.unknown_error') }))
+    }
+  } catch (err) {
+    message.error(t('admin.search_test_failed', { error: errorText(err) }))
+  } finally {
+    testingSearch.value = false
+  }
+}
+
 async function downloadExport(): Promise<void> {
   exporting.value = true
   try {
@@ -418,6 +486,9 @@ function discard(section: keyof typeof sectionDirty.value): void {
       break
     case 'agent':
       agentConfig.value = clone(agentBaseline.value)
+      break
+    case 'search':
+      search.value = clone(searchBaseline.value)
       break
     case 'mail':
       mail.value = clone(mailBaseline.value)
@@ -520,6 +591,16 @@ function discard(section: keyof typeof sectionDirty.value): void {
               :state="{ ready: loadedTabs.has(tab.key), dirty: sectionDirty.agent, saving: saving.agent }"
               @save="saveAgent"
               @discard="discard('agent')"
+            />
+            <SearchPanel
+              v-else-if="tab.key === 'search'"
+              v-model="search"
+              :state="{ ready: loadedTabs.has(tab.key), dirty: sectionDirty.search, saving: saving.search }"
+              :provider="searchProvider"
+              :testing="testingSearch"
+              @save="saveSearch"
+              @discard="discard('search')"
+              @test="sendTestSearch"
             />
             <MailPanel
               v-else-if="tab.key === 'mail'"

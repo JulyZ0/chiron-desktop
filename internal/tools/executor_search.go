@@ -26,8 +26,8 @@ import (
 // 解析用 `golang.org/x/net/html`（已在依赖里），不用正则——HTML 里的
 // 嵌套与属性顺序都不受我们控制，正则匹配这类文档迟早出错。
 //
-// **未做的事**：没有换别的搜索后端。Python 侧也只实现了 DuckDuckGo HTML，
-// 换后端是产品决策，不是迁移问题。
+// **搜索后端**：默认 DuckDuckGo HTML；管理员配置 SearXNG 后优先走它，
+// 失败自动回退 DDG（结果带 fallback_reason）。
 const (
 	// SearchMaxResults 是默认返回条数。
 	SearchMaxResults = 8
@@ -38,7 +38,7 @@ const (
 // DuckDuckGoHTMLURL 是搜索入口（测试可覆盖）。
 var DuckDuckGoHTMLURL = "https://html.duckduckgo.com/html/"
 
-// webSearch 执行搜索。
+// webSearch 执行搜索：优先管理员配置的 SearXNG，失败回退 DuckDuckGo HTML。
 func (e *Executor) webSearch(query string, maxResults int) (map[string]any, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
@@ -48,15 +48,40 @@ func (e *Executor) webSearch(query string, maxResults int) (map[string]any, erro
 		maxResults = SearchMaxResults
 	}
 
-	if reason := ValidateURL(DuckDuckGoHTMLURL); reason != "" {
-		return map[string]any{"error": "web search unavailable: " + reason}, nil
+	cfg := e.searchConfig()
+	if cfg.BaseURL != "" {
+		result, err := e.searxngSearch(trimmed, maxResults, cfg)
+		if err == nil {
+			return result, nil
+		}
+		fallback, fallbackErr := e.duckDuckGoSearch(trimmed, maxResults)
+		if fallbackErr == nil {
+			fallback["fallback_reason"] = err.Error()
+			return fallback, nil
+		}
+		return map[string]any{
+			"error": fmt.Sprintf("web search unavailable（SearXNG: %v；DuckDuckGo: %v）", err, fallbackErr),
+		}, nil
 	}
 
-	form := url.Values{"q": {trimmed}}
+	result, err := e.duckDuckGoSearch(trimmed, maxResults)
+	if err != nil {
+		return map[string]any{"error": "web search unavailable: " + err.Error()}, nil
+	}
+	return result, nil
+}
+
+// duckDuckGoSearch 是内置回退：抓 HTML 结果页。
+func (e *Executor) duckDuckGoSearch(query string, maxResults int) (map[string]any, error) {
+	if reason := ValidateURL(DuckDuckGoHTMLURL); reason != "" {
+		return nil, fmt.Errorf("%s", reason)
+	}
+
+	form := url.Values{"q": {query}}
 	request, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
 		DuckDuckGoHTMLURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return map[string]any{"error": "web search unavailable: " + err.Error()}, nil
+		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("User-Agent", "ChironDesktop/1.0 (+local)")
@@ -64,18 +89,16 @@ func (e *Executor) webSearch(query string, maxResults int) (map[string]any, erro
 	client := &http.Client{Timeout: SearchTimeout}
 	response, err := client.Do(request)
 	if err != nil {
-		return map[string]any{"error": "web search unavailable: " + err.Error()}, nil
+		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode >= 400 {
-		return map[string]any{
-			"error": fmt.Sprintf("web search unavailable: HTTP %d", response.StatusCode),
-		}, nil
+		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
 	}
 
 	body, readErr := io.ReadAll(io.LimitReader(response.Body, FetchMaxBodyBytes))
 	if readErr != nil {
-		return map[string]any{"error": "web search unavailable: " + readErr.Error()}, nil
+		return nil, readErr
 	}
 
 	results := ParseDuckDuckGoHTML(string(body), maxResults)
@@ -86,9 +109,10 @@ func (e *Executor) webSearch(query string, maxResults int) (map[string]any, erro
 		}
 	}
 	return map[string]any{
-		"query":   trimmed,
-		"count":   len(results),
-		"results": results,
+		"query":    query,
+		"count":    len(results),
+		"results":  results,
+		"provider": "duckduckgo",
 	}, nil
 }
 

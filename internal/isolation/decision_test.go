@@ -252,14 +252,60 @@ func TestResolveLevelRaisesUnacknowledgedOverride(t *testing.T) {
 	}
 }
 
+func TestResolveLevelContainerKeepsWhenAvailable(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("只在 Windows 上有意义")
+	}
+	ResetLevelForTest()
+	ResetProbes()
+	t.Cleanup(func() {
+		ResetLevelForTest()
+		ResetProbes()
+	})
+
+	ok := true
+	probeMu.Lock()
+	containerProbeOK = &ok
+	probeMu.Unlock()
+
+	decision := ResolveLevel(LevelContainer)
+	if decision.Effective != LevelContainer {
+		t.Fatalf("AppContainer 可用时应保留 container，实际 %s：%s", decision.Effective, decision.Describe())
+	}
+	if decision.Degraded() {
+		t.Fatalf("不应判定为降级：%s", decision.Describe())
+	}
+}
+
 func TestResolveLevelContainerFallsBack(t *testing.T) {
 	ResetLevelForTest()
 	ResetProbes()
-	t.Cleanup(ResetLevelForTest)
+	t.Cleanup(func() {
+		ResetLevelForTest()
+		ResetProbes()
+	})
+
+	if runtime.GOOS != "windows" {
+		decision := ResolveLevel(LevelContainer)
+		if decision.Effective != LevelNone {
+			t.Fatalf("非 Windows 上 container 应降到 none，实际 %s", decision.Effective)
+		}
+		if !decision.Degraded() || len(decision.Reasons) == 0 {
+			t.Fatalf("降级必须带原因：%s", decision.Describe())
+		}
+		return
+	}
+
+	unavailable := false
+	probeMu.Lock()
+	containerProbeOK = &unavailable
+	lowILProbeOK = &unavailable
+	jobProbeOK = &unavailable
+	probeMu.Unlock()
 
 	decision := ResolveLevel(LevelContainer)
 	if decision.Effective != LevelNone {
-		t.Fatalf("container 尚未实现，应降到 none，实际 %s", decision.Effective)
+		t.Fatalf("AppContainer/Job 都不可用时应降到 none，实际 %s", decision.Effective)
 	}
 	if !decision.Degraded() {
 		t.Fatal("应判定为降级")

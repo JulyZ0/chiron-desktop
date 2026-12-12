@@ -31,6 +31,9 @@ func newTestWorkspace(t *testing.T) *Executor {
 	if err != nil {
 		t.Fatalf("构造执行器失败：%v", err)
 	}
+	// 测试固定走内置扫描：机器上恰好装了 rg 时，行为差异（.gitignore、
+	// 目录名单）会让既有断言不稳定。ripgrep 路径由 ripgrep_test.go 单独注入。
+	exec.ripgrepExe = ""
 	return exec
 }
 

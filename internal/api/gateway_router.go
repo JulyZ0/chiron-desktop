@@ -318,6 +318,8 @@ func NewGatewayRouter(
 
 	isolationHandler := NewIsolationHandler(upstreamClient, settingsStore)
 	isolationHandler.RegisterRoutes(mux, authMW, rlMW)
+	searchSettingsHandler := NewSearchSettingsHandler(settingsStore)
+	searchSettingsHandler.RegisterRoutes(mux, authMW, rlMW)
 	SetShadowUpstreamClient(upstreamClient)
 
 	skillHandler := NewSkillHandler(upstreamClient)

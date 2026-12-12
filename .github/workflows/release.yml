@@ -113,9 +113,9 @@ jobs:
         shell: pwsh
         run: wails3 task build:release
 
-      - name: 下载 PostgreSQL / Redis 二进制
+      - name: 下载 PostgreSQL / Redis / ripgrep 二进制
         shell: pwsh
-        # 这两个二进制不进仓库（PG 解包后 53 MB），但没有它们打不出能跑的安装包。
+        # 这些二进制不进仓库（PG 解包后 53 MB），但没有它们打不出能跑的安装包。
         # 来源是官方/上游固定版本的 zip；sha256 常量留空时会打印实际值便于锁定。
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
@@ -156,6 +156,7 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1 `
             -PGDir tmp/web-deps/pg `
             -RedisDir tmp/web-deps/redis `
+            -RgDir tmp/web-deps/rg `
             -GoOnly `
             -Version $version
           # 前面失败时 dist/ 根本不存在，直接 Get-ChildItem 会抛一句"路径不存在"

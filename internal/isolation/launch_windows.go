@@ -21,6 +21,7 @@ const (
 	createUnicodeEnvironment = 0x00000400
 	startfUseStdHandles      = 0x00000100
 	createNoWindow           = 0x08000000
+	createSuspended          = 0x00000004
 	handleFlagInherit        = 0x00000001
 	infinite                 = 0xFFFFFFFF
 	stillActive              = 259
@@ -144,6 +145,9 @@ func spawnAsUser(opts LaunchOptions, target *TargetToken, meta LaunchResult) (La
 	var procInfo windows.ProcessInformation
 	inherit := true
 	flags := uint32(createUnicodeEnvironment | createNoWindow)
+	if opts.Suspended {
+		flags |= createSuspended
+	}
 	if err := windows.CreateProcessAsUser(
 		target.Token.Token,
 		nil,
@@ -161,6 +165,19 @@ func spawnAsUser(opts LaunchOptions, target *TargetToken, meta LaunchResult) (La
 	}
 	defer func() { _ = windows.CloseHandle(procInfo.Process) }()
 	defer func() { _ = windows.CloseHandle(procInfo.Thread) }()
+
+	meta.PID = int(procInfo.ProcessId)
+	job := attachLaunchJob(meta.PID, opts.JobLimits, &meta)
+	defer func() {
+		if job != nil {
+			_ = job.Close()
+		}
+	}()
+	if opts.Suspended {
+		if _, err := windows.ResumeThread(procInfo.Thread); err != nil {
+			return meta, fmt.Errorf("isolation: ResumeThread: %w", err)
+		}
+	}
 
 	// 核验子进程身份：受限 SID 只约束**写**访问，读权限与用户身份仍是原样。
 	// 子进程若以管理员身份运行，这一点必须让调用方看到。
@@ -196,8 +213,11 @@ func spawnAsUser(opts LaunchOptions, target *TargetToken, meta LaunchResult) (La
 	meta.Stdout = stdout
 	meta.Stderr = stderr
 
-	// 超时：杀掉并返回 124（与源实现一致，也与 coreutils timeout 的约定一致）。
+	// 超时：杀掉整个进程树并返回 124（与源实现一致，也与 coreutils timeout 的约定一致）。
 	if event == uint32(windows.WAIT_TIMEOUT) {
+		if job != nil {
+			_ = job.Close()
+		}
 		_ = windows.TerminateProcess(procInfo.Process, 124)
 		_, _ = windows.WaitForSingleObject(procInfo.Process, 5000)
 		code := 124
@@ -212,6 +232,29 @@ func spawnAsUser(opts LaunchOptions, target *TargetToken, meta LaunchResult) (La
 	exit := int(code)
 	meta.ExitCode = &exit
 	return meta, nil
+}
+
+// attachLaunchJob 把刚启动的进程挂进 Job Object。
+//
+// 返回 nil 表示 Job 不可用：调用方仍能跑，但进程树回收与资源上限失效，
+// 必须把原因写进 DegradeReason 让上层显示。Job 可用时由调用方 defer Close，
+// KILL_ON_JOB_CLOSE 负责收尾整棵树。
+func attachLaunchJob(pid int, limits *ResourceLimits, meta *LaunchResult) *Job {
+	if limits == nil || pid <= 0 {
+		return nil
+	}
+	job := AttachJob(pid, *limits)
+	if job == nil {
+		meta.DegradeReason = joinReason(meta.DegradeReason, "job object 不可用，进程树回收与资源限制未生效")
+	}
+	return job
+}
+
+func joinReason(existing, extra string) string {
+	if existing == "" {
+		return extra
+	}
+	return existing + "; " + extra
 }
 
 // drainPipe 读完一端管道，最多保留 maxOutput 字节。

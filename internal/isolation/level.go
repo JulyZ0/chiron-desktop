@@ -28,7 +28,10 @@ var LevelOrder = []Level{LevelNone, LevelJob, LevelLowIL, LevelContainer}
 
 const (
 	// DefaultLevel 是没配置时的默认级别。
-	DefaultLevel = LevelLowIL
+	//
+	// AppContainer 可以真正启动进程后，默认走最强档；ResolveLevel 会在
+	// AppContainer 不可用时显式降级并留下 reason，而不是静默退到 job。
+	DefaultLevel = LevelContainer
 	// FloorLevel 是安全底线：低于它的选择必须显式确认。
 	FloorLevel = LevelLowIL
 

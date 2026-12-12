@@ -81,6 +81,8 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 	if err != nil {
 		return outcome, err
 	}
+	// 搜索后端每轮读取一次：管理员改配置后下一轮生效。
+	executor.SetSearchConfig(loadSearchRuntimeConfig(ctx))
 
 	// **登记运行**：控制接口（approval/answer/interrupt）靠它找到这次运行。
 	registry := agent.DefaultRunRegistry()

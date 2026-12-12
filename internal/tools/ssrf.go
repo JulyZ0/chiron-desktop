@@ -200,6 +200,34 @@ func ValidateURL(raw string) string {
 	return ""
 }
 
+// ValidateAdminURL 校验管理员显式配置的外部服务地址。
+//
+// 与 ValidateURL 的差别：允许私有地址与任意端口——SearXNG 常跑在
+// 内网 8080/8888。这里只做语法与 scheme 校验；**只有管理员**能写入
+// 该地址（见 internal/api/search_settings.go），普通用户不可改。
+func ValidateAdminURL(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Sprintf("invalid url: %s", raw)
+	}
+	if _, ok := AllowedSchemes[parsed.Scheme]; !ok {
+		return fmt.Sprintf("blocked scheme: %s (only http/https allowed)", parsed.Scheme)
+	}
+	if parsed.Hostname() == "" {
+		return fmt.Sprintf("invalid url: %s", raw)
+	}
+	if parsed.User != nil {
+		return "url credentials are not allowed"
+	}
+	if rawPort := parsed.Port(); rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		if err != nil || port <= 0 || port > 65535 {
+			return fmt.Sprintf("invalid port: %s", rawPort)
+		}
+	}
+	return ""
+}
+
 // AssertSafeIP 校验一个 IP（连接时复查用）。
 //
 // 对应 assert_safe_ip。**这一步防的是 DNS rebinding**：

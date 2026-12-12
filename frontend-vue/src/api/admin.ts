@@ -537,6 +537,46 @@ export async function testMailConfig(to?: string): Promise<{ sent: boolean; to: 
   return data?.data
 }
 
+export interface AdminSearchConfig {
+  base_url: string
+  language: string
+  timeout_seconds: number
+  allow_private: boolean
+  provider: 'searxng' | 'duckduckgo'
+  configured: boolean
+  ddg_fallback: boolean
+}
+
+export interface SearchConfigPatch {
+  base_url: string
+  language: string
+  timeout_seconds: number
+  allow_private: boolean
+}
+
+export interface SearchProbeResult {
+  ok: boolean
+  result_count?: number
+  error?: string
+}
+
+export async function getSearchConfig(): Promise<AdminSearchConfig> {
+  const { data } = await api.get('/v1/system/web-search')
+  return data?.data
+}
+
+export async function saveSearchConfig(patch: SearchConfigPatch): Promise<AdminSearchConfig> {
+  const { data } = await api.put('/v1/system/web-search', patch)
+  return data?.data
+}
+
+export async function testSearchConfig(
+  patch?: Partial<SearchConfigPatch>,
+): Promise<{ provider: string; probe: SearchProbeResult }> {
+  const { data } = await api.post('/v1/system/web-search/test', patch ?? {})
+  return data?.data
+}
+
 export async function exportTenantData(): Promise<Blob> {
   const res = await api.get('/v1/admin/export', { responseType: 'blob' })
   return res.data

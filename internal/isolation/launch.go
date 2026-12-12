@@ -5,6 +5,7 @@ package isolation
 // 非 Windows 构建缺类型——哪怕那些路径在非 Windows 上永远不会被执行。
 // LaunchResult 是一次受限启动的结果。对应 win_launch.py:69 的 LaunchResult。
 type LaunchResult struct {
+	PID           int    `json:"pid"`
 	ExitCode      *int   `json:"exit_code"`
 	Stdout        string `json:"stdout"`
 	Stderr        string `json:"stderr"`
@@ -27,4 +28,10 @@ type LaunchOptions struct {
 	MaxOutput          int
 	TargetPID          int
 	ExpectCreationTime uint64
+	// JobLimits 非空时把子进程树挂进 Job Object：超时或正常结束都会杀掉
+	// 整个进程树，并把内存/CPU/进程数限制交给内核执行。
+	JobLimits *ResourceLimits
+	// Suspended 先以 CREATE_SUSPENDED 启动，挂完 Job 再 ResumeThread，
+	// 消除「进程已经跑起来、还没进 Job」的竞态窗口。
+	Suspended bool
 }

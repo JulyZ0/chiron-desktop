@@ -104,7 +104,7 @@ func ToolAuthorizeHandler(w http.ResponseWriter, r *http.Request) {
 		Allowed:              true,
 		Level:                level,
 		RequiresUserApproval: RequiresConfirmation(level, mode),
-		RequiresSecondCheck:  RequiresSecondCheck(level),
+		RequiresSecondCheck:  RequiresSecondCheckFor(body.ToolName, level),
 		Rollback:             ToolRollbackCapability(body.ToolName),
 	}
 

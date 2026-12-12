@@ -57,6 +57,15 @@ type Executor struct {
 	// （零分支、零额外分配）。注入逻辑由 api 层用 runtime.BuildOverlay/Apply
 	// 组装好后交进来——tools 不认识 overlay，也不需要认识。
 	RuntimeEnv RuntimeEnvProvider
+	// ripgrepExe 是探测到的 rg 可执行文件；空表示不可用，grep_files 回退内置扫描。
+	ripgrepExe string
+	// ripgrepRun 可注入（测试用）；nil 时使用 runRipgrep。
+	ripgrepRun ripgrepRunner
+	// searchCfg 是 web_search 的后端配置；零值表示默认（DuckDuckGo）。
+	searchCfg SearchConfig
+	// cua 是桌面自动化驱动；懒创建，由 cuaMu 保护。
+	cua   *CuaDriver
+	cuaMu sync.Mutex
 }
 
 // RuntimeEnvProvider 由上层提供运行时注入。
@@ -83,7 +92,11 @@ func NewExecutor(root string) (*Executor, error) {
 	}
 	// requireObservation=false：与 Python 的默认策略一致——
 	// 新建文件不需要先读，但「读过又被别人改了」仍然会被拦住。
-	return &Executor{Root: abs, guard: NewFSGuard("", "", false)}, nil
+	return &Executor{
+		Root:       abs,
+		guard:      NewFSGuard("", "", false),
+		ripgrepExe: findRipgrep(),
+	}, nil
 }
 
 // Execute 按工具名分发。
@@ -123,6 +136,10 @@ func (e *Executor) Execute(name string, args map[string]any) (map[string]any, er
 			intArg(args, "limit", ClampJobListLimit(0))), nil
 	case "todo_write":
 		return e.todoWrite(args)
+	case "computer_read":
+		return e.computerRead(args)
+	case "computer_act":
+		return e.computerAct(args)
 	case "web_search":
 		query := stringArg(args, "query", "")
 		if strings.TrimSpace(query) == "" {

@@ -7,6 +7,8 @@
 #   makensis（scoop install nsis）
 #   cmd/chiron-desktop/bin/chiron-desktop.exe（先跑 wails3 task build:release）
 #   PostgreSQL 二进制目录（见 -PGDir / CHIRON_PG_PACK_DIR；形如 pginstall，含 bin/share/lib）
+#   Redis 二进制目录（见 -RedisDir / CHIRON_REDIS_PACK_DIR；含 redis-server.exe）
+#   ripgrep 目录（见 -RgDir / CHIRON_RG_PACK_DIR；含 rg.exe，可由 fetch-web-deps.ps1 下载）
 #
 # 产物：<repo>/dist/Chiron-Desktop-Setup-<version>.exe
 #
@@ -18,6 +20,7 @@ param(
     [string]$Version = "",
     [string]$PGDir = $env:CHIRON_PG_PACK_DIR,
     [string]$RedisDir = "",
+    [string]$RgDir = $env:CHIRON_RG_PACK_DIR,
     [switch]$SkipFrontendCheck,
     # 纯 Go 验证包：不带 python-engine / python-runtime / uv（P7-5 第 3 步）
     [switch]$GoOnly
@@ -83,6 +86,13 @@ foreach ($rel in @('redis-server.exe', 'redis-cli.exe')) {
         Fail "Redis 目录不完整（缺 $rel）：$RedisDir"
     }
 }
+if (-not $RgDir) {
+    $RgDir = Join-Path $repoRoot 'tmp\web-deps\rg'
+}
+if (-not (Test-Path (Join-Path $RgDir 'rg.exe'))) {
+    Fail ("ripgrep 目录不完整（缺 rg.exe）：$RgDir。" +
+          "先跑 cmd/chiron-desktop/scripts/fetch-web-deps.ps1，或用 -RgDir / CHIRON_RG_PACK_DIR 指定。")
+}
 
 # ---------- 1.5 Python 侧排除（P7-5 收口） ----------
 #
@@ -137,13 +147,19 @@ foreach ($dir in $PythonSideDirs) {
 Write-Host "[package] 自检通过：载荷不含 $($PythonSideDirs -join ', ')" -ForegroundColor Green
 Sync-Tree $RedisDir (Join-Path $res 'redis')
 
-# 二进制契约：记录随包 PG/Redis 的 SHA256 与大小，运行时启动前校验。
-# 清单必须与 internal/shell/stack 的校验范围一致（PG 四件套 + Redis 两件）。
+# ripgrep 随包：grep_files 的快速路径；运行时探测不到时自动回退内置扫描。
+$binRes = Join-Path $res 'bin'
+New-Item -ItemType Directory -Force -Path $binRes | Out-Null
+Copy-Item (Join-Path $RgDir 'rg.exe') (Join-Path $binRes 'rg.exe') -Force
+Write-Host '[package] 已内置 ripgrep：resources\bin\rg.exe' -ForegroundColor Green
+
+# 二进制契约：记录随包 PG/Redis/ripgrep 的 SHA256 与大小，运行时启动前校验。
+# 清单必须与 internal/shell/stack 的校验范围一致（PG 四件套 + Redis 两件 + rg）。
 $lockFiles = @(
     'pg/bin/initdb.exe', 'pg/bin/postgres.exe', 'pg/bin/pg_ctl.exe', 'pg/bin/pg_isready.exe',
-    'redis/redis-server.exe', 'redis/redis-cli.exe'
+    'redis/redis-server.exe', 'redis/redis-cli.exe', 'bin/rg.exe'
 ) | Where-Object { Test-Path (Join-Path $res $_) }
-if (-not $lockFiles) { Fail '二进制契约：resources 下没有可记录的 PG/Redis 文件' }
+if (-not $lockFiles) { Fail '二进制契约：resources 下没有可记录的 PG/Redis/ripgrep 文件' }
 $lock = [ordered]@{ version = 1; files = [ordered]@{} }
 foreach ($rel in $lockFiles) {
     $path = Join-Path $res $rel

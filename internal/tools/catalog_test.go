@@ -111,8 +111,10 @@ func TestCatalogSizeAndShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("加载失败：%v", err)
 	}
-	if len(defs) != baseline.Count {
-		t.Fatalf("内置工具数量 %d ≠ 基线 %d", len(defs), baseline.Count)
+	// 历史基线是下限：Python 引擎移除后，Go 侧新增的原生工具
+	// （computer_read/computer_act）不在 AST 快照里，但同样属于内置目录。
+	if len(defs) < baseline.Count {
+		t.Fatalf("内置工具数量 %d < 基线 %d", len(defs), baseline.Count)
 	}
 	for _, def := range defs {
 		if def.Source != ToolSourceBuiltin {

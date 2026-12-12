@@ -76,6 +76,14 @@ var destructiveCommandRe = regexp.MustCompile(`(?i)(\brm\b|\brmdir\b|\bdel\b|\be
 var commandArgKeys = []string{"command", "cmd", "script", "code", "source"}
 
 func ToolLevelOf(name string, args map[string]any) ToolLevel {
+	// 桌面读写分开定级：读是外部能力；写虽然不改仓库文件，
+	// 但会移动真实鼠标键盘，二次确认由 RequiresSecondCheckFor 兜住。
+	switch name {
+	case "computer_read":
+		return ToolLevelExternal
+	case "computer_act":
+		return ToolLevelWrite
+	}
 	if commandTools[name] {
 		command := commandText(args)
 		if command == "" {
@@ -123,8 +131,20 @@ func RequiresConfirmation(level ToolLevel, mode string) bool {
 	}
 }
 
+// RequiresSecondCheck 判断某等级是否需要二次确认。
 func RequiresSecondCheck(level ToolLevel) bool {
 	return level == ToolLevelDelete || level == ToolLevelExternal
+}
+
+// RequiresSecondCheckFor 在等级之外考虑工具名。
+//
+// computer_act 定为 write（它不改仓库文件，也不该按 delete 处理），
+// 但它会移动真实鼠标/键盘，因此仍然要求二次确认。
+func RequiresSecondCheckFor(name string, level ToolLevel) bool {
+	if name == "computer_act" {
+		return true
+	}
+	return RequiresSecondCheck(level)
 }
 
 func ToolRollbackCapability(tool string) string {
