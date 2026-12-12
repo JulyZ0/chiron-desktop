@@ -51,6 +51,15 @@ var envAllowlist = []string{
 	"TEMP", "TMP", "HOME", "USERPROFILE",
 }
 
+// envAllowlistSet 是 envAllowlist 的预计算集合，避免每次构造沙箱环境都重建 map。
+var envAllowlistSet = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(envAllowlist))
+	for _, key := range envAllowlist {
+		m[key] = struct{}{}
+	}
+	return m
+}()
+
 // pythonInjectionKeys 是必须剔除的 Python 环境注入点。
 //
 // 对应 sandboxed_env 里的三次 pop。PYTHONPATH 能让子进程加载任意目录的模块，
@@ -209,14 +218,9 @@ type EnvOptions struct {
 // 第 2 步与第 3 步是安全边界：前者能加载任意模块绕过沙箱，
 // 后者能让子进程直连外网绕过网络策略。
 func SandboxedEnv(opts EnvOptions) map[string]string {
-	allowed := make(map[string]struct{}, len(envAllowlist))
-	for _, key := range envAllowlist {
-		allowed[key] = struct{}{}
-	}
-
 	env := make(map[string]string, len(envAllowlist)+4)
 	for key, value := range opts.BaseEnv {
-		if _, ok := allowed[key]; ok {
+		if _, ok := envAllowlistSet[key]; ok {
 			env[key] = value
 		}
 	}
