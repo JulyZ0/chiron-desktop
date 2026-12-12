@@ -429,6 +429,19 @@ func (r *fakeReader) read(path string) (string, error) {
 	if text, exists := r.contents[path]; exists {
 		return text, nil
 	}
+	// 测试用 t.TempDir() 的原始写法登记内容，Loader 内部会把目录解析成
+	// 真实路径（Windows 8.3 短名会展开成长名）。两种写法都要能命中：
+	// 逐个 key 解析后与请求路径比较。
+	for key, text := range r.contents {
+		if resolved, err := resolvePath(key); err == nil && resolved == path {
+			return text, nil
+		}
+	}
+	for key, err := range r.errors {
+		if resolved, rerr := resolvePath(key); rerr == nil && resolved == path {
+			return "", err
+		}
+	}
 	return "", os.ErrNotExist
 }
 

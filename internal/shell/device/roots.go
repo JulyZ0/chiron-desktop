@@ -269,7 +269,14 @@ func (s *rootStore) loadLocked() []approvedRootEntry {
 			s.log("warn", "批准根文件里有非法条目，已忽略："+item.Root)
 			continue
 		}
-		s.roots = append(s.roots, approvedRootEntry{Root: item.Root, AddedAt: item.AddedAt})
+		// **落盘条目也要规范化**：旧版本或手工编辑可能留下 8.3 短名/
+		// 符号链接形式。白名单后续按字符串前缀比较，存短名会让合法
+		// 路径匹配不上。
+		canonical := canonicalizeDir(item.Root)
+		if canonical == "" {
+			continue
+		}
+		s.roots = append(s.roots, approvedRootEntry{Root: canonical, AddedAt: item.AddedAt})
 	}
 	return s.roots
 }

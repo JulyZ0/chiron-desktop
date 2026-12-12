@@ -708,6 +708,9 @@ func (s *WriteScheduler) TryClaimWritePaths(paths WritePathSet) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 与 TryAcquire/ReserveParentWrite 保持同一套规范化；否则调用方传
+	// 8.3 短名时，前缀比较会把同一文件当成两个位置而漏判冲突。
+	paths = s.fillRoot(paths)
 	return s.state.ConflictWithOthersLocked(0, paths)
 }
 
