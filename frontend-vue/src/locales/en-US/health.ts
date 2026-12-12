@@ -20,7 +20,6 @@ export default {
   item_tables: 'Required tables',
   item_knowledge: 'Knowledge service',
   item_checkpoints: 'Checkpoint protection',
-  item_deps: 'Python dependencies',
   item_models: 'Model configuration',
   item_pricing: 'Price coverage',
 

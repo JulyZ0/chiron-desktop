@@ -40,6 +40,7 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   BulbOutlined,
+  DeploymentUnitOutlined,
 
   MailOutlined,
 } from '@ant-design/icons-vue'
@@ -114,6 +115,7 @@ const menuGroups = computed(() => [
     key: 'g-system', label: t('common.system'),
     children: [
       { key: '/admin/settings', label: t('settings.system_settings'), icon: () => h(SettingOutlined) },
+      { key: '/admin/shadows', label: t('admin.shadow_runtime.page_title'), icon: () => h(DeploymentUnitOutlined) },
       { key: '/admin/datastores', platformOwnerOnly: true, label: t('common.data_storage'), icon: () => h(DatabaseOutlined) },
       { key: '/admin/diagnostics', platformOwnerOnly: true, label: t('admin.diagnostics'), icon: () => h(MedicineBoxOutlined) },
       { key: '/admin/service', label: t('admin.service.page_title'), icon: () => h(CloudServerOutlined) },

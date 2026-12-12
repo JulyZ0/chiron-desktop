@@ -20,7 +20,6 @@ export default {
   item_tables: '必需数据表',
   item_knowledge: '知识库服务',
   item_checkpoints: '检查点保护',
-  item_deps: 'Python 依赖',
   item_models: '模型配置',
   item_pricing: '价格覆盖率',
 

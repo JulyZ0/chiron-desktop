@@ -353,18 +353,40 @@ func (v accountVerifier) verify(account, password string) accountVerifyOutcome {
 	return accountVerifyOutcome{Reason: "error", Message: "验证未通过"}
 }
 
+// accountVerifyEnv 在完整父进程环境上追加校验参数。
+//
+// **不能只给 SystemRoot/PATH**：PowerShell 的 Add-Type 需要 %TEMP% 编译
+// C# 类型；缺了它会把临时文件写到 %SystemRoot%（普通用户无写权限），
+// 在 `$ErrorActionPreference='Stop'` 下脚本直接终止，调用方看到的就是
+// 「验证执行异常」。源实现 account-verify.cjs 用 spawn 的 inherit 环境，
+// 这里必须保持一致。
+func accountVerifyEnv(parts accountParts) []string {
+	parent := os.Environ()
+	env := make([]string, 0, len(parent)+3)
+	for _, kv := range parent {
+		key := kv
+		if i := strings.IndexByte(kv, '='); i >= 0 {
+			key = kv[:i]
+		}
+		switch strings.ToUpper(key) {
+		case "CHIRON_VERIFY_USER", "CHIRON_VERIFY_DOMAIN":
+			continue
+		}
+		env = append(env, kv)
+	}
+	if os.Getenv("SystemRoot") == "" {
+		env = append(env, `SystemRoot=C:\Windows`)
+	}
+	env = append(env,
+		"CHIRON_VERIFY_USER="+parts.User,
+		"CHIRON_VERIFY_DOMAIN="+parts.Domain,
+	)
+	return env
+}
+
 // runAccountVerify 对应 account-verify.cjs runVerify：密码走 stdin，结果按 Verify=/Code= 解析。
 func runAccountVerify(parts accountParts, password string) (*logonVerdict, error) {
-	systemRoot := os.Getenv("SystemRoot")
-	if systemRoot == "" {
-		systemRoot = `C:\Windows`
-	}
-	env := []string{
-		"SystemRoot=" + systemRoot,
-		"PATH=" + os.Getenv("PATH"),
-		"CHIRON_VERIFY_USER=" + parts.User,
-		"CHIRON_VERIFY_DOMAIN=" + parts.Domain,
-	}
+	env := accountVerifyEnv(parts)
 	out, err := runEncodedPowerShell(accountVerifyScript(), password+"\n", accountVerifyTimeout, env)
 	if err != nil {
 		return nil, err

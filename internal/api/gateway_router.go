@@ -302,7 +302,7 @@ func NewGatewayRouter(
 	uploadHandler := NewUploadHandler(authenticator, cfg.StorageRoot, fileStore)
 	uploadHandler.RegisterRoutes(mux, authMW, rlMW)
 
-	mux.Handle("GET /v1/models", authMW(rlMW(http.HandlerFunc(ListUserModels))))
+	mux.Handle("GET /v1/models", authMW(rlMW(ListUserModels(cfg.AppSecret))))
 
 	onboardingHandler := NewOnboardingHandler()
 

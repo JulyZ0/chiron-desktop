@@ -20,7 +20,6 @@ export default {
   item_tables: 'الجداول المطلوبة',
   item_knowledge: 'خدمة المعرفة',
   item_checkpoints: 'حماية نقاط الحفظ',
-  item_deps: 'اعتماديات Python',
   item_models: 'إعداد النموذج',
   item_pricing: 'تغطية الأسعار',
 

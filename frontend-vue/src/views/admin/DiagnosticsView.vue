@@ -217,7 +217,6 @@ const SUMMARY_KEY: Record<string, string> = {
   tables: 'admin.diag_sum_key_tables',
   knowledge: 'admin.diag_sum_key_knowledge',
   checkpoints: 'admin.diag_sum_key_checkpoints',
-  deps: 'admin.diag_sum_key_deps',
 }
 
 const breakers = ref<GatewayBreaker[]>([])

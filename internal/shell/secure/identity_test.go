@@ -201,6 +201,30 @@ func TestAccountVerifyScript(t *testing.T) {
 	}
 }
 
+// TestAccountVerifyEnvKeepsParentEnvironment 覆盖子进程环境：
+// 必须继承父进程（尤其 TEMP，Add-Type 编译 C# 要用），只覆盖校验相关变量。
+func TestAccountVerifyEnvKeepsParentEnvironment(t *testing.T) {
+	t.Setenv("CHIRON_VERIFY_USER", "stale")
+	t.Setenv("CHIRON_TEST_MARKER", "keep-me")
+	env := accountVerifyEnv(accountParts{User: "alice", Domain: "WORKGROUP"})
+	counts := map[string]int{}
+	values := map[string]string{}
+	for _, kv := range env {
+		key, value, _ := strings.Cut(kv, "=")
+		counts[key]++
+		values[key] = value
+	}
+	if values["CHIRON_TEST_MARKER"] != "keep-me" {
+		t.Fatal("必须继承父进程环境（TEMP 等 Add-Type 依赖的变量）")
+	}
+	if counts["CHIRON_VERIFY_USER"] != 1 || values["CHIRON_VERIFY_USER"] != "alice" {
+		t.Fatalf("CHIRON_VERIFY_USER 应只出现一次且为新值：%d/%q", counts["CHIRON_VERIFY_USER"], values["CHIRON_VERIFY_USER"])
+	}
+	if values["CHIRON_VERIFY_DOMAIN"] != "WORKGROUP" {
+		t.Fatalf("CHIRON_VERIFY_DOMAIN = %q", values["CHIRON_VERIFY_DOMAIN"])
+	}
+}
+
 // TestEncodePowerShellCommand 覆盖 -EncodedCommand 的编码（UTF-16LE + base64）。
 func TestEncodePowerShellCommand(t *testing.T) {
 	if runtime.GOOS != "windows" {

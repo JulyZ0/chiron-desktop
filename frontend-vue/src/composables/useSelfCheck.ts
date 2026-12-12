@@ -16,7 +16,6 @@ export type SelfCheckKey =
   | 'tables'
   | 'knowledge'
   | 'checkpoints'
-  | 'deps'
   | 'models'
   | 'pricing'
 
@@ -41,7 +40,6 @@ export const SELF_CHECK_FIX_PATHS: Record<SelfCheckKey, string | null> = {
   tables: null,
   knowledge: '/knowledge/settings',
   checkpoints: null,
-  deps: '/admin/deps',
   models: '/models',
   pricing: '/billing',
 }
@@ -51,7 +49,6 @@ export const SELF_CHECK_SUMMARY_KEYS: readonly SelfCheckKey[] = [
   'tables',
   'knowledge',
   'checkpoints',
-  'deps',
 ]
 
 const PRICE_COVERAGE_URL = '/v1/admin/billing/price-coverage'

@@ -15,6 +15,8 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/gateway"
+	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
 const (
@@ -34,41 +36,71 @@ type llmKeysetProvider struct {
 	Key  string
 }
 
-func keysetActiveProviders(ctx context.Context) []llmKeysetProvider {
-	if db.Redis == nil {
+// decryptProviderKey 把库里的密钥材料还原成可发给上游的明文。
+//
+// 存量数据可能是 v1（APP_SECRET 派生）或 v2（KMS 信封）密文，也可能是历史
+// 遗留的明文；没有密文前缀的按明文处理，与引擎 KeyRing.decodeKey 保持一致。
+func decryptProviderKey(store *settings.Store, encrypted string) (string, error) {
+	encrypted = strings.TrimSpace(encrypted)
+	if encrypted == "" {
+		return "", fmt.Errorf("empty provider key")
+	}
+	if !strings.HasPrefix(encrypted, gateway.CipherVersionV1) &&
+		!strings.HasPrefix(encrypted, gateway.CipherVersionV2) {
+		return encrypted, nil
+	}
+	if store == nil {
+		return "", settings.ErrEncryptedKeyNotFound
+	}
+	return store.DecryptString(encrypted)
+}
+
+// activeProviderKeys 返回每个 provider 的一把可用明文 key。
+//
+// 权威数据在 PostgreSQL：Redis 的 llm:keys:<provider> 只是引擎的运行时镜像，
+// 且镜像里存的是密文（见 syncProviderKeyset）。模型发现属于管理/配置路径，
+// 这里直接读库并解密——既不依赖 Redis 是否可用，也不会把密文当成 Bearer token
+// 发给上游（那会稳定拿到 401，看起来就像"发现不了任何模型"）。
+func activeProviderKeys(ctx context.Context, appSecret string) []llmKeysetProvider {
+	if db.Pool == nil {
 		return nil
 	}
-	out := []llmKeysetProvider{}
-	prefix := db.RedisKey("llm:keys:")
-	keys, err := db.Redis.ScanAll(ctx, prefix+"*", 100)
+	rows, err := db.Pool.Query(ctx,
+		`SELECT provider, encrypted_key FROM llm_provider_keys
+		 WHERE status = 'active'
+		 ORDER BY provider, created_at, key_hash`)
 	if err != nil {
-		slog.Debug("llm keyset scan failed", "error", err)
-		return out
+		slog.Warn("model discovery: list provider keys failed", "error", err)
+		return nil
 	}
-	for _, k := range keys {
-		provider := strings.TrimPrefix(k, prefix)
-		if provider == "" || provider == "ver" {
+	defer rows.Close()
+
+	var store *settings.Store
+	out := []llmKeysetProvider{}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var provider, encrypted string
+		if rows.Scan(&provider, &encrypted) != nil {
 			continue
 		}
-		pairs, err := db.HashAll(ctx, db.Redis, k)
+		provider = strings.ToLower(strings.TrimSpace(provider))
+		// 每个 provider 一把 key 足够探测模型列表；前一把解不开时继续试下一把。
+		if provider == "" || seen[provider] {
+			continue
+		}
+		if store == nil {
+			store = settings.New(db.Pool, appSecret)
+		}
+		plain, err := decryptProviderKey(store, encrypted)
 		if err != nil {
-			slog.Debug("llm keyset hash read failed", "provider", provider, "error", err)
+			slog.Warn("model discovery: provider key decrypt failed", "provider", provider, "error", err)
 			continue
 		}
-		for _, payload := range pairs {
-			var item struct {
-				K string `json:"k"`
-				S string `json:"s"`
-			}
-			if json.Unmarshal([]byte(payload), &item) != nil || item.K == "" {
-				continue
-			}
-			if item.S != "" && item.S != "active" {
-				continue
-			}
-			out = append(out, llmKeysetProvider{Name: provider, Key: item.K})
-			break
-		}
+		seen[provider] = true
+		out = append(out, llmKeysetProvider{Name: provider, Key: plain})
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("model discovery: read provider keys failed", "error", err)
 	}
 	return out
 }
@@ -344,7 +376,7 @@ func inferContextWindow(modelID string) int {
 	return 0
 }
 
-func ListModelsForUser(w http.ResponseWriter, r *http.Request) {
+func ListModelsForUser(w http.ResponseWriter, r *http.Request, appSecret string) {
 	ctx := r.Context()
 	pool := db.ReadPool()
 	if pool == nil {
@@ -352,7 +384,7 @@ func ListModelsForUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	for _, p := range keysetActiveProviders(ctx) {
+	for _, p := range activeProviderKeys(ctx, appSecret) {
 		if modelsRecentlySynced(p.Name) {
 			continue
 		}

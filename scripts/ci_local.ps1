@@ -14,11 +14,10 @@
 #   powershell -NoProfile -File scripts/ci_local.ps1 -SkipWails     # 跳过耗时最长的构建
 #   powershell -NoProfile -File scripts/ci_local.ps1 -Only go,docs  # 只跑指定分组
 #
-# 分组：go / frontend / docs / wails
-#   runtime 分组已随 Python 运行时组件一起移除。
+# 分组：go / frontend / docs / runtime / wails
 
 param(
-    [string[]]$Only = @('go', 'frontend', 'docs', 'wails'),
+    [string[]]$Only = @('go', 'frontend', 'docs', 'runtime', 'wails'),
     [switch]$SkipWails
 )
 
@@ -142,6 +141,11 @@ if ($Only -contains 'docs') {
     Invoke-Step docs '文档链接' { go run ./cmd/chiron-check doclinks }
     Invoke-Step docs '文本编码（UTF-8/BOM/U+FFFD）' { go run ./cmd/chiron-check encoding }
     Invoke-Step docs 'Python 运行时残留' { go run ./cmd/chiron-check pyrefs }
+}
+
+# ── runtime（release.yml 的 runtime-assets job）────────────────────
+if ($Only -contains 'runtime') {
+    Invoke-Step runtime '运行时索引工具单测' { go test ./cmd/runtime-index -count=1 }
 }
 
 # ── wails（release.yml 的构建段）───────────────────────────────────

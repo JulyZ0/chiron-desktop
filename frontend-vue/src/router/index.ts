@@ -204,6 +204,12 @@ const routes = [
         component: () => import('../views/admin/SettingsView.vue'),
         meta: { title: t('settings.system_settings') },
       },
+      {
+        path: 'shadows',
+        name: 'AdminShadowRuntime',
+        component: () => import('../views/admin/ShadowRuntimeView.vue'),
+        meta: { title: t('admin.shadow_runtime.page_title') },
+      },
       { path: 'engine-env', redirect: { path: '/admin/settings' } },
       {
         path: 'shares',

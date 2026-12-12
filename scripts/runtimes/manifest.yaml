@@ -3,74 +3,95 @@
 # 仓库里只放"从哪来、要哪个版本"，**不放二进制**：二进制在 Release 附件上。
 # 这样发布可复现（URL 与版本都固定），也不会让仓库变大。
 #
-# 重要：这里**不写 sha256**。校验值由发布流水线在下载后计算并写进
-# `runtimes/index.json`（`scripts/build_runtime_index.py` 负责）。
+# 重要：这里**不写 sha256**。校验值由发布流水线
+# （`cmd/runtime-index`）在下载后计算并写进 `runtimes/index.json`。
 # 手抄一个 64 位哈希，抄错一个字符就会让全线校验失败，且很难发现原因。
 schema: 1
 
-# 附件命名规范（见 docs/plans.md §7.1）：
+# 附件命名规范（见 docs/release.md）：
 #   runtimes/index.json
 #   runtimes/<kind>/<file>
-# 核对状态（2026-12-11）：
-#   node 22.11.0  —— ✅ URL 有效，官方 SHASUMS256 里 win-x64.zip 的
-#                     sha256 = 905373a059aecaf7f48c1ce10ffbd5334457ca00f678747f19db5ea7d256c236
-#                     （仍以流水线算出的为准；这里留作人工比对）
-#   其余条目      —— ⚠️ 未在线核对：本机到 api.github.com 不通，只有 nodejs.org 可访问。
-#                     发布 job 是 fail-closed（下载失败即整步失败），所以写错的 URL
-#                     会在第一次开 PUBLISH_RUNTIMES 时暴露，不会静默发布坏附件。
+#
+# 版本核对状态（2026-12-12，全部 HEAD 200）：
+#   node   26.15.0        官方 win-x64 zip（LTS）
+#   jdk    25.0.5.1+2     Temurin 25（LTS）
+#   python 3.15.3+20261211 python-build-standalone install_only（上游 tar.gz，发布时转 zip）
+#   uv     0.13.15
+#   go     1.27.5         官方 windows-amd64 zip
+#   dotnet 10.0.16        官方 Runtime win-x64 zip（LTS）
+#   pnpm   9.12.3         组件；pnpm 12 起不再发布独立 exe，组件停在最后一个 exe 版本
 runtimes:
   - kind: node
-    version: "22.11.0"
+    version: "26.15.0"
     platform: windows-x86_64
-    # 官方 win-x64 zip：解包后顶层目录是 node-v22.11.0-win-x64
-    source: https://nodejs.org/dist/v22.11.0/node-v22.11.0-win-x64.zip
-    file: runtimes/node/node-v22.11.0-win-x64.zip
-    root: node-v22.11.0-win-x64
+    # 官方 win-x64 zip：解包后顶层目录是 node-v26.15.0-win-x64
+    source: https://nodejs.org/dist/v26.15.0/node-v26.15.0-win-x64.zip
+    file: runtimes/node/node-v26.15.0-win-x64.zip
+    root: node-v26.15.0-win-x64
     entry: node.exe
     path_dirs: ["."]
     lts: true
 
   - kind: jdk
-    version: "21.0.5+11"
+    version: "25.0.5.1+2"
     platform: windows-x86_64
-    # Temurin 的 win-x64 zip：解包后顶层目录是 jdk-21.0.5+11
-    source: https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.5%2B11/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip
-    file: runtimes/jdk/OpenJDK21U-jdk_x64_windows_hotspot_21.0.5_11.zip
-    root: jdk-21.0.5+11
+    # Temurin 的 win-x64 zip：解包后顶层目录是 jdk-25.0.5.1+2
+    source: https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip
+    file: runtimes/jdk/OpenJDK25U-jdk_x64_windows_hotspot_25.0.5.1_2.zip
+    root: jdk-25.0.5.1+2
     entry: bin/java.exe
     path_dirs: ["bin"]
     # JAVA_HOME 由注入层按 root 展开（`{root}` 占位）
     env: {JAVA_HOME: "{root}"}
 
   - kind: python
-    version: "3.12.9"
+    version: "3.15.3"
     platform: windows-x86_64
-    # python-build-standalone 提供 install_only 包；zip 版本可直接用。
-    # 若上游只有 tar.gz，流水线会先转成 zip（见 release.yml）。
-    source: https://github.com/astral-sh/python-build-standalone/releases/download/20241206/cpython-3.12.9+20241206-x86_64-pc-windows-msvc-install_only.tar.gz
-    file: runtimes/python/cpython-3.12.9-windows-x86_64-none.zip
+    # python-build-standalone 提供 install_only 包；上游只有 tar.gz，
+    # 发布流水线会转成 zip（`cmd/runtime-index`）。
+    source: https://github.com/astral-sh/python-build-standalone/releases/download/20261211/cpython-3.15.3+20261211-x86_64-pc-windows-msvc-install_only.tar.gz
+    file: runtimes/python/cpython-3.15.3-windows-x86_64-none.zip
     root: python
     entry: python.exe
     path_dirs: [".", "Scripts"]
-    # 注意：install_only 包的顶层目录是 `python/`，
-    # 与旧的 `cpython-3.12.9-...` 不同——SplitLegacyEntry 兼容两种。
+    # 注意：install_only 包的顶层目录是 `python/`。
 
   - kind: uv
-    version: "0.5.14"
+    version: "0.13.15"
     platform: windows-x86_64
-    source: https://github.com/astral-sh/uv/releases/download/0.5.14/uv-x86_64-pc-windows-msvc.zip
+    source: https://github.com/astral-sh/uv/releases/download/0.13.15/uv-x86_64-pc-windows-msvc.zip
     file: runtimes/uv/uv-x86_64-pc-windows-msvc.zip
     root: ""
     entry: uv.exe
     path_dirs: ["."]
 
-# 子组件：与运行时同一份清单，靠 name 区分（见 docs/plans.md §5.11）
+  # 常见语言运行时：Go（官方 zip，解包后顶层是 go/）
+  - kind: go
+    version: "1.27.5"
+    platform: windows-x86_64
+    source: https://go.dev/dl/go1.27.5.windows-amd64.zip
+    file: runtimes/go/go1.27.5.windows-amd64.zip
+    root: go
+    entry: bin/go.exe
+    path_dirs: ["bin"]
+    env: {GOROOT: "{root}"}
+
+  # 常见语言运行时：.NET（官方 Runtime zip，文件直接在顶层）
+  - kind: dotnet
+    version: "10.0.16"
+    platform: windows-x86_64
+    source: https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip
+    file: runtimes/dotnet/dotnet-runtime-10.0.16-win-x64.zip
+    root: ""
+    entry: dotnet.exe
+    path_dirs: ["."]
+
+# 子组件：与运行时同一份清单，靠 name 区分（见 docs/release.md）
 components:
   - name: pnpm
     kind: node
     version: "9.12.3"
-    # pnpm 官方发布的是单文件 exe（win 用 .exe），不是 zip。
-    # 这里用 npm registry 的 tarball 会引入 tar 解包；为保持"只支持 zip"，
+    # pnpm 官方发布的是单文件 exe（win 用 .exe），不是 zip；
     # 发布流水线把它包成 zip（文件名见 file）。
     source: https://github.com/pnpm/pnpm/releases/download/v9.12.3/pnpm-win-x64.exe
     file: runtimes/components/pnpm/pnpm-9.12.3-win-x64.zip

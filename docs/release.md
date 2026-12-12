@@ -42,7 +42,10 @@ git push origin main --tags
 ```
 
 推送 tag 后 `.github/workflows/release.yml` 会自动构建 exe、生成 Release、
-上传资产。
+上传资产。`runtime-assets` job 随后按 `scripts/runtimes/manifest.yaml` 下载
+官方正式版运行时（Python / Node / JDK / Go / .NET / uv，以及 pnpm 组件），
+生成 `runtimes/index.json`（含 sha256 与 size_bytes）并作为同一 Release 的附件上传。
+默认开启；上游临时不可用时设仓库变量 `PUBLISH_RUNTIMES=false` 跳过。
 
 ## 3. 产物构成
 
@@ -50,6 +53,8 @@ git push origin main --tags
 |---|---|---|
 | `chiron-desktop.exe`（发布构建） | — | Wails 壳 + `go:embed` 的前端 |
 | `Chiron-Desktop-Setup-<版本>.exe` | 以实际构建为准 | 纯 Go 载荷，不含 Python 运行时与本地知识库服务 |
+| `runtimes/index.json` | 几 KB | 运行时清单：版本、sha256、size_bytes、相对路径 |
+| `runtimes/<kind>/*.zip` | 数十 MB/项 | Python / Node / JDK / Go / .NET / uv / pnpm 压缩包 |
 
 安装包载荷（始终为纯 Go）：
 
@@ -71,6 +76,7 @@ binaries.lock.json  随包 PG/Redis 的 SHA256 契约，启动前校验
 | 空库能建起来 | 用空库启动，看日志 `schema bootstrapped from static SQL` → `required tables verified` |
 | 核心接口可用 | `/health` 200、`/v1/kb` 200、`/v1/tools` 200、未实现路径 503 |
 | 版本号一致 | Release 名 = tag；安装包文件名里的日期对应本次构建 |
+| 运行时附件完整 | `runtimes/index.json` 每条都有 64 位 `sha256` 与非零 `size_bytes`；本地可跑 `go test ./cmd/runtime-index` |
 
 ## 5. 回滚
 

@@ -240,18 +240,82 @@ jobs:
             聊天、工具、检查点、目标续跑、子代理、内置 PG/Redis 全部可用；
             **知识库检索需要在设置中配置外部 pageindex-service**。
 
-            ## 运行时附件（按需下载）
+            ## 运行时附件（随 Release 发布）
 
-            安装包**不内置** Python / Node / JDK。它们作为本 Release 的附件单独提供，
-            由客户端按需下载（见 `docs/plans.md`）。附件是否存在取决于发布时
-            是否开启 `PUBLISH_RUNTIMES` 仓库变量：
+            安装包**不内置**语言运行时。Python / Node / JDK / Go / .NET / uv
+            （以及 pnpm 组件）作为本 Release 的附件单独提供：
 
             - `runtimes/index.json`：清单（版本 + sha256 + 相对路径）
             - `runtimes/<kind>/…`：各运行时压缩包
 
-            上线前请确认 `index.json` 里每条都有 `sha256` 与 `size_bytes`——
-            客户端会**强制校验**，缺字段等于装不上。
+            附件由 `cmd/runtime-index` 按 `scripts/runtimes/manifest.yaml` 下载、
+            校验并生成，默认随 Release 发布；上游临时不可用时可设仓库变量
+            `PUBLISH_RUNTIMES=false` 跳过（产品安装包不受影响）。
+
+            `index.json` 每条都带 `sha256` 与 `size_bytes`——客户端会**强制校验**。
 
             ## 变更
 
             见仓库中的 `CHANGELOG.md`。该版本的主题见对应条目。
+
+  # 运行时附件：按 scripts/runtimes/manifest.yaml 下载官方正式版运行时，
+  # 生成 runtimes/index.json 并随 Release 发布。
+  #
+  # 默认执行；上游偶发限流/改版时可设仓库变量 PUBLISH_RUNTIMES=false 跳过，
+  # 不阻断产品安装包发布。
+  runtime-assets:
+    name: 运行时附件（windows/amd64）
+    if: vars.PUBLISH_RUNTIMES != 'false'
+    needs: release
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          check-latest: true
+          cache: true
+
+      - name: 下载运行时并生成 index.json
+        shell: pwsh
+        run: |
+          $base = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          go run ./cmd/runtime-index `
+            -manifest scripts/runtimes/manifest.yaml `
+            -fetch `
+            -vendor-dir dist/runtime-assets `
+            -out dist/runtimes/index.json `
+            -base-url $base
+          if (-not (Test-Path 'dist/runtimes/index.json')) {
+            Write-Host "::error::index.json 未生成"
+            exit 1
+          }
+
+      - name: 校验 index.json 完整性
+        shell: pwsh
+        run: |
+          # 客户端会强制校验 sha256/size_bytes：缺字段等于装不上，所以这里先拦。
+          $json = Get-Content dist/runtimes/index.json -Raw | ConvertFrom-Json
+          $bad = @()
+          foreach ($item in $json.runtimes) {
+            $name = if ($item.name) { $item.name } else { $item.kind }
+            if (-not $item.sha256 -or $item.sha256.Length -ne 64) { $bad += "$name $($item.version): sha256" }
+            if (-not $item.size_bytes -or $item.size_bytes -le 0) { $bad += "$name $($item.version): size_bytes" }
+            if (-not $item.file) { $bad += "$name $($item.version): file" }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Host "::error::index.json 不完整：$($bad -join '; ')"
+            exit 1
+          }
+          Write-Host "index.json 校验通过（$($json.runtimes.Count) 条）"
+
+      - name: 上传运行时附件到 Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: |
+            dist/runtimes/index.json
+            dist/runtime-assets/runtimes/**/*

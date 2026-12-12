@@ -336,6 +336,8 @@ func (h *AdminHandler) DeleteModel(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]string{"status": "deleted"})
 }
 
-func ListUserModels(w http.ResponseWriter, r *http.Request) {
-	ListModelsForUser(w, r)
+func ListUserModels(appSecret string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ListModelsForUser(w, r, appSecret)
+	}
 }
