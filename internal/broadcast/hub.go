@@ -203,8 +203,7 @@ func (h *Hub) fanoutLocal(event Event) {
 			case slowSubSem <- struct{}{}:
 				go func(c chan Event) {
 					defer func() {
-						if r := recover(); r != nil {
-						}
+						_ = recover()
 						<-slowSubSem
 					}()
 					timer := time.NewTimer(3 * time.Second)
@@ -412,7 +411,7 @@ func (h *Hub) redisListener() {
 func (h *Hub) Close() {
 	h.BeginDrain()
 	if h.pubsub != nil {
-		h.pubsub.Close()
+		_ = h.pubsub.Close()
 	}
 	h.mu.Lock()
 	if h.closed {

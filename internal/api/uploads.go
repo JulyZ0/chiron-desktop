@@ -317,7 +317,7 @@ func (h *UploadHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		logAndRespond(w, err, http.StatusInternalServerError, "merge chunks failed")
 		return
 	}
-	defer stream.Close()
+	defer func() { _ = stream.Close() }()
 
 	var fileURL string
 	var assetID string

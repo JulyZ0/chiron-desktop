@@ -239,7 +239,7 @@ func TestTopLevelGroup(t *testing.T) {
 
 // **空串桶排在最前**。
 func TestTopLevelGroupEmptySortsFirst(t *testing.T) {
-	if !("" < "a") {
+	if "" >= "a" {
 		t.Fatal("空串应排在最前")
 	}
 }

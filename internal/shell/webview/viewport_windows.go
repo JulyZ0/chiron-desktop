@@ -68,7 +68,7 @@ func clientOrigin(hwnd uintptr) ([2]int, bool) {
 		return zero, false
 	}
 	var pt pointT
-	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+	_, _, _ = procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
 	return [2]int{int(pt.X), int(pt.Y)}, true
 }
 
@@ -190,9 +190,9 @@ func (v *wailsViewport) Attach() error {
 		return errors.New("browser view window has no native handle")
 	}
 	if parent, _, _ := procGetParent.Call(viewHWND); parent != mainHWND {
-		procSetParent.Call(viewHWND, mainHWND)
+		_, _, _ = procSetParent.Call(viewHWND, mainHWND)
 		style := windowStyle(viewHWND)
-		procSetWindowLong.Call(viewHWND, gwlStyle, style|wsChild&^wsPopup)
+		_, _, _ = procSetWindowLong.Call(viewHWND, gwlStyle, style|wsChild&^wsPopup)
 	}
 	window.Show()
 	v.mu.Lock()
@@ -211,9 +211,9 @@ func (v *wailsViewport) Detach() error {
 	}
 	viewHWND := hwndOf(window)
 	if viewHWND != 0 {
-		procSetParent.Call(viewHWND, 0)
+		_, _, _ = procSetParent.Call(viewHWND, 0)
 		style := windowStyle(viewHWND)
-		procSetWindowLong.Call(viewHWND, gwlStyle, style&^wsChild|wsPopup)
+		_, _, _ = procSetWindowLong.Call(viewHWND, gwlStyle, style&^wsChild|wsPopup)
 	}
 	window.Hide()
 	v.mu.Lock()
@@ -246,7 +246,7 @@ func (v *wailsViewport) SetBounds(bounds PhysicalRect) {
 			y += origin[1]
 		}
 	}
-	procMoveWindow.Call(viewHWND, uintptr(x), uintptr(y),
+	_, _, _ = procMoveWindow.Call(viewHWND, uintptr(x), uintptr(y),
 		uintptr(maxInt(bounds.Width, 1)), uintptr(maxInt(bounds.Height, 1)), 1)
 }
 

@@ -81,13 +81,7 @@ func (s *Service) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result := s.Execute(r.Context(), ExecRequest{
-		Command:        body.Command,
-		TenantID:       body.TenantID,
-		UserID:         body.UserID,
-		SessionID:      body.SessionID,
-		TimeoutSeconds: body.TimeoutSeconds,
-	})
+	result := s.Execute(r.Context(), ExecRequest(body))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"stdout":    result.Stdout,
 		"stderr":    result.Stderr,

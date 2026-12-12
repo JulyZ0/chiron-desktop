@@ -200,7 +200,7 @@ func StartDeviceFSRouting(ctx context.Context, rdb db.RedisClient) {
 func (h *deviceHub) subscribeRequests(ctx context.Context) {
 	ch := db.RedisKey("device:fs:req:") + h.instanceID
 	ps := h.rdb.Subscribe(ctx, ch)
-	defer ps.Close()
+	defer func() { _ = ps.Close() }()
 	for {
 		select {
 		case <-ctx.Done():
@@ -217,7 +217,7 @@ func (h *deviceHub) subscribeRequests(ctx context.Context) {
 func (h *deviceHub) subscribeResponses(ctx context.Context) {
 	ch := db.RedisKey("device:fs:resp:") + h.instanceID
 	ps := h.rdb.Subscribe(ctx, ch)
-	defer ps.Close()
+	defer func() { _ = ps.Close() }()
 	for {
 		select {
 		case <-ctx.Done():
@@ -581,7 +581,7 @@ func DeviceFSHandler(hub *deviceHub, tickets *deviceTicketStore) http.HandlerFun
 		defer hub.unregister(dc)
 
 		timing := hub.timing()
-		conn.SetReadDeadline(time.Now().Add(timing.readDeadline))
+		_ = conn.SetReadDeadline(time.Now().Add(timing.readDeadline))
 		conn.SetPongHandler(func(string) error {
 			return conn.SetReadDeadline(time.Now().Add(timing.readDeadline))
 		})

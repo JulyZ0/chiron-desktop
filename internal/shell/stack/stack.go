@@ -281,14 +281,10 @@ func (e *PortConflictError) Error() string { return e.Message }
 
 // knowledgeRecord 对应 state.knowledge。
 type knowledgeRecord struct {
-	service  *process
-	worker   *process
-	port     int
-	baseURL  string
-	ready    bool
-	adopted  bool
-	health   map[string]any
-	attempts int
+	service *process
+	port    int
+	baseURL string
+	adopted bool
 }
 
 type attachedInfo struct {
@@ -344,7 +340,6 @@ type Stack struct {
 	// localStackPath 记录本次启动实际走的路（native / launcher）。
 	localStackPath string
 	engine         *process
-	extraEngines   []*process
 	knowledge      *knowledgeRecord
 	xerj           *process
 	gateway        *process
@@ -903,37 +898,7 @@ func describeTail(stderrTail string) string {
 	return "\n\n引导器输出（尾部）：\n" + tail
 }
 
-func describeStdout(stdoutTail string) string {
-	tail := strings.TrimSpace(stdoutTail)
-	if tail == "" {
-		return ""
-	}
-	return "\n\n引导器 stdout（尾部）：\n" + tail
-}
-
 // stopLauncher 对应 stopLauncher：先关 stdin 等它自己退，超时才树杀。
-func (s *Stack) stopLauncher(grace time.Duration) bool {
-	s.mu.Lock()
-	p := s.launcher
-	s.launcher = nil
-	s.mu.Unlock()
-	if p == nil {
-		return false
-	}
-	s.note("launcher.stop")
-	if p.hasExited() {
-		return true
-	}
-	p.closeStdin()
-	if p.waitExit(grace) {
-		return true
-	}
-	if !killTree(p) {
-		_ = killProcess(p)
-	}
-	p.waitExit(5 * time.Second)
-	return false
-}
 
 // ---------------------------------------------------------------------------
 // 网关
@@ -1264,46 +1229,6 @@ type KnowledgeProbe struct {
 }
 
 // ProbeKnowledgeEndpoint 对应 probeKnowledgeEndpoint：free / foreign / trusted 三态。
-func (s *Stack) probeKnowledgeEndpoint(ctx context.Context, port int) KnowledgeProbe {
-	baseURL := fmt.Sprintf("http://%s:%d", DefaultHost, port)
-	if !IsValidPort(port) {
-		return KnowledgeProbe{State: "free", Port: port, BaseURL: baseURL}
-	}
-	if !IsPortListening(port, 500*time.Millisecond) {
-		return KnowledgeProbe{State: "free", Port: port, BaseURL: baseURL}
-	}
-
-	reqCtx, cancel := context.WithTimeout(ctx, KnowledgeServiceProbeTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, baseURL+KnowledgeServiceHealthPath, nil)
-	if err != nil {
-		return KnowledgeProbe{State: "foreign", Port: port, BaseURL: baseURL, Reason: "not-http"}
-	}
-	res, err := s.httpClient().Do(req)
-	if err != nil {
-		return KnowledgeProbe{
-			State: "foreign", Port: port, BaseURL: baseURL, Reason: "not-http",
-			Detail: "端口已监听但 /healthz 无响应（" + err.Error() + "）",
-		}
-	}
-	defer func() { _ = res.Body.Close() }()
-
-	var body map[string]any
-	if err := json.NewDecoder(res.Body).Decode(&body); err != nil {
-		body = nil
-	}
-	verdict := EvaluateKnowledgeHealth(body)
-	if verdict.Trusted {
-		return KnowledgeProbe{
-			State: "trusted", Port: port, BaseURL: baseURL,
-			Engine: verdict.Engine, Health: body,
-		}
-	}
-	return KnowledgeProbe{
-		State: "foreign", Port: port, BaseURL: baseURL,
-		HTTPStatus: res.StatusCode, Reason: verdict.Reason, Detail: verdict.Detail,
-	}
-}
 
 // KnowledgePortOccupiedMessage 对应 knowledgePortOccupiedMessage。
 func KnowledgePortOccupiedMessage(port int, probe KnowledgeProbe) string {
@@ -1465,7 +1390,7 @@ func EngineCrashLogInfo(logDir string) *EngineCrashLog {
 			continue
 		}
 		isFaulthandler := entry.Name() == faulthandlerLogName
-		if !isFaulthandler && !(strings.HasPrefix(entry.Name(), engineCrashLogPattern) && strings.HasSuffix(entry.Name(), ".log")) {
+		if !isFaulthandler && (!strings.HasPrefix(entry.Name(), engineCrashLogPattern) || !strings.HasSuffix(entry.Name(), ".log")) {
 			continue
 		}
 		full := filepath.Join(dir, entry.Name())
@@ -2042,21 +1967,6 @@ func envSlice(env map[string]string) []string {
 		out = append(out, key+"="+value)
 	}
 	return out
-}
-
-func materializeArgs(args []string, fallback []string) []string {
-	if len(args) > 0 {
-		return append([]string{}, args...)
-	}
-	return append([]string{}, fallback...)
-}
-
-func withStderr(stderrTail string) string {
-	tail := strings.TrimSpace(stderrTail)
-	if tail == "" {
-		return ""
-	}
-	return "\n\n输出（尾部）：\n" + tail
 }
 
 func firstNonEmpty(values ...string) string {

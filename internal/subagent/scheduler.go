@@ -297,7 +297,7 @@ func ScheduleOverlaps(a, b WritePathSet) bool {
 
 	for i, pathA := range a.Paths {
 		for j, pathB := range b.Paths {
-			if !(WithinPath(pathA, pathB) || WithinPath(pathB, pathA)) {
+			if !WithinPath(pathA, pathB) && !WithinPath(pathB, pathA) {
 				continue
 			}
 			// **两个目录 claim 共存**

@@ -203,7 +203,7 @@ func isWindowsAbsPath(p string) bool {
 		return false
 	}
 	c := p[0]
-	if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+	if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		return false
 	}
 	return p[2] == '\\' || p[2] == '/'

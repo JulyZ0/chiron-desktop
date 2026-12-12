@@ -302,7 +302,7 @@ func setDefaultPersona(r *http.Request, tenantID int16, id string) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(r.Context())
+	defer func() { _ = tx.Rollback(r.Context()) }()
 	if _, err := tx.Exec(r.Context(),
 		`UPDATE personas SET is_default = false, updated_at = NOW()
 		  WHERE tenant_id = $1 AND is_default AND id <> $2`, tenantID, id); err != nil {

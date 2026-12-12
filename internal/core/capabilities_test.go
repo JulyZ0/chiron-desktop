@@ -46,9 +46,9 @@ func TestCapabilityConstants(t *testing.T) {
 		t.Fatalf("描述权重不对：%d", CapabilityScoreDescriptionMatch)
 	}
 	// **ID > 名称 > 标签 > 描述**
-	if !(CapabilityScoreIDMatch > CapabilityScoreNameMatch &&
-		CapabilityScoreNameMatch > CapabilityScoreTagMatch &&
-		CapabilityScoreTagMatch > CapabilityScoreDescriptionMatch) {
+	if CapabilityScoreIDMatch <= CapabilityScoreNameMatch ||
+		CapabilityScoreNameMatch <= CapabilityScoreTagMatch ||
+		CapabilityScoreTagMatch <= CapabilityScoreDescriptionMatch {
 		t.Fatal("权重应递减")
 	}
 }

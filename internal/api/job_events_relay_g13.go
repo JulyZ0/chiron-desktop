@@ -36,7 +36,7 @@ func StartJobEventsRelay(ctx context.Context, hub *broadcast.Hub) {
 	go func() {
 		channel := jobEventsChannel()
 		pubsub := db.Redis.Subscribe(ctx, channel)
-		defer pubsub.Close()
+		defer func() { _ = pubsub.Close() }()
 		ch := pubsub.Channel()
 		slog.Info("job events relay started", "channel", channel)
 		for {

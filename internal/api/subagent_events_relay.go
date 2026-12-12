@@ -23,7 +23,7 @@ func StartSubagentEventsRelay(ctx context.Context, hub *broadcast.Hub) {
 	go func() {
 		channel := subagentEventsChannel()
 		pubsub := db.Redis.Subscribe(ctx, channel)
-		defer pubsub.Close()
+		defer func() { _ = pubsub.Close() }()
 		ch := pubsub.Channel()
 		slog.Info("subagent events relay started", "channel", channel)
 		for {

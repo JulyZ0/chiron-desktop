@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,7 +183,7 @@ func TestTodoBoardIsolatedBySession(t *testing.T) {
 	if result["count"] != 1 {
 		t.Fatalf("另一个会话应当独立：%+v", result)
 	}
-	if len(board.Read(nil, "", "s1")) != 1 || len(board.Read(nil, "", "s2")) != 1 {
+	if len(board.Read(context.TODO(), "", "s1")) != 1 || len(board.Read(context.TODO(), "", "s2")) != 1 {
 		t.Fatal("两个会话应当各自一块板")
 	}
 }

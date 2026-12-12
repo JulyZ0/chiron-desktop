@@ -69,7 +69,7 @@ func TestEncodeMessageByteLength(t *testing.T) {
 	parts := strings.SplitN(text, "\r\n\r\n", 2)
 
 	var length int
-	fmt.Sscanf(strings.TrimPrefix(parts[0], "Content-Length: "), "%d", &length)
+	_, _ = fmt.Sscanf(strings.TrimPrefix(parts[0], "Content-Length: "), "%d", &length)
 
 	// 中文一字三字节，"中文内容" 是 12 字节
 	if length != len(parts[1]) {

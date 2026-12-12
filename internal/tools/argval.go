@@ -383,13 +383,12 @@ func matchesType(value any, expected string) bool {
 		_, ok := value.(string)
 		return ok
 	case "integer":
-		switch value.(type) {
+		switch v := value.(type) {
 		case int, int32, int64, json.Number:
 			return true
 		case float64:
 			// JSON 数字解码后是 float64；整数值得算 integer
-			number := value.(float64)
-			return number == float64(int64(number))
+			return v == float64(int64(v))
 		default:
 			return false
 		}

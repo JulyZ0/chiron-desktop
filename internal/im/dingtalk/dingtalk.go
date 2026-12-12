@@ -213,7 +213,7 @@ func (a *adapter) accessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var body struct {
 		AccessToken string `json:"access_token"`
 		ErrCode     int    `json:"errcode"`
@@ -258,7 +258,7 @@ func (a *adapter) openConnection(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
 	if err != nil {
 		return "", err
@@ -581,7 +581,7 @@ func (a *adapter) downloadRobotMedia(ctx context.Context, downloadCode, fileName
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, "", err
@@ -608,7 +608,7 @@ func (a *adapter) downloadRobotMedia(ctx context.Context, downloadCode, fileName
 	if err != nil {
 		return nil, "", err
 	}
-	defer fileResp.Body.Close()
+	defer func() { _ = fileResp.Body.Close() }()
 	if fileResp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("dingtalk media fetch failed (%d)", fileResp.StatusCode)
 	}
@@ -703,7 +703,7 @@ func (a *adapter) setEmotion(ctx context.Context, chatID, messageID, action stri
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("dingtalk emotion %s failed (%d): %s", action, resp.StatusCode, truncate(string(body), 300))
@@ -796,7 +796,7 @@ func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot
 	if err != nil {
 		return bot.SendResult{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode != http.StatusOK {
 		return bot.SendResult{}, fmt.Errorf("dingtalk send failed (%d): %s", resp.StatusCode, truncate(string(body), 300))

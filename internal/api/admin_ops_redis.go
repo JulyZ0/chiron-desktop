@@ -78,9 +78,7 @@ func normalizeSlowLog(raw interface{}) []map[string]interface{} {
 				entry["name"] = asString(n)
 			}
 		}
-		if entry != nil {
-			out = append(out, entry)
-		}
+		out = append(out, entry)
 	}
 	return out
 }

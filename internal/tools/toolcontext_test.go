@@ -327,7 +327,7 @@ func TestFromContextMissing(t *testing.T) {
 	}
 
 	// nil ctx 也安全
-	if FromContext(nil) == nil {
+	if FromContext(nil) == nil { //nolint:staticcheck // 验证 nil ctx 安全
 		t.Fatal("nil ctx 也不该返回 nil")
 	}
 }
@@ -338,7 +338,7 @@ func TestToolContextKeyIsolation(t *testing.T) {
 	c.Set(map[string]any{CtxKeySessionID: "mine"})
 
 	// 用字符串键塞一个值
-	ctx := context.WithValue(context.Background(), "tool_context", "not mine")
+	ctx := context.WithValue(context.Background(), "tool_context", "not mine") //nolint:staticcheck // 故意用字符串键验证隔离
 	ctx = WithToolContext(ctx, c)
 
 	// 应取到自己的

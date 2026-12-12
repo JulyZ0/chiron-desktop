@@ -396,7 +396,7 @@ func (fs *deviceWebDAVFS) OpenFile(ctx context.Context, name string, flag int, p
 	if !writable || flag&(os.O_CREATE|os.O_TRUNC) == 0 {
 		info, err := fs.Stat(ctx, name)
 		if err != nil {
-			if !(flag&os.O_CREATE != 0 && errors.Is(err, os.ErrNotExist)) {
+			if flag&os.O_CREATE == 0 || !errors.Is(err, os.ErrNotExist) {
 				return nil, err
 			}
 		} else {

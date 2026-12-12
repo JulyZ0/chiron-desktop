@@ -31,9 +31,6 @@ func goosName() string {
 }
 
 // platformKey 对齐 `${process.platform}-${process.arch}`。
-func platformKey() string {
-	return goosName() + "-" + archName()
-}
 
 // resourcePlatformKey 对齐 local-stack.cjs:1729 的硬编码分支
 // （Windows 恒为 win32-x64，与随包资源目录一致）。

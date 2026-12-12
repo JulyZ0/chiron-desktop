@@ -309,7 +309,7 @@ func TestPathResolveEndToEnd(t *testing.T) {
 
 	// 2. **穿越尝试**
 	escape := filepath.Join(root, "..", "escape.txt")
-	resolved, within, err = ResolveWithin(root, escape)
+	_, within, err = ResolveWithin(root, escape)
 	if err != nil {
 		t.Fatalf("不该报错：%v", err)
 	}

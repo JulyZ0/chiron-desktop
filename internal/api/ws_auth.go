@@ -54,7 +54,7 @@ func startWebSocketBlacklistWatcher() {
 		go func() {
 			rdb := db.Redis
 			pubsub := rdb.Subscribe(context.Background(), authRevocationChannel())
-			defer pubsub.Close()
+			defer func() { _ = pubsub.Close() }()
 			for {
 				msg, err := pubsub.ReceiveMessage(context.Background())
 				if err != nil {

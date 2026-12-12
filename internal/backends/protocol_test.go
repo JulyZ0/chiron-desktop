@@ -83,7 +83,7 @@ func TestNormalizeReadBounds(t *testing.T) {
 	}
 
 	// **负偏移夹到 0**
-	offset, limit = NormalizeReadBounds(-5, 50)
+	offset, _ = NormalizeReadBounds(-5, 50)
 	if offset != 0 {
 		t.Fatalf("负偏移应夹到 0：%d", offset)
 	}

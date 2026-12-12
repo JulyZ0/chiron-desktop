@@ -549,9 +549,7 @@ func TestSectionRemovalEndToEnd(t *testing.T) {
 
 	patch := DiffSections(previous, current)
 
-	if !patch.IsEmpty() {
-		// 应该有一项：memory → nil
-	}
+	// 应该有一项：memory → nil
 	if len(patch) != 1 {
 		t.Fatalf("应有 1 项：%v", patch)
 	}

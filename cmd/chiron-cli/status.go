@@ -37,7 +37,7 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("failed to connect to service: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var status ServiceStatus
 	if err := json.NewDecoder(resp.Body).Decode(&status); err != nil {

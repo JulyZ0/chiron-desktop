@@ -34,38 +34,38 @@ func TestIdempotencyConstants(t *testing.T) {
 // **两处下限**。
 func TestResolveIdempotencyRetentionSeconds(t *testing.T) {
 	// 未设置 → 默认
-	os.Unsetenv(IdempotencyRetentionEnv)
+	_ = os.Unsetenv(IdempotencyRetentionEnv)
 	if got := ResolveIdempotencyRetentionSeconds(); got != IdempotencyDefaultRetentionSeconds {
 		t.Fatalf("应用默认：%d", got)
 	}
 
 	// 正常值
-	os.Setenv(IdempotencyRetentionEnv, "3600")
+	_ = os.Setenv(IdempotencyRetentionEnv, "3600")
 	if got := ResolveIdempotencyRetentionSeconds(); got != 3600 {
 		t.Fatalf("应读环境变量：%d", got)
 	}
 
 	// **解析失败 → 默认**
-	os.Setenv(IdempotencyRetentionEnv, "abc")
+	_ = os.Setenv(IdempotencyRetentionEnv, "abc")
 	if got := ResolveIdempotencyRetentionSeconds(); got != IdempotencyDefaultRetentionSeconds {
 		t.Fatalf("应退回默认：%d", got)
 	}
 
 	// **0 与负数 → 夹到 1**
 	for _, raw := range []string{"0", "-1", "-9999"} {
-		os.Setenv(IdempotencyRetentionEnv, raw)
+		_ = os.Setenv(IdempotencyRetentionEnv, raw)
 		if got := ResolveIdempotencyRetentionSeconds(); got != 1 {
 			t.Errorf("%q 应夹到 1：%d", raw, got)
 		}
 	}
 
 	// 空白
-	os.Setenv(IdempotencyRetentionEnv, "   ")
+	_ = os.Setenv(IdempotencyRetentionEnv, "   ")
 	if got := ResolveIdempotencyRetentionSeconds(); got != IdempotencyDefaultRetentionSeconds {
 		t.Fatalf("空白应用默认：%d", got)
 	}
 
-	os.Unsetenv(IdempotencyRetentionEnv)
+	_ = os.Unsetenv(IdempotencyRetentionEnv)
 }
 
 // ---------- 键 ----------
@@ -114,7 +114,9 @@ func TestIdempotencyStateKey(t *testing.T) {
 	}
 
 	// **相同输入相同键**
-	if IdempotencyStateKey("ns", "same") != IdempotencyStateKey("ns", "same") {
+	first := IdempotencyStateKey("ns", "same")
+	second := IdempotencyStateKey("ns", "same")
+	if first != second {
 		t.Fatal("应确定性")
 	}
 
@@ -484,10 +486,10 @@ func TestIdempotencyTransitionEndToEnd(t *testing.T) {
 
 // 保留期配置错误的完整链。
 func TestIdempotencyRetentionMisconfigEndToEnd(t *testing.T) {
-	defer os.Unsetenv(IdempotencyRetentionEnv)
+	defer func() { _ = os.Unsetenv(IdempotencyRetentionEnv) }()
 
 	// **配成 0**
-	os.Setenv(IdempotencyRetentionEnv, "0")
+	_ = os.Setenv(IdempotencyRetentionEnv, "0")
 	retention := ResolveIdempotencyRetentionSeconds()
 
 	// **夹到 1 而不是 0**

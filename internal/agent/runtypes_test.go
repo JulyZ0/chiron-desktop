@@ -628,7 +628,7 @@ func TestCompactResultJSONDeterministic(t *testing.T) {
 	aIndex := strings.Index(first, "a:")
 	mIndex := strings.Index(first, "m:")
 	zIndex := strings.Index(first, "z:")
-	if !(aIndex < mIndex && mIndex < zIndex) {
+	if aIndex >= mIndex || mIndex >= zIndex {
 		t.Fatalf("键应按字典序：%d %d %d", aIndex, mIndex, zIndex)
 	}
 }

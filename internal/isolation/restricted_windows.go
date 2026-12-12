@@ -67,10 +67,7 @@ func CreateRestrictedToken() (*RestrictedToken, error) {
 func CreateRestrictedTokenFrom(source windows.Token) (*RestrictedToken, error) {
 	own := false
 	if source == 0 {
-		proc, err := windows.GetCurrentProcess()
-		if err != nil {
-			return nil, fmt.Errorf("isolation: GetCurrentProcess: %w", err)
-		}
+		proc := windows.CurrentProcess()
 		var token windows.Token
 		if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY|tokenDuplicate, &token); err != nil {
 			return nil, fmt.Errorf("isolation: OpenProcessToken: %w", err)

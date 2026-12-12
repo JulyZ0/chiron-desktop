@@ -170,7 +170,7 @@ func fetchProviderModels(ctx context.Context, base, apiKey string) ([]discovered
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return nil, fmt.Errorf("models api %s: HTTP %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
@@ -269,7 +269,7 @@ func replaceProviderModels(ctx context.Context, provider string, models []discov
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	var existing []existingModel
 	if rows, err := tx.Query(ctx,

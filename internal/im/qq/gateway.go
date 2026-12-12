@@ -168,7 +168,7 @@ func (a *adapter) getAccessToken(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
@@ -238,7 +238,7 @@ func (a *adapter) connectGateway(ctx context.Context, token string, intents int)
 	if err != nil {
 		return fmt.Errorf("dial gateway: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	defer a.dropConn(conn)
 	if !a.trackConn(ctx, conn) {
 		return ctx.Err()
@@ -386,7 +386,7 @@ func (a *adapter) closeConn() {
 	a.conn = nil
 	a.connMu.Unlock()
 	if conn != nil {
-		conn.Close()
+		_ = conn.Close()
 	}
 }
 
@@ -428,7 +428,7 @@ func (a *adapter) getGatewayURL(ctx context.Context, token string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return "", err
@@ -616,7 +616,7 @@ func fetchQQMedia(ctx context.Context, rawURL string) ([]byte, string, error) {
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("qq media fetch failed (%d)", resp.StatusCode)
 	}
@@ -729,7 +729,7 @@ func (a *adapter) sendMessagePayload(ctx context.Context, msg bot.OutboundMessag
 	if err != nil {
 		return bot.SendResult{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var result struct {
 		ID        string `json:"id"`

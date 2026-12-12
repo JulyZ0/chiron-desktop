@@ -90,7 +90,7 @@ func tailFile(path string, n int) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	fmt.Printf("===== %s =====\n", path)
 	lines, err := readLastLines(file, n)
@@ -163,7 +163,7 @@ func followLogs(paths []string) error {
 		}
 		off, _ := file.Seek(0, 2)
 		offsets[p] = off
-		file.Close()
+		_ = file.Close()
 	}
 
 	fmt.Println("Following logs... (Ctrl+C to stop)")
@@ -188,7 +188,7 @@ func followLogs(paths []string) error {
 				newOff, _ := file.Seek(0, 1)
 				offsets[p] = newOff
 			}
-			file.Close()
+			_ = file.Close()
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

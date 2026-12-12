@@ -116,10 +116,10 @@ func LexShell(command, dialect string) ([]ShellToken, error) {
 		// POSIX：单双引号
 		if dialect == DialectPOSIX && (char == '\'' || char == '"') {
 			buf.WriteByte(char)
-			switch {
-			case quote == 0:
+			switch quote {
+			case 0:
 				quote = char
-			case quote == char:
+			case char:
 				quote = 0
 			}
 			index++
@@ -215,10 +215,10 @@ func WordValue(raw, dialect string) (string, error) {
 		}
 		switch {
 		case char == '\'' || char == '"':
-			switch {
-			case quote == 0:
+			switch quote {
+			case 0:
 				quote = char
-			case quote == char:
+			case char:
 				quote = 0
 			}
 		case char == '$' && quote != '\'':
@@ -279,11 +279,11 @@ func splitShellWords(raw string) ([]string, error) {
 			}
 			index++
 		case '\'', '"':
-			switch {
-			case quote == 0:
+			switch quote {
+			case 0:
 				quote = char
 				hasContent = true
-			case quote == char:
+			case char:
 				quote = 0
 			default:
 				buf.WriteByte(char)

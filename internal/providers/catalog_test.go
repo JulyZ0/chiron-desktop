@@ -134,7 +134,7 @@ func TestProviderBaseURLPrecedence(t *testing.T) {
 	}
 
 	// 3. settings 字段
-	os.Unsetenv("TESTPROV_BASE_URL")
+	_ = os.Unsetenv("TESTPROV_BASE_URL")
 	settings = CatalogSettings{Fields: map[string]string{"testprov_base_url": "https://field/v1/"}}
 	if got := ProviderBaseURL(preset, settings); got != "https://field/v1" {
 		t.Fatalf("settings 字段应第三，实际 %q", got)
@@ -188,13 +188,13 @@ func TestProviderAPIKeyPrecedence(t *testing.T) {
 	}
 
 	// 没有预设声明时用推导的
-	os.Unsetenv("TESTPROV_CUSTOM_KEY")
+	_ = os.Unsetenv("TESTPROV_CUSTOM_KEY")
 	if got := ProviderAPIKey(preset, settings); got != "derived-env-key" {
 		t.Fatalf("应回落到推导的环境变量，实际 %q", got)
 	}
 
 	// settings 字段
-	os.Unsetenv("TESTPROV_API_KEY")
+	_ = os.Unsetenv("TESTPROV_API_KEY")
 	settings = CatalogSettings{Fields: map[string]string{"testprov_api_key": "  field-key  "}}
 	if got := ProviderAPIKey(preset, settings); got != "field-key" {
 		t.Fatalf("应使用 settings 字段并去空白，实际 %q", got)
@@ -235,7 +235,7 @@ func TestProviderAPIKeyEnvNameVariants(t *testing.T) {
 		if got := ProviderAPIKey(c.preset, CatalogSettings{}); got != c.envVal {
 			t.Errorf("%s 应被读到，实际 %q", c.envKey, got)
 		}
-		os.Unsetenv(c.envKey)
+		_ = os.Unsetenv(c.envKey)
 	}
 }
 

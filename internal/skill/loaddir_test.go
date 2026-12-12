@@ -281,10 +281,10 @@ func TestCollectSkillAttachmentsTooLarge(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := handle.Truncate(SkillMdMaxFileBytes + 1); err != nil {
-		handle.Close()
+		_ = handle.Close()
 		t.Skip("此平台不支持 Truncate")
 	}
-	handle.Close()
+	_ = handle.Close()
 
 	_, err = CollectSkillAttachments(dir)
 	if err == nil {

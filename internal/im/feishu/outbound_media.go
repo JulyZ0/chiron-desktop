@@ -131,7 +131,7 @@ func (a *adapter) readOutboundFile(ref string) ([]byte, string, error) {
 		}
 		selected = file
 		selectedSize = info.Size()
-		defer selected.Close()
+		defer func() { _ = selected.Close() }()
 	}
 	if selected == nil {
 		return nil, "", fmt.Errorf("feishu outbound media: %q not found in any configured root", name)

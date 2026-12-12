@@ -536,7 +536,8 @@ func TestGlobalEstimator(t *testing.T) {
 		t.Fatal("全局估计器不该为 nil")
 	}
 	// 每次调用返回同一个实例
-	if Estimator() != Estimator() {
+	first := Estimator()
+	if Estimator() != first {
 		t.Fatal("应是单例")
 	}
 }

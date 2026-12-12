@@ -206,14 +206,14 @@ func (s *HTTPMailSender) sendSMTP(ctx context.Context, cfg *MailConfig, msg *Mai
 	if err != nil {
 		return fmt.Errorf("%w: smtp dial %s: %v", ErrMailUnreachable, addr, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
 
 	c, err := smtp.NewClient(conn, cfg.Host)
 	if err != nil {
 		return fmt.Errorf("%w: smtp handshake: %v", ErrMailUnreachable, err)
 	}
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 
 	if cfg.Security == MailSecurityStartTLS {
 		if ok, _ := c.Extension("STARTTLS"); !ok {
@@ -366,10 +366,10 @@ func (s *HTTPMailSender) sendQingchen(ctx context.Context, cfg *MailConfig, msg 
 		if err != nil {
 			return err
 		}
-		switch {
-		case status == http.StatusAccepted:
+		switch status {
+		case http.StatusAccepted:
 			return nil
-		case status == http.StatusTooManyRequests:
+		case http.StatusTooManyRequests:
 			if attempt >= mailHTTPMaxRetries {
 				return fmt.Errorf("%w: 请求频率超限且重试 %d 次后仍被拒绝",
 					ErrMailSendFailed, mailHTTPMaxRetries)
@@ -406,7 +406,7 @@ func (s *HTTPMailSender) postQingchen(
 	if err != nil {
 		return 0, nil, 0, fmt.Errorf("%w: %v", ErrMailUnreachable, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return resp.StatusCode, nil, 0, fmt.Errorf("%w: %v", ErrMailUnreachable, err)

@@ -40,6 +40,7 @@ func TestValidateDelegationEmptyTask(t *testing.T) {
 		err := ValidateDelegation(task, true, 0, "", false)
 		if err == nil {
 			t.Errorf("%q 应拒绝", task)
+			continue
 		}
 		if err.Message != SubagentTaskRequiredError {
 			t.Errorf("消息不对：%q", err.Message)
@@ -134,7 +135,7 @@ func TestSubagentSyncSeconds(t *testing.T) {
 	}
 
 	// 同步 + 未指定：走环境变量或默认值
-	os.Unsetenv(SubagentSyncSecondsEnv)
+	_ = os.Unsetenv(SubagentSyncSecondsEnv)
 	if got := SubagentSyncSeconds(false, 0); got != SubagentDefaultSyncSeconds {
 		t.Fatalf("应用默认：%d", got)
 	}
@@ -143,30 +144,30 @@ func TestSubagentSyncSeconds(t *testing.T) {
 // 环境变量覆盖。
 func TestSubagentSyncSecondsEnv(t *testing.T) {
 	// 正常值
-	os.Setenv(SubagentSyncSecondsEnv, "120")
+	_ = os.Setenv(SubagentSyncSecondsEnv, "120")
 	if got := SubagentSyncSeconds(false, 0); got != 120 {
 		t.Fatalf("应用环境变量：%d", got)
 	}
 
 	// 非法值回落默认
-	os.Setenv(SubagentSyncSecondsEnv, "abc")
+	_ = os.Setenv(SubagentSyncSecondsEnv, "abc")
 	if got := SubagentSyncSeconds(false, 0); got != SubagentDefaultSyncSeconds {
 		t.Fatalf("非法值应回落默认：%d", got)
 	}
 
 	// 负数夹到 0
-	os.Setenv(SubagentSyncSecondsEnv, "-50")
+	_ = os.Setenv(SubagentSyncSecondsEnv, "-50")
 	if got := SubagentSyncSeconds(false, 0); got != 0 {
 		t.Fatalf("负数应夹到 0：%d", got)
 	}
 
 	// 空值回落默认
-	os.Setenv(SubagentSyncSecondsEnv, "   ")
+	_ = os.Setenv(SubagentSyncSecondsEnv, "   ")
 	if got := SubagentSyncSeconds(false, 0); got != SubagentDefaultSyncSeconds {
 		t.Fatalf("空值应回落默认：%d", got)
 	}
 
-	os.Unsetenv(SubagentSyncSecondsEnv)
+	_ = os.Unsetenv(SubagentSyncSecondsEnv)
 }
 
 // ---------- 专家提示 ----------
@@ -302,7 +303,7 @@ func TestDelegationChainEndToEnd(t *testing.T) {
 
 // 同步委派的时限计算链路。
 func TestDelegationSyncTimingEndToEnd(t *testing.T) {
-	os.Unsetenv(SubagentSyncSecondsEnv)
+	_ = os.Unsetenv(SubagentSyncSecondsEnv)
 
 	// 1. 默认同步：300 秒
 	syncSeconds := SubagentSyncSeconds(false, 0)
@@ -311,7 +312,7 @@ func TestDelegationSyncTimingEndToEnd(t *testing.T) {
 	}
 
 	// 2. 环境变量调成 120
-	os.Setenv(SubagentSyncSecondsEnv, "120")
+	_ = os.Setenv(SubagentSyncSecondsEnv, "120")
 	if got := SubagentSyncSeconds(false, 0); got != 120 {
 		t.Fatalf("应是 120：%d", got)
 	}
@@ -326,5 +327,5 @@ func TestDelegationSyncTimingEndToEnd(t *testing.T) {
 		t.Fatalf("后台应是 0：%d", got)
 	}
 
-	os.Unsetenv(SubagentSyncSecondsEnv)
+	_ = os.Unsetenv(SubagentSyncSecondsEnv)
 }

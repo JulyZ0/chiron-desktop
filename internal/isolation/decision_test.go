@@ -93,7 +93,7 @@ func TestConfiguredLevelEnvPriority(t *testing.T) {
 func TestConfiguredLevelDefault(t *testing.T) {
 	ResetLevelForTest()
 	t.Cleanup(ResetLevelForTest)
-	os.Unsetenv(LevelEnv)
+	_ = os.Unsetenv(LevelEnv)
 	level, err := ConfiguredLevel()
 	if err != nil {
 		t.Fatalf("读取配置失败：%v", err)

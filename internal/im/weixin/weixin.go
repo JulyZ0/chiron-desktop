@@ -327,7 +327,7 @@ func ilinkGET(ctx context.Context, baseURL, endpoint string) (map[string]any, er
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
 		if len(data) > 200 {
@@ -401,7 +401,7 @@ func (a *adapter) getUpdates(ctx context.Context) ([]ilinkUpdate, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var result ilinkResponse
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
@@ -651,7 +651,7 @@ func fetchWeixinMedia(ctx context.Context, rawURL string) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, "", fmt.Errorf("weixin media fetch failed (%d)", resp.StatusCode)
 	}
@@ -745,7 +745,7 @@ func (a *adapter) sendMessage(ctx context.Context, msg bot.OutboundMessage) (bot
 	if err != nil {
 		return bot.SendResult{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var result struct {
 		Ret       int         `json:"ret"`
@@ -796,7 +796,7 @@ func (a *adapter) sendTyping(ctx context.Context, chatID string) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var result struct {
 		Ret     int    `json:"ret"`

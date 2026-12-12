@@ -137,7 +137,7 @@ func SanitizeMiddleware(sanitizer *InputSanitizer) func(http.Handler) http.Handl
 				BadRequest(w, "invalid or too large request body")
 				return
 			}
-			defer r.Body.Close()
+			defer func() { _ = r.Body.Close() }()
 
 			if content, ok := body["content"].(string); ok && content != "" {
 				if detected, pattern := sanitizer.DetectInjection(content); detected {

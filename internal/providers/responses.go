@@ -55,9 +55,7 @@ func NewResponsesProvider(config ResponsesConfig) *ResponsesProvider {
 		base = "https://api.openai.com/v1"
 	}
 	// 调用方可能把完整端点传进来，去掉尾部路径，后面统一拼 /responses。
-	if strings.HasSuffix(base, "/responses") {
-		base = strings.TrimSuffix(base, "/responses")
-	}
+	base = strings.TrimSuffix(base, "/responses")
 	config.BaseURL = base
 	if config.Timeout <= 0 {
 		config.Timeout = DefaultHTTPTimeout

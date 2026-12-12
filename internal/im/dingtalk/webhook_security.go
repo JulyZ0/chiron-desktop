@@ -14,7 +14,7 @@ func (a *adapter) validDingtalkWebhook(raw string) bool {
 	if err != nil || u.Host == "" {
 		return false
 	}
-	if u.Scheme != "https" && !(a.allowHTTPWebhook && u.Scheme == "http") {
+	if u.Scheme != "https" && (!a.allowHTTPWebhook || u.Scheme != "http") {
 		return false
 	}
 	for _, allowed := range a.webhookHosts {

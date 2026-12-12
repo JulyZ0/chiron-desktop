@@ -154,7 +154,6 @@ func ParsePythonOperand(args []string) PythonOperand {
 			if value == "" {
 				if index < len(args) {
 					value = args[index]
-					index++
 				}
 			}
 

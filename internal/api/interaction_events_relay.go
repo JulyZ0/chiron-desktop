@@ -38,7 +38,7 @@ func StartInteractionEventsRelay(ctx context.Context, hub *broadcast.Hub) {
 	go func() {
 		channel := interactionEventsChannel()
 		pubsub := db.Redis.Subscribe(ctx, channel)
-		defer pubsub.Close()
+		defer func() { _ = pubsub.Close() }()
 		ch := pubsub.Channel()
 		slog.Info("interaction events relay started", "channel", channel)
 		for {

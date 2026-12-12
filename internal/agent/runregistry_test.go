@@ -218,7 +218,8 @@ func TestDefaultRunRegistry(t *testing.T) {
 	if DefaultRunRegistry() == nil {
 		t.Fatal("默认注册表不该为空")
 	}
-	if DefaultRunRegistry() != DefaultRunRegistry() {
+	first := DefaultRunRegistry()
+	if DefaultRunRegistry() != first {
 		t.Fatal("应当是同一个实例")
 	}
 }

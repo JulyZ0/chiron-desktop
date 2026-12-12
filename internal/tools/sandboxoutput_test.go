@@ -400,10 +400,10 @@ func TestPruneExecuteLogsIgnoresOthers(t *testing.T) {
 
 	// 造 3 个 .log 与 2 个其他文件
 	for index := 0; index < 3; index++ {
-		os.WriteFile(filepath.Join(folder, "a"+itoaTools(index)+".log"), []byte("x"), 0o644)
+		_ = os.WriteFile(filepath.Join(folder, "a"+itoaTools(index)+".log"), []byte("x"), 0o644)
 	}
-	os.WriteFile(filepath.Join(folder, "keep.txt"), []byte("x"), 0o644)
-	os.MkdirAll(filepath.Join(folder, "subdir.log"), 0o755)
+	_ = os.WriteFile(filepath.Join(folder, "keep.txt"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(folder, "subdir.log"), 0o755)
 
 	PruneExecuteLogs(folder, 1)
 
@@ -432,7 +432,7 @@ func TestPruneExecuteLogsMissingDir(t *testing.T) {
 func TestPruneExecuteLogsDefaultKeep(t *testing.T) {
 	folder := t.TempDir()
 	for index := 0; index < 5; index++ {
-		os.WriteFile(filepath.Join(folder, "l"+itoaTools(index)+".log"), []byte("x"), 0o644)
+		_ = os.WriteFile(filepath.Join(folder, "l"+itoaTools(index)+".log"), []byte("x"), 0o644)
 	}
 
 	// 默认保留 40，5 个都不删
@@ -605,9 +605,9 @@ func TestSandboxOutputEndToEnd(t *testing.T) {
 	// 5. 剪枝（只留 1 个）
 	for index := 0; index < 5; index++ {
 		path := filepath.Join(folder, "old-"+itoaTools(index)+".log")
-		os.WriteFile(path, []byte("x"), 0o644)
+		_ = os.WriteFile(path, []byte("x"), 0o644)
 		moment := time.Now().Add(-time.Duration(index+1) * time.Hour)
-		os.Chtimes(path, moment, moment)
+		_ = os.Chtimes(path, moment, moment)
 	}
 	removed := PruneExecuteLogs(folder, 1)
 	if removed == 0 {

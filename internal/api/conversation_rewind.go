@@ -123,8 +123,8 @@ func (h *ConversationHandler) Rewind(w http.ResponseWriter, r *http.Request) {
 			cid = picked
 		}
 		workspace.CheckpointID = cid
-		switch {
-		case cid == "":
+		switch cid {
+		case "":
 			workspace.Degraded = true
 			workspace.Reason = "no usable checkpoint for the rewind point"
 		default:

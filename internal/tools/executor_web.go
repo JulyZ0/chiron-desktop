@@ -107,7 +107,7 @@ func (e *Executor) webFetch(rawURL string, maxChars int) (map[string]any, error)
 				}
 				port := 0
 				if portText != "" {
-					fmt.Sscanf(portText, "%d", &port)
+					_, _ = fmt.Sscanf(portText, "%d", &port)
 				}
 				if !privateHostAllowed(host) {
 					if _, reason := ResolveValidatedIPs(host, port, DefaultResolver); reason != "" {

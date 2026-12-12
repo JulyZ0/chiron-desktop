@@ -143,7 +143,7 @@ func sensitiveRefReason(rel string) string {
 
 func openRefFile(root, rel string) (*os.File, error) {
 	if rootFS, err := os.OpenRoot(root); err == nil {
-		defer rootFS.Close()
+		defer func() { _ = rootFS.Close() }()
 		return rootFS.Open(filepath.FromSlash(rel))
 	}
 	return os.Open(filepath.Join(root, filepath.FromSlash(rel)))
@@ -177,7 +177,7 @@ func readRefContent(root, rel string) (refContent, error) {
 	if openErr != nil {
 		return refContent{}, openErr
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	want := info.Size()
 	if want > maxFileRefBytes {
@@ -219,7 +219,7 @@ func listRefDirAt(abs string) string {
 	if err != nil {
 		return "[directory not readable]"
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 
 	names := make([]string, 0, maxRefDirEntries)
 	scanned := 0
@@ -267,7 +267,7 @@ func listRefDirAt(abs string) string {
 func formatRefDirNames(names []string, truncated bool, reason string) string {
 	var b strings.Builder
 	b.Grow(len(names) * 24)
-	b.WriteString(fmt.Sprintf("[directory listing, %d entries; file contents are not inlined — mention a listed path to read it]\n", len(names)))
+	fmt.Fprintf(&b, "[directory listing, %d entries; file contents are not inlined — mention a listed path to read it]\n", len(names))
 	b.WriteString(strings.Join(names, "\n"))
 	if truncated {
 		b.WriteString("\n…[truncated; directory has more entries]…")
@@ -587,10 +587,10 @@ func writeOmitted(b *strings.Builder, total int, listed []string, reason string)
 	}
 	var escaped bytes.Buffer
 	_ = xml.EscapeText(&escaped, []byte(strings.Join(shown, "\n")))
-	b.WriteString(fmt.Sprintf("<refs-omitted count=\"%d\" reason=\"%s\">\n", total, reason))
+	fmt.Fprintf(b, "<refs-omitted count=\"%d\" reason=\"%s\">\n", total, reason)
 	b.WriteString(escaped.String())
 	if rest := total - len(shown); rest > 0 {
-		b.WriteString(fmt.Sprintf("\n…and %d more not listed", rest))
+		fmt.Fprintf(b, "\n…and %d more not listed", rest)
 	}
 	b.WriteString("\n</refs-omitted>\n")
 }

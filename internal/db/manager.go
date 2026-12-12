@@ -267,7 +267,7 @@ func (m *DBManager) BatchExecute(ctx context.Context, queries []string) error {
 	if err != nil {
 		return fmt.Errorf("begin transaction failed: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	for _, query := range queries {
 		if _, err := tx.Exec(ctx, query); err != nil {
@@ -333,7 +333,7 @@ func (m *DBManager) WithTransaction(ctx context.Context, fn TxFunc) error {
 	if err != nil {
 		return fmt.Errorf("begin transaction failed: %w", err)
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if err := fn(tx); err != nil {
 		return err

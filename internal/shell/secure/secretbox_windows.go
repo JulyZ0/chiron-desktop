@@ -88,7 +88,7 @@ func (dpapiBox) Encrypt(plaintext []byte) ([]byte, error) {
 	if ret == 0 {
 		return nil, fmt.Errorf("%w: CryptProtectData: %v", errDPAPICallFailed, callErr)
 	}
-	defer procLocalFree.Call(uintptr(unsafe.Pointer(output.data)))
+	defer func() { _, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(output.data))) }()
 	blob := bytesFromBlob(output)
 	if len(blob) == 0 {
 		return nil, fmt.Errorf("%w: CryptProtectData 返回空密文", errDPAPICallFailed)
@@ -117,7 +117,7 @@ func (dpapiBox) Decrypt(blob []byte) ([]byte, error) {
 		_ = callErr
 		return nil, errSecretBoxDecrypt
 	}
-	defer procLocalFree.Call(uintptr(unsafe.Pointer(output.data)))
+	defer func() { _, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(output.data))) }()
 	plain := bytesFromBlob(output)
 	if len(plain) == 0 {
 		return nil, errSecretBoxDecrypt

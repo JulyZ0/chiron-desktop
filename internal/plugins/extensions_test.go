@@ -114,7 +114,7 @@ func TestResolveWithinRootNotFile(t *testing.T) {
 	}
 
 	// 目录
-	os.MkdirAll(filepath.Join(root, "adir"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "adir"), 0o755)
 	_, err = ResolveWithinRoot(root, "adir")
 	if err == nil {
 		t.Fatal("目录应拒绝")
@@ -125,7 +125,7 @@ func TestResolveWithinRootNotFile(t *testing.T) {
 func TestResolveWithinRootValid(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "ext.py")
-	os.WriteFile(target, []byte("x"), 0o644)
+	_ = os.WriteFile(target, []byte("x"), 0o644)
 
 	resolved, err := ResolveWithinRoot(root, "ext.py")
 	if err != nil {
@@ -135,8 +135,8 @@ func TestResolveWithinRootValid(t *testing.T) {
 		t.Fatal("应返回路径")
 	}
 	// 子目录
-	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
-	os.WriteFile(filepath.Join(root, "sub", "mod.py"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "sub", "mod.py"), []byte("x"), 0o644)
 	if _, err := ResolveWithinRoot(root, "sub/mod.py"); err != nil {
 		t.Fatalf("子目录应通过：%v", err)
 	}
@@ -182,7 +182,7 @@ func TestSplitModuleReference(t *testing.T) {
 
 func TestResolveAttribute(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "mod.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "mod.py"), []byte("x"), 0o644)
 
 	resolver := func(rel, attr string) (any, error) {
 		if attr == "handler" {
@@ -369,7 +369,7 @@ func (r *recordingRegistrar) Register(name, description string,
 
 func TestLoadTools(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "tools.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "tools.py"), []byte("x"), 0o644)
 
 	resolver := func(string, string) (any, error) { return func() {}, nil }
 	registrar := &recordingRegistrar{}
@@ -404,7 +404,7 @@ func TestLoadTools(t *testing.T) {
 // **默认值：描述空串、参数 type=object**。
 func TestLoadToolsDefaults(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "t.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "t.py"), []byte("x"), 0o644)
 
 	registrar := &recordingRegistrar{}
 	report := &LoadReport{}
@@ -425,7 +425,7 @@ func TestLoadToolsDefaults(t *testing.T) {
 // **三种单条失败都继续**。
 func TestLoadToolsFailures(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "t.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "t.py"), []byte("x"), 0o644)
 
 	report := &LoadReport{}
 	resolver := func(_, attr string) (any, error) {
@@ -461,7 +461,7 @@ type fakeBackendForRoute struct {
 
 func TestLoadBackendRoutes(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
 
 	extensions := NewDeploymentExtensions()
 	report := &LoadReport{}
@@ -497,7 +497,7 @@ func TestLoadBackendRoutes(t *testing.T) {
 // **工厂返回 nil 要报错**。
 func TestLoadBackendRoutesNilFactory(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
 
 	report := &LoadReport{}
 	factoryOf := func(any) BackendFactory {
@@ -524,7 +524,7 @@ func TestLoadBackendRoutesNilFactory(t *testing.T) {
 // 四种单条失败都继续。
 func TestLoadBackendRoutesFailures(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "be.py"), []byte("x"), 0o644)
 
 	report := &LoadReport{}
 	factoryOf := func(any) BackendFactory {
@@ -619,7 +619,7 @@ func TestLoadDeploymentExtensionsProvidesBlocks(t *testing.T) {
 // 正常装载。
 func TestLoadDeploymentExtensionsSuccess(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "mod.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "mod.py"), []byte("x"), 0o644)
 	writeManifest(t, root, `{
 		"provides": ["tool"],
 		"tools": [{"name": "t1", "handler": "mod.py:h"}]
@@ -654,7 +654,7 @@ func TestLoadDeploymentExtensionsNoProvides(t *testing.T) {
 // 自定义清单名。
 func TestLoadDeploymentExtensionsCustomManifest(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "custom.json"), []byte(`{}`), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "custom.json"), []byte(`{}`), 0o644)
 
 	report := LoadDeploymentExtensions(root, LoadOptions{ManifestName: "custom.json"})
 
@@ -941,7 +941,7 @@ func TestDescribeTenantCapabilities(t *testing.T) {
 // 完整部署装载：工具 + 路由。
 func TestExtensionsEndToEnd(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "ext.py"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "ext.py"), []byte("x"), 0o644)
 	writeManifest(t, root, `{
 		"provides": ["tool", "route"],
 		"tools": [

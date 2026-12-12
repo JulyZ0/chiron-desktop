@@ -430,14 +430,14 @@ func (m *MountDeps) installRclone(ctx context.Context) (MountDepInstallResult, e
 		return MountDepInstallResult{}, err
 	}
 
-	_, stderr, ok := m.opt.Run(ctx, "tar", []string{"-xf", zip, "-C", unpack}, 120*time.Second)
+	_, _, ok := m.opt.Run(ctx, "tar", []string{"-xf", zip, "-C", unpack}, 120*time.Second)
 	if !ok {
 		if err := os.MkdirAll(unpack, 0o755); err != nil {
 			return MountDepInstallResult{}, err
 		}
 		script := fmt.Sprintf("Expand-Archive -LiteralPath '%s' -DestinationPath '%s' -Force",
 			strings.ReplaceAll(zip, "'", "''"), strings.ReplaceAll(unpack, "'", "''"))
-		_, stderr, ok = m.opt.Run(ctx, "powershell", []string{"-NoProfile", "-Command", script}, 120*time.Second)
+		_, stderr, ok := m.opt.Run(ctx, "powershell", []string{"-NoProfile", "-Command", script}, 120*time.Second)
 		if !ok {
 			if strings.TrimSpace(stderr) == "" {
 				stderr = "unknown"

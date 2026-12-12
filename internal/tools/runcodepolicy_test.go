@@ -107,7 +107,7 @@ func TestBuildSDKUsageText(t *testing.T) {
 	indexGrep := strings.Index(listPart, "grep_files")
 	indexRead := strings.Index(listPart, "read_file")
 	indexWrite := strings.Index(listPart, "write_file")
-	if !(indexGrep < indexRead && indexRead < indexWrite) {
+	if indexGrep >= indexRead || indexRead >= indexWrite {
 		t.Fatalf("应排序：grep=%d read=%d write=%d", indexGrep, indexRead, indexWrite)
 	}
 

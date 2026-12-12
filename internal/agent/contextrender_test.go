@@ -311,7 +311,7 @@ func TestRenderShadowWorkspaceOrder(t *testing.T) {
 	if headingIndex < 0 || rootIndex < 0 || bodyIndex < 0 {
 		t.Fatalf("三段都应存在：%q", got)
 	}
-	if !(headingIndex < rootIndex && rootIndex < bodyIndex) {
+	if headingIndex >= rootIndex || rootIndex >= bodyIndex {
 		t.Fatalf("顺序应是 标题 → 根 → 性质：%d/%d/%d",
 			headingIndex, rootIndex, bodyIndex)
 	}
@@ -319,7 +319,7 @@ func TestRenderShadowWorkspaceOrder(t *testing.T) {
 	// 真实项目根应在规则之后
 	projectIndex := strings.Index(got, "真实项目根：")
 	rulesIndex := strings.Index(got, "据此调整你的说法与做法")
-	if !(rulesIndex < projectIndex) {
+	if rulesIndex >= projectIndex {
 		t.Fatalf("项目根应在规则之后：%d/%d", rulesIndex, projectIndex)
 	}
 }

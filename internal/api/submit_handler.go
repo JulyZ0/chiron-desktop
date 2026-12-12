@@ -785,7 +785,6 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		} else {
 			h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, finalContent, string(toolCallsJSON), turnID)
 		}
-	} else {
 	}
 
 	turnStatus := "completed"

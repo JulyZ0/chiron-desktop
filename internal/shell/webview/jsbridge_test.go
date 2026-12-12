@@ -49,7 +49,7 @@ func (f *fakeJSTarget) ExecJS(script string) {
 	go func() {
 		resp, err := http.Post(f.bridge.Base()+bridgePathResult, "text/plain", strings.NewReader(string(body)))
 		if err == nil {
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		}
 	}()
 }
@@ -68,7 +68,7 @@ func TestJSBridgeSentinelHandshakeViaPing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("打点请求失败: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !bridge.IsReady("view") {
 		t.Fatal("打点之后应标记为已就绪")
 	}

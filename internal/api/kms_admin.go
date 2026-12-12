@@ -163,7 +163,7 @@ func rotateProviderKeys(
 	if err != nil {
 		return rep, providers, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, u := range updates {
 		if _, err := tx.Exec(ctx,
 			`UPDATE llm_provider_keys SET encrypted_key = $2, updated_at = NOW() WHERE id = $1`,

@@ -168,8 +168,8 @@ func TestQuotaConstants(t *testing.T) {
 	}
 
 	// **层级递增**
-	if !(QuotaDefaultSessionLimit < QuotaDefaultTenantLimit &&
-		QuotaDefaultTenantLimit < QuotaDefaultGlobalLimit) {
+	if QuotaDefaultSessionLimit >= QuotaDefaultTenantLimit ||
+		QuotaDefaultTenantLimit >= QuotaDefaultGlobalLimit {
 		t.Fatal("三层上限应递增")
 	}
 }

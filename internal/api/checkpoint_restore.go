@@ -191,7 +191,7 @@ func CheckpointRestoreHandler() http.HandlerFunc {
 			(checkpointBranch == "" && checkpointHead != "" && checkpointHead == currentHead) ||
 			(checkpointBranch == "" && checkpointHead == "" && currentBranch == "")
 		switched := false
-		if loc.Provider != smProviderClient && !sameLane && !(force && mode != "switch") {
+		if loc.Provider != smProviderClient && !sameLane && (!force || mode == "switch") {
 			if mode != "switch" {
 				JSONWithCode(w, http.StatusConflict, "checkpoint_branch_mismatch",
 					map[string]interface{}{
@@ -226,8 +226,9 @@ func CheckpointRestoreHandler() http.HandlerFunc {
 			}
 			switched = true
 			currentBranch, currentHead = currentGitRef(r.Context(), root)
-			if !((checkpointBranch != "" && checkpointBranch == currentBranch) ||
-				(checkpointBranch == "" && checkpointHead != "" && checkpointHead == currentHead)) {
+			switchedToTarget := (checkpointBranch != "" && checkpointBranch == currentBranch) ||
+				(checkpointBranch == "" && checkpointHead != "" && checkpointHead == currentHead)
+			if !switchedToTarget {
 				JSONWithCode(w, http.StatusConflict, "checkpoint_switch_mismatch",
 					map[string]interface{}{
 						"checkpoint_branch": checkpointBranch,

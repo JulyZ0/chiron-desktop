@@ -74,7 +74,7 @@ func (h *SubagentHandler) DispatchSubagent(w http.ResponseWriter, r *http.Reques
 		})
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<10))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		redacted, _ := subagent.RedactText(string(raw), nil, nil)

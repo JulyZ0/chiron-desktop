@@ -149,12 +149,12 @@ func TestIterCheckpointStoreFiles(t *testing.T) {
 
 	// **各种垃圾项**
 	shard := filepath.Join(storeRoot, "bb")
-	os.MkdirAll(shard, 0o755)
-	os.WriteFile(filepath.Join(shard, "not-hex-at-all"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(shard, strings.Repeat("c", 63)), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(shard, strings.Repeat("d", 62)+".tmp"), []byte("x"), 0o644)
+	_ = os.MkdirAll(shard, 0o755)
+	_ = os.WriteFile(filepath.Join(shard, "not-hex-at-all"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(shard, strings.Repeat("c", 63)), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(shard, strings.Repeat("d", 62)+".tmp"), []byte("x"), 0o644)
 	// 三字符分片名
-	os.MkdirAll(filepath.Join(storeRoot, "ccc"), 0o755)
+	_ = os.MkdirAll(filepath.Join(storeRoot, "ccc"), 0o755)
 
 	files := IterCheckpointStoreFiles(storeRoot)
 
@@ -220,7 +220,7 @@ func TestPlanCheckpointGc(t *testing.T) {
 
 	// 把 old 的 mtime 设成 100 天前
 	oldTime := int64(now-100*CheckpointSecondsPerDay) * 1_000_000_000
-	os.Chtimes(oldPath, timeAt(oldTime), timeAt(oldTime))
+	_ = os.Chtimes(oldPath, timeAt(oldTime), timeAt(oldTime))
 
 	plan := PlanCheckpointGc(storeRoot, GcPlanInput{
 		Referenced:    []string{live},
@@ -250,7 +250,7 @@ func TestPlanCheckpointGcFloorWins(t *testing.T) {
 	recent := strings.Repeat("4", 64)
 	recentPath := makeStoreFile(t, storeRoot, recent, 10)
 	recentTime := int64(now-1800) * 1_000_000_000
-	os.Chtimes(recentPath, timeAt(recentTime), timeAt(recentTime))
+	_ = os.Chtimes(recentPath, timeAt(recentTime), timeAt(recentTime))
 
 	// 保留期 0 天 → cutoff = now
 	plan := PlanCheckpointGc(storeRoot, GcPlanInput{
@@ -270,7 +270,7 @@ func TestPlanCheckpointGcFloorWins(t *testing.T) {
 	older := strings.Repeat("5", 64)
 	olderPath := makeStoreFile(t, storeRoot, older, 10)
 	olderTime := int64(now-7200) * 1_000_000_000
-	os.Chtimes(olderPath, timeAt(olderTime), timeAt(olderTime))
+	_ = os.Chtimes(olderPath, timeAt(olderTime), timeAt(olderTime))
 
 	plan = PlanCheckpointGc(storeRoot, GcPlanInput{RetentionDays: 0, Now: now})
 	if len(plan.Expired) != 1 {
@@ -286,7 +286,7 @@ func TestPlanCheckpointGcIgnoresEmptyReference(t *testing.T) {
 	digest := strings.Repeat("6", 64)
 	path := makeStoreFile(t, storeRoot, digest, 10)
 	oldTime := int64(now-100*CheckpointSecondsPerDay) * 1_000_000_000
-	os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+	_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 
 	plan := PlanCheckpointGc(storeRoot, GcPlanInput{
 		Referenced:    []string{"", "", digest},
@@ -424,17 +424,17 @@ func TestCheckpointPatchRoundTrip(t *testing.T) {
 func TestGcCheckpointPatches(t *testing.T) {
 	root := t.TempDir()
 	folder := filepath.Join(root, "cp-1")
-	os.MkdirAll(folder, 0o755)
+	_ = os.MkdirAll(folder, 0o755)
 
 	now := 1_000_000.0
 	// 一个旧文件
 	old := filepath.Join(folder, "old")
-	os.WriteFile(old, make([]byte, 50), 0o644)
+	_ = os.WriteFile(old, make([]byte, 50), 0o644)
 	oldTime := int64(now-60*CheckpointSecondsPerDay) * 1_000_000_000
-	os.Chtimes(old, timeAt(oldTime), timeAt(oldTime))
+	_ = os.Chtimes(old, timeAt(oldTime), timeAt(oldTime))
 	// 一个新文件
 	fresh := filepath.Join(folder, "fresh")
-	os.WriteFile(fresh, make([]byte, 30), 0o644)
+	_ = os.WriteFile(fresh, make([]byte, 30), 0o644)
 
 	result := GcCheckpointPatches(root, 30, true, now)
 
@@ -473,14 +473,14 @@ func TestGcCheckpointPatches(t *testing.T) {
 func TestGcCheckpointPatchesNegativeRetention(t *testing.T) {
 	root := t.TempDir()
 	folder := filepath.Join(root, "cp")
-	os.MkdirAll(folder, 0o755)
+	_ = os.MkdirAll(folder, 0o755)
 	path := filepath.Join(folder, "f")
-	os.WriteFile(path, []byte("x"), 0o644)
+	_ = os.WriteFile(path, []byte("x"), 0o644)
 
 	now := 1_000_000.0
 	// 两小时前
 	mtime := int64(now-7200) * 1_000_000_000
-	os.Chtimes(path, timeAt(mtime), timeAt(mtime))
+	_ = os.Chtimes(path, timeAt(mtime), timeAt(mtime))
 
 	// **负保留期不报错，按 0 处理 → 两小时前的会过期**
 	result := GcCheckpointPatches(root, -5, false, now)
@@ -509,7 +509,7 @@ func TestExecuteCheckpointGcDryRun(t *testing.T) {
 	digest := strings.Repeat("7", 64)
 	path := makeStoreFile(t, storeRoot, digest, 42)
 	oldTime := int64(now-100*CheckpointSecondsPerDay) * 1_000_000_000
-	os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+	_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 
 	report := ExecuteCheckpointGc(CheckpointGcExecuteInput{
 		StoreRoot:     storeRoot,
@@ -545,7 +545,7 @@ func TestExecuteCheckpointGcExecute(t *testing.T) {
 	digest := strings.Repeat("8", 64)
 	path := makeStoreFile(t, storeRoot, digest, 42)
 	oldTime := int64(now-100*CheckpointSecondsPerDay) * 1_000_000_000
-	os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+	_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 
 	report := ExecuteCheckpointGc(CheckpointGcExecuteInput{
 		StoreRoot:     storeRoot,
@@ -580,7 +580,7 @@ func TestExecuteCheckpointGcOrphan(t *testing.T) {
 	oldTime := int64(now-100*CheckpointSecondsPerDay) * 1_000_000_000
 	for _, digest := range []string{inManifest, notInManifest} {
 		path := makeStoreFile(t, storeRoot, digest, 10)
-		os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+		_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 	}
 
 	report := ExecuteCheckpointGc(CheckpointGcExecuteInput{
@@ -611,7 +611,7 @@ func TestExecuteCheckpointGcPlannedLimit(t *testing.T) {
 		prefix := fmt.Sprintf("%02x", index)
 		digest := prefix + strings.Repeat("a", 62)
 		path := makeStoreFile(t, storeRoot, digest, 1)
-		os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+		_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 	}
 
 	report := ExecuteCheckpointGc(CheckpointGcExecuteInput{
@@ -823,7 +823,7 @@ func TestCheckpointGcEndToEnd(t *testing.T) {
 	for _, digest := range []string{referenced, orphan, fresh} {
 		path := makeStoreFile(t, storeRoot, digest, 100)
 		if digest != fresh {
-			os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
+			_ = os.Chtimes(path, timeAt(oldTime), timeAt(oldTime))
 		}
 	}
 

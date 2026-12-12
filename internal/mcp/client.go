@@ -331,7 +331,7 @@ func AssertServerConnectable(server ServerDef, role string,
 	return fmt.Errorf(
 		"MCP server '%s' is not declared read-only — refusing to connect from the "+
 			"engine. Credentials for write/external tools must not live in agent reach; "+
-			"declare \"read_only\": true in the plugin config if this server only reads.",
+			"declare \"read_only\": true in the plugin config if this server only reads",
 		server.Name)
 }
 

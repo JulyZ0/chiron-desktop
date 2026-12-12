@@ -29,7 +29,7 @@ func postHighlight(t *testing.T, server *HighlightServer, body string) (int, map
 	if err != nil {
 		t.Fatalf("POST 失败: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var payload map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&payload)
 	return resp.StatusCode, payload
@@ -73,7 +73,7 @@ func TestHighlightServerMethodAndPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET 失败: %v", err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET status = %d, want 405", resp.StatusCode)
 	}
@@ -83,7 +83,7 @@ func TestHighlightServerMethodAndPath(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST 失败: %v", err)
 	}
-	resp2.Body.Close()
+	_ = resp2.Body.Close()
 	if resp2.StatusCode != http.StatusNotFound {
 		t.Fatalf("未知路径 status = %d, want 404", resp2.StatusCode)
 	}
@@ -146,7 +146,7 @@ func TestHighlightEndToEndWithoutView(t *testing.T) {
 	if err != nil {
 		t.Fatalf("POST 失败: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	var payload map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
 		t.Fatalf("解析响应失败: %v", err)

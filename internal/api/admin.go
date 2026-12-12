@@ -360,7 +360,7 @@ func (h *AdminHandler) UpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	setClauses += fmt.Sprintf("updated_at = NOW()")
+	setClauses += "updated_at = NOW()"
 	args = append(args, id, tenantID)
 
 	query := fmt.Sprintf("UPDATE users SET %s WHERE id = $%d AND tenant_id = $%d", setClauses, argIdx, argIdx+1)
@@ -747,7 +747,7 @@ func (h *AdminHandler) UpdateRedis(w http.ResponseWriter, r *http.Request) {
 	oldClient := h.redis.LoadRaw()
 	h.redis.Swap(newClient)
 	if oldClient != nil {
-		oldClient.Close()
+		_ = oldClient.Close()
 	}
 
 	OK(w, map[string]interface{}{
@@ -778,7 +778,7 @@ func (h *AdminHandler) TestRedis(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	newClient.Close()
+	_ = newClient.Close()
 
 	OK(w, map[string]interface{}{
 		"status":  "ok",

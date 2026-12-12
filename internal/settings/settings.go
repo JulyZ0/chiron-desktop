@@ -213,7 +213,7 @@ func (s *Store) Rotate(ctx context.Context, dryRun bool) (RotateReport, error) {
 	if err != nil {
 		return rep, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	for _, u := range updates {
 		valueJSON, err := json.Marshal(u.next)
 		if err != nil {
@@ -249,7 +249,7 @@ func (s *Store) SaveConfig(ctx context.Context, category string, config map[stri
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	for key, val := range config {
 		if val == nil {

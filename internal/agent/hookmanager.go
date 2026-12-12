@@ -258,12 +258,13 @@ func RegisterHook(registry *HookRegistry, hook Hook, policy HookRegisterPolicy,
 	}
 
 	// 3. 命令 / webhook 策略
-	if handler == HookHandlerCommand {
+	switch handler {
+	case HookHandlerCommand:
 		if reason := CommandPolicyError(hook.Command, policy.RunnerPolicy, posix,
 			isAbs, absIdentity, normalize); reason != "" {
 			return &HookRegistrationError{Reason: reason, Audit: true}
 		}
-	} else if handler == HookHandlerWebhook {
+	case HookHandlerWebhook:
 		if reason := WebhookTargetError(hook.URL, policy.RunnerPolicy); reason != "" {
 			return &HookRegistrationError{Reason: reason, Audit: true}
 		}

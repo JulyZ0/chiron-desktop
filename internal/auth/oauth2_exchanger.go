@@ -479,7 +479,7 @@ func (e *OAuth2Exchanger) do(ctx context.Context, method, rawURL, contentType st
 	if err != nil {
 		return nil, fmt.Errorf("oauth2: request %s failed: %w", redactURL(rawURL), err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return nil, err

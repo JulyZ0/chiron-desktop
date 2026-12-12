@@ -57,8 +57,8 @@ func TestZcodeTreeHashLineEndingNormalization(t *testing.T) {
 	second := t.TempDir()
 
 	// 文本文件：CRLF 与 LF 应同哈希
-	os.WriteFile(filepath.Join(first, "a.md"), []byte("line1\r\nline2\r\n"), 0o644)
-	os.WriteFile(filepath.Join(second, "a.md"), []byte("line1\nline2\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(first, "a.md"), []byte("line1\r\nline2\r\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(second, "a.md"), []byte("line1\nline2\n"), 0o644)
 
 	firstHash, err := ZcodeTreeHash(first)
 	if err != nil {
@@ -73,8 +73,8 @@ func TestZcodeTreeHashLineEndingNormalization(t *testing.T) {
 	// **二进制文件：CRLF 不归一**
 	binFirst := t.TempDir()
 	binSecond := t.TempDir()
-	os.WriteFile(filepath.Join(binFirst, "a.bin"), []byte{'a', 0, '\r', '\n'}, 0o644)
-	os.WriteFile(filepath.Join(binSecond, "a.bin"), []byte{'a', 0, '\n'}, 0o644)
+	_ = os.WriteFile(filepath.Join(binFirst, "a.bin"), []byte{'a', 0, '\r', '\n'}, 0o644)
+	_ = os.WriteFile(filepath.Join(binSecond, "a.bin"), []byte{'a', 0, '\n'}, 0o644)
 
 	binFirstHash, _ := ZcodeTreeHash(binFirst)
 	binSecondHash, _ := ZcodeTreeHash(binSecond)
@@ -90,11 +90,11 @@ func TestZcodeTreeHashBoundarySeparator(t *testing.T) {
 	second := t.TempDir()
 
 	// 两个文件的内容拼接起来相同，但切分不同
-	os.WriteFile(filepath.Join(first, "a"), []byte("ab"), 0o644)
-	os.WriteFile(filepath.Join(first, "b"), []byte("c"), 0o644)
+	_ = os.WriteFile(filepath.Join(first, "a"), []byte("ab"), 0o644)
+	_ = os.WriteFile(filepath.Join(first, "b"), []byte("c"), 0o644)
 
-	os.WriteFile(filepath.Join(second, "a"), []byte("a"), 0o644)
-	os.WriteFile(filepath.Join(second, "b"), []byte("bc"), 0o644)
+	_ = os.WriteFile(filepath.Join(second, "a"), []byte("a"), 0o644)
+	_ = os.WriteFile(filepath.Join(second, "b"), []byte("bc"), 0o644)
 
 	firstHash, _ := ZcodeTreeHash(first)
 	secondHash, _ := ZcodeTreeHash(second)
@@ -109,8 +109,8 @@ func TestZcodeTreeHashIncludesNames(t *testing.T) {
 	first := t.TempDir()
 	second := t.TempDir()
 
-	os.WriteFile(filepath.Join(first, "a.md"), []byte("same"), 0o644)
-	os.WriteFile(filepath.Join(second, "b.md"), []byte("same"), 0o644)
+	_ = os.WriteFile(filepath.Join(first, "a.md"), []byte("same"), 0o644)
+	_ = os.WriteFile(filepath.Join(second, "b.md"), []byte("same"), 0o644)
 
 	firstHash, _ := ZcodeTreeHash(first)
 	secondHash, _ := ZcodeTreeHash(second)
@@ -136,9 +136,9 @@ func TestZcodeTreeHashEmpty(t *testing.T) {
 // 确定性：重复计算同值。
 func TestZcodeTreeHashDeterministic(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "a.md"), []byte("x"), 0o644)
-	os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
-	os.WriteFile(filepath.Join(dir, "sub", "b.md"), []byte("y"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "a.md"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(dir, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "sub", "b.md"), []byte("y"), 0o644)
 
 	first, _ := ZcodeTreeHash(dir)
 	second, _ := ZcodeTreeHash(dir)
@@ -152,7 +152,7 @@ func TestZcodeTreeHashDeterministic(t *testing.T) {
 
 func TestZcodeSafePackageDir(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg-a"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg-a"), 0o755)
 
 	// 正常
 	if got := ZcodeSafePackageDir(root, "pkg-a"); got == "" {
@@ -176,7 +176,7 @@ func TestZcodeSafePackageDir(t *testing.T) {
 	}
 
 	// **必须是目录**
-	os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "afile"), []byte("x"), 0o644)
 	if got := ZcodeSafePackageDir(root, "afile"); got != "" {
 		t.Fatalf("文件应拒绝：%q", got)
 	}
@@ -225,7 +225,7 @@ func TestParseZcodePackageRejections(t *testing.T) {
 
 func TestParseZcodePackageValid(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
 
 	entry := map[string]any{
 		"name":           "my-plugin",
@@ -317,8 +317,8 @@ func TestParseZcodePackagePathEscape(t *testing.T) {
 // **哈希不匹配产生 load_error**。
 func TestParseZcodePackageHashMismatch(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
-	os.WriteFile(filepath.Join(root, "pkg", "a.md"), []byte("content"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "pkg", "a.md"), []byte("content"), 0o644)
 
 	pkg := ParseZcodePackage(map[string]any{
 		"name": "p", "version": "1", "license": "MIT", "license_status": "ok",
@@ -343,8 +343,8 @@ func TestParseZcodePackageHashMismatch(t *testing.T) {
 // 哈希匹配。
 func TestParseZcodePackageHashMatch(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
-	os.WriteFile(filepath.Join(root, "pkg", "a.md"), []byte("content"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "pkg", "a.md"), []byte("content"), 0o644)
 
 	correct, _ := ZcodeTreeHash(filepath.Join(root, "pkg"))
 
@@ -364,7 +364,7 @@ func TestParseZcodePackageHashMatch(t *testing.T) {
 // **关闭校验时不比对哈希**。
 func TestParseZcodePackageNoVerify(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
 
 	pkg := ParseZcodePackage(map[string]any{
 		"name": "p", "version": "1", "license": "MIT", "license_status": "ok",
@@ -484,7 +484,7 @@ func TestLoadZcodePackagesFailures(t *testing.T) {
 func TestLoadZcodePackagesValid(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg-a"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg-a"), 0o755)
 
 	writeZcodeManifest(t, root, `{
 		"schema_version": 1,
@@ -511,7 +511,7 @@ func TestLoadZcodePackagesValid(t *testing.T) {
 func TestLoadZcodePackagesCacheKey(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg"), 0o755)
 	writeZcodeManifest(t, root, `{
 		"schema_version": 1,
 		"plugins": [{"name":"p","version":"1","license":"MIT",
@@ -550,7 +550,7 @@ func TestLoadZcodePackagesCacheHit(t *testing.T) {
 func TestEnabledZcodeSkillRoots(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "pkg", "skills"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "pkg", "skills"), 0o755)
 
 	writeZcodeManifest(t, root, `{
 		"schema_version":1,
@@ -800,7 +800,7 @@ func TestParseCommandTextValid(t *testing.T) {
 // **子目录变命名空间**。
 func TestZcodeCommandNameFromPath(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "deploy"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "deploy"), 0o755)
 
 	// 顶层
 	name, err := ZcodeCommandNameFromPath(filepath.Join(root, "build.md"), root)
@@ -821,7 +821,7 @@ func TestZcodeCommandNameFromPath(t *testing.T) {
 	}
 
 	// 多层
-	os.MkdirAll(filepath.Join(root, "a", "b"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "a", "b"), 0o755)
 	name, _ = ZcodeCommandNameFromPath(filepath.Join(root, "a", "b", "c.md"), root)
 	if name != "a:b:c" {
 		t.Fatalf("多层不对：%q", name)
@@ -838,11 +838,11 @@ func TestZcodeCommandNameFromPath(t *testing.T) {
 
 func TestZcodeCommandFiles(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
-	os.WriteFile(filepath.Join(root, "b.md"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "a.md"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "sub", "c.md"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "notmd.txt"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "b.md"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.md"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "sub", "c.md"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "notmd.txt"), []byte("x"), 0o644)
 
 	files := ZcodeCommandFiles(root)
 
@@ -863,7 +863,7 @@ func TestZcodeCommandFiles(t *testing.T) {
 
 func TestZcodeCommandsRoot(t *testing.T) {
 	pkgDir := t.TempDir()
-	os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
+	_ = os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
 
 	// 正常
 	root := ZcodeCommandsRoot(ZcodePackage{
@@ -902,14 +902,14 @@ func TestLoadZcodeCommands(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "pkg-a")
-	os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
+	_ = os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
 
 	// 一条正常、一条名字非法、一条解析失败
-	os.WriteFile(filepath.Join(pkgDir, "commands", "good.md"),
+	_ = os.WriteFile(filepath.Join(pkgDir, "commands", "good.md"),
 		[]byte("---\ndescription: 好的命令\n---\n模板内容"), 0o644)
-	os.WriteFile(filepath.Join(pkgDir, "commands", "BAD.md"),
+	_ = os.WriteFile(filepath.Join(pkgDir, "commands", "BAD.md"),
 		[]byte("body"), 0o644)
-	os.WriteFile(filepath.Join(pkgDir, "commands", "hasshell.md"),
+	_ = os.WriteFile(filepath.Join(pkgDir, "commands", "hasshell.md"),
 		[]byte("---\ndescription: x\n---\n!`ls`"), 0o644)
 
 	writeZcodeManifest(t, root, `{
@@ -943,8 +943,8 @@ func TestLoadZcodeCommandsDuplicate(t *testing.T) {
 	// 两个包各有一条同名命令
 	for _, pkgName := range []string{"pkg-a", "pkg-b"} {
 		dir := filepath.Join(root, pkgName, "commands")
-		os.MkdirAll(dir, 0o755)
-		os.WriteFile(filepath.Join(dir, "same.md"),
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "same.md"),
 			[]byte("---\ndescription: from "+pkgName+"\n---\nbody"), 0o644)
 	}
 
@@ -974,8 +974,8 @@ func TestLoadZcodeCommandsSkipsUnloadable(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "pkg")
-	os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
-	os.WriteFile(filepath.Join(pkgDir, "commands", "cmd.md"),
+	_ = os.MkdirAll(filepath.Join(pkgDir, "commands"), 0o755)
+	_ = os.WriteFile(filepath.Join(pkgDir, "commands", "cmd.md"),
 		[]byte("---\ndescription: x\n---\ny"), 0o644)
 
 	writeZcodeManifest(t, root, `{
@@ -1014,12 +1014,12 @@ func TestZcodeEndToEnd(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "my-plugin")
-	os.MkdirAll(filepath.Join(pkgDir, "skills", "deploy"), 0o755)
-	os.MkdirAll(filepath.Join(pkgDir, "commands", "deploy"), 0o755)
+	_ = os.MkdirAll(filepath.Join(pkgDir, "skills", "deploy"), 0o755)
+	_ = os.MkdirAll(filepath.Join(pkgDir, "commands", "deploy"), 0o755)
 
-	os.WriteFile(filepath.Join(pkgDir, "skills", "deploy", "SKILL.md"),
+	_ = os.WriteFile(filepath.Join(pkgDir, "skills", "deploy", "SKILL.md"),
 		[]byte("# deploy skill"), 0o644)
-	os.WriteFile(filepath.Join(pkgDir, "commands", "deploy", "k8s.md"),
+	_ = os.WriteFile(filepath.Join(pkgDir, "commands", "deploy", "k8s.md"),
 		[]byte("---\ndescription: 部署到 k8s\nargument-hint: [env]\nskills: deploy\n---\n执行部署"), 0o644)
 
 	treeHash, err := ZcodeTreeHash(pkgDir)
@@ -1097,8 +1097,8 @@ func TestZcodeIntegrityEndToEnd(t *testing.T) {
 	ResetZcodeCache()
 	root := t.TempDir()
 	pkgDir := filepath.Join(root, "pkg")
-	os.MkdirAll(pkgDir, 0o755)
-	os.WriteFile(filepath.Join(pkgDir, "a.md"), []byte("original"), 0o644)
+	_ = os.MkdirAll(pkgDir, 0o755)
+	_ = os.WriteFile(filepath.Join(pkgDir, "a.md"), []byte("original"), 0o644)
 
 	originalHash, _ := ZcodeTreeHash(pkgDir)
 
@@ -1119,7 +1119,7 @@ func TestZcodeIntegrityEndToEnd(t *testing.T) {
 	}
 
 	// 2. **篡改内容**
-	os.WriteFile(filepath.Join(pkgDir, "a.md"), []byte("tampered"), 0o644)
+	_ = os.WriteFile(filepath.Join(pkgDir, "a.md"), []byte("tampered"), 0o644)
 	ResetZcodeCache()
 
 	pkgs = LoadZcodePackages(root, ZcodeVerifyOptions{Verify: true})

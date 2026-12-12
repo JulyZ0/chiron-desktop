@@ -72,13 +72,13 @@ func SanitizeResponseMiddleware(next http.Handler) http.Handler {
 				sanitizeMap(data)
 				if sanitized, err := json.Marshal(data); err == nil {
 					w.Header().Set("Content-Length", strconv.Itoa(len(sanitized)))
-					w.Write(sanitized)
+					_, _ = w.Write(sanitized)
 					return
 				}
 			}
 		}
 
-		w.Write(buf.Bytes())
+		_, _ = w.Write(buf.Bytes())
 	})
 }
 

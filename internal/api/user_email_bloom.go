@@ -256,7 +256,7 @@ func StartUserEmailBloomSubscriber(ctx context.Context, b *userEmailBloom) {
 
 	go func() {
 		pubsub := db.Redis.Subscribe(ctx, db.RedisKey(emailBloomChannelSuffix))
-		defer pubsub.Close()
+		defer func() { _ = pubsub.Close() }()
 
 		ch := pubsub.Channel()
 		slog.Info("email bloom Pub/Sub listener started")

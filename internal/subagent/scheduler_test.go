@@ -123,7 +123,7 @@ func TestNormalizeConcurrencyLimits(t *testing.T) {
 	if total != SchedulerDefaultMaxConcurrency || writers != SchedulerDefaultMaxWriters {
 		t.Fatalf("应用默认：%d/%d", total, writers)
 	}
-	total, writers = NormalizeConcurrencyLimits(-1, -5)
+	total, _ = NormalizeConcurrencyLimits(-1, -5)
 	if total != SchedulerDefaultMaxConcurrency {
 		t.Fatalf("负数应用默认：%d", total)
 	}
@@ -212,7 +212,7 @@ func TestNormalizeWritePathsKind(t *testing.T) {
 
 	// 真实目录
 	dir := filepath.Join(root, "realdir")
-	os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o755)
 
 	set, err := NormalizeWritePaths(root, []string{"realdir"})
 	if err != nil {

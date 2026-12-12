@@ -88,10 +88,5 @@ func (s *Service) Do(req Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	return Response{
-		Status:  resp.Status,
-		Body:    resp.Body,
-		Headers: resp.Headers,
-		Values:  resp.Values,
-	}, nil
+	return Response(resp), nil
 }

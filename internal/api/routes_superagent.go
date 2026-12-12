@@ -147,7 +147,7 @@ func takeoverWarnings(t SuperagentTakeover, siblings []SuperagentTakeover) []str
 				break
 			}
 		}
-		if until := t.OnceAt.Sub(time.Now()); until > 0 && until < 2*time.Minute {
+		if until := time.Until(*t.OnceAt); until > 0 && until < 2*time.Minute {
 			warns = append(warns, "once_at is less than 2 minutes away; the takeover will start almost immediately")
 		}
 	}

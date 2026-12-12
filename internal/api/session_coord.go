@@ -173,7 +173,7 @@ func StartAgentCancelSubscriber(ctx context.Context) {
 	}
 	go func() {
 		pubsub := db.Redis.Subscribe(ctx, agentCancelChannel)
-		defer pubsub.Close()
+		defer func() { _ = pubsub.Close() }()
 		ch := pubsub.Channel()
 		slog.Info("agent cancel subscriber started")
 		for {

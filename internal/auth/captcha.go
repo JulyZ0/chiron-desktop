@@ -203,7 +203,7 @@ func (v *HTTPCaptchaVerifier) postStatus(ctx context.Context, endpoint, contentT
 	if err != nil {
 		return nil, 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return nil, resp.StatusCode, err

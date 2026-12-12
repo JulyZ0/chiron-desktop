@@ -99,8 +99,8 @@ func (c *conn) write(v any) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.out.Write(b)
-	c.out.WriteByte('\n')
+	_, _ = c.out.Write(b)
+	_ = c.out.WriteByte('\n')
 	if err := c.out.Flush(); err != nil {
 		log.Printf("acp: flush failed: %v", err)
 	}
@@ -162,7 +162,7 @@ func (c *conn) doJSON(ctx context.Context, method, path string, body any, out an
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode >= 300 {
 		return fmt.Errorf("gateway %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw)))
@@ -345,7 +345,7 @@ func (c *conn) streamPrompt(ctx context.Context, sessionID, content string) (str
 	if err != nil {
 		return "", fmt.Errorf("submit failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= 300 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
 		return "", fmt.Errorf("submit rejected: status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))

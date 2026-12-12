@@ -643,7 +643,7 @@ func TestHookBlockingEndToEnd(t *testing.T) {
 	// 审计记录阻断
 	var audited AuditEntry
 	writer := func(entry AuditEntry) error { audited = entry; return nil }
-	RecordHook(AuditEntry{
+	_ = RecordHook(AuditEntry{
 		Event:   HookEventPreToolUse,
 		Hook:    "safety",
 		Blocked: true,

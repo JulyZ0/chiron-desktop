@@ -97,7 +97,9 @@ func TestSignAndVerify(t *testing.T) {
 
 func TestSignIsDeterministic(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
-	if Sign(key, []byte("x")) != Sign(key, []byte("x")) {
+	first := Sign(key, []byte("x"))
+	second := Sign(key, []byte("x"))
+	if first != second {
 		t.Fatal("同输入应产出同签名")
 	}
 }

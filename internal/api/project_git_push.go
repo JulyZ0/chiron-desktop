@@ -534,7 +534,7 @@ func parseGitRemoteURL(raw string) (gitRemoteTarget, error) {
 	if embedded {
 		return gitRemoteTarget{}, errGitEmbeddedCreds
 	}
-	sanitized := raw
+	var sanitized string
 	if scheme == "ssh" && strings.HasPrefix(lower, "ssh://") {
 		sanitized = "ssh://" + host + "/" + repoPath
 	} else if scheme == "ssh" {

@@ -95,7 +95,7 @@ func waitRedisReady(ctx context.Context, port int, timeout time.Duration) error 
 			return nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("Redis 在 %s 内没有应答：%w", timeout, lastErr)
+			return fmt.Errorf("本地栈 Redis 在 %s 内没有应答：%w", timeout, lastErr)
 		}
 		select {
 		case <-ctx.Done():

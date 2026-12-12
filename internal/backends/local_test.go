@@ -78,28 +78,28 @@ func TestLooksBinary(t *testing.T) {
 
 	// 纯文本
 	textFile := filepath.Join(dir, "a.txt")
-	os.WriteFile(textFile, []byte("hello 世界"), 0o644)
+	_ = os.WriteFile(textFile, []byte("hello 世界"), 0o644)
 	if LooksBinary(textFile) {
 		t.Fatal("文本不该判为二进制")
 	}
 
 	// 含 NUL
 	binFile := filepath.Join(dir, "b.bin")
-	os.WriteFile(binFile, []byte{'a', 0x00, 'b'}, 0o644)
+	_ = os.WriteFile(binFile, []byte{'a', 0x00, 'b'}, 0o644)
 	if !LooksBinary(binFile) {
 		t.Fatal("含 NUL 应判为二进制")
 	}
 
 	// **UTF-16 LE BOM**
 	utf16LE := filepath.Join(dir, "c.txt")
-	os.WriteFile(utf16LE, []byte{0xff, 0xfe, 'h', 0x00, 'i', 0x00}, 0o644)
+	_ = os.WriteFile(utf16LE, []byte{0xff, 0xfe, 'h', 0x00, 'i', 0x00}, 0o644)
 	if LooksBinary(utf16LE) {
 		t.Fatal("UTF-16 LE 不该判为二进制")
 	}
 
 	// **UTF-16 BE BOM**
 	utf16BE := filepath.Join(dir, "d.txt")
-	os.WriteFile(utf16BE, []byte{0xfe, 0xff, 0x00, 'h', 0x00, 'i'}, 0o644)
+	_ = os.WriteFile(utf16BE, []byte{0xfe, 0xff, 0x00, 'h', 0x00, 'i'}, 0o644)
 	if LooksBinary(utf16BE) {
 		t.Fatal("UTF-16 BE 不该判为二进制")
 	}
@@ -123,7 +123,7 @@ func TestLooksBinaryBeyondPeek(t *testing.T) {
 	}
 	// NUL 放在探测范围之后
 	data[BinaryPeekBytes+50] = 0x00
-	os.WriteFile(target, data, 0o644)
+	_ = os.WriteFile(target, data, 0o644)
 
 	if LooksBinary(target) {
 		t.Fatal("探测范围外不该判为二进制")
@@ -200,7 +200,7 @@ func TestTotalLinesCacheClearOnFull(t *testing.T) {
 func TestReadWindow(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "f.txt")
-	os.WriteFile(target, []byte("l1\nl2\nl3\nl4\nl5\n"), 0o644)
+	_ = os.WriteFile(target, []byte("l1\nl2\nl3\nl4\nl5\n"), 0o644)
 
 	cache := NewTotalLinesCache()
 
@@ -227,7 +227,7 @@ func TestReadWindow(t *testing.T) {
 func TestReadWindowEmpty(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "empty.txt")
-	os.WriteFile(target, nil, 0o644)
+	_ = os.WriteFile(target, nil, 0o644)
 
 	page, total, err := ReadWindow(target, 0, 10, NewTotalLinesCache())
 
@@ -246,7 +246,7 @@ func TestReadWindowEmpty(t *testing.T) {
 func TestReadWindowInvalidUTF8(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "bad.txt")
-	os.WriteFile(target, []byte{'a', 0xff, '\n', 'b', '\n'}, 0o644)
+	_ = os.WriteFile(target, []byte{'a', 0xff, '\n', 'b', '\n'}, 0o644)
 
 	page, _, err := ReadWindow(target, 0, 10, NewTotalLinesCache())
 
@@ -275,8 +275,8 @@ func TestReadWindowMissing(t *testing.T) {
 
 func TestGrepSync(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle here\nother\n"), 0o644)
-	os.WriteFile(filepath.Join(root, "b.txt"), []byte("no match\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle here\nother\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "b.txt"), []byte("no match\n"), 0o644)
 
 	pattern := regexp.MustCompile("needle")
 	result := GrepSync(root, pattern, 100)
@@ -299,9 +299,9 @@ func TestGrepSync(t *testing.T) {
 func TestGrepSyncSkipsInternal(t *testing.T) {
 	root := t.TempDir()
 	internal := filepath.Join(root, LocalInternalDir)
-	os.MkdirAll(internal, 0o755)
-	os.WriteFile(filepath.Join(internal, "snap.json"), []byte("needle\n"), 0o644)
-	os.WriteFile(filepath.Join(root, "ok.txt"), []byte("needle\n"), 0o644)
+	_ = os.MkdirAll(internal, 0o755)
+	_ = os.WriteFile(filepath.Join(internal, "snap.json"), []byte("needle\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "ok.txt"), []byte("needle\n"), 0o644)
 
 	result := GrepSync(root, regexp.MustCompile("needle"), 100)
 
@@ -316,7 +316,7 @@ func TestGrepSyncSkipsInternal(t *testing.T) {
 // **预算耗尽标记截断**。
 func TestGrepSyncTruncates(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "many.txt"), []byte("x\nx\nx\nx\nx\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "many.txt"), []byte("x\nx\nx\nx\nx\n"), 0o644)
 
 	result := GrepSync(root, regexp.MustCompile("x"), 2)
 
@@ -335,7 +335,7 @@ func TestGrepSyncTruncates(t *testing.T) {
 func TestGrepSyncStopsAtNul(t *testing.T) {
 	root := t.TempDir()
 	// 第一行正常，第二行含 NUL，第三行本该匹配
-	os.WriteFile(filepath.Join(root, "mixed.txt"),
+	_ = os.WriteFile(filepath.Join(root, "mixed.txt"),
 		[]byte("needle\n\x00binary\nneedle after\n"), 0o644)
 
 	result := GrepSync(root, regexp.MustCompile("needle"), 100)
@@ -350,7 +350,7 @@ func TestGrepSyncStopsAtNul(t *testing.T) {
 func TestGrepSyncSingleFile(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "single.txt")
-	os.WriteFile(target, []byte("hit\n"), 0o644)
+	_ = os.WriteFile(target, []byte("hit\n"), 0o644)
 
 	result := GrepSync(target, regexp.MustCompile("hit"), 100)
 
@@ -461,7 +461,7 @@ func TestMergeSortedUnique(t *testing.T) {
 
 func TestLocalRead(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "f.txt"), []byte("a\nb\nc\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "f.txt"), []byte("a\nb\nc\n"), 0o644)
 
 	// 读窗口
 	result := backend.Read("f.txt", 0, 2)
@@ -505,7 +505,7 @@ func TestLocalReadMissing(t *testing.T) {
 // **二进制要明确报错**。
 func TestLocalReadBinary(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "b.bin"), []byte{'a', 0x00, 'b'}, 0o644)
+	_ = os.WriteFile(filepath.Join(root, "b.bin"), []byte{'a', 0x00, 'b'}, 0o644)
 
 	result := backend.Read("b.bin", 0, 10)
 
@@ -520,7 +520,7 @@ func TestLocalReadBinary(t *testing.T) {
 // **读全部时不查二进制**。
 func TestLocalReadAllSkipsBinaryCheck(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "b.bin"), []byte{'a', 0x00, 'b'}, 0o644)
+	_ = os.WriteFile(filepath.Join(root, "b.bin"), []byte{'a', 0x00, 'b'}, 0o644)
 
 	result := backend.Read("b.bin", 0, 0)
 
@@ -564,7 +564,7 @@ func TestLocalWriteAndEdit(t *testing.T) {
 // 编辑找不到原文要报错。
 func TestLocalEditNotFound(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "f.txt"), []byte("abc"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "f.txt"), []byte("abc"), 0o644)
 
 	result := backend.Edit("f.txt", "xyz", "123")
 
@@ -579,7 +579,7 @@ func TestLocalEditNotFound(t *testing.T) {
 // **重复替换全部命中**。
 func TestLocalEditAllOccurrences(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "f.txt"), []byte("a a a"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "f.txt"), []byte("a a a"), 0o644)
 
 	result := backend.Edit("f.txt", "a", "b")
 
@@ -621,7 +621,7 @@ func TestLocalDeleteMissing(t *testing.T) {
 // **目录要报错**。
 func TestLocalDeleteDirectory(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.MkdirAll(filepath.Join(root, "adir"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "adir"), 0o755)
 
 	result := backend.Delete("adir")
 
@@ -635,7 +635,7 @@ func TestLocalDeleteDirectory(t *testing.T) {
 
 func TestLocalDeleteFile(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644)
 
 	result := backend.Delete("f.txt")
 
@@ -652,8 +652,8 @@ func TestLocalDeleteFile(t *testing.T) {
 
 func TestLocalLs(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "b.txt"), []byte("y"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "b.txt"), []byte("y"), 0o644)
 
 	result := backend.Ls(".")
 
@@ -672,7 +672,7 @@ func TestLocalLs(t *testing.T) {
 // **文件返回单条**。
 func TestLocalLsFile(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644)
 
 	result := backend.Ls("f.txt")
 
@@ -693,9 +693,9 @@ func TestLocalLsMissing(t *testing.T) {
 
 func TestLocalGlob(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "a.go"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "b.go"), []byte("y"), 0o644)
-	os.WriteFile(filepath.Join(root, "c.txt"), []byte("z"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.go"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "b.go"), []byte("y"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "c.txt"), []byte("z"), 0o644)
 
 	result := backend.Glob("*.go", ".")
 
@@ -709,7 +709,7 @@ func TestLocalGlob(t *testing.T) {
 
 func TestLocalGrep(t *testing.T) {
 	backend, root := newTempLocal(t)
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("needle\n"), 0o644)
 
 	result := backend.Grep("needle", ".", 100)
 
@@ -788,8 +788,8 @@ func TestLocalLsMergesShadow(t *testing.T) {
 	mainRoot := t.TempDir()
 	shadowRoot := t.TempDir()
 
-	os.WriteFile(filepath.Join(mainRoot, "real.txt"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(shadowRoot, "shadow.txt"), []byte("y"), 0o644)
+	_ = os.WriteFile(filepath.Join(mainRoot, "real.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(shadowRoot, "shadow.txt"), []byte("y"), 0o644)
 
 	backend := NewLocalBackend(LocalOptions{
 		SafeJoin: func(path string) (string, error) {
@@ -819,9 +819,9 @@ func TestLocalGrepMergesShadow(t *testing.T) {
 	mainRoot := t.TempDir()
 	shadowRoot := t.TempDir()
 
-	os.WriteFile(filepath.Join(mainRoot, "a.txt"), []byte("needle\n"), 0o644)
-	os.MkdirAll(filepath.Join(shadowRoot), 0o755)
-	os.WriteFile(filepath.Join(shadowRoot, "b.txt"), []byte("needle\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(mainRoot, "a.txt"), []byte("needle\n"), 0o644)
+	_ = os.MkdirAll(filepath.Join(shadowRoot), 0o755)
+	_ = os.WriteFile(filepath.Join(shadowRoot, "b.txt"), []byte("needle\n"), 0o644)
 
 	backend := NewLocalBackend(LocalOptions{
 		SafeJoin: func(path string) (string, error) {

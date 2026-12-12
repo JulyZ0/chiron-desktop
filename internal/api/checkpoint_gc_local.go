@@ -117,15 +117,6 @@ func CheckpointGcLocal(ctx context.Context, body checkpointGcRequest) (map[strin
 	if len(rawRoots) > checkpointGcMaxRoots {
 		return nil, http.StatusBadRequest, "too many roots"
 	}
-	roots := make([]string, 0, len(rawRoots))
-	for _, raw := range rawRoots {
-		if info, err := os.Stat(raw); err == nil && info.IsDir() {
-			if abs, absErr := filepath.Abs(raw); absErr == nil {
-				roots = append(roots, abs)
-			}
-		}
-	}
-
 	live, every, err := checkpointReferenceSets(ctx)
 	if err != nil {
 		// **读不到引用集就不许删**——这是本轮最要紧的一条。

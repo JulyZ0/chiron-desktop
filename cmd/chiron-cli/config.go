@@ -139,7 +139,7 @@ func runConfigImport(cmd *cobra.Command, args []string) error {
 
 	for key, value := range cfg {
 		if strValue, ok := value.(string); ok {
-			os.Setenv(key, strValue)
+			_ = os.Setenv(key, strValue)
 		}
 	}
 

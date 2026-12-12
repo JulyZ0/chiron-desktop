@@ -26,7 +26,7 @@ func internalTokenMW(cfg *config.Config, next http.HandlerFunc) http.HandlerFunc
 				host = r.RemoteAddr
 			}
 			ip := net.ParseIP(host)
-			if ip == nil || !(ip.IsLoopback() || ip.IsPrivate()) {
+			if ip == nil || (!ip.IsLoopback() && !ip.IsPrivate()) {
 				slog.Warn("internal db write rejected from non-local address",
 					"remote", r.RemoteAddr, "path", r.URL.Path)
 				http.Error(w, "forbidden: db write only allowed from local/private network", http.StatusForbidden)

@@ -292,10 +292,7 @@ func BuildEnvBlock(env map[string]string) []byte {
 // （进程未提权，或被安全策略移除），这时必须 fail-closed——半启用状态下
 // CreateProcessAsUser 会返回 err=5，症状比直接报「特权不可用」难查得多。
 func EnableLaunchPrivileges() error {
-	proc, err := windows.GetCurrentProcess()
-	if err != nil {
-		return fmt.Errorf("isolation: GetCurrentProcess: %w", err)
-	}
+	proc := windows.CurrentProcess()
 	var token windows.Token
 	if err := windows.OpenProcessToken(
 		proc,

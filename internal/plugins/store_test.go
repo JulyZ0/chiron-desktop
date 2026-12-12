@@ -152,8 +152,8 @@ func TestPluginStoreLoadMissing(t *testing.T) {
 func TestPluginStoreLoadInvalidJSON(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte("{bad"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte("{bad"), 0o644)
 
 	if got := store.Load("u1"); len(got) != 0 {
 		t.Fatalf("应是空：%v", got)
@@ -164,7 +164,7 @@ func TestPluginStoreLoadInvalidJSON(t *testing.T) {
 func TestPluginStoreLoadPartialFailure(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
 
 	payload := `{
 		"mcp_servers": [
@@ -175,7 +175,7 @@ func TestPluginStoreLoadPartialFailure(t *testing.T) {
 			{"name": "good-2", "command": "b", "approved": true}
 		]
 	}`
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(payload), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(payload), 0o644)
 
 	loaded := store.Load("u1")
 
@@ -195,13 +195,13 @@ func TestPluginStoreLoadPartialFailure(t *testing.T) {
 func TestPluginStoreLoadBoolFields(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
 
 	payload := `{"mcp_servers": [
 		{"name": "a", "approved": true, "read_only": false},
 		{"name": "b", "approved": "true", "read_only": 1}
 	]}`
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(payload), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(payload), 0o644)
 
 	loaded := store.Load("u1")
 
@@ -228,8 +228,8 @@ func TestPluginStoreCommandsEnabled(t *testing.T) {
 	// 正常值
 	root := t.TempDir()
 	store = NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName),
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName),
 		[]byte(`{"commands_enabled": true}`), 0o644)
 
 	if !store.CommandsEnabled("u1") {
@@ -237,7 +237,7 @@ func TestPluginStoreCommandsEnabled(t *testing.T) {
 	}
 
 	// 非法 JSON
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte("{bad"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte("{bad"), 0o644)
 	if store.CommandsEnabled("u1") {
 		t.Fatal("非法 JSON 应返回 false")
 	}
@@ -247,8 +247,8 @@ func TestPluginStoreCommandsEnabled(t *testing.T) {
 func TestPluginStoreSetCommandsEnabledPreserves(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName),
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName),
 		[]byte(`{"mcp_servers":[{"name":"keep-me"}],"other":"x"}`), 0o644)
 
 	if err := store.SetCommandsEnabled("u1", true); err != nil {
@@ -291,8 +291,8 @@ func TestPluginStoreSetCommandsEnabledCreates(t *testing.T) {
 func TestActiveServersGateDisabled(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
 		"commands_enabled": false,
 		"mcp_servers": [
 			{"name": "a", "status": "active", "approved": true},
@@ -318,8 +318,8 @@ func TestActiveServersGateDisabled(t *testing.T) {
 func TestActiveServersGateUnapproved(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
 		"commands_enabled": true,
 		"mcp_servers": [
 			{"name": "ok", "status": "active", "approved": true},
@@ -359,16 +359,16 @@ func TestActiveServersEmpty(t *testing.T) {
 func TestPluginStoreSignature(t *testing.T) {
 	root := t.TempDir()
 	store := NewPluginStore(root)
-	os.MkdirAll(filepath.Join(root, "u1"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "u1"), 0o755)
 
 	// 顺序 1
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
 		"mcp_servers": [{"name": "b", "command": "2"}, {"name": "a", "command": "1"}]
 	}`), 0o644)
 	first := store.Signature("u1")
 
 	// 顺序 2（内容相同，顺序不同）
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
 		"mcp_servers": [{"name": "a", "command": "1"}, {"name": "b", "command": "2"}]
 	}`), 0o644)
 	second := store.Signature("u1")
@@ -381,7 +381,7 @@ func TestPluginStoreSignature(t *testing.T) {
 	}
 
 	// 内容变化 → 签名变化
-	os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
+	_ = os.WriteFile(filepath.Join(root, "u1", PluginStoreFileName), []byte(`{
 		"mcp_servers": [{"name": "a", "command": "CHANGED"}, {"name": "b", "command": "2"}]
 	}`), 0o644)
 	if store.Signature("u1") == first {

@@ -167,7 +167,7 @@ func proxyOpenAIOnce(
 			"upstream inference failed", "upstream_error", "upstream_failed")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	payload, readErr := io.ReadAll(io.LimitReader(resp.Body, openAIMaxResponseBytes))
 	if readErr != nil {
@@ -209,7 +209,7 @@ func proxyOpenAIStream(
 			"upstream inference failed", "upstream_error", "upstream_failed")
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, openAIMaxResponseBytes))

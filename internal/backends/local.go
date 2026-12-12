@@ -69,7 +69,7 @@ func LooksBinary(filePath string) bool {
 	if err != nil {
 		return false
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 
 	head := make([]byte, BinaryPeekBytes)
 	read, err := handle.Read(head)
@@ -595,7 +595,7 @@ func atomicWriteBytes(target string, data []byte) error {
 	tmpName := handle.Name()
 
 	cleanup := func() {
-		handle.Close()
+		_ = handle.Close()
 		_ = os.Remove(tmpName)
 	}
 
@@ -631,7 +631,7 @@ func (b *LocalBackend) Append(path, content string) WriteResult {
 	if openErr != nil {
 		return WriteResult{Path: target, Error: openErr.Error()}
 	}
-	defer handle.Close()
+	defer func() { _ = handle.Close() }()
 
 	data := []byte(content)
 	if _, writeErr := handle.Write(data); writeErr != nil {

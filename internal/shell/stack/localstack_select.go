@@ -98,7 +98,7 @@ func (s *Stack) startNativeLocalStack(ctx context.Context) (LauncherInfo, error)
 	})
 	if err != nil {
 		s.note("localstack.native.failed")
-		return LauncherInfo{}, fmt.Errorf("Go 原生本地栈启动失败：%w", err)
+		return LauncherInfo{}, fmt.Errorf("本地栈启动失败：%w", err)
 	}
 
 	s.mu.Lock()

@@ -56,7 +56,7 @@ func (a *webhookAdapter) Start(ctx context.Context) error {
 	if err := a.validateConfig(); err != nil {
 		return err
 	}
-	ctx, a.cancel = context.WithCancel(ctx)
+	_, a.cancel = context.WithCancel(ctx)
 	a.msgCh = make(chan bot.InboundMessage)
 	return nil
 }
@@ -184,7 +184,7 @@ func (a *webhookAdapter) postText(ctx context.Context, text string) error {
 	if err != nil {
 		return fmt.Errorf("dingtalk webhook send failed: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, webhookMaxResponseBytes))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("dingtalk webhook returned HTTP %d", resp.StatusCode)

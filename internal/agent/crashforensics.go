@@ -433,7 +433,7 @@ func AtomicWriteCrashFile(path, text string) error {
 	tmpPath := handle.Name()
 
 	cleanup := func() {
-		handle.Close()
+		_ = handle.Close()
 		_ = os.Remove(tmpPath)
 	}
 

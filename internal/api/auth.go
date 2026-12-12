@@ -157,7 +157,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "login failed")
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", tenantStr(DefaultTenantID)); err != nil {
 		slog.Error("set tenant context", "error", err)
@@ -295,7 +295,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "registration failed")
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	tenantID := DefaultTenantID
 
@@ -558,7 +558,7 @@ func (h *AuthHandler) Session(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "session lookup failed")
 		return
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.current_tenant_id', $1, true)", tenantStr(tenantID)); err != nil {
 		slog.Error("set tenant context", "error", err)
 		InternalError(w, "session lookup failed")

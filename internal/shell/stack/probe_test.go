@@ -163,7 +163,7 @@ func TestProbeExistingStackStates(t *testing.T) {
 	serve := func(status int, body string) *httptest.Server {
 		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(status)
-			fmt.Fprint(w, body)
+			_, _ = fmt.Fprint(w, body)
 		}))
 	}
 	portOf := func(server *httptest.Server) int {

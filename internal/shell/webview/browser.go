@@ -489,7 +489,7 @@ func HandleBrowserPayload(ops *BrowserOps, payload []byte) (BrowserPayloadResult
 	if err != nil {
 		return BrowserPayloadResult{}, err
 	}
-	return BrowserPayloadResult{Result: outcome.Result, Events: outcome.Events}, nil
+	return BrowserPayloadResult(outcome), nil
 }
 
 func defaultString(value, fallback string) string {

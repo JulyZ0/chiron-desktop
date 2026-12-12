@@ -308,7 +308,7 @@ func (h *ConversationHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 func conversationETag(sessionID, before, toolBefore string, limit int, updatedAt time.Time, msgCount, toolCount int) string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%d\x00%d\x00%d",
+	_, _ = fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%d\x00%d\x00%d",
 		sessionID, before, toolBefore, limit, updatedAt.UnixNano(), msgCount, toolCount)
 	return `W/"` + hex.EncodeToString(h.Sum(nil)[:16]) + `"`
 }

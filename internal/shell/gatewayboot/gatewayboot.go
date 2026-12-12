@@ -490,10 +490,3 @@ const AllowNoEngineEnv = "CHIRON_ALLOW_NO_ENGINE"
 // allowNoEngine 判断是否允许在没有 python engine 的情况下启动。
 //
 // 单独抽出来是为了可测：启动期行为不该只能靠"起真进程"验证。
-func allowNoEngine() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(AllowNoEngineEnv))) {
-	case "1", "true", "yes", "on":
-		return true
-	}
-	return false
-}

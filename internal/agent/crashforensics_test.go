@@ -446,7 +446,7 @@ func TestAtomicWriteCrashFile(t *testing.T) {
 // 覆盖已有文件。
 func TestAtomicWriteCrashFileOverwrite(t *testing.T) {
 	target := filepath.Join(t.TempDir(), "report.log")
-	os.WriteFile(target, []byte("旧内容"), 0o644)
+	_ = os.WriteFile(target, []byte("旧内容"), 0o644)
 
 	if err := AtomicWriteCrashFile(target, "新内容"); err != nil {
 		t.Fatalf("不该报错：%v", err)
@@ -612,7 +612,7 @@ func TestBuildCrashExitRecord(t *testing.T) {
 	// 有码
 	code := 137
 	line, _ = BuildCrashExitRecord("ts", 1, "signal:SIGKILL", &code, "SIGKILL", 1.0)
-	json.Unmarshal([]byte(line), &record)
+	_ = json.Unmarshal([]byte(line), &record)
 	if record["code"] != float64(137) {
 		t.Fatalf("码不对：%v", record["code"])
 	}
@@ -626,7 +626,7 @@ func TestBuildCrashExitRecordDefaultReason(t *testing.T) {
 	line, _ := BuildCrashExitRecord("ts", 1, "", nil, "", 0)
 
 	var record map[string]any
-	json.Unmarshal([]byte(line), &record)
+	_ = json.Unmarshal([]byte(line), &record)
 
 	if record["reason"] != CrashExitReasonAtexit {
 		t.Fatalf("应用默认：%v", record["reason"])

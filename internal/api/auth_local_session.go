@@ -68,7 +68,7 @@ func ensureLocalOwner(ctx context.Context) (UserResponse, error) {
 	if err != nil {
 		return zero, err
 	}
-	defer tx.Rollback(ctx)
+	defer func() { _ = tx.Rollback(ctx) }()
 
 	if _, err := tx.Exec(ctx,
 		"SELECT set_config('app.current_tenant_id', $1, true)", tenantStr(DefaultTenantID)); err != nil {

@@ -31,7 +31,7 @@ func runHealth(cmd *cobra.Command, args []string) error {
 		fmt.Printf("Service is unhealthy: %v\n", err)
 		return nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusOK {
 		fmt.Printf("Service is healthy\n")
@@ -55,7 +55,7 @@ func checkServiceHealth(client *http.Client, addr, service string) {
 		fmt.Printf("%s: %v\n", service, err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusOK {
 		fmt.Printf("%s: healthy\n", service)

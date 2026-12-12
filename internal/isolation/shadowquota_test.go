@@ -109,13 +109,13 @@ func TestShadowSettingsInt(t *testing.T) {
 // **跳过 .git + 不跟随符号链接**。
 func TestShadowDirBytes(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "a.txt"), make([]byte, 100), 0o644)
-	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
-	os.WriteFile(filepath.Join(root, "sub", "b.txt"), make([]byte, 50), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), make([]byte, 100), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "sub", "b.txt"), make([]byte, 50), 0o644)
 
 	// **.git 应被跳过**
-	os.MkdirAll(filepath.Join(root, ShadowInternalGitDir), 0o755)
-	os.WriteFile(filepath.Join(root, ShadowInternalGitDir, "objects"), make([]byte, 999), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, ShadowInternalGitDir), 0o755)
+	_ = os.WriteFile(filepath.Join(root, ShadowInternalGitDir, "objects"), make([]byte, 999), 0o644)
 
 	got := ShadowDirBytes(root)
 
@@ -538,10 +538,10 @@ func TestDescribeShadowDrift(t *testing.T) {
 
 func TestListShadowProjectIDs(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "proj-a"), 0o755)
-	os.MkdirAll(filepath.Join(root, "proj-b"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "proj-a"), 0o755)
+	_ = os.MkdirAll(filepath.Join(root, "proj-b"), 0o755)
 	// **文件不是项目**
-	os.WriteFile(filepath.Join(root, "lockfile"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "lockfile"), []byte("x"), 0o644)
 
 	ids := ListShadowProjectIDs(root)
 
@@ -562,8 +562,8 @@ func TestSumOtherShadowBytes(t *testing.T) {
 	// 造两个项目
 	for _, name := range []string{"current", "other"} {
 		dir := ProjectShadowDir(root, name)
-		os.MkdirAll(filepath.Join(dir, "worktree"), 0o755)
-		os.WriteFile(filepath.Join(dir, "worktree", "f.txt"), make([]byte, 100), 0o644)
+		_ = os.MkdirAll(filepath.Join(dir, "worktree"), 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "worktree", "f.txt"), make([]byte, 100), 0o644)
 	}
 
 	total := SumOtherShadowBytes(root, "current")
@@ -614,8 +614,8 @@ func TestShadowQuotaEndToEnd(t *testing.T) {
 
 	// 1. 造一个已有项目（占 1 MiB）
 	existing := ProjectShadowDir(shadowRoot, "existing")
-	os.MkdirAll(filepath.Join(existing, "worktree"), 0o755)
-	os.WriteFile(filepath.Join(existing, "worktree", "big.bin"),
+	_ = os.MkdirAll(filepath.Join(existing, "worktree"), 0o755)
+	_ = os.WriteFile(filepath.Join(existing, "worktree", "big.bin"),
 		make([]byte, ShadowBytesPerMiB), 0o644)
 
 	// 2. 算其他项目占用
@@ -666,10 +666,10 @@ func TestShadowGlobalQuotaEndToEnd(t *testing.T) {
 
 	// 已有项目占 900 MiB
 	existing := ProjectShadowDir(shadowRoot, "existing")
-	os.MkdirAll(filepath.Join(existing, "worktree"), 0o755)
+	_ = os.MkdirAll(filepath.Join(existing, "worktree"), 0o755)
 	// 用 1 MiB 文件 × 不行，直接写 900 MiB 太大。
 	// 改用小配额来验证逻辑
-	os.WriteFile(filepath.Join(existing, "worktree", "f.bin"),
+	_ = os.WriteFile(filepath.Join(existing, "worktree", "f.bin"),
 		make([]byte, ShadowBytesPerMiB), 0o644)
 
 	used := SumOtherShadowBytes(shadowRoot, "new")

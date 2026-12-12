@@ -80,11 +80,9 @@ func ProbeCapabilities() CapabilityReport {
 		_ = job.Close()
 	}
 
-	proc, procErr := windows.GetCurrentProcess()
+	proc := windows.CurrentProcess()
 	var token windows.Token
-	if procErr != nil {
-		report.Notes = append(report.Notes, fmt.Sprintf("GetCurrentProcess: %v", procErr))
-	} else if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT, &token); err != nil {
+	if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT, &token); err != nil {
 		report.Notes = append(report.Notes, fmt.Sprintf("OpenProcessToken: %v", err))
 	} else {
 		report.LowIntegrity = true

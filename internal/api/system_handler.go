@@ -111,7 +111,7 @@ func (h *SystemHandler) PrometheusMetrics(w http.ResponseWriter, r *http.Request
 		{"sse_publish_fallback", "SSE publishes that fell back to synchronous (queue full)"},
 	}
 	for _, c := range counters {
-		fmt.Fprintf(w, "# HELP chiron_%s %s\n# TYPE chiron_%s counter\nchiron_%s %v\n", c[0], c[1], c[0], c[0], s[c[0]])
+		_, _ = fmt.Fprintf(w, "# HELP chiron_%s %s\n# TYPE chiron_%s counter\nchiron_%s %v\n", c[0], c[1], c[0], c[0], s[c[0]])
 	}
 	gauges := [][2]string{
 		{"requests_active", "Active HTTP requests"},
@@ -124,25 +124,25 @@ func (h *SystemHandler) PrometheusMetrics(w http.ResponseWriter, r *http.Request
 		{"sse_publish_queued", "SSE publish queue backlog (all shards)"},
 	}
 	for _, g := range gauges {
-		fmt.Fprintf(w, "# HELP chiron_%s %s\n# TYPE chiron_%s gauge\nchiron_%s %v\n", g[0], g[1], g[0], g[0], s[g[0]])
+		_, _ = fmt.Fprintf(w, "# HELP chiron_%s %s\n# TYPE chiron_%s gauge\nchiron_%s %v\n", g[0], g[1], g[0], g[0], s[g[0]])
 	}
 
 	if instances, err := engine.ListLiveInstances(r.Context(), db.Redis); err == nil {
-		fmt.Fprint(w, "# HELP chiron_engine_instances Live engine instances (self-registered heartbeats)\n")
-		fmt.Fprint(w, "# TYPE chiron_engine_instances gauge\n")
-		fmt.Fprintf(w, "chiron_engine_instances %d\n", len(instances))
-		fmt.Fprint(w, "# HELP chiron_engine_instance_active_tasks In-flight runs per engine instance\n")
-		fmt.Fprint(w, "# TYPE chiron_engine_instance_active_tasks gauge\n")
-		fmt.Fprint(w, "# HELP chiron_engine_instance_memory_mb Engine process RSS in MB\n")
-		fmt.Fprint(w, "# TYPE chiron_engine_instance_memory_mb gauge\n")
-		fmt.Fprint(w, "# HELP chiron_engine_instance_cpu_percent Engine process CPU percent\n")
-		fmt.Fprint(w, "# TYPE chiron_engine_instance_cpu_percent gauge\n")
+		_, _ = fmt.Fprint(w, "# HELP chiron_engine_instances Live engine instances (self-registered heartbeats)\n")
+		_, _ = fmt.Fprint(w, "# TYPE chiron_engine_instances gauge\n")
+		_, _ = fmt.Fprintf(w, "chiron_engine_instances %d\n", len(instances))
+		_, _ = fmt.Fprint(w, "# HELP chiron_engine_instance_active_tasks In-flight runs per engine instance\n")
+		_, _ = fmt.Fprint(w, "# TYPE chiron_engine_instance_active_tasks gauge\n")
+		_, _ = fmt.Fprint(w, "# HELP chiron_engine_instance_memory_mb Engine process RSS in MB\n")
+		_, _ = fmt.Fprint(w, "# TYPE chiron_engine_instance_memory_mb gauge\n")
+		_, _ = fmt.Fprint(w, "# HELP chiron_engine_instance_cpu_percent Engine process CPU percent\n")
+		_, _ = fmt.Fprint(w, "# TYPE chiron_engine_instance_cpu_percent gauge\n")
 		for _, inst := range instances {
-			fmt.Fprintf(w, "chiron_engine_instance_active_tasks{instance=%q,url=%q} %d\n",
+			_, _ = fmt.Fprintf(w, "chiron_engine_instance_active_tasks{instance=%q,url=%q} %d\n",
 				inst.ID, inst.URL, inst.ActiveTasks)
-			fmt.Fprintf(w, "chiron_engine_instance_memory_mb{instance=%q,url=%q} %.2f\n",
+			_, _ = fmt.Fprintf(w, "chiron_engine_instance_memory_mb{instance=%q,url=%q} %.2f\n",
 				inst.ID, inst.URL, inst.MemoryMB)
-			fmt.Fprintf(w, "chiron_engine_instance_cpu_percent{instance=%q,url=%q} %.2f\n",
+			_, _ = fmt.Fprintf(w, "chiron_engine_instance_cpu_percent{instance=%q,url=%q} %.2f\n",
 				inst.ID, inst.URL, inst.CPUPercent)
 		}
 	}
@@ -165,15 +165,15 @@ func writeProcessMetrics(w http.ResponseWriter) {
 	if err != nil {
 		return
 	}
-	fmt.Fprint(w, "# HELP chiron_process_cpu_percent Process CPU usage percent (0 when unavailable)\n")
-	fmt.Fprint(w, "# TYPE chiron_process_cpu_percent gauge\n")
-	fmt.Fprintf(w, "chiron_process_cpu_percent %v\n", cpuPercent)
-	fmt.Fprint(w, "# HELP chiron_process_memory_rss_bytes Process resident memory in bytes\n")
-	fmt.Fprint(w, "# TYPE chiron_process_memory_rss_bytes gauge\n")
-	fmt.Fprintf(w, "chiron_process_memory_rss_bytes %d\n", rssBytes)
-	fmt.Fprint(w, "# HELP chiron_process_memory_vms_bytes Process virtual memory in bytes\n")
-	fmt.Fprint(w, "# TYPE chiron_process_memory_vms_bytes gauge\n")
-	fmt.Fprintf(w, "chiron_process_memory_vms_bytes %d\n", vmsBytes)
+	_, _ = fmt.Fprint(w, "# HELP chiron_process_cpu_percent Process CPU usage percent (0 when unavailable)\n")
+	_, _ = fmt.Fprint(w, "# TYPE chiron_process_cpu_percent gauge\n")
+	_, _ = fmt.Fprintf(w, "chiron_process_cpu_percent %v\n", cpuPercent)
+	_, _ = fmt.Fprint(w, "# HELP chiron_process_memory_rss_bytes Process resident memory in bytes\n")
+	_, _ = fmt.Fprint(w, "# TYPE chiron_process_memory_rss_bytes gauge\n")
+	_, _ = fmt.Fprintf(w, "chiron_process_memory_rss_bytes %d\n", rssBytes)
+	_, _ = fmt.Fprint(w, "# HELP chiron_process_memory_vms_bytes Process virtual memory in bytes\n")
+	_, _ = fmt.Fprint(w, "# TYPE chiron_process_memory_vms_bytes gauge\n")
+	_, _ = fmt.Fprintf(w, "chiron_process_memory_vms_bytes %d\n", vmsBytes)
 }
 
 func (h *SystemHandler) Spans(w http.ResponseWriter, r *http.Request) {

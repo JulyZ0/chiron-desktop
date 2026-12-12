@@ -40,7 +40,7 @@ func (h *MediaHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "file is required")
 		return
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	fileSize := header.Size
 	head := make([]byte, 512)
@@ -213,7 +213,6 @@ func (h *MediaHandler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	mimeType := truncateMIME(baseMime(body.MimeType))
 	sniffed, sniffErr := sniffStoredObject(r.Context(), h.store, objectKey)
 	if sniffErr != nil {
 		slog.Warn("complete upload rejected: uploaded object not readable",
@@ -225,7 +224,7 @@ func (h *MediaHandler) CompleteUpload(w http.ResponseWriter, r *http.Request) {
 		BadRequest(w, "file type not allowed: "+sniffed)
 		return
 	}
-	mimeType = sniffed
+	mimeType := sniffed
 
 	assetID := body.ID
 	fileURL := h.objectURL(objectKey)

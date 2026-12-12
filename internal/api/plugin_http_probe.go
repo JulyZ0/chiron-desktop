@@ -65,7 +65,7 @@ func probeMCPHTTPServer(ctx context.Context, plugin MCPPlugin) (bool, string) {
 	if err != nil {
 		return false, "连接失败：" + err.Error()
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return false, fmt.Sprintf(

@@ -599,7 +599,7 @@ func TestJobHeartbeatDetach(t *testing.T) {
 	}
 
 	// 附加后
-	heartbeat.Attach("t")
+	_ = heartbeat.Attach("t")
 	if !heartbeat.Detach() {
 		t.Fatal("已附加应返回 true")
 	}

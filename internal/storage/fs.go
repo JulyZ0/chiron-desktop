@@ -53,7 +53,7 @@ func (s *LocalStore) Write(ctx context.Context, path string, data []byte) error 
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := f.Write(data); err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (s *LocalStore) WriteStream(ctx context.Context, path string, r io.Reader, 
 	if err != nil {
 		return err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	if _, err := io.Copy(f, r); err != nil {
 		return err
 	}

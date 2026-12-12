@@ -441,15 +441,3 @@ func EnvMap(env []string) map[string]string {
 	}
 	return out
 }
-
-func jsonUnmarshalMap(raw []byte, out *map[string]any) error {
-	return json.Unmarshal(raw, out)
-}
-
-func marshalIndent(value any) ([]byte, error) {
-	return json.MarshalIndent(value, "", "  ")
-}
-
-func randomRead(buf []byte) (int, error) {
-	return rand.Read(buf)
-}

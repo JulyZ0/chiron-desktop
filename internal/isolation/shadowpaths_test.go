@@ -173,7 +173,7 @@ func TestShadowRootDir(t *testing.T) {
 	SetShadowScopeRoot("", fakeResolver(true, ""))
 	defer func() {
 		SetShadowScopeRoot("", fakeResolver(true, ""))
-		os.Unsetenv(ShadowRootEnv)
+		_ = os.Unsetenv(ShadowRootEnv)
 	}()
 
 	resolver := fakeResolver(true, "")
@@ -186,13 +186,13 @@ func TestShadowRootDir(t *testing.T) {
 
 	// 2. 环境变量
 	SetShadowScopeRoot("", resolver)
-	os.Setenv(ShadowRootEnv, filepath.Join("env", "root"))
+	_ = os.Setenv(ShadowRootEnv, filepath.Join("env", "root"))
 	if got := ShadowRootDir("/sandbox", resolver); got != filepath.Join("env", "root") {
 		t.Fatalf("应用环境变量：%q", got)
 	}
 
 	// 3. 沙箱目录兜底
-	os.Unsetenv(ShadowRootEnv)
+	_ = os.Unsetenv(ShadowRootEnv)
 	if got := ShadowRootDir(filepath.Join("sb"), resolver); got != filepath.Join("sb", "shadows") {
 		t.Fatalf("应兜底沙箱：%q", got)
 	}

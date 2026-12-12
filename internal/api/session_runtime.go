@@ -296,6 +296,9 @@ type agentConfig struct {
 }
 
 func (h *SessionRuntimeHandler) resolveAgentConfig(userID string, state *runtimeView, defaults map[string]string, explicit map[string]string) agentConfig {
+	if state == nil {
+		state = &runtimeView{}
+	}
 	pick := func(key, runtime, userKey, fallback string) resolvedValue {
 		if v := explicit[key]; v != "" {
 			return resolvedValue{v, "request"}
@@ -317,9 +320,7 @@ func (h *SessionRuntimeHandler) resolveAgentConfig(userID string, state *runtime
 	if cfg.provider.Value == "" {
 		cfg.provider.Source = "auto"
 	}
-	if state != nil {
-		cfg.planPhase = state.PlanPhase
-	}
+	cfg.planPhase = state.PlanPhase
 	return cfg
 }
 

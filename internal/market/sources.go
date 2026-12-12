@@ -202,7 +202,7 @@ func (s *FileSourceStore) writeFile(userID string, sf sourceFile) error {
 		_ = os.Remove(tmpName)
 	}()
 	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+		_ = tmp.Close()
 		return fmt.Errorf("write temp market sources: %w", err)
 	}
 	if err := tmp.Chmod(0o600); err != nil {

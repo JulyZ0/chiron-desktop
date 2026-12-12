@@ -24,18 +24,6 @@ func SetCORSAllowOrigin(origins string) {
 	corsAllowOrigin.Store(corsAllowlist{raw: origins, origins: list})
 }
 
-func currentCORSAllowOrigin() string {
-	v := corsAllowOrigin.Load()
-	if v == nil {
-		return ""
-	}
-	l, ok := v.(corsAllowlist)
-	if !ok {
-		return ""
-	}
-	return l.raw
-}
-
 func corsOriginAllowed(origin string) bool {
 	if origin == "" {
 		return true

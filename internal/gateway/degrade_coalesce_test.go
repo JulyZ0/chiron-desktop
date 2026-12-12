@@ -168,9 +168,9 @@ func TestCoalesceDifferentKeysNotMerged(t *testing.T) {
 		return "x", nil
 	}
 
-	c.Coalesce(context.Background(), "prompt A", nil, fn)
-	c.Coalesce(context.Background(), "prompt B", nil, fn)
-	c.Coalesce(context.Background(), "prompt A", map[string]any{"model": "different"}, fn)
+	_, _ = c.Coalesce(context.Background(), "prompt A", nil, fn)
+	_, _ = c.Coalesce(context.Background(), "prompt B", nil, fn)
+	_, _ = c.Coalesce(context.Background(), "prompt A", map[string]any{"model": "different"}, fn)
 
 	if got := atomic.LoadInt32(&calls); got != 3 {
 		t.Fatalf("不同 key 应各跑一次，实际 %d 次", got)

@@ -98,10 +98,7 @@ func ProcessCreationTime(pid int) (uint64, error) {
 
 // CurrentUserSID 返回当前进程的用户 SID。对应 win_token.py:458。
 func CurrentUserSID() (string, error) {
-	proc, err := windows.GetCurrentProcess()
-	if err != nil {
-		return "", fmt.Errorf("isolation: GetCurrentProcess: %w", err)
-	}
+	proc := windows.CurrentProcess()
 	var token windows.Token
 	if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY, &token); err != nil {
 		return "", fmt.Errorf("isolation: OpenProcessToken: %w", err)
@@ -112,10 +109,7 @@ func CurrentUserSID() (string, error) {
 
 // IsCurrentProcessElevated 返回当前进程是否提权。对应 win_token.py 的 probe 的判据之一。
 func IsCurrentProcessElevated() (bool, error) {
-	proc, err := windows.GetCurrentProcess()
-	if err != nil {
-		return false, err
-	}
+	proc := windows.CurrentProcess()
 	var token windows.Token
 	if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY, &token); err != nil {
 		return false, err

@@ -82,7 +82,6 @@ type process struct {
 	exitCode   int
 	spawnErr   string
 	stopping   bool
-	ready      bool
 
 	done  chan struct{}
 	stdin io.Closer
@@ -141,25 +140,7 @@ func (p *process) isStopping() bool {
 	return p.stopping
 }
 
-func (p *process) setReady(ready bool) {
-	p.mu.Lock()
-	p.ready = ready
-	p.mu.Unlock()
-}
-
-func (p *process) isReady() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.ready
-}
-
 // closeStdin 对应 stopLauncher 里的 `child.stdin.end()`。
-func (p *process) closeStdin() {
-	if p == nil || p.stdin == nil {
-		return
-	}
-	_ = p.stdin.Close()
-}
 
 // waitExit 对应 local-stack.cjs:429 的 waitExit：超时返回 false，退出返回 true。
 func (p *process) waitExit(timeout time.Duration) bool {

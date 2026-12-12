@@ -190,7 +190,7 @@ func readDACL(path string) ([]ace, error) {
 		return nil, fmt.Errorf("acl: GetNamedSecurityInfo(%s) failed: %d", path, status)
 	}
 	if descriptor != nil {
-		defer procLocalFree.Call(uintptr(descriptor))
+		defer func() { _, _, _ = procLocalFree.Call(uintptr(descriptor)) }()
 	}
 	if dacl == nil {
 		return nil, errNullDACL
@@ -294,7 +294,7 @@ func sidToString(sidPtr unsafe.Pointer) string {
 	if ok == 0 || textPtr == nil {
 		return ""
 	}
-	defer procLocalFree.Call(uintptr(unsafe.Pointer(textPtr)))
+	defer func() { _, _, _ = procLocalFree.Call(uintptr(unsafe.Pointer(textPtr))) }()
 	return utf16PtrToString(textPtr, maxSIDStringLen)
 }
 
@@ -324,11 +324,11 @@ func accountNameForSID(sid string) string {
 	if ok, _, _ := procConvertStringSidToSidW.Call(uintptr(unsafe.Pointer(sidPtr)), uintptr(unsafe.Pointer(&binarySID))); ok == 0 || binarySID == nil {
 		return sid
 	}
-	defer procLocalFree.Call(uintptr(binarySID))
+	defer func() { _, _, _ = procLocalFree.Call(uintptr(binarySID)) }()
 
 	var nameLen, domainLen uint32
 	var use uint32
-	procLookupAccountSidW.Call(
+	_, _, _ = procLookupAccountSidW.Call(
 		0,
 		uintptr(binarySID),
 		0, uintptr(unsafe.Pointer(&nameLen)),

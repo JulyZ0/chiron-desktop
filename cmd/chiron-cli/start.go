@@ -89,15 +89,15 @@ func startBackground(serviceCmd *exec.Cmd, name string, port int, mode string) e
 	}
 	stderrFile, err := os.OpenFile(filepath.Join(logDir, name+".stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
-		stdoutFile.Close()
+		_ = stdoutFile.Close()
 		return fmt.Errorf("failed to open stderr log file: %w", err)
 	}
 	serviceCmd.Stdout = stdoutFile
 	serviceCmd.Stderr = stderrFile
 
 	if err := serviceCmd.Start(); err != nil {
-		stdoutFile.Close()
-		stderrFile.Close()
+		_ = stdoutFile.Close()
+		_ = stderrFile.Close()
 		return err
 	}
 	_ = stdoutFile.Close()

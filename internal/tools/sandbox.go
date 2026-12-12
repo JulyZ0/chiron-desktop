@@ -130,13 +130,7 @@ func SafeJoin(base, rel string) (string, error) {
 	raw := strings.ReplaceAll(rel, "\\", "/")
 
 	// 盘符绝对路径与 UNC 都当作绝对路径处理
-	isAbsolute := false
-	if len(raw) >= 2 && raw[1] == ':' {
-		isAbsolute = true
-	}
-	if strings.HasPrefix(raw, "//") {
-		isAbsolute = true
-	}
+	isAbsolute := (len(raw) >= 2 && raw[1] == ':') || strings.HasPrefix(raw, "//")
 
 	var target string
 	if isAbsolute {

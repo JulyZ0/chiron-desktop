@@ -148,7 +148,7 @@ func main() {
 	} else {
 		atomicRedis = db.NewAtomicRedis(redisClient)
 		db.Redis = atomicRedis
-		defer atomicRedis.Close()
+		defer func() { _ = atomicRedis.Close() }()
 		slog.Info("redis initialized", "mode", cfg.RedisMode)
 	}
 
@@ -169,9 +169,9 @@ func main() {
 	monitor.Init()
 
 	if cfg.JWTSecret != "" {
-		os.Setenv("JWT_SECRET", cfg.JWTSecret)
+		_ = os.Setenv("JWT_SECRET", cfg.JWTSecret)
 	}
-	auth.InitJWTAuth()
+	_ = auth.InitJWTAuth()
 	if !config.ValidateJWTSecret(cfg.JWTSecret) {
 		fatalExit("FATAL: JWT_SECRET is weak or not set. Generate a strong secret (32+ chars) and set JWT_SECRET env var")
 	}

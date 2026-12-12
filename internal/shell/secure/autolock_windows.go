@@ -59,7 +59,7 @@ func inputDesktopLocked() (locked bool, known bool) {
 		uintptr(desktopReadObjects|desktopSwitchDesktop),
 	)
 	if handle != 0 {
-		procCloseDesktop.Call(handle)
+		_, _, _ = procCloseDesktop.Call(handle)
 		return false, true
 	}
 	if errno, ok := callErr.(syscall.Errno); ok && errno == errorAccessDenied {

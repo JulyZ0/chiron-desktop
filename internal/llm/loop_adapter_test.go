@@ -79,7 +79,7 @@ func TestChatTurnAdapterTurnsErrorCodeIntoError(t *testing.T) {
 func TestChatTurnAdapterCopiesMessages(t *testing.T) {
 	caller := &scriptedCaller{}
 	original := []map[string]any{{"role": "user", "content": "hi"}}
-	ChatTurnAdapter(caller, ChatTurnOptions{})(context.Background(), original)
+	_, _ = ChatTurnAdapter(caller, ChatTurnOptions{})(context.Background(), original)
 	// 编排器拿到的消息必须是副本：改它不能影响调用方历史。
 	requested := caller.requests[0].Messages[0].(map[string]any)
 	requested["content"] = "mutated"

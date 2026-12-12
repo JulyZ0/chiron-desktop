@@ -47,9 +47,9 @@ func TestWorkspaceSnapshotPresent(t *testing.T) {
 
 func TestCaptureWorkspace(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644)
-	os.MkdirAll(filepath.Join(root, "sub"), 0o755)
-	os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("world!"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "a.txt"), []byte("hello"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "sub"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "sub", "b.txt"), []byte("world!"), 0o644)
 
 	snapshot := CaptureWorkspace(root, 0)
 
@@ -72,12 +72,12 @@ func TestCaptureWorkspace(t *testing.T) {
 // **跳过清单里的目录**。
 func TestCaptureWorkspaceSkipsDirs(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "keep.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "keep.txt"), []byte("x"), 0o644)
 
 	for _, skipped := range []string{".git", "node_modules", "__pycache__", ".venv"} {
 		dir := filepath.Join(root, skipped)
-		os.MkdirAll(dir, 0o755)
-		os.WriteFile(filepath.Join(dir, "inner.txt"), []byte("y"), 0o644)
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.WriteFile(filepath.Join(dir, "inner.txt"), []byte("y"), 0o644)
 	}
 
 	snapshot := CaptureWorkspace(root, 0)
@@ -94,7 +94,7 @@ func TestCaptureWorkspaceSkipsDirs(t *testing.T) {
 func TestCaptureWorkspaceTruncates(t *testing.T) {
 	root := t.TempDir()
 	for i := 0; i < 20; i++ {
-		os.WriteFile(filepath.Join(root, "f"+string(rune('a'+i))+".txt"), []byte("x"), 0o644)
+		_ = os.WriteFile(filepath.Join(root, "f"+string(rune('a'+i))+".txt"), []byte("x"), 0o644)
 	}
 
 	snapshot := CaptureWorkspace(root, 5)
@@ -528,13 +528,13 @@ func TestDescribeHostReceipts(t *testing.T) {
 // 采集 → 差分 → 收据的完整链路（只读委派被违规）。
 func TestReceiptsReadOnlyViolationEndToEnd(t *testing.T) {
 	root := t.TempDir()
-	os.WriteFile(filepath.Join(root, "existing.txt"), []byte("原始"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "existing.txt"), []byte("原始"), 0o644)
 
 	before := CaptureWorkspace(root, 0)
 
 	// 委派期间"违规"改了文件
-	os.WriteFile(filepath.Join(root, "existing.txt"), []byte("被改了"), 0o644)
-	os.WriteFile(filepath.Join(root, "new.txt"), []byte("新建"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "existing.txt"), []byte("被改了"), 0o644)
+	_ = os.WriteFile(filepath.Join(root, "new.txt"), []byte("新建"), 0o644)
 
 	after := CaptureWorkspace(root, 0)
 

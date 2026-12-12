@@ -122,13 +122,13 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) int {
 
 	stream, err := r.openStream(ctx, opts)
 	if err != nil {
-		fmt.Fprintf(r.errw(), "error: cannot open event stream: %v\n", err)
+		_, _ = fmt.Fprintf(r.errw(), "error: cannot open event stream: %v\n", err)
 		return ExitFail
 	}
-	defer stream.Body.Close()
+	defer func() { _ = stream.Body.Close() }()
 
 	if err := r.submit(ctx, opts); err != nil {
-		fmt.Fprintf(r.errw(), "error: submit failed: %v\n", err)
+		_, _ = fmt.Fprintf(r.errw(), "error: submit failed: %v\n", err)
 		return ExitFail
 	}
 
@@ -141,7 +141,7 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) int {
 			continue
 		}
 		if opts.JSON {
-			fmt.Fprintln(r.out(), raw)
+			_, _ = fmt.Fprintln(r.out(), raw)
 		}
 		if code, done := r.handleEvent(ctx, opts, st, raw); done {
 			if !opts.JSON && code == ExitOK {
@@ -153,14 +153,14 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) int {
 
 	if ctx.Err() != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			fmt.Fprintf(r.errw(), "error: timed out after %s waiting for the run to finish\n", opts.Timeout)
+			_, _ = fmt.Fprintf(r.errw(), "error: timed out after %s waiting for the run to finish\n", opts.Timeout)
 			return ExitTimeout
 		}
-		fmt.Fprintln(r.errw(), "error: run cancelled")
+		_, _ = fmt.Fprintln(r.errw(), "error: run cancelled")
 		return ExitFail
 	}
 	if err := scanner.Err(); err != nil {
-		fmt.Fprintf(r.errw(), "error: event stream error: %v\n", err)
+		_, _ = fmt.Fprintf(r.errw(), "error: event stream error: %v\n", err)
 		return ExitFail
 	}
 	if st.blocked {
@@ -172,7 +172,7 @@ func (r *Runner) Run(ctx context.Context, opts RunOptions) int {
 		}
 		return ExitOK
 	}
-	fmt.Fprintln(r.errw(), "error: event stream ended before a terminal event")
+	_, _ = fmt.Fprintln(r.errw(), "error: event stream ended before a terminal event")
 	return ExitFail
 }
 
@@ -210,7 +210,7 @@ func (r *Runner) handleEvent(ctx context.Context, opts RunOptions, st *runState,
 	case "guardrail_blocked":
 		st.blocked = true
 		st.blockReason = strings.TrimSpace(data.Content)
-		fmt.Fprintf(r.errw(), "blocked by guardrail: %s\n", st.blockReason)
+		_, _ = fmt.Fprintf(r.errw(), "blocked by guardrail: %s\n", st.blockReason)
 		return ExitOK, false
 
 	case "approval":
@@ -222,10 +222,10 @@ func (r *Runner) handleEvent(ctx context.Context, opts RunOptions, st *runState,
 	case "error":
 		msg := strings.TrimSpace(data.Content)
 		if strings.HasPrefix(msg, "budget_exceeded:") {
-			fmt.Fprintf(r.errw(), "budget exceeded: %s\n", strings.TrimPrefix(msg, "budget_exceeded:"))
+			_, _ = fmt.Fprintf(r.errw(), "budget exceeded: %s\n", strings.TrimPrefix(msg, "budget_exceeded:"))
 			return ExitBudget, true
 		}
-		fmt.Fprintf(r.errw(), "engine error: %s\n", msg)
+		_, _ = fmt.Fprintf(r.errw(), "engine error: %s\n", msg)
 		return ExitFail, true
 
 	case "done":
@@ -253,7 +253,7 @@ func (r *Runner) handleApproval(ctx context.Context, opts RunOptions, st *runSta
 			"approved":     approved,
 		})
 		if err != nil {
-			fmt.Fprintf(r.errw(), "error: failed to send approval for tool %q: %v\n", data.Name, err)
+			_, _ = fmt.Fprintf(r.errw(), "error: failed to send approval for tool %q: %v\n", data.Name, err)
 			return ExitFail, true
 		}
 		return ExitOK, false
@@ -261,7 +261,7 @@ func (r *Runner) handleApproval(ctx context.Context, opts RunOptions, st *runSta
 	default:
 		st.blocked = true
 		st.blockReason = fmt.Sprintf("tool %q requires approval", data.Name)
-		fmt.Fprintf(r.errw(),
+		_, _ = fmt.Fprintf(r.errw(),
 			"blocked: tool %q requires approval (tool_call_id=%s); "+
 				"re-run with --on-approval approve|deny to decide automatically\n",
 			data.Name, data.ID)
@@ -277,14 +277,14 @@ func (r *Runner) handleAsk(ctx context.Context, opts RunOptions, st *runState, d
 			"answer":       defaultAskAnswer,
 		})
 		if err != nil {
-			fmt.Fprintf(r.errw(), "error: failed to answer ask_user: %v\n", err)
+			_, _ = fmt.Fprintf(r.errw(), "error: failed to answer ask_user: %v\n", err)
 			return ExitFail, true
 		}
 		return ExitOK, false
 	}
 	st.blocked = true
 	st.blockReason = "agent asked a question"
-	fmt.Fprintf(r.errw(),
+	_, _ = fmt.Fprintf(r.errw(),
 		"blocked: agent asked %q; a non-interactive run cannot answer "+
 			"(use --on-ask default to answer automatically)\n", strings.TrimSpace(data.Content))
 	return ExitBlocked, true
@@ -317,7 +317,7 @@ func (r *Runner) openStream(ctx context.Context, opts RunOptions) (*http.Respons
 	}
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("event stream returned status %d: %s",
 			resp.StatusCode, strings.TrimSpace(string(body)))
 	}
@@ -348,7 +348,7 @@ func (r *Runner) postJSON(ctx context.Context, opts RunOptions, path string, pay
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		return fmt.Errorf("%s returned status %d: %s", path, resp.StatusCode, strings.TrimSpace(string(b)))
@@ -365,7 +365,7 @@ func (r *Runner) setAuth(req *http.Request, opts RunOptions) {
 func (r *Runner) writeFinalText(st *runState) {
 	text := strings.TrimSpace(stripThinking(st.text.String()))
 	if text != "" {
-		fmt.Fprintln(r.out(), text)
+		_, _ = fmt.Fprintln(r.out(), text)
 	}
 }
 

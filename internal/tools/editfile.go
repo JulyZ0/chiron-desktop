@@ -57,11 +57,9 @@ func SplitKeepEnds(text string) []string {
 // 唯一性检查是防误改的核心：一个 `return nil` 可能在文件里
 // 出现二十次，静默替换第一处会把代码改得面目全非。
 func ApplyOldStringEdit(original, oldString, newString string) (string, string) {
-	if newString == "" && oldString != "" {
-		// 空 new_string 是合法的「删除」，但如果调用方完全没传
-		// new_string，语义不同。这里用指针在 ValidateEditArgs 里区分，
-		// 此处只做替换。
-	}
+	// 空 new_string 是合法的「删除」，但如果调用方完全没传
+	// new_string，语义不同。这里用指针在 ValidateEditArgs 里区分，
+	// 此处只做替换。
 
 	count := strings.Count(original, oldString)
 	if count == 0 {

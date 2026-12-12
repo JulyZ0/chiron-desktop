@@ -209,7 +209,7 @@ func (s *SingleRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd 
 }
 
 func (s *SingleRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
-	return s.client.ZRevRange(ctx, key, start, stop)
+	return s.client.ZRangeArgs(ctx, redis.ZRangeArgs{Key: key, Start: start, Stop: stop, Rev: true})
 }
 
 func (s *SingleRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
@@ -380,7 +380,7 @@ func (c *ClusterRedis) Exists(ctx context.Context, keys ...string) *redis.IntCmd
 }
 
 func (c *ClusterRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
-	return c.client.ZRevRange(ctx, key, start, stop)
+	return c.client.ZRangeArgs(ctx, redis.ZRangeArgs{Key: key, Start: start, Stop: stop, Rev: true})
 }
 
 func (c *ClusterRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {
@@ -539,7 +539,7 @@ func (f *FailoverRedis) Exists(ctx context.Context, keys ...string) *redis.IntCm
 }
 
 func (f *FailoverRedis) ZRevRange(ctx context.Context, key string, start, stop int64) *redis.StringSliceCmd {
-	return f.client.ZRevRange(ctx, key, start, stop)
+	return f.client.ZRangeArgs(ctx, redis.ZRangeArgs{Key: key, Start: start, Stop: stop, Rev: true})
 }
 
 func (f *FailoverRedis) HGetAll(ctx context.Context, key string) *redis.MapStringStringCmd {

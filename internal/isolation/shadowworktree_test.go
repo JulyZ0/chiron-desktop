@@ -220,8 +220,8 @@ func TestIsShadowPlainRelativePath(t *testing.T) {
 // **resolve 在包含检查之前**。
 func TestSafeShadowSourcePath(t *testing.T) {
 	root := t.TempDir()
-	os.MkdirAll(filepath.Join(root, "src"), 0o755)
-	os.WriteFile(filepath.Join(root, "src", "a.go"), []byte("x"), 0o644)
+	_ = os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	_ = os.WriteFile(filepath.Join(root, "src", "a.go"), []byte("x"), 0o644)
 
 	// 正常
 	resolved := SafeShadowSourcePath(root, "src/a.go")
@@ -244,7 +244,7 @@ func TestSafeShadowSourcePath(t *testing.T) {
 func TestSafeShadowSourcePathSymlinkEscape(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("x"), 0o644)
 
 	// 造一个指向外部的符号链接
 	linkPath := filepath.Join(root, "escape")
@@ -427,7 +427,7 @@ func TestDiscoverShadowRepoRoot(t *testing.T) {
 
 	// **不同（monorepo 子目录）**
 	sub := filepath.Join(root, "packages", "app")
-	os.MkdirAll(sub, 0o755)
+	_ = os.MkdirAll(sub, 0o755)
 	_, err = DiscoverShadowRepoRoot(root, sub)
 	if err == nil {
 		t.Fatal("应报错")
@@ -550,7 +550,7 @@ func TestDescribeShadowRepoState(t *testing.T) {
 func TestShadowFileSize(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "f.txt")
-	os.WriteFile(path, make([]byte, 42), 0o644)
+	_ = os.WriteFile(path, make([]byte, 42), 0o644)
 
 	if got := ShadowFileSize(path); got != 42 {
 		t.Fatalf("大小不对：%d", got)
@@ -638,7 +638,7 @@ func TestShadowNoiseFilterEndToEnd(t *testing.T) {
 	// 造一个真实目录树
 	mustWrite := func(relative string, size int) {
 		full := filepath.Join(root, filepath.FromSlash(relative))
-		os.MkdirAll(filepath.Dir(full), 0o755)
+		_ = os.MkdirAll(filepath.Dir(full), 0o755)
 		if err := os.WriteFile(full, make([]byte, size), 0o644); err != nil {
 			t.Fatalf("写文件失败：%v", err)
 		}

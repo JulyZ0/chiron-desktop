@@ -79,10 +79,7 @@ func TestRenderPlanningGuidanceOrder(t *testing.T) {
 	}
 
 	// 顺序：plan → delegate → background → finish → concise
-	if !(planIndex < delegateIndex &&
-		delegateIndex < backgroundIndex &&
-		backgroundIndex < finishIndex &&
-		finishIndex < conciseIndex) {
+	if planIndex >= delegateIndex || delegateIndex >= backgroundIndex || backgroundIndex >= finishIndex || finishIndex >= conciseIndex {
 		t.Fatalf("顺序不对：%d/%d/%d/%d/%d",
 			planIndex, delegateIndex, backgroundIndex, finishIndex, conciseIndex)
 	}

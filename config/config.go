@@ -322,10 +322,7 @@ func ValidateJWTSecret(secret string) bool {
 			return false
 		}
 	}
-	if len(secret) < 32 {
-		return false
-	}
-	return true
+	return len(secret) >= 32
 }
 
 func getEnv(key, fallback string) string {
@@ -482,7 +479,7 @@ func loadDotEnv() {
 			val = val[1 : len(val)-1]
 		}
 		if os.Getenv(key) == "" {
-			os.Setenv(key, val)
+			_ = os.Setenv(key, val)
 		}
 	}
 }

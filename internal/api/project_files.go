@@ -112,7 +112,7 @@ func hasWindowsDrivePrefix(p string) bool {
 		return false
 	}
 	c := p[0]
-	if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+	if (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
 		return false
 	}
 	return len(p) == 2 || p[2] == '/'
@@ -185,7 +185,7 @@ func listProjectDir(root, rel string, showHidden bool) (*ProjectListing, error) 
 	if openErr != nil {
 		return nil, openErr
 	}
-	defer dir.Close()
+	defer func() { _ = dir.Close() }()
 
 	listing := &ProjectListing{
 		Path:    projectRelPath(root, abs),
@@ -297,7 +297,7 @@ func searchProjectFiles(ctx context.Context, root, query string, limit int) ([]P
 	if rootErr != nil {
 		return nil, false, errRootUnavailable
 	}
-	defer rootFS.Close()
+	defer func() { _ = rootFS.Close() }()
 
 	stack := []frame{{rel: "", depth: 0}}
 	for len(stack) > 0 {
@@ -316,7 +316,7 @@ func searchProjectFiles(ctx context.Context, root, query string, limit int) ([]P
 			continue
 		}
 		dirents, readErr := dir.ReadDir(-1)
-		dir.Close()
+		_ = dir.Close()
 		if readErr != nil {
 			continue
 		}
@@ -433,7 +433,7 @@ func readProjectTextWindow(root, rel string, offset, limit int) (*ProjectFile, e
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	out := &ProjectFile{Path: projectRelPath(root, rel), Size: info.Size()}
 
@@ -733,7 +733,7 @@ func (h *SessionMapHandler) RawProjectFile(w http.ResponseWriter, r *http.Reques
 		respondFileError(w, err, rel)
 		return
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	ctype := mime.TypeByExtension(strings.ToLower(filepath.Ext(rel)))
 	if ctype == "" {

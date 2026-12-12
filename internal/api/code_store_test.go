@@ -190,7 +190,7 @@ func TestCodeStoreDel(t *testing.T) {
 	store := newRedisCodeStore(newFakeRedis(), "ns:")
 	ctx := context.Background()
 
-	store.SetCode(ctx, "u", "111111", time.Minute)
+	_ = store.SetCode(ctx, "u", "111111", time.Minute)
 	if err := store.DelCode(ctx, "u"); err != nil {
 		t.Fatalf("删除失败：%v", err)
 	}
@@ -231,7 +231,7 @@ func TestCodeStoreIncrTriesLaterKeepsTTL(t *testing.T) {
 	store := newRedisCodeStore(fake, "ns:")
 	ctx := context.Background()
 
-	store.IncrTries(ctx, "u") // 第一次设 TTL
+	_, _ = store.IncrTries(ctx, "u") // 第一次设 TTL
 	before := fake.expire
 
 	count, _ := store.IncrTries(ctx, "u")
@@ -251,8 +251,8 @@ func TestCodeStoreResetTries(t *testing.T) {
 	store := newRedisCodeStore(fake, "ns:")
 	ctx := context.Background()
 
-	store.IncrTries(ctx, "u")
-	store.IncrTries(ctx, "u")
+	_, _ = store.IncrTries(ctx, "u")
+	_, _ = store.IncrTries(ctx, "u")
 
 	if err := store.ResetTries(ctx, "u"); err != nil {
 		t.Fatalf("重置失败：%v", err)
@@ -392,15 +392,15 @@ func TestCodeStoreLoginFlowEndToEnd(t *testing.T) {
 	}
 
 	// 5. **进入冷却**
-	store.MarkCooldown(ctx, user, 10*time.Minute)
+	_ = store.MarkCooldown(ctx, user, 10*time.Minute)
 	in, _ := store.InCooldown(ctx, user)
 	if !in {
 		t.Fatal("应进入冷却")
 	}
 
 	// 6. **成功后清理**
-	store.DelCode(ctx, user)
-	store.ResetTries(ctx, user)
+	_ = store.DelCode(ctx, user)
+	_ = store.ResetTries(ctx, user)
 	code, _ = store.GetCode(ctx, user)
 	if code != "" {
 		t.Fatalf("应已清理：%q", code)

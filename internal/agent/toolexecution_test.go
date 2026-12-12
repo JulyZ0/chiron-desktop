@@ -353,7 +353,7 @@ func TestDescribeToolRecovery(t *testing.T) {
 // 截断 → 拒绝 → 指引 → 重试的完整链路。
 func TestToolExecutionTruncationEndToEnd(t *testing.T) {
 	// 1. 模型发了个被截断的参数
-	args, ok := ParseToolArguments(`{"path":"a.txt","content":"很长的内容`)
+	_, ok := ParseToolArguments(`{"path":"a.txt","content":"很长的内容`)
 	if ok {
 		t.Fatal("应拒绝非法 JSON")
 	}
@@ -371,7 +371,7 @@ func TestToolExecutionTruncationEndToEnd(t *testing.T) {
 	}
 
 	// 4. 模型按指引分块，参数合法
-	args, ok = ParseToolArguments(`{"path":"a.txt","content":"第一块"}`)
+	args, ok := ParseToolArguments(`{"path":"a.txt","content":"第一块"}`)
 	if !ok {
 		t.Fatal("应成功")
 	}

@@ -31,8 +31,8 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 		Fix: "检查 POSTGRES_DSN 与数据库可达性。注意：**应用不执行迁移** —— " +
 			"需让 Go 侧 bootstrap 把 schema 建到位：应用自身会建库（CHIRON_SQL_BOOTSTRAP 默认开启）；若仍缺失，确认安装包的 resources/migrations/sql 完整，否则启动会因必需表缺失而拒绝。",
 	}
-	switch {
-	case db.Pool == nil:
+	switch db.Pool {
+	case nil:
 		pg.Detail = "连接池未初始化（进程可能尚未完成 DB 初始化）"
 	default:
 		if err := db.Pool.Ping(ctx); err != nil {
@@ -60,8 +60,8 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 		Fix: "检查 REDIS_URL。依赖门禁默认 fail-closed（DEGRADED_MODE=false 时 Redis 不可用会拒绝启动/摘流量）；" +
 			"多副本另需所有副本 REDIS_KEY_PREFIX 一致。",
 	}
-	switch {
-	case h.redis == nil:
+	switch h.redis {
+	case nil:
 		rd.Detail = "未配置"
 	default:
 		if err := h.redis.Ping(ctx).Err(); err != nil {
@@ -105,8 +105,8 @@ func (h *AdminHandler) probeCapabilities(ctx context.Context) []diagnostics.Capa
 		Title: "可用模型",
 		Fix:   "在「模型管理」里添加一个 provider 与 API Key（或到「API 密钥」配置），然后启用至少一个模型。",
 	}
-	switch {
-	case db.Pool == nil:
+	switch db.Pool {
+	case nil:
 		models.Status = diagnostics.StatusSkipped
 		models.Detail = "数据库不可达，未能查询模型表"
 	default:

@@ -39,10 +39,7 @@ type tokenMandatoryLabel struct {
 // 注意长度计算：源实现写死 sid_len = 12，这里用 GetLengthSid 取真实长度——
 // S-1-16-4096 恰好是 12 字节，但硬编码会在换标签时悄悄截断。
 func SetIntegrityLevel(sidString string) error {
-	proc, procErr := windows.GetCurrentProcess()
-	if procErr != nil {
-		return fmt.Errorf("isolation: GetCurrentProcess: %w", procErr)
-	}
+	proc := windows.CurrentProcess()
 	var token windows.Token
 	if err := windows.OpenProcessToken(proc, windows.TOKEN_QUERY|windows.TOKEN_ADJUST_DEFAULT, &token); err != nil {
 		return fmt.Errorf("isolation: OpenProcessToken: %w", err)

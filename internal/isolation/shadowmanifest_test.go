@@ -367,7 +367,7 @@ func TestShadowManifestToJSON(t *testing.T) {
 	indexA := strings.Index(text, "a.txt")
 	indexM := strings.Index(text, "m.txt")
 	indexZ := strings.Index(text, "z.txt")
-	if !(indexA < indexM && indexM < indexZ) {
+	if indexA >= indexM || indexM >= indexZ {
 		t.Fatalf("应排序：a=%d m=%d z=%d", indexA, indexM, indexZ)
 	}
 }
@@ -490,7 +490,7 @@ func TestLoadShadowManifestFailures(t *testing.T) {
 
 	// 非法 JSON
 	path := filepath.Join(dir, "bad.json")
-	os.WriteFile(path, []byte("{not json"), 0o644)
+	_ = os.WriteFile(path, []byte("{not json"), 0o644)
 	if got := LoadShadowManifest(path); len(got.Files) != 0 {
 		t.Fatalf("应是空：%v", got)
 	}

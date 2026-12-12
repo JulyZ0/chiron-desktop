@@ -59,7 +59,7 @@ func loadConfigFile() {
 
 	var cf ConfigFile
 	if err := json.Unmarshal(stripJSONComments(data), &cf); err != nil {
-		os.Stderr.WriteString("WARN: config file " + path + " parse error: " + err.Error() + "\n")
+		_, _ = os.Stderr.WriteString("WARN: config file " + path + " parse error: " + err.Error() + "\n")
 		return
 	}
 
@@ -92,7 +92,7 @@ func setIfNot(key, val string) {
 		return
 	}
 	if os.Getenv(key) == "" {
-		os.Setenv(key, val)
+		_ = os.Setenv(key, val)
 	}
 }
 
@@ -101,7 +101,7 @@ func setIfNotInt(key string, val *int) {
 		return
 	}
 	if os.Getenv(key) == "" {
-		os.Setenv(key, strconv.Itoa(*val))
+		_ = os.Setenv(key, strconv.Itoa(*val))
 	}
 }
 
@@ -139,7 +139,7 @@ func stripJSONComments(data []byte) []byte {
 			}
 		case c == '/' && i+1 < len(data) && data[i+1] == '*':
 			i += 2
-			for i+1 < len(data) && !(data[i] == '*' && data[i+1] == '/') {
+			for i+1 < len(data) && (data[i] != '*' || data[i+1] != '/') {
 				i++
 			}
 			i++

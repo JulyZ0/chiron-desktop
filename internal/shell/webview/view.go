@@ -266,7 +266,7 @@ func ShouldAllowNetworkRequest(rawURL, policy string) bool {
 	}
 	if m := ipv4Private.FindStringSubmatch(host); m != nil {
 		var second int
-		fmt.Sscanf(m[1], "%d", &second)
+		_, _ = fmt.Sscanf(m[1], "%d", &second)
 		if second >= 16 && second <= 31 {
 			return true
 		}
