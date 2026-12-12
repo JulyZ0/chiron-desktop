@@ -56,9 +56,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/p
 ```powershell
 go build ./... ; go vet ./...
 go test ./internal/... ./cmd/... -count=1
-python scripts/check_gofmt.py          # 按 git blob 校验，避开 CRLF 假红灯
-python scripts/check_text_encoding.py
-python scripts/check_doc_links.py
+go run ./cmd/chiron-check gofmt          # 按 git blob 校验，避开 CRLF 假红灯
+go run ./cmd/chiron-check encoding
+go run ./cmd/chiron-check doclinks
 ```
 
 > 不要直接用 `gofmt -l internal cmd`：Windows 工作区是 CRLF，会全部误报。

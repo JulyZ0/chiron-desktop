@@ -1,0 +1,264 @@
+// chiron-check 是仓库的轻量质量门禁集合。
+//
+// 取代原先的 scripts/*.py：CI 与本地只需要 Go 工具链，不再依赖 Python。
+// 用法：
+//
+//	go run ./cmd/chiron-check gofmt
+//	go run ./cmd/chiron-check encoding
+//	go run ./cmd/chiron-check doclinks
+//	go run ./cmd/chiron-check pyrefs
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"go/format"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
+func main() {
+	if len(os.Args) != 2 {
+		fmt.Fprintln(os.Stderr, "用法：chiron-check <gofmt|encoding|doclinks|pyrefs>")
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "gofmt":
+		err = checkGofmt()
+	case "encoding":
+		err = checkEncoding()
+	case "doclinks":
+		err = checkDocLinks()
+	case "pyrefs":
+		err = checkPythonRefs()
+	default:
+		fmt.Fprintf(os.Stderr, "未知检查：%s\n", os.Args[1])
+		os.Exit(2)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "失败："+err.Error())
+		os.Exit(1)
+	}
+}
+
+// trackedFiles 返回 git 跟踪的文件（相对仓库根，斜杠分隔）。
+func trackedFiles() ([]string, error) {
+	cmd := exec.Command("git", "ls-files", "-z")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("git ls-files：%w", err)
+	}
+	parts := strings.Split(string(out), "\x00")
+	files := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		path := filepath.ToSlash(part)
+		// 已删除但尚未暂存的路径仍会出现在 index 里，跳过即可。
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		files = append(files, path)
+	}
+	return files, nil
+}
+
+// checkGofmt 检查 Go 源码格式。
+//
+// 读取工作区内容并先把 CRLF 归一化为 LF：Windows 检出（core.autocrlf）不应
+// 被误报为格式错误——这正是不再使用 `gofmt -l` 全量扫描的原因。
+func checkGofmt() error {
+	files, err := trackedFiles()
+	if err != nil {
+		return err
+	}
+	var bad []string
+	for _, path := range files {
+		if !strings.HasSuffix(path, ".go") {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		src := bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+		formatted, err := format.Source(src)
+		if err != nil {
+			bad = append(bad, path+"（解析失败："+err.Error()+"）")
+			continue
+		}
+		if !bytes.Equal(formatted, src) {
+			bad = append(bad, path)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("以下 Go 文件未格式化，运行 gofmt -w：\n  %s", strings.Join(bad, "\n  "))
+	}
+	fmt.Println("gofmt：通过")
+	return nil
+}
+
+// textExtensions 是需要做 UTF-8/行尾检查的文本文件类型。
+var textExtensions = map[string]bool{
+	".go": true, ".md": true, ".yml": true, ".yaml": true, ".json": true,
+	".ts": true, ".js": true, ".vue": true, ".css": true, ".html": true,
+	".ps1": true, ".sh": true, ".toml": true, ".sql": true, ".nsi": true,
+	".txt": true, ".mod": true,
+}
+
+// skippedPrefixes 是第三方/生成物，不参与仓库文本规范检查。
+var skippedPrefixes = []string{
+	"bundled/", "frontend-vue/node_modules/", "docs/.vitepress/dist/",
+	"cmd/chiron-desktop/bin/", "frontend-vue/dist/",
+}
+
+func skipped(path string) bool {
+	for _, prefix := range skippedPrefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkEncoding 要求受跟踪文本是 UTF-8、无 BOM、无 NUL。
+func checkEncoding() error {
+	files, err := trackedFiles()
+	if err != nil {
+		return err
+	}
+	var problems []string
+	for _, path := range files {
+		if skipped(path) || !textExtensions[strings.ToLower(filepath.Ext(path))] {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		// PowerShell / NSIS 读取中文依赖 BOM，保持与旧门禁一致的例外。
+		ext := strings.ToLower(filepath.Ext(path))
+		if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) && ext != ".ps1" && ext != ".nsi" {
+			problems = append(problems, path+"：含 UTF-8 BOM")
+			raw = raw[3:]
+		}
+		if bytes.IndexByte(raw, 0) >= 0 {
+			problems = append(problems, path+"：含 NUL 字节")
+			continue
+		}
+		if !utf8.Valid(raw) {
+			problems = append(problems, path+"：不是合法 UTF-8")
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("文本编码问题：\n  %s", strings.Join(problems, "\n  "))
+	}
+	fmt.Println("encoding：通过")
+	return nil
+}
+
+// markdownLink 匹配 ](target)，排除图片语法之外的普通链接。
+var markdownLink = regexp.MustCompile(`\[[^\]]*\]\(([^)\s]+)\)`)
+
+// checkDocLinks 检查 docs 下 Markdown 的相对文件链接是否有效。
+func checkDocLinks() error {
+	files, err := trackedFiles()
+	if err != nil {
+		return err
+	}
+	var missing []string
+	for _, path := range files {
+		if !strings.HasPrefix(path, "docs/") || !strings.HasSuffix(path, ".md") || skipped(path) {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, match := range markdownLink.FindAllStringSubmatch(string(raw), -1) {
+			target := match[1]
+			if strings.HasPrefix(target, "http://") || strings.HasPrefix(target, "https://") ||
+				strings.HasPrefix(target, "mailto:") || strings.HasPrefix(target, "#") ||
+				strings.HasPrefix(target, "data:") {
+				continue
+			}
+			target = strings.SplitN(target, "#", 2)[0]
+			if target == "" {
+				continue
+			}
+			resolved := filepath.Clean(filepath.Join(filepath.Dir(path), filepath.FromSlash(target)))
+			if _, err := os.Stat(resolved); err != nil {
+				missing = append(missing, path+" -> "+target)
+			}
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("失效的文档链接：\n  %s", strings.Join(missing, "\n  "))
+	}
+	fmt.Println("doclinks：通过")
+	return nil
+}
+
+// removedPythonMarkers 是不得再出现的 Python 运行时路径。
+var removedPythonMarkers = []string{
+	"python-engine", "python-runtime", "desktop-local", "assets/uv",
+}
+
+// checkPythonRefs 阻止已经删除的 Python 运行时路径回流到可执行配置。
+//
+// 文档与历史注释允许提及这些名字（解释迁移原因），但 CI、Docker、打包、
+// 前端脚本与构建入口不得再引用它们。pageindex-service 是**可选外部服务**，
+// 允许继续在仓库与文档中出现。
+func checkPythonRefs() error {
+	files, err := trackedFiles()
+	if err != nil {
+		return err
+	}
+	var hits []string
+	for _, path := range files {
+		if !pythonRefRelevant(path) {
+			continue
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		text := string(raw)
+		for _, marker := range removedPythonMarkers {
+			if strings.Contains(text, marker) {
+				hits = append(hits, path+"：包含 "+marker)
+			}
+		}
+	}
+	if len(hits) > 0 {
+		return fmt.Errorf("仍有已删除的 Python 运行时引用：\\n  %s", strings.Join(hits, "\\n  "))
+	}
+	fmt.Println("pyrefs：通过")
+	return nil
+}
+
+// pythonRefRelevant 限定检查范围：可执行配置，而不是文档/注释。
+func pythonRefRelevant(path string) bool {
+	if strings.HasPrefix(path, ".github/workflows/") {
+		return true
+	}
+	if strings.HasPrefix(path, "config/") || strings.HasPrefix(path, "deploy/") {
+		return true
+	}
+	if strings.HasPrefix(path, "cmd/chiron-desktop/scripts/") {
+		// 打包脚本必须显式列出这些目录名来排除它们，契约由 Go 测试覆盖。
+		return !strings.HasSuffix(path, "package-windows.ps1")
+	}
+	switch path {
+	case "Taskfile.yml", "Makefile", "frontend-vue/package.json",
+		"docker-compose.integration.yml", ".gitleaks.toml":
+		return true
+	}
+	return false
+}

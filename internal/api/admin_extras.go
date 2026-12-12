@@ -225,9 +225,9 @@ func (h *AdminHandler) performanceStats(ctx context.Context) PerformanceStats {
 		stats.Gateway.DBLatencyMs = round2(float64(time.Since(start).Microseconds()) / 1000)
 	}
 
-	if h.pythonClient != nil {
+	if h.upstreamClient != nil {
 		stats.Python.Mode = "engine"
-		stats.Python.Pods = len(h.pythonClient.StaticAddresses())
+		stats.Python.Pods = len(h.upstreamClient.StaticAddresses())
 		stats.Python.RedisLatencyMs = stats.Gateway.RedisLatencyMs
 		if info := h.fetchPyEngineInfo(ctx); info != nil {
 			stats.Python.Version = info.Version
@@ -270,7 +270,7 @@ type GatewayBreaker struct {
 }
 
 func (h *AdminHandler) GetGatewayBreakers(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
@@ -300,7 +300,7 @@ func (h *AdminHandler) GetGatewayBreakers(w http.ResponseWriter, r *http.Request
 }
 
 func (h *AdminHandler) ResetGatewayBreaker(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
@@ -318,7 +318,7 @@ func (h *AdminHandler) ResetGatewayBreaker(w http.ResponseWriter, r *http.Reques
 	}
 
 	var resp map[string]interface{}
-	err := h.pythonClient.PostJSON(r.Context(), "/v1/gateway/reset-breaker",
+	err := h.upstreamClient.PostJSON(r.Context(), "/v1/gateway/reset-breaker",
 		map[string]string{"provider": provider}, &resp)
 	if err != nil {
 		if strings.Contains(err.Error(), "returned 404") {
@@ -353,11 +353,11 @@ type ApiKey struct {
 }
 
 func (h *AdminHandler) ListApiKeys(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		OK(w, map[string]interface{}{"keys": []ApiKey{}, "stats": map[string]interface{}{"total": 0, "active": 0, "rate_limited": 0, "circuit_open": 0}})
 		return
 	}
-	h.pythonClient.ForwardRequest(w, r, "/v1/admin/api-keys")
+	h.upstreamClient.ForwardRequest(w, r, "/v1/admin/api-keys")
 }
 
 func (h *AdminHandler) AddApiKey(w http.ResponseWriter, r *http.Request) {
@@ -376,12 +376,12 @@ func (h *AdminHandler) AddApiKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
 	var resp interface{}
-	if err := h.pythonClient.PostJSON(r.Context(), "/v1/admin/api-keys", body, &resp); err != nil {
+	if err := h.upstreamClient.PostJSON(r.Context(), "/v1/admin/api-keys", body, &resp); err != nil {
 		logAndRespond(w, err, http.StatusInternalServerError, "python engine error")
 		return
 	}
@@ -395,11 +395,11 @@ func (h *AdminHandler) UpdateApiKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
-	h.pythonClient.ForwardRequest(w, r, "/v1/admin/api-keys/"+id)
+	h.upstreamClient.ForwardRequest(w, r, "/v1/admin/api-keys/"+id)
 }
 
 func (h *AdminHandler) DeleteApiKey(w http.ResponseWriter, r *http.Request) {
@@ -409,11 +409,11 @@ func (h *AdminHandler) DeleteApiKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
-	h.pythonClient.ForwardRequest(w, r, "/v1/admin/api-keys/"+id)
+	h.upstreamClient.ForwardRequest(w, r, "/v1/admin/api-keys/"+id)
 }
 
 var settingsCategories = []string{

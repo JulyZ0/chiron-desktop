@@ -74,7 +74,7 @@ func applyMaxOutputDefault(llmConfig map[string]interface{}, maxOutputTokens int
 }
 
 type SubmitHandler struct {
-	python     *engine.PythonClient
+	python     *engine.UpstreamClient
 	sessionMgr *session.Manager
 	eventHub   *broadcast.Hub
 	agentCfg   *config.Config
@@ -88,7 +88,7 @@ type SubmitHandler struct {
 	localChat llm.ChatCaller
 }
 
-func NewSubmitHandler(python *engine.PythonClient, sessionMgr *session.Manager, eventHub *broadcast.Hub, agentCfg *config.Config) *SubmitHandler {
+func NewSubmitHandler(python *engine.UpstreamClient, sessionMgr *session.Manager, eventHub *broadcast.Hub, agentCfg *config.Config) *SubmitHandler {
 	return &SubmitHandler{
 		python:     python,
 		sessionMgr: sessionMgr,
@@ -537,7 +537,7 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		if mirrErr != nil {
 			h.eventHub.Publish(broadcast.Event{
 				Type: "text", SessionID: sessionID,
-				Data: engine.PythonEvent{
+				Data: engine.Event{
 					Type:    "text",
 					Content: "无法读取设备上的项目文件：" + mirrErr.Error(),
 				},
@@ -557,7 +557,7 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		} else {
 			h.eventHub.Publish(broadcast.Event{
 				Type: "text", SessionID: sessionID,
-				Data: engine.PythonEvent{
+				Data: engine.Event{
 					Type:    "text",
 					Content: "【只读项目】尚未授权写回设备，本轮的修改不会保存。请在项目侧栏点击「允许修改」后再试。",
 				},
@@ -662,7 +662,7 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		finalContent += payload
 		h.eventHub.Publish(broadcast.Event{
 			Type: "text", SessionID: sessionID,
-			Data: engine.PythonEvent{Type: "text", Content: payload},
+			Data: engine.Event{Type: "text", Content: payload},
 		})
 		lastTextFlush = time.Now()
 	}
@@ -882,7 +882,7 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		h.eventHub.Publish(broadcast.Event{
 			Type:      "completion",
 			SessionID: sessionID,
-			Data:      engine.PythonEvent{Type: "completion", Content: string(b)},
+			Data:      engine.Event{Type: "completion", Content: string(b)},
 		})
 	}
 	if !goalReport.Complete() && goalReport.Outcome != agentgoal.None {

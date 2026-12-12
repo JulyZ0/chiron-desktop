@@ -11,10 +11,10 @@ import (
 )
 
 type ToolHandler struct {
-	python *engine.PythonClient
+	python *engine.UpstreamClient
 }
 
-func NewToolHandler(python *engine.PythonClient, _ *auth.Authenticator) *ToolHandler {
+func NewToolHandler(python *engine.UpstreamClient, _ *auth.Authenticator) *ToolHandler {
 	return &ToolHandler{python: python}
 }
 

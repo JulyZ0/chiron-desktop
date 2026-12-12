@@ -14,7 +14,7 @@ func registerSystemRoutes(
 	toolHandler *ToolHandler,
 	systemHandler *SystemHandler,
 	traceHandler *TraceHandler,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 ) {
 	mux.Handle("GET /v1/tools", authMW(rlMW(http.HandlerFunc(toolHandler.ListTools))))
 
@@ -34,7 +34,7 @@ func registerSystemRoutes(
 		mux.Handle("GET /v1/traces/{trace_id}/graph", authMW(rlMW(http.HandlerFunc(traceHandler.GetTraceGraph))))
 	}
 
-	registerSubagentRoutes(mux, authMW, rlMW, NewSubagentHandler(db.Redis, pythonClient))
+	registerSubagentRoutes(mux, authMW, rlMW, NewSubagentHandler(db.Redis, upstreamClient))
 }
 
 func registerSubagentRoutes(

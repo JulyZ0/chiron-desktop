@@ -25,7 +25,7 @@ func (h *ZcodePluginsHandler) RegisterRoutes(
 }
 
 func (h *ZcodePluginsHandler) List(w http.ResponseWriter, r *http.Request) {
-	// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/plugins/zcode")`。
+	// **Go 原生**——不再走 `upstreamClient.GetJSON("/v1/plugins/zcode")`。
 	//
 	// 与 Python 的 `package_descriptors()` 完全对应：
 	//
@@ -50,7 +50,7 @@ func (h *ZcodePluginsHandler) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ZcodePluginsHandler) ListCommands(w http.ResponseWriter, r *http.Request) {
-	// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/commands")`。
+	// **Go 原生**——不再走 `upstreamClient.GetJSON("/v1/commands")`。
 	//
 	// 与 Python 的 `command_descriptors()` 完全对应：
 	//

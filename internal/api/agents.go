@@ -16,13 +16,13 @@ import (
 )
 
 type AgentHandler struct {
-	authenticator *auth.Authenticator
-	pythonClient  *engine.PythonClient
-	sem           *SharedSemaphore
+	authenticator  *auth.Authenticator
+	upstreamClient *engine.UpstreamClient
+	sem            *SharedSemaphore
 }
 
-func NewAgentHandler(a *auth.Authenticator, pc *engine.PythonClient, sem *SharedSemaphore) *AgentHandler {
-	h := &AgentHandler{authenticator: a, pythonClient: pc, sem: sem}
+func NewAgentHandler(a *auth.Authenticator, pc *engine.UpstreamClient, sem *SharedSemaphore) *AgentHandler {
+	h := &AgentHandler{authenticator: a, upstreamClient: pc, sem: sem}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -481,9 +481,9 @@ func (h *AgentHandler) executeAgent(agent *Agent, task, sessionID, userID string
 	}
 
 	var result any
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		result = map[string]any{"success": false, "error": "python engine not available", "output": ""}
-	} else if err := h.pythonClient.PostJSON(ctx, "/v1/agents/dispatch", body, &result); err != nil {
+	} else if err := h.upstreamClient.PostJSON(ctx, "/v1/agents/dispatch", body, &result); err != nil {
 		result = map[string]any{"success": false, "error": err.Error(), "output": ""}
 	}
 

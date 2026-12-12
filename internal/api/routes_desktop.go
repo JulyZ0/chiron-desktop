@@ -9,7 +9,7 @@ import (
 func registerDesktopRoutes(
 	mux *http.ServeMux,
 	authMW, rlMW routeMiddleware,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 ) {
-	mux.Handle("POST /v1/desktop/infer", authMW(rlMW(DesktopInferHandler(pythonClient))))
+	mux.Handle("POST /v1/desktop/infer", authMW(rlMW(DesktopInferHandler(upstreamClient))))
 }

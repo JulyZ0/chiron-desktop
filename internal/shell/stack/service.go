@@ -84,7 +84,6 @@ type StartOptions struct {
 //	desktop:mount-deps-status            → MountDepsStatus
 //	desktop:install-mount-dep            → InstallMountDep
 //	desktop:runtime-cancel               → CancelRuntimeInstall
-//	desktop:runtime-mirror               → RetryRuntimeInstallWithMirror
 //	desktop:runtime-stage（M→R）         → RuntimeStageEvent 事件
 //	desktop:engine-crash（M→R）          → EngineCrashEvent 事件
 type Service struct {
@@ -176,89 +175,31 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 		s.control.Finish()
 	}()
 
-	components := NewComponents(ComponentsOptions{
-		UserDataPath:   s.UserDataDir(),
-		ResourcesDir:   opts.ResourcesDir,
-		RepoRoot:       opts.RepoRoot,
-		Ctx:            ctx,
-		IndexURL:       firstNonEmpty(opts.IndexURL, s.control.IndexURL()),
-		Force:          false,
-		OnRuntimeStage: s.emitStage,
-		OnRuntimeLine:  s.logRuntimeLine,
-	})
-
-	if !opts.SkipRuntimeInstall {
-		for _, target := range opts.EnsureRuntimes {
-			if _, err := components.InstallRuntimeFor(target, opts.Force); err != nil {
-				return map[string]any{
-					"ok":      false,
-					"reason":  "runtime-install-failed",
-					"message": fmt.Sprintf("%s 环境准备失败：%v", target, err),
-				}
-			}
+	// Python 运行时、引导器、引擎、知识库服务均已移除或改为外部服务：
+	// 本地栈只走 Go native（内置 PG/Redis），不再安装/下载任何 Python 组件。
+	resources := ResolveResourcesDir(opts.ResourcesDir)
+	if !nativeStackAvailable(resources) {
+		return map[string]any{
+			"ok":     false,
+			"reason": "runtime-unavailable",
+			"message": fmt.Sprintf(
+				"内置 PG/Redis 不可用（%s）；Python 引导器已移除，请使用包含 resources/pg 与 resources/redis 的完整安装包",
+				describeNativeUnavailable(resources)),
 		}
+	}
+
+	gatewayExe := opts.GatewayExe
+	if gatewayExe == "" {
+		gatewayExe = resolveGatewayExe(resources, opts.RepoRoot)
 	}
 
 	launcher := opts.Launcher
-	if launcher.Command == "" {
-		// **只在"没有内置 PG/Redis、必须回退 Python 引导器"时才要求 launcher。**
-		//
-		// launcher 的唯一用途是 `startLauncher`（见 localstack_select.go）：
-		// 内置 PG/Redis 缺失时的兜底。安装包自带 resources/pg 与 resources/redis，
-		// 走的是 native 路径，launcher 一行代码都用不到。
-		//
-		// 之前这里无条件要求 `PrepareCoreLaunch()`，于是**带内置 PG/Redis 的安装包
-		// 也起不来**：解析 core 失败 → `runtime-unavailable` → 栈不启动 → 网关不注入
-		// → 前端满屏 `gateway not ready`。而 dev 模式因为仓库里有 desktop-local，
-		// 从来没暴露过这个问题。
-		resources := ResolveResourcesDir(opts.ResourcesDir)
-		if !nativeStackAvailable(resources) {
-			resolved, err := components.PrepareCoreLaunch()
-			if err != nil {
-				// 两条路都不通。**必须把 native 具体缺什么说出来**：
-				// 只报"未找到本地引导器"会把人引向 Python 引导器（早已删除），
-				// 而真实原因往往是安装包里的 PG 不完整（比如只有 bin/initdb.exe，
-				// 缺 postgres.exe 与 lib/share）。实测踩过：残缺 PG 的安装包装完
-				// 只报 gateway not ready，日志里却提示去找 chiron-local.exe。
-				return map[string]any{
-					"ok":     false,
-					"reason": "runtime-unavailable",
-					"message": fmt.Sprintf(
-						"内置 PG/Redis 不可用（%s），且找不到回退用的 Python 引导器（%v）；"+
-							"请用完整的安装包（resources/pg 需含 bin/postgres.exe 与 lib、share）",
-						describeNativeUnavailable(resources), err),
-				}
-			}
-			launcher = resolved.Spec()
-		}
-	}
-	gatewayExe := opts.GatewayExe
-	if gatewayExe == "" {
-		gatewayExe = components.ResolveGatewayExe()
-	}
-
-	engine := opts.Engine
-	if engine == nil && !opts.SkipGateway {
-		// 进程内网关模式不解析引擎：它不会被启动（见 Stack.Start），
-		// 解析出来只会让人以为"引擎配好了"，实际上一步都用不到。
-		if resolved, ok := components.ResolveEngineLaunch(); ok {
-			spec := resolved.Spec()
-			engine = &spec
-		}
-	}
-	knowledge := opts.Knowledge
-	if knowledge == nil {
-		if resolved, ok := components.ResolveKnowledgeServiceLaunch(); ok {
-			spec := resolved.Spec()
-			knowledge = &spec
-		}
-	}
-
 	effective := opts
 	effective.Launcher = launcher
 	effective.GatewayExe = gatewayExe
-	effective.Engine = engine
-	effective.Knowledge = knowledge
+	effective.Engine = nil
+	effective.Knowledge = nil
+	effective.EnsureRuntimes = nil
 	// APP_SECRET 是引擎的启动前置条件（< 32 字符直接拒绝启动），stack 自己不生成，
 	// 对应 main.cjs:807 的 ensureAppSecret。调用方没给就现读/现生成一个。
 	if strings.TrimSpace(effective.AppSecret) == "" {
@@ -339,9 +280,7 @@ func (s *Service) newStack(opts StartOptions, dataDir string) *Stack {
 				})
 			}
 		},
-		OnRuntimeStage: func(info StageInfo) { s.emitStage(info) },
-		OnRuntimeLine:  s.logRuntimeLine,
-		Logf:           s.logf,
+		Logf: s.logf,
 	})
 	s.stack = instance
 	return instance
@@ -362,19 +301,6 @@ func (s *Service) stackInstance() *Stack {
 
 func (s *Service) logf(message string) {
 	fmt.Fprintf(os.Stderr, "%s\n", message)
-}
-
-func (s *Service) logRuntimeLine(line string) {
-	s.logf("[runtime] " + line)
-}
-
-func (s *Service) emitStage(info StageInfo) {
-	s.emitEvent(RuntimeStageEvent, map[string]any{
-		"stage":       info.Stage,
-		"message":     info.Message,
-		"target":      info.Target,
-		"targetLabel": info.TargetLabel,
-	})
 }
 
 func (s *Service) emitEvent(name string, payload any) {
@@ -510,21 +436,6 @@ func (s *Service) CancelRuntimeInstall() map[string]any {
 	return map[string]any{"ok": false, "reason": "not-running"}
 }
 
-// RetryRuntimeInstallWithMirror 对应 desktop:runtime-mirror。
-func (s *Service) RetryRuntimeInstallWithMirror() map[string]any {
-	if len(PipIndexMirrors) == 0 {
-		return map[string]any{"ok": false, "reason": "no-mirror"}
-	}
-	mirror := PipIndexMirrors[0]
-	s.control.SetIndexURL(mirror.URL)
-	s.logf(fmt.Sprintf("[local-stack] 运行时安装改用镜像源：%s %s", mirror.Label, mirror.URL))
-	s.control.Cancel("改用镜像源 " + mirror.Label + " 重试")
-	return map[string]any{
-		"ok":     true,
-		"mirror": map[string]any{"id": mirror.ID, "label": mirror.Label, "url": mirror.URL},
-	}
-}
-
 // StackState 暴露编排状态，排障与控制台用（不占 IPC 通道号）。
 func (s *Service) StackState() map[string]any {
 	instance := s.stackInstance()
@@ -597,6 +508,27 @@ func (c *installControl) Finish() {
 	c.running = false
 	c.cancelFn = nil
 	c.mu.Unlock()
+}
+
+// resolveGatewayExe 在资源目录与仓库根查找网关可执行文件。
+func resolveGatewayExe(resources, repoRoot string) string {
+	exe := "chiron"
+	if platformIsWindows() {
+		exe = "chiron.exe"
+	}
+	var candidates []string
+	if strings.TrimSpace(resources) != "" {
+		candidates = append(candidates, filepath.Join(resources, exe))
+	}
+	if root := strings.TrimSpace(repoRoot); root != "" {
+		candidates = append(candidates, filepath.Join(root, exe))
+	}
+	for _, candidate := range candidates {
+		if fileExists(candidate) {
+			return candidate
+		}
+	}
+	return ""
 }
 
 // describeNativeUnavailable 说清内置 PG/Redis 到底缺什么。

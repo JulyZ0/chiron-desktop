@@ -65,13 +65,12 @@ jobs:
         run: go test ./internal/... ./cmd/... -count=1
 
       - name: gofmt
-        # 按 **git 存储内容**（LF）校验，而不是工作区：Windows runner 的
-        # core.autocrlf 会把 .go 变成 CRLF，直接 `gofmt -l` 会把每个文件都判为
-        # 需要格式化（假红灯）。脚本见 scripts/check_gofmt.py。
+        # 读取工作区内容并先把 CRLF 归一化为 LF 再比较，Windows 检出不会误报。
+        # 实现见 cmd/chiron-check（仓库不再依赖 Python 脚本）。
         shell: pwsh
         run: |
           git config --global core.autocrlf false
-          python scripts/check_gofmt.py
+          go run ./cmd/chiron-check gofmt
 
       - name: golangci-lint (unused)
         shell: pwsh
@@ -124,29 +123,20 @@ jobs:
         run: pnpm run test
 
   docs:
-    name: 文档（链接 / 行号引用 / 迁移口径）
+    name: 仓库卫生（文档链接 / 编码 / 残留引用）
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-go@v6
         with:
-          python-version: '3.14'
+          go-version-file: go.mod
 
       - name: 文档链接
-        run: python scripts/check_doc_links.py
+        run: go run ./cmd/chiron-check doclinks
 
-      - name: 文档行号引用
-        run: python scripts/check_doc_line_refs.py
+      - name: 文本编码
+        run: go run ./cmd/chiron-check encoding
 
-      - name: 注释卫生（只报告，不 gate）
-        # 当前有既存 error（注释分隔线）。作为硬门槛会掩盖新增问题，
-        # 所以这里只打印结论，等债务清理完再收紧。
-        continue-on-error: true
-        run: python scripts/check_comment_hygiene.py
-
-      - name: 迁移口径（python-engine 残留）
-        run: python scripts/inventory_python_engine_refs.py --check
-
-      - name: 文本编码（UTF-8 / BOM / U+FFFD）
-        run: python scripts/check_text_encoding.py
+      - name: Python 运行时残留
+        run: go run ./cmd/chiron-check pyrefs

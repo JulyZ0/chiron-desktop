@@ -20,7 +20,7 @@ type IMHandler struct {
 	store                *im.Store
 	rt                   *im.Runtime
 	dataDir              string
-	python               *engine.PythonClient
+	python               *engine.UpstreamClient
 	profileCatalogLoader func(context.Context, *auth.Claims, *im.Profile) (*imProfileCatalog, error)
 
 	mu        sync.Mutex
@@ -40,7 +40,7 @@ type weixinLogin struct {
 func NewIMHandler(store *im.Store, rt *im.Runtime, dataDir string) *IMHandler {
 	return &IMHandler{
 		store: store, rt: rt, dataDir: dataDir,
-		python:    shadowPythonClient,
+		python:    shadowUpstreamClient,
 		weixinQR:  make(map[string]*weixinLogin),
 		feishuReg: make(map[string]*feishuRegistrationState),
 	}

@@ -55,7 +55,7 @@ type MarketInstallHandler struct {
 
 func NewMarketInstallHandler(
 	svc *market.Service,
-	py *engine.PythonClient,
+	py *engine.UpstreamClient,
 	plugins *PluginHandler,
 	cfg *config.Config,
 	blobStore *storage.AtomicStore,
@@ -127,7 +127,7 @@ func newPluginEnableCheck(plugins *PluginHandler, cfg *config.Config) market.Ena
 	}
 }
 
-func newMarketTrustVerifier(svc *market.Service, py *engine.PythonClient, cfg *config.Config) market.Verifier {
+func newMarketTrustVerifier(svc *market.Service, py *engine.UpstreamClient, cfg *config.Config) market.Verifier {
 	policy := market.TrustPolicy{RequireSignature: true}
 	if svc != nil {
 		mc := svc.Config()
@@ -994,7 +994,7 @@ func (m mcpMarketInstaller) SetEnabled(ctx context.Context, item market.Item, re
 	return nil
 }
 
-type skillMarketInstaller struct{ py *engine.PythonClient }
+type skillMarketInstaller struct{ py *engine.UpstreamClient }
 
 func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ map[string]string) (map[string]any, error) {
 	claims := auth.GetClaims(ctx)

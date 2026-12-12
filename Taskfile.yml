@@ -13,20 +13,13 @@ vars:
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
 
 tasks:
-  refs:python:
-    desc: 盘点仍指向 python-engine 的引用（P7-5 删除前检查清单）
+  check:
+    desc: 仓库门禁（Go 格式 / 编码 / 文档链接 / Python 残留）
     cmds:
-      - python scripts/inventory_python_engine_refs.py
-
-  refs:python-checklist:
-    desc: 按删除动作分组的清单（删 python-engine 那一轮照这个做）
-    cmds:
-      - python scripts/drill_remove_python_engine.py --checklist
-
-  refs:python-check:
-    desc: 运行时关键类仍有 python-engine 引用则失败（删除门槛）
-    cmds:
-      - python scripts/inventory_python_engine_refs.py --check
+      - go run ./cmd/chiron-check gofmt
+      - go run ./cmd/chiron-check encoding
+      - go run ./cmd/chiron-check doclinks
+      - go run ./cmd/chiron-check pyrefs
 
   sync-assets:
     desc: 把 frontend-vue/dist 同步到 cmd/chiron-desktop/dist（//go:embed 的源，产物不入库）

@@ -187,10 +187,8 @@ func main() {
 	}
 	defer eventHub.Close()
 
-	var pythonClient *engine.PythonClient
-	// Python 引擎已移除：不再按 PYTHON_ENGINE_ADDRESS 构造客户端，也不再启动发现。
-	// 保留一个空客户端只是为了满足既有 handler 的 nil-check 与统计接口。
-	pythonClient = engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout)
+	// Python 引擎已移除：纯 Go 运行。依赖上游能力的路由在请求期返回 503。
+	var upstreamClient *engine.UpstreamClient
 
 	var sessionMgr *session.Manager
 	var router http.Handler
@@ -229,7 +227,7 @@ func main() {
 		slog.Info("database connection pool auto-tuner started")
 	}
 
-	router = api.NewGatewayRouter(lifecycleCtx, cfg, pythonClient, eventHub, sessionMgr, atomicStore, atomicRedis)
+	router = api.NewGatewayRouter(lifecycleCtx, cfg, upstreamClient, eventHub, sessionMgr, atomicStore, atomicRedis)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr(),
@@ -407,11 +405,10 @@ func logResourceLayout() {
 		slog.Info("resource layout",
 			"resources_root", root,
 			"migrations_dir", migrationsDir,
-			"web_root", webRoot,
-			"uv", config.UVBin())
+			"web_root", webRoot)
 		return
 	}
-	slog.Warn("resource root not resolved; bundled assets (migrations/web/uv) may be missing",
+	slog.Warn("resource root not resolved; bundled assets (migrations/web) may be missing",
 		"searched", strings.Join(roots, string(os.PathListSeparator)),
 		"migrations_dir", migrationsDir)
 }

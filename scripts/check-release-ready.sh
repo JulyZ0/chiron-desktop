@@ -21,7 +21,6 @@ result_field() {
 gate_file() {
   case "$1" in
     go) printf '%s/go.result\n' "$ARTIFACTS" ;;
-    python) printf '%s/python.result\n' "$ARTIFACTS" ;;
     frontend) printf '%s/frontend-full.result\n' "$ARTIFACTS" ;;
   esac
 }
@@ -65,21 +64,8 @@ else
   ok '工作树干净（git status --porcelain 为空）'
 fi
 
-section '迁移链'
-if [ ! -d migrations/versions ]; then
-  bad '找不到 migrations/versions'
-elif ! command -v python >/dev/null 2>&1; then
-  bad '找不到 python —— 无法校验迁移链（单 head 是网关启动的硬前提）'
-else
-  if schema_out="$(python scripts/check_migration_head.py 2>&1)"; then
-    ok "迁移链单 head：${schema_out#*heads=}"
-  else
-    bad "$(printf '%s' "$schema_out" | tr '\n' ' ')"
-  fi
-fi
-
 section '门禁证据'
-for gate in go python frontend; do
+for gate in go frontend; do
   file="$(gate_file "$gate")"
   rel="${file#"$ROOT"/}"
   if [ ! -f "$file" ]; then

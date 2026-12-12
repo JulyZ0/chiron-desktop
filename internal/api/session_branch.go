@@ -44,7 +44,7 @@ func localCondenseFunc() ctxcondense.CondenseSummaryFunc {
 	return fn
 }
 
-func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine.PythonClient) http.HandlerFunc {
+func BranchConversationHandler(sessionMgr *session.Manager, upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
@@ -100,7 +100,7 @@ func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine
 			"mode", res.BranchMode, "state", res.BranchState, "copied", res.Copied)
 
 		if res.Condensed {
-			condenseBranchAsync(pythonClient, sessionMgr, res.SessionID, res.ParentSessionID, res.BranchFromSeq, res.KeepTail)
+			condenseBranchAsync(upstreamClient, sessionMgr, res.SessionID, res.ParentSessionID, res.BranchFromSeq, res.KeepTail)
 		}
 
 		JSON(w, http.StatusCreated, APIResponse{
@@ -118,7 +118,7 @@ func BranchConversationHandler(sessionMgr *session.Manager, pythonClient *engine
 	}
 }
 
-func BranchRetryHandler(sessionMgr *session.Manager, pythonClient *engine.PythonClient) http.HandlerFunc {
+func BranchRetryHandler(sessionMgr *session.Manager, upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
@@ -173,7 +173,7 @@ func BranchRetryHandler(sessionMgr *session.Manager, pythonClient *engine.Python
 			return
 		}
 
-		condenseBranchAsync(pythonClient, sessionMgr, sessionID, info.ParentSessionID, info.BranchFromSeq, info.KeepTail)
+		condenseBranchAsync(upstreamClient, sessionMgr, sessionID, info.ParentSessionID, info.BranchFromSeq, info.KeepTail)
 		slog.Info("branch condense retried", "session", sessionID, "source", info.ParentSessionID)
 		JSON(w, http.StatusAccepted, APIResponse{
 			Success: true,
@@ -187,7 +187,7 @@ func BranchRetryHandler(sessionMgr *session.Manager, pythonClient *engine.Python
 }
 
 func condenseBranchAsync(
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	sessionMgr *session.Manager,
 	sessionID, srcSessionID string,
 	fromIndex, keepTail int,
@@ -205,7 +205,7 @@ func condenseBranchAsync(
 			localUsed = summary != ""
 		}
 		if summary == "" {
-			if pythonClient == nil {
+			if upstreamClient == nil {
 				slog.Warn("branch condense skipped: engine client unavailable", "session", sessionID)
 				_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
 				return
@@ -225,7 +225,7 @@ func condenseBranchAsync(
 				"include_future":    false,
 				"target_session_id": sessionID,
 			}
-			if err := pythonClient.PostJSON(ctx, "/v1/context/condense", body, &resp); err != nil {
+			if err := upstreamClient.PostJSON(ctx, "/v1/context/condense", body, &resp); err != nil {
 				slog.Warn("branch condense request failed", "session", sessionID, "error", err)
 				_, _ = sessionMgr.MarkBranchState(ctx, sessionID, "failed")
 				return

@@ -27,19 +27,19 @@ var validDBName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 var Version = "dev"
 
 type AdminHandler struct {
-	cfg           *config.Config
-	authenticator *auth.Authenticator
-	store         *storage.AtomicStore
-	redis         *db.AtomicRedis
-	pythonClient  *engine.PythonClient
-	rateLimiter   *DistributedRateLimiter
-	appSecret     string
-	settingsStore *settings.Store
-	shares        shareQueryStore
+	cfg            *config.Config
+	authenticator  *auth.Authenticator
+	store          *storage.AtomicStore
+	redis          *db.AtomicRedis
+	upstreamClient *engine.UpstreamClient
+	rateLimiter    *DistributedRateLimiter
+	appSecret      string
+	settingsStore  *settings.Store
+	shares         shareQueryStore
 }
 
-func NewAdminHandler(cfg *config.Config, a *auth.Authenticator, store *storage.AtomicStore, redis *db.AtomicRedis, pythonClient *engine.PythonClient) *AdminHandler {
-	return &AdminHandler{cfg: cfg, authenticator: a, store: store, redis: redis, pythonClient: pythonClient}
+func NewAdminHandler(cfg *config.Config, a *auth.Authenticator, store *storage.AtomicStore, redis *db.AtomicRedis, upstreamClient *engine.UpstreamClient) *AdminHandler {
+	return &AdminHandler{cfg: cfg, authenticator: a, store: store, redis: redis, upstreamClient: upstreamClient}
 }
 
 func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {

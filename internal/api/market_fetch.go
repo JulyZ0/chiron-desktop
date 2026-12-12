@@ -9,7 +9,7 @@ import (
 )
 
 type engineDocumentFetcher struct {
-	py *engine.PythonClient
+	py *engine.UpstreamClient
 }
 
 // FetchDocument 抓取市场文档。

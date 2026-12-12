@@ -5,8 +5,6 @@ description = "Integration/CI fixtures and redaction test vectors"
 paths = [
   '''(^|/)docker-compose\.integration\.yml$''',
   '''(^|/)\.github/workflows/.*\.ya?ml$''',
-  '''(^|/)python-engine/tests/.*''',
-  '''(^|/)python-engine/evals/.*''',
   '''(^|/)internal/.*_test\.go$''',
   '''(^|/)frontend-vue/electron/__tests__/.*''',
   '''(^|/)frontend-vue/src/.*__tests__/.*''',

@@ -52,8 +52,8 @@ func mustRegistry(t *testing.T) *Registry {
 
 func TestRegistryCoversAllChannels(t *testing.T) {
 	registry := mustRegistry(t)
-	if got := registry.Len(); got != 69 {
-		t.Fatalf("通道条数 = %d，应为 69（inventory-ipc.md 第 1 节）", got)
+	if got := registry.Len(); got != 68 {
+		t.Fatalf("通道条数 = %d，应为 68（bridge 通道清单）", got)
 	}
 
 	var invoke, event int
@@ -80,8 +80,8 @@ func TestRegistryCoversAllChannels(t *testing.T) {
 			t.Errorf("%s 的方向未知：%q", entry.Channel, entry.Dir)
 		}
 	}
-	if invoke != 62 || event != 7 {
-		t.Fatalf("invoke/event = %d/%d，应为 62/7", invoke, event)
+	if invoke != 61 || event != 7 {
+		t.Fatalf("invoke/event = %d/%d，应为 61/7", invoke, event)
 	}
 	// 事件名就是通道名，且这 7 条与 Go 侧 Emit 的名字逐字相同
 	// （window 的 4 条由组台账核，stack 的 2 条由 eventProblems 核）。
@@ -92,8 +92,8 @@ func TestRegistryCoversAllChannels(t *testing.T) {
 	if !reflect.DeepEqual(sorted(events), sorted(wantEvents)) {
 		t.Fatalf("事件通道 = %v，应为 %v", sorted(events), sorted(wantEvents))
 	}
-	if len(paths) != 69 {
-		t.Fatalf("JS 方法路径去重后 = %d，应为 69（每条通道一个方法面）", len(paths))
+	if len(paths) != 68 {
+		t.Fatalf("JS 方法路径去重后 = %d，应为 68（每条通道一个方法面）", len(paths))
 	}
 }
 
@@ -236,7 +236,7 @@ func TestPreloadSurfaceCovered(t *testing.T) {
 	if checked < 60 {
 		t.Fatalf("只匹配到 %d 个 preload 方法，明显偏少", checked)
 	}
-	t.Logf("registry 的 69 个方法里有 %d 个在 preload 源码里逐一命中", checked)
+	t.Logf("registry 的 68 个方法里有 %d 个在 preload 源码里逐一命中", checked)
 }
 
 // findEntry 返回 list 里指定通道的副本指针（改它不影响 entries() 的原始返回值）。

@@ -1,5 +1,5 @@
 > 本文件描述**当前实现**，不是设想。每条都对应仓库里的代码；不确定的地方会明说。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 架构
 
@@ -71,15 +71,14 @@ internal/api.SubmitHandler.HandleSubmit
 
 ## 4. 本地栈（PG / Redis）
 
-`internal/shell/stack` 是唯一入口，两条实现：
+`internal/shell/stack` 是唯一入口，只有 Go native 一条实现：
 
 | 路径 | 触发条件 | 行为 |
 |---|---|---|
 | `native` | `<resources>/pg/bin` 四件套 + `<resources>/redis/redis-server.exe` 都在 | Go 直接 `initdb` → 启动 `postgres` → 启动 `redis-server`，端口动态分配 |
-| `launcher` | 上述缺失，且 `CHIRON_ALLOW_PY_LAUNCHER` 未设为 0 | 回退 Python 引导器（`desktop-local/app/launcher.py`），**打 WARN** |
 
-实际走了哪条路由 `Started.localStackPath` 暴露（`native` / `launcher`），便于排查
-"为什么这次慢/为什么知识库不可用"。
+缺少二进制时直接报错并说明缺哪一件，**没有回退路径**（Python 引导器已随运行时删除）。
+`Started.localStackPath` 固定为 `native`，便于排查启动路径。
 
 数据目录：
 

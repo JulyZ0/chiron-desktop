@@ -1,5 +1,5 @@
 > 按"现象 → 原因 → 处理"组织。每条都来自实际踩过的坑，不是设想。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 排障
 
@@ -63,16 +63,16 @@ internal/agent/boundedllm.go
 ```
 
 - **原因**：工作区是 CRLF（`core.autocrlf`），gofmt 期望 LF。这些文件在 git 里是干净的。
-- **处理**：用 `python scripts/check_gofmt.py`（按 git blob 校验）。
-  真要就地格式化：`python scripts/check_gofmt.py --fix`（会把 CRLF 改成 LF）。
+- **处理**：用 `go run ./cmd/chiron-check gofmt`（先把 CRLF 归一化为 LF 再比较）。
+  真要就地格式化：对报错文件运行 `gofmt -w <文件>`（会把该文件改成 LF）。
 
 ## 7. 提交被拦：`编码失败 / 非法 UTF-8 / BOM`
 
 - **原因**：文件不是合法 UTF-8、含 `U+FFFD`，或非 `.ps1`/`.nsi` 文件带了 BOM。
 - **典型来源**：用 PowerShell 内联中文字面量写文件——控制台代码页会写出
   "合法 UTF-8 的乱码"。
-- **处理**：`python scripts/check_text_encoding.py` 定位问题文件，然后用 Python
-  （`encoding='utf-8'`、必要时 `utf-8-sig` 只给 `.ps1`）或编辑器重写。
+- **处理**：`go run ./cmd/chiron-check encoding` 定位问题文件，然后用编辑器以
+  UTF-8（`.ps1`/`.nsi` 可带 BOM）重写。
 
 ## 8. 全量测试偶发失败
 
@@ -84,8 +84,8 @@ internal/agent/boundedllm.go
 
 | 报错 | 原因 |
 |---|---|
-| `Redis 目录无效（需要 redis-server.exe）` | `desktop-local/bin/redis` 不存在 |
-| `缺少资源：…python-engine` | 旧版本的脚本仍尝试同步已删除的目录——用当前脚本 |
+| `Redis 目录无效（需要 redis-server.exe）` | 未设置 `CHIRON_REDIS_PACK_DIR` 或目录里缺 `redis-server.exe` |
+| 载荷里出现 Python 运行时目录 | 下载了旧安装包；当前包始终是纯 Go |
 | `-GoOnly 载荷里不该有 …` | 打包自检发现 Python 侧目录被重新加回了同步列表 |
 | `makensis` 找不到 | `scoop install nsis` |
 

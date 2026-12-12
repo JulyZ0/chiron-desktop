@@ -25,7 +25,7 @@ const (
 	settingMarketMaxSources       = "max_sources"
 )
 
-func newMarketService(cfg *config.Config, py *engine.PythonClient, store *settings.Store) *market.Service {
+func newMarketService(cfg *config.Config, py *engine.UpstreamClient, store *settings.Store) *market.Service {
 	mcfg := buildMarketConfig(cfg, loadMarketSettings(store))
 
 	var fetcher market.Fetcher

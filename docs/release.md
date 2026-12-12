@@ -1,5 +1,5 @@
 > 发布流程与产物构成。CI 见 [ci.md](ci.md)。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 发布
 
@@ -26,7 +26,7 @@ git status                     # 必须是干净的
 # 2) 跑全量检查（见 development.md）
 go build ./... ; go vet ./...
 go test ./internal/... ./cmd/... -count=1
-python scripts/check_gofmt.py ; python scripts/check_text_encoding.py
+go run ./cmd/chiron-check gofmt ; go run ./cmd/chiron-check encoding
 
 # 3) 前端 + 发布构建
 cd frontend-vue ; pnpm install --frozen-lockfile ; pnpm run build ; cd ..
@@ -49,9 +49,9 @@ git push origin main --tags
 | 产物 | 大小（实测） | 内容 |
 |---|---|---|
 | `chiron-desktop.exe`（发布构建） | — | Wails 壳 + `go:embed` 的前端 |
-| `Chiron-Desktop-Setup-<版本>.exe` | **60.3 MB**（`-GoOnly`） | 完整包 85.2 MB 含 `desktop-local` + `pageindex-service` 源码 |
+| `Chiron-Desktop-Setup-<版本>.exe` | 以实际构建为准 | 纯 Go 载荷，不含 Python 运行时与本地知识库服务 |
 
-安装包载荷（`-GoOnly`）：
+安装包载荷（始终为纯 Go）：
 
 ```
 migrations/   只含 sql/ 与 head.txt（26 个 .sql + head.txt），不含 Alembic 的 .py
@@ -61,7 +61,7 @@ zcode-plugins/ 插件
 binaries.lock.json  随包 PG/Redis 的 SHA256 契约，启动前校验
 ```
 
-**不含**：`python-engine`、`python-runtime`、`uv`、`desktop-local`、`pageindex-service`。
+**不含**：任何 Python 运行时、组件安装器与本地知识库服务；知识库检索改用外部 pageindex-service。
 
 ## 4. 发布前必查
 

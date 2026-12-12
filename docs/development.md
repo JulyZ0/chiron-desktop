@@ -1,5 +1,5 @@
 > 面向本地开发。所有命令都在仓库根执行（PowerShell）。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 开发指南
 
@@ -47,7 +47,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/p
 ```
 
 PG 二进制来源：`embedded-postgres` 包解包出来的 `pginstall`（含 `bin/share/lib`），
-不进仓库（`.gitignore` 已忽略 `/tmp/`、`/desktop-local/bin/`）。
+不进仓库（`.gitignore` 已忽略 `/tmp/`）。
 
 ## 3. 只跑后端
 
@@ -77,10 +77,10 @@ $env:CHIRON_MIGRATIONS_SQL_DIR = (Resolve-Path 'migrations\sql').Path
 go build ./...
 go vet ./...
 go test ./internal/... ./cmd/... -count=1
-python scripts/check_gofmt.py
-python scripts/check_text_encoding.py
-python scripts/check_doc_links.py
-python scripts/check_doc_line_refs.py
+go run ./cmd/chiron-check gofmt
+go run ./cmd/chiron-check encoding
+go run ./cmd/chiron-check doclinks
+
 ```
 
 **不要用 `gofmt -l internal cmd` 判断格式**：工作区是 CRLF（`core.autocrlf`），

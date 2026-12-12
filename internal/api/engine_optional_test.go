@@ -20,7 +20,7 @@ func passthroughMW(next http.Handler) http.Handler { return next }
 func newEngineLessMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	mux := http.NewServeMux()
-	// pythonClient 显式传 nil：模拟"未配置引擎"的部署形态。
+	// upstreamClient 显式传 nil：模拟"未配置引擎"的部署形态。
 	registerProxyRoutes(mux, passthroughMW, passthroughMW, passthroughMW, nil, nil, nil)
 	return mux
 }

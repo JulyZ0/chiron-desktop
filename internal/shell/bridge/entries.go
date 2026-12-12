@@ -38,7 +38,6 @@ const (
 // 2b 组（10 条）。
 const (
 	channelRuntimeCancel         = "desktop:runtime-cancel"
-	channelRuntimeMirror         = "desktop:runtime-mirror"
 	channelRuntimeStage          = "desktop:runtime-stage"
 	channelRestartLocalBackend   = "desktop:restart-local-backend"
 	channelRestartComponent      = "desktop:restart-component"
@@ -132,7 +131,6 @@ func entries() []Entry {
 
 		// ── #23-#32 2b 本地栈编排 ───────────────────────────────────────────
 		{Channel: channelRuntimeCancel, Path: "cancelRuntimeInstall", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "CancelRuntimeInstall"},
-		{Channel: channelRuntimeMirror, Path: "retryRuntimeInstallWithMirror", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "RetryRuntimeInstallWithMirror"},
 		{Channel: channelRuntimeStage, Path: "onRuntimeInstallStage", Dir: Event, Data: EventPayload},
 		{Channel: channelRestartLocalBackend, Path: "restartLocalBackend", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "RestartLocalBackend"},
 		{Channel: channelRestartComponent, Path: "restartComponent", Dir: Invoke, Args: ArgsForward, Service: svcStack, Method: "RestartComponent"},

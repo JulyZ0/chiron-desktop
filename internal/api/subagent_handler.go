@@ -26,7 +26,7 @@ const (
 
 type SubagentHandler struct {
 	rdb    db.RedisClient
-	engine *engine.PythonClient
+	engine *engine.UpstreamClient
 	store  subagentStore
 }
 
@@ -36,7 +36,7 @@ type subagentStore interface {
 	Execute(ctx context.Context, sql string, args ...interface{}) (int64, error)
 }
 
-func NewSubagentHandler(rdb db.RedisClient, pc *engine.PythonClient) *SubagentHandler {
+func NewSubagentHandler(rdb db.RedisClient, pc *engine.UpstreamClient) *SubagentHandler {
 	var store subagentStore
 	if db.GlobalDBManager != nil {
 		store = db.GlobalDBManager

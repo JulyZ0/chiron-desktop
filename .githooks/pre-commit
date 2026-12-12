@@ -15,11 +15,9 @@ set -u
 root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
 cd "$root" || exit 0
 
-if command -v python >/dev/null 2>&1; then
-  exec python scripts/check_source_encoding.py
-elif command -v python3 >/dev/null 2>&1; then
-  exec python3 scripts/check_source_encoding.py
+if command -v go >/dev/null 2>&1; then
+  exec go run ./cmd/chiron-check encoding
 fi
 
-echo "pre-commit: 找不到 python / python3，跳过编码检查（CI 仍会跑）" >&2
+echo "pre-commit: 找不到 go，跳过编码检查（CI 仍会跑）" >&2
 exit 0

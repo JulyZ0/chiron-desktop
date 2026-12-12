@@ -23,14 +23,14 @@ func audioIdentityQuery(claims *auth.Claims) string {
 	return q.Encode()
 }
 
-func AudioTranscribeHandler(pythonClient *engine.PythonClient) http.HandlerFunc {
+func AudioTranscribeHandler(upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil || claims.UserID == "" || claims.TenantID == 0 {
 			Unauthorized(w, "missing tenant context")
 			return
 		}
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			ServiceUnavailable(w, "python engine not available")
 			return
 		}
@@ -47,21 +47,21 @@ func AudioTranscribeHandler(pythonClient *engine.PythonClient) http.HandlerFunc 
 			"content_length", r.ContentLength,
 		)
 
-		pythonClient.ForwardRequest(w, r, audioTranscribePath+"?"+audioIdentityQuery(claims))
+		upstreamClient.ForwardRequest(w, r, audioTranscribePath+"?"+audioIdentityQuery(claims))
 	}
 }
 
-func AudioAvailabilityHandler(pythonClient *engine.PythonClient) http.HandlerFunc {
+func AudioAvailabilityHandler(upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil || claims.UserID == "" || claims.TenantID == 0 {
 			Unauthorized(w, "missing tenant context")
 			return
 		}
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			ServiceUnavailable(w, "python engine not available")
 			return
 		}
-		pythonClient.ForwardRequest(w, r, audioAvailabilityPath+"?"+audioIdentityQuery(claims))
+		upstreamClient.ForwardRequest(w, r, audioAvailabilityPath+"?"+audioIdentityQuery(claims))
 	}
 }

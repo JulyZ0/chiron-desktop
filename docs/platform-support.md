@@ -2,7 +2,7 @@
 
 > 结论：**Windows 是当前唯一交付形态**。macOS / Linux 不是打开 `GOOS` 开关，
 > 而是四块独立工作，其中安全边界成本最高。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 ## 1. 代码事实（2026-12）
 

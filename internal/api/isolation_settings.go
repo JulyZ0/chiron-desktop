@@ -34,9 +34,9 @@ const (
 	isolationSettingsCategory = "workspace_isolation"
 )
 
-var shadowPythonClient *engine.PythonClient
+var shadowUpstreamClient *engine.UpstreamClient
 
-func SetShadowPythonClient(client *engine.PythonClient) { shadowPythonClient = client }
+func SetShadowUpstreamClient(client *engine.UpstreamClient) { shadowUpstreamClient = client }
 
 type isolationConfig struct {
 	WorkspaceMode     string `json:"workspace_mode"`
@@ -245,7 +245,7 @@ func isolationContext(cfg isolationConfig) map[string]interface{} {
 }
 
 type IsolationHandler struct {
-	python *engine.PythonClient
+	python *engine.UpstreamClient
 	store  *settings.Store
 
 	egressMu    sync.Mutex
@@ -253,7 +253,7 @@ type IsolationHandler struct {
 	egressAt    time.Time
 }
 
-func NewIsolationHandler(python *engine.PythonClient, store *settings.Store) *IsolationHandler {
+func NewIsolationHandler(python *engine.UpstreamClient, store *settings.Store) *IsolationHandler {
 	return &IsolationHandler{python: python, store: store}
 }
 
@@ -279,7 +279,7 @@ func egressPolicyActive(networkPolicy string) bool {
 
 // egressState 返回当前的出站能力判定。
 //
-// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/system/egress-capability")`。
+// **Go 原生**——不再走 `upstreamClient.GetJSON("/v1/system/egress-capability")`。
 //
 // 判定本身由 `isolation.BuildEgressCapability()` 算，它与 Python 的
 // `egress_capability()` 逐行对应：
@@ -970,7 +970,7 @@ func (h *IsolationHandler) ShadowSweep(w http.ResponseWriter, r *http.Request) {
 	OK(w, out)
 }
 
-func activeShadowRoot(ctx context.Context, python *engine.PythonClient, projectID, root string) (string, error) {
+func activeShadowRoot(ctx context.Context, python *engine.UpstreamClient, projectID, root string) (string, error) {
 	if projectID == "" || root == "" {
 		return root, nil
 	}

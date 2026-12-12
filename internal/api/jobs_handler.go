@@ -48,7 +48,7 @@ func (h *JobsHandler) require(w http.ResponseWriter, r *http.Request) (string, s
 
 // List 返回一个会话的作业列表。
 //
-// **Go 原生**——不再走 `pythonClient.GetJSON("/internal/jobs?session_id=...")`。
+// **Go 原生**——不再走 `upstreamClient.GetJSON("/internal/jobs?session_id=...")`。
 //
 // 数据源是 Redis（`job:index:{sid}` 的 sorted set + `job:meta:*` /
 // `job:result:*`），与 Python 的 `_list_jobs` 同一份存储。
@@ -87,7 +87,7 @@ func (h *JobsHandler) List(w http.ResponseWriter, r *http.Request) {
 
 // Get 返回一条作业的输出。
 //
-// **Go 原生**——不再走 `pythonClient.GetJSON("/internal/jobs/{id}")`。
+// **Go 原生**——不再走 `upstreamClient.GetJSON("/internal/jobs/{id}")`。
 //
 // 两道校验与 Python 的路由层一致：
 //
@@ -123,7 +123,7 @@ func (h *JobsHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Kill 请求取消一条作业。
 //
-// **Go 原生**——不再走 `pythonClient.PostJSON("/internal/jobs/{id}/kill")`。
+// **Go 原生**——不再走 `upstreamClient.PostJSON("/internal/jobs/{id}/kill")`。
 //
 // 错误到 HTTP 状态码的映射与 Python 的路由层一致：
 //

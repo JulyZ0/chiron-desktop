@@ -253,8 +253,6 @@ type Options struct {
 
 	OnEngineExit       func(EngineExitInfo)
 	OnSupervisorGiveUp func(role string, info GiveUpInfo)
-	OnRuntimeStage     func(StageInfo)
-	OnRuntimeLine      func(string)
 
 	Timings    Timings
 	HTTPClient *http.Client
@@ -889,76 +887,6 @@ func BuildKnowledgeServiceEnv(info LauncherInfo, opt KnowledgeEnvOptions) map[st
 // 引导器
 // ---------------------------------------------------------------------------
 
-func (s *Stack) startLauncher(ctx context.Context) (LauncherInfo, error) {
-	spec := s.opt.Launcher
-	if strings.TrimSpace(spec.Command) == "" {
-		return LauncherInfo{}, errors.New("缺少引导器启动信息（command）")
-	}
-	args := materializeArgs(spec.Args, []string{"-m", "app.launcher"})
-	if strings.TrimSpace(s.opt.DataDir) != "" {
-		args = append(args, "--data-dir", s.opt.DataDir)
-	}
-	env := MergeEnv(os.Environ(), map[string]string{
-		"PYTHONUTF8":       "1",
-		"PYTHONIOENCODING": "utf-8",
-	})
-	env = MergeEnv(env, s.opt.Env)
-
-	events := make(chan LauncherEvent, 1)
-	p, err := spawnProcess(ctx, spawnSpec{
-		Command:   spec.Command,
-		Args:      args,
-		Dir:       spec.Cwd,
-		Env:       env,
-		WantStdin: true,
-		OnLine: func(line string) {
-			parsed, ok := ParseLauncherLine(line)
-			if !ok {
-				return
-			}
-			select {
-			case events <- parsed:
-			default:
-			}
-		},
-	})
-	if err != nil {
-		return LauncherInfo{}, fmt.Errorf("引导器启动失败：%w", err)
-	}
-
-	s.mu.Lock()
-	s.launcher = p
-	s.mu.Unlock()
-	s.note("launcher.start")
-
-	timer := time.NewTimer(s.tr.Launcher)
-	defer timer.Stop()
-
-	select {
-	case event := <-events:
-		if event.Event == LauncherErrorEvent {
-			s.note("launcher.error")
-			return LauncherInfo{}, &LauncherError{Message: "引导器内部错误：" + event.Error, StderrTail: p.stderr()}
-		}
-		s.note("launcher.ready")
-		return event.Info, nil
-	case <-p.done:
-		code, _ := p.exitStatus()
-		return LauncherInfo{}, &LauncherError{
-			Message:    fmt.Sprintf("引导器未就绪即退出（退出码 %d）%s", code, describeTail(p.stderr())),
-			StderrTail: p.stderr(),
-		}
-	case <-timer.C:
-		return LauncherInfo{}, &LauncherError{
-			Message: fmt.Sprintf("引导器在 %ds 内没有就绪%s%s",
-				int(s.tr.Launcher/time.Second), describeTail(p.stderr()), describeStdout(p.stdout())),
-			StderrTail: p.stderr(),
-		}
-	case <-ctx.Done():
-		return LauncherInfo{}, fmt.Errorf("引导器启动被取消：%w", ctx.Err())
-	}
-}
-
 // LauncherError 是引导器阶段的错误，带 stderr 尾巴。
 type LauncherError struct {
 	Message    string
@@ -1414,108 +1342,6 @@ type KnowledgeStartOptions struct {
 	Timeout           time.Duration
 }
 
-func (s *Stack) startKnowledgeService(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions) KnowledgeResult {
-	launch := s.opt.Knowledge
-	if launch == nil || strings.TrimSpace(launch.Command) == "" {
-		return KnowledgeResult{Reason: "not-installed", Message: "知识库检索服务未安装"}
-	}
-	attempts := PortAttempts
-	if !opt.RetryPortConflict {
-		attempts = 1
-	}
-	if opt.Timeout <= 0 {
-		opt.Timeout = s.tr.Knowledge
-	}
-
-	var last KnowledgeResult
-	for index := 0; index < attempts; index++ {
-		port := opt.Port
-		if index > 0 {
-			free, err := PickFreePort()
-			if err != nil {
-				return KnowledgeResult{Reason: "port-pick-failed", Message: err.Error()}
-			}
-			port = free
-		}
-
-		if index == 0 && opt.ReuseExisting && IsValidPort(port) {
-			probe := s.probeKnowledgeEndpoint(ctx, port)
-			if probe.State == "trusted" {
-				adoptOpts := opt
-				adoptOpts.Port = port
-				return s.adoptKnowledgeService(ctx, info, adoptOpts, probe)
-			}
-			if probe.State == "foreign" {
-				if !opt.RetryPortConflict {
-					return KnowledgeResult{
-						Reason:  "port-occupied",
-						Message: KnowledgePortOccupiedMessage(port, probe),
-						Port:    port,
-						BaseURL: probe.BaseURL,
-					}
-				}
-				s.logf("[local-stack] 知识库端口 %d 已被占用（%s），首次启动改用其它端口", port, firstNonEmpty(probe.Detail, probe.Reason))
-				free, err := PickFreePort()
-				if err != nil {
-					return KnowledgeResult{Reason: "port-pick-failed", Message: err.Error()}
-				}
-				port = free
-			}
-		}
-
-		oneShot := opt
-		oneShot.Port = port
-		result := s.spawnKnowledgeServiceOnce(ctx, info, oneShot)
-		if result.OK {
-			return result
-		}
-		last = result
-		s.stopKnowledgeService(ctx)
-		if !IsPortConflict(result.StderrTail + "\n" + result.Message) {
-			break
-		}
-	}
-	return last
-}
-
-func (s *Stack) adoptKnowledgeService(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions, probe KnowledgeProbe) KnowledgeResult {
-	baseURL := probe.BaseURL
-	if baseURL == "" {
-		baseURL = fmt.Sprintf("http://%s:%d", DefaultHost, opt.Port)
-	}
-	workerAlive := false
-	if probe.Health != nil {
-		if value, ok := probe.Health["worker_alive"].(bool); ok {
-			workerAlive = value
-		}
-	}
-	record := &knowledgeRecord{
-		port: opt.Port, baseURL: baseURL, ready: true, adopted: true, health: probe.Health,
-	}
-	s.mu.Lock()
-	s.knowledge = record
-	s.mu.Unlock()
-
-	if !workerAlive {
-		s.superviseKnowledgeWorker(ctx, info, opt, record, 0)
-	}
-	workerNote := "补齐索引 worker"
-	if workerAlive {
-		workerNote = "索引 worker 也在，不重复拉起"
-	}
-	s.logf("[local-stack] 复用已在运行的 pageindex（:%d，%s）：%s", opt.Port, firstNonEmpty(probe.Engine, "版本未知"), workerNote)
-	s.note(fmt.Sprintf("knowledge.adopt port=%d", opt.Port))
-
-	return KnowledgeResult{
-		OK:      true,
-		Reused:  true,
-		Port:    opt.Port,
-		BaseURL: baseURL,
-		Address: fmt.Sprintf("%s:%d", DefaultHost, opt.Port),
-		Health:  probe.Health,
-	}
-}
-
 func (s *Stack) spawnKnowledgeServiceOnce(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions) KnowledgeResult {
 	launch := s.opt.Knowledge
 	baseURL := fmt.Sprintf("http://%s:%d", DefaultHost, opt.Port)
@@ -1555,7 +1381,6 @@ func (s *Stack) spawnKnowledgeServiceOnce(ctx context.Context, info LauncherInfo
 	s.note(fmt.Sprintf("knowledge.start port=%d", opt.Port))
 
 	// 运行中退出 → 按 3 次上限重启（源文件的 child.once('exit') 分支）。
-	go s.watchKnowledgeExit(ctx, info, opt, record, p)
 
 	deadline := time.Now().Add(opt.Timeout)
 	for time.Now().Before(deadline) {
@@ -1568,7 +1393,6 @@ func (s *Stack) spawnKnowledgeServiceOnce(ctx context.Context, info LauncherInfo
 		}
 		if s.probeHTTP(ctx, baseURL, KnowledgeServiceHealthPath) {
 			p.setReady(true)
-			s.superviseKnowledgeWorker(ctx, info, opt, record, 0)
 			s.note(fmt.Sprintf("knowledge.ready port=%d", opt.Port))
 			return KnowledgeResult{OK: true, Port: opt.Port, BaseURL: baseURL, Address: fmt.Sprintf("%s:%d", DefaultHost, opt.Port)}
 		}
@@ -1581,140 +1405,6 @@ func (s *Stack) spawnKnowledgeServiceOnce(ctx context.Context, info LauncherInfo
 		Message:    fmt.Sprintf("知识库服务在 %ds 内未开始监听", int(opt.Timeout/time.Second)),
 		StderrTail: p.stderr(), Port: opt.Port, BaseURL: baseURL,
 	}
-}
-
-func (s *Stack) watchKnowledgeExit(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions, record *knowledgeRecord, p *process) {
-	<-p.done
-	if !p.isReady() || p.isStopping() {
-		return
-	}
-	s.mu.Lock()
-	current := s.knowledge == record
-	s.mu.Unlock()
-	if !current {
-		return
-	}
-	code, _ := p.exitStatus()
-	tail := tailOf(strings.TrimSpace(p.stderr()), 400)
-	s.logf("[knowledge] 检索服务退出（code %d）%s", code, tail)
-	s.restartKnowledgeService(ctx, info, opt, 1)
-}
-
-func (s *Stack) restartKnowledgeService(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions, attempt int) {
-	if attempt > KnowledgeServiceMaxRestarts {
-		return
-	}
-	s.stopKnowledgeService(ctx)
-	delay := opt.Timeout
-	_ = delay
-	time.Sleep(time.Duration(KnowledgeServiceRestartDelayMs) * time.Millisecond)
-	retry := opt
-	retry.RetryPortConflict = false
-	result := s.startKnowledgeService(ctx, info, retry)
-	if result.OK {
-		return
-	}
-	tail := tailOf(strings.TrimSpace(result.StderrTail), 400)
-	s.logf("[knowledge] 重启失败（%d/%d）：%s%s", attempt, KnowledgeServiceMaxRestarts,
-		firstNonEmpty(result.Message, result.Reason, "unknown"), tail)
-	if result.Reason == "port-occupied" {
-		return
-	}
-	s.restartKnowledgeService(ctx, info, opt, attempt+1)
-}
-
-func (s *Stack) superviseKnowledgeWorker(ctx context.Context, info LauncherInfo, opt KnowledgeStartOptions, record *knowledgeRecord, attempt int) {
-	launch := s.opt.Knowledge
-	if launch == nil {
-		return
-	}
-	env := BuildKnowledgeServiceEnv(info, KnowledgeEnvOptions{
-		Env:              s.opt.Env,
-		Port:             opt.Port,
-		AppSecret:        s.opt.AppSecret,
-		DataDir:          s.opt.DataDir,
-		GatewayPort:      opt.GatewayPort,
-		KnowledgeSecrets: s.opt.KnowledgeSecrets,
-	})
-	args := materializeArgs(launch.Args, []string{"-m", "app.index_worker"})
-	if len(launch.Args) > 0 {
-		// 源文件对 worker 固定用 -m app.index_worker。
-		args = []string{"-m", "app.index_worker"}
-	}
-	worker, err := spawnProcess(ctx, spawnSpec{
-		Command: launch.Command,
-		Args:    args,
-		Dir:     launch.Cwd,
-		Env:     envSlice(env),
-	})
-	if err != nil {
-		s.mu.Lock()
-		record.worker = nil
-		s.mu.Unlock()
-		s.logf("[knowledge] 索引 worker 启动失败：%v", err)
-		return
-	}
-	s.mu.Lock()
-	record.worker = worker
-	record.attempts = attempt
-	s.mu.Unlock()
-	s.note("knowledge.worker.start")
-
-	go func() {
-		<-worker.done
-		if worker.isStopping() {
-			return
-		}
-		s.mu.Lock()
-		sameRecord := s.knowledge == record
-		sameWorker := record.worker == worker
-		s.mu.Unlock()
-		if !sameRecord || !sameWorker {
-			return
-		}
-		code, _ := worker.exitStatus()
-		tail := strings.TrimSpace(worker.stderr())
-		s.mu.Lock()
-		record.worker = nil
-		s.mu.Unlock()
-		s.logf("[knowledge] 索引 worker 退出（code %d）%s", code, tailOf(tail, 400))
-		if attempt >= KnowledgeWorkerMaxRestarts {
-			return
-		}
-		time.Sleep(KnowledgeWorkerRestartDelay)
-		s.superviseKnowledgeWorker(ctx, info, opt, record, attempt+1)
-	}()
-}
-
-// stopKnowledgeService 对应 stopKnowledgeService：worker 先停，再停检索服务。
-func (s *Stack) stopKnowledgeService(ctx context.Context) bool {
-	s.mu.Lock()
-	record := s.knowledge
-	s.knowledge = nil
-	s.mu.Unlock()
-	if record == nil {
-		return false
-	}
-	s.note("knowledge.stop")
-
-	for _, p := range []*process{record.worker, record.service} {
-		if p == nil {
-			continue
-		}
-		p.markStopping()
-		if p.hasExited() {
-			continue
-		}
-		_ = terminateProcess(p)
-		if p.waitExit(5 * time.Second) {
-			continue
-		}
-		if !killTree(p) {
-			_ = killProcess(p)
-		}
-		p.waitExit(3 * time.Second)
-	}
-	return true
 }
 
 // ---------------------------------------------------------------------------
@@ -1746,50 +1436,6 @@ type EngineResult struct {
 	Attempts   []PortAttempt
 }
 
-func (s *Stack) startEngine(ctx context.Context, info LauncherInfo, opt EngineStartOptions) EngineResult {
-	launch := s.opt.Engine
-	if launch == nil || strings.TrimSpace(launch.Command) == "" {
-		return EngineResult{Reason: "no-launch", Message: "未找到引擎启动信息"}
-	}
-	attempts := PortAttempts
-	if !opt.RetryPortConflict {
-		attempts = 1
-	}
-	if opt.Timeout <= 0 {
-		opt.Timeout = s.tr.Engine
-	}
-
-	tried := make([]PortAttempt, 0, attempts)
-	var last EngineResult
-	for index := 0; index < attempts; index++ {
-		port := opt.Port
-		if index > 0 {
-			free, err := PickFreePort()
-			if err != nil {
-				return EngineResult{Reason: "port-pick-failed", Message: err.Error()}
-			}
-			port = free
-		}
-		oneShot := opt
-		oneShot.Port = port
-		result := s.spawnEngineOnce(ctx, info, oneShot)
-		if result.OK {
-			return result
-		}
-		tried = append(tried, PortAttempt{
-			Attempt: index + 1, Port: port, PortConflict: IsPortConflict(result.StderrTail + "\n" + result.Message),
-			Message: result.Message,
-		})
-		last = result
-		if !IsPortConflict(result.StderrTail + "\n" + result.Message) {
-			break
-		}
-		s.stopEngine(ctx)
-	}
-	last.Attempts = tried
-	return last
-}
-
 // EnginePoolSize 对应 enginePoolSize：CHIRON_ENGINE_POOL_SIZE，夹在 1..4。
 func EnginePoolSize() int {
 	value, err := strconv.Atoi(strings.TrimSpace(os.Getenv("CHIRON_ENGINE_POOL_SIZE")))
@@ -1803,242 +1449,6 @@ func EnginePoolSize() int {
 		return 4
 	}
 	return value
-}
-
-func (s *Stack) startExtraEngines(ctx context.Context, info LauncherInfo, opt EngineStartOptions, ports []int) {
-	if len(ports) == 0 {
-		return
-	}
-	s.mu.Lock()
-	s.extraEngines = nil
-	s.mu.Unlock()
-	for _, port := range ports {
-		go s.spawnExtraEngine(ctx, info, opt, port)
-	}
-}
-
-func (s *Stack) spawnExtraEngine(ctx context.Context, info LauncherInfo, opt EngineStartOptions, port int) {
-	idleSeconds := 1800
-	if parsed, err := strconv.Atoi(strings.TrimSpace(os.Getenv("CHIRON_ENGINE_IDLE_SECONDS"))); err == nil && parsed > 0 {
-		idleSeconds = parsed
-	}
-	if idleSeconds < 60 {
-		idleSeconds = 60
-	}
-
-	env := map[string]string{
-		"ENGINE_REPLICA":               "true",
-		"ENGINE_IDLE_SHUTDOWN_SECONDS": strconv.Itoa(idleSeconds),
-	}
-	for key, value := range opt.Env {
-		env[key] = value
-	}
-	replicaOpt := opt
-	replicaOpt.Port = port
-	replicaOpt.AdvertiseURL = fmt.Sprintf("http://%s:%d", DefaultHost, port)
-	replicaOpt.TrackAsPrimary = false
-	replicaOpt.RetryPortConflict = false
-	replicaOpt.Env = env
-
-	result := s.startEngine(ctx, info, replicaOpt)
-	if !result.OK {
-		s.logf("[engine-pool] 额外引擎 :%d 启动失败（%s）：%s", port, firstNonEmpty(result.Reason, "unknown"), result.Message)
-		return
-	}
-	s.mu.Lock()
-	s.extraEngines = append(s.extraEngines, result.Record)
-	s.mu.Unlock()
-	s.note(fmt.Sprintf("engine.extra.ready port=%d", port))
-
-	if result.Record == nil {
-		return
-	}
-	go func(record *process) {
-		<-record.done
-		if record.isStopping() {
-			return
-		}
-		s.mu.Lock()
-		stopping := s.stopping
-		s.mu.Unlock()
-		if stopping {
-			return
-		}
-		code, _ := record.exitStatus()
-		if code == IdleExitCode {
-			s.mu.Lock()
-			kept := make([]*process, 0, len(s.extraEngines))
-			for _, item := range s.extraEngines {
-				if item != record {
-					kept = append(kept, item)
-				}
-			}
-			s.extraEngines = kept
-			s.mu.Unlock()
-			return
-		}
-		time.Sleep(2 * time.Second)
-		s.mu.Lock()
-		stopping = s.stopping
-		s.mu.Unlock()
-		if stopping {
-			return
-		}
-		s.spawnExtraEngine(ctx, info, opt, port)
-	}(result.Record)
-}
-
-func (s *Stack) stopExtraEngines(ctx context.Context) {
-	s.mu.Lock()
-	records := s.extraEngines
-	s.extraEngines = nil
-	s.mu.Unlock()
-	for _, record := range records {
-		if record == nil || record.hasExited() {
-			continue
-		}
-		record.markStopping()
-		_ = terminateProcess(record)
-		record.waitExit(5 * time.Second)
-	}
-}
-
-func (s *Stack) spawnEngineOnce(ctx context.Context, info LauncherInfo, opt EngineStartOptions) EngineResult {
-	launch := s.opt.Engine
-	// 源文件 buildEngineEnv 的 env = {...process.env, ...options.env}，options.env 就是
-	// startLocalStack 的顶层 env；副本引擎再叠加 ENGINE_REPLICA 之类的覆盖。
-	mergedEnv := make(map[string]string, len(s.opt.Env)+len(opt.Env))
-	for key, value := range s.opt.Env {
-		mergedEnv[key] = value
-	}
-	for key, value := range opt.Env {
-		mergedEnv[key] = value
-	}
-	env, err := BuildEngineEnv(info, EngineEnvOptions{
-		Env:                  mergedEnv,
-		Port:                 opt.Port,
-		AppSecret:            s.opt.AppSecret,
-		DataDir:              s.opt.DataDir,
-		AdvertiseURL:         opt.AdvertiseURL,
-		ResourcesDir:         s.opt.ResourcesDir,
-		GatewayPort:          opt.GatewayPort,
-		KnowledgeServicePort: opt.KnowledgeServicePort,
-	})
-	if err != nil {
-		return EngineResult{Reason: "env-failed", Message: err.Error()}
-	}
-
-	args := launch.Args
-	if len(args) == 0 {
-		args = []string{"-m", "app.main"}
-	}
-	p, err := spawnProcess(ctx, spawnSpec{
-		Command: launch.Command,
-		Args:    args,
-		Dir:     launch.Cwd,
-		Env:     envSlice(env),
-	})
-	if err != nil {
-		return EngineResult{Reason: "spawn-failed", Message: err.Error()}
-	}
-	p.port = opt.Port
-	p.address = fmt.Sprintf("%s:%d", DefaultHost, opt.Port)
-	p.baseURL = fmt.Sprintf("http://%s:%d", DefaultHost, opt.Port)
-
-	if opt.TrackAsPrimary {
-		s.mu.Lock()
-		s.engine = p
-		s.mu.Unlock()
-	}
-	s.note(fmt.Sprintf("engine.start port=%d primary=%t", opt.Port, opt.TrackAsPrimary))
-
-	deadline := time.Now().Add(opt.Timeout)
-	for time.Now().Before(deadline) {
-		if p.hasExited() {
-			code, _ := p.exitStatus()
-			return EngineResult{
-				Reason: "exited", Message: fmt.Sprintf("引擎启动后立即退出（退出码 %d）", code),
-				StderrTail: p.stderr(), Record: p, Port: opt.Port, Address: p.address, BaseURL: p.baseURL,
-			}
-		}
-		if s.probeHTTP(ctx, p.baseURL, EngineHealthPath) {
-			s.note(fmt.Sprintf("engine.ready port=%d primary=%t", opt.Port, opt.TrackAsPrimary))
-			return EngineResult{
-				OK: true, Record: p, Port: opt.Port, Address: p.address, BaseURL: p.baseURL,
-			}
-		}
-		if !sleepCtx(ctx, s.tr.Poll) {
-			break
-		}
-	}
-	return EngineResult{
-		Reason: "timeout", Message: fmt.Sprintf("引擎在 %ds 内未开始监听", int(opt.Timeout/time.Second)),
-		StderrTail: p.stderr(), Record: p, Port: opt.Port, Address: p.address, BaseURL: p.baseURL,
-	}
-}
-
-// stopEngine 对应 stopEngine：terminate 8s，超时树杀 5s。
-func (s *Stack) stopEngine(ctx context.Context) bool {
-	s.mu.Lock()
-	p := s.engine
-	s.engine = nil
-	s.mu.Unlock()
-	if p == nil {
-		return false
-	}
-	p.markStopping()
-	s.note("engine.stop")
-	if p.hasExited() {
-		return true
-	}
-	_ = terminateProcess(p)
-	if p.waitExit(8 * time.Second) {
-		return true
-	}
-	if !killTree(p) {
-		_ = killProcess(p)
-	}
-	p.waitExit(5 * time.Second)
-	return true
-}
-
-func (s *Stack) watchEngineExit(record *process, onExit func(EngineExitInfo)) {
-	if record == nil || onExit == nil {
-		return
-	}
-	go func() {
-		<-record.done
-		if record.isStopping() {
-			return
-		}
-		code, _ := record.exitStatus()
-		value := code
-		onExit(EngineExitInfo{
-			Code:       &value,
-			Address:    record.address,
-			StderrTail: record.stderr(),
-			At:         time.Now().UTC().Format(time.RFC3339Nano),
-		})
-	}()
-}
-
-func (s *Stack) watchEngineRestart(record *process, supervisor *Supervisor) {
-	if record == nil || supervisor == nil {
-		return
-	}
-	go func() {
-		<-record.done
-		if record.isStopping() {
-			return
-		}
-		code, _ := record.exitStatus()
-		value := code
-		supervisor.HandleExit("engine", ExitInfo{
-			Code:       &value,
-			StderrTail: record.stderr(),
-			At:         time.Now().UTC(),
-		})
-	}()
 }
 
 func (s *Stack) watchGatewayExit(record *process, supervisor *Supervisor) {
@@ -2086,27 +1496,11 @@ func (s *Stack) RestartProcess(ctx context.Context, role string) RestartResult {
 	}
 
 	switch role {
-	case "engine":
-		result := s.startEngine(ctx, restart.info, EngineStartOptions{
-			Port:                 restart.enginePort,
-			GatewayPort:          restart.gatewayPort,
-			KnowledgeServicePort: restart.knowledgeServicePort,
-			TrackAsPrimary:       true,
-			RetryPortConflict:    false,
-		})
-		if !result.OK {
-			return RestartResult{Reason: firstNonEmpty(result.Reason, "engine-failed"), Message: result.Message}
-		}
-		s.watchEngineExit(result.Record, restart.onEngineExit)
-		s.watchEngineRestart(result.Record, supervisor)
-		return RestartResult{OK: true, Address: result.Address, Port: result.Port}
-
 	case "gateway":
 		result, err := s.startGateway(ctx, restart.info, GatewayStartOptions{
-			Port:                restart.gatewayPort,
-			PythonEngineAddress: restart.engineAddress,
-			InstanceProtocol:    InstanceProtocol,
-			RetryPortConflict:   false,
+			Port:              restart.gatewayPort,
+			InstanceProtocol:  InstanceProtocol,
+			RetryPortConflict: false,
 		})
 		if err != nil {
 			return RestartResult{Reason: "gateway-failed", Message: err.Error()}
@@ -2114,29 +1508,13 @@ func (s *Stack) RestartProcess(ctx context.Context, role string) RestartResult {
 		s.watchGatewayExit(result.Record, supervisor)
 		return RestartResult{OK: true, BaseURL: result.BaseURL, Port: result.Port}
 
-	case "knowledge":
-		port := restart.knowledgeServicePort
-		if !IsValidPort(port) {
-			return RestartResult{
-				Reason:  "no-endpoint",
-				Message: "启动时没预留知识库服务端口，需要重启本地后端",
-			}
+	case "engine", "knowledge":
+		// Python 引擎与本地知识库服务已移除；知识库检索改为可选外部服务，
+		// 由用户在设置里直接填端点，本地栈不负责重启。
+		return RestartResult{
+			Reason:  "removed",
+			Message: "Python 引擎/本地知识库服务已移除：知识库检索请配置外部 pageindex-service",
 		}
-		s.stopKnowledgeService(ctx)
-		result := s.startKnowledgeService(ctx, restart.info, KnowledgeStartOptions{
-			Port: port, GatewayPort: restart.gatewayPort, ReuseExisting: true, RetryPortConflict: false,
-		})
-		if !result.OK {
-			return RestartResult{
-				Reason: firstNonEmpty(result.Reason, "knowledge-failed"),
-				Message: firstNonEmpty(result.Message, "知识库服务重启失败") +
-					fmt.Sprintf("（保持引擎 endpoint :%d，未切换端口）", port),
-			}
-		}
-		s.mu.Lock()
-		restart.knowledgeServicePort = result.Port
-		s.mu.Unlock()
-		return RestartResult{OK: true, Port: result.Port, BaseURL: result.BaseURL, Reused: result.Reused}
 	}
 	return RestartResult{Reason: "not-supervised"}
 }
@@ -2475,9 +1853,8 @@ func (s *Stack) Start(ctx context.Context) (*Started, error) {
 
 	started, err := s.startAfterLauncher(ctx, info, dataDir, instanceID, dataDirKey)
 	if err != nil {
-		// 源文件 catch 分支：先收引擎再收引导器，再抛。
+		// 启动失败：收掉本地栈后返回。
 		s.note("start.failed")
-		s.stopEngine(ctx)
 		s.stopLocalStack(s.tr.LauncherGrace)
 		return nil, err
 	}
@@ -2489,27 +1866,9 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		s.logf("[local-stack] Xerj 未启动（%s）：编码检索降级，其余功能不受影响", reason)
 	}
 
+	// Python 引擎已移除：不再分配引擎端口，也没有额外引擎副本。
 	enginePort := 0
-	if s.opt.Engine != nil {
-		enginePort = s.opt.EnginePort
-		if enginePort == 0 {
-			free, err := PickFreePort()
-			if err != nil {
-				return nil, err
-			}
-			enginePort = free
-		}
-	}
-	extraPorts := make([]int, 0, 3)
-	if s.opt.Engine != nil {
-		for i := 1; i < EnginePoolSize(); i++ {
-			free, err := PickFreePort()
-			if err != nil {
-				return nil, err
-			}
-			extraPorts = append(extraPorts, free)
-		}
-	}
+	extraPorts := []int{}
 
 	gatewayPort := s.opt.Port
 	if !IsValidPort(gatewayPort) {
@@ -2520,67 +1879,23 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		gatewayPort = free
 	}
 
-	knowledgePort := 0
+	// 知识库检索改由外部 pageindex-service 提供（可选部署）：
+	// 本地栈不再启动、探测或安装 pageindex-service。
+	knowledgeResult := KnowledgeResult{Reason: "external-service"}
 	if s.opt.Knowledge != nil {
-		knowledgePort = s.opt.KnowledgePort
-		if knowledgePort == 0 {
-			free, err := PickFreePort()
-			if err != nil {
-				return nil, err
-			}
-			knowledgePort = free
-		}
+		knowledgeResult.Message = "知识库检索使用外部 pageindex-service，本地栈不启动该服务"
+		s.logf("[knowledge] 外部服务模式：本地不启动 pageindex-service")
 	}
-	knowledgeResult := KnowledgeResult{Reason: "not-installed"}
-	if s.opt.Knowledge != nil {
-		knowledgeResult = s.startKnowledgeService(ctx, info, KnowledgeStartOptions{
-			Port: knowledgePort, GatewayPort: gatewayPort, ReuseExisting: true, RetryPortConflict: true,
-		})
-	}
-	knowledgeServicePort := knowledgePort
-	if knowledgeResult.OK {
-		knowledgeServicePort = knowledgeResult.Port
-	} else if IsValidPort(knowledgeResult.Port) {
-		knowledgeServicePort = knowledgeResult.Port
-	}
-	if !knowledgeResult.OK {
-		tail := tailOf(strings.TrimSpace(knowledgeResult.StderrTail), 600)
-		s.logf("[knowledge] 检索服务未启动（%s）：%s%s", firstNonEmpty(knowledgeResult.Reason, "unknown"), knowledgeResult.Message, tail)
-	}
+	knowledgeServicePort := 0
 
-	// Python 引擎：**进程内网关模式下整段跳过**。
-	//
-	// engine 原本只提供两件事：给网关提供 agent 执行、给前端暴露引擎状态。
-	// P7 之后 handler 树在 gatewayboot 里就地构建、agent loop 在 internal/agent 里跑，
-	// 进程内网关一个都不需要它。所以这里不是"启动失败后放行"，而是根本不启动、
-	// 不探测、不等待——安装包里没有 python-engine，任何探测都只会白等一轮超时。
-	//
-	// 非 SkipGateway（外部网关子进程）时保持原逻辑：`no-launch` + 开关打开 → 纯 Go 运行；
-	// 其余失败仍致命（引擎明明有启动信息却起不来，沉默会把问题暴露给用户）。
-	var engineResult EngineResult
-	if s.opt.SkipGateway {
-		engineResult = EngineResult{
-			Reason:  EngineReasonNoLaunch,
-			Message: "进程内网关模式：不启动 Python 引擎（agent loop 在 Go 侧）",
-		}
-		s.logf("[local-stack] 进程内网关模式：跳过 Python 引擎启动与检查")
-	} else {
-		engineResult = s.startEngine(ctx, info, EngineStartOptions{
-			Port: enginePort, GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
-			TrackAsPrimary: true, RetryPortConflict: true,
-		})
-		if !engineResult.OK && engineFailureIsFatal(engineResult, allowNoEngine()) {
-			s.mu.Lock()
-			copied := engineResult
-			s.engineFailure = &copied
-			s.mu.Unlock()
-			return nil, fmt.Errorf("引擎未能启动（%s）：%s%s",
-				firstNonEmpty(engineResult.Reason, "unknown"),
-				firstNonEmpty(engineResult.Message, "原因未知"),
-				withStderr(engineResult.StderrTail))
-		}
+	// Python 引擎已彻底移除：不启动、不探测、不等待。
+	// 进程内网关与外部网关两种模式都只跑 Go 侧能力。
+	engineResult := EngineResult{
+		Reason:  EngineReasonNoLaunch,
+		Message: "Python 引擎已移除：纯 Go 运行",
 	}
-	allowNoEngineNow := allowNoEngine() || s.opt.SkipGateway
+	s.logf("[local-stack] 纯 Go 运行：跳过 Python 引擎")
+	allowNoEngineNow := true
 	s.mu.Lock()
 	s.engineFailure = nil
 	s.restartCtx = &restartContext{
@@ -2595,13 +1910,6 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 	s.mu.Unlock()
 
 	supervisor := s.installSupervisor(ctx)
-	if engineResult.OK {
-		// 只有真起了引擎才登记：否则 supervisor 会盯一个永远不存在的角色，
-		// 进程退出时还会去打"engine 异常退出"的日志。
-		s.watchEngineExit(engineResult.Record, s.opt.OnEngineExit)
-		supervisor.MarkAlive("engine")
-		s.watchEngineRestart(engineResult.Record, supervisor)
-	}
 
 	var gatewayResult *GatewayResult
 	if s.opt.SkipGateway {
@@ -2652,10 +1960,6 @@ func (s *Stack) startAfterLauncher(ctx context.Context, info LauncherInfo, dataD
 		return nil, fmt.Errorf("网关没能落在预定端口 %d（实际 %d）：引擎已按前者配置 GATEWAY_INTERNAL_URL，换号会让它回调到不存在的地址",
 			gatewayPort, gatewayResult.Port)
 	}
-
-	s.startExtraEngines(ctx, info, EngineStartOptions{
-		GatewayPort: gatewayPort, KnowledgeServicePort: knowledgeServicePort,
-	}, extraPorts)
 
 	if dataDir != "" {
 		WriteRuntimeState(dataDir, RuntimeStatePayload(RuntimeStateInput{
@@ -2726,12 +2030,9 @@ func (s *Stack) Stop(ctx context.Context) StopResult {
 		supervisor.Stop()
 	}
 
-	s.stopExtraEngines(ctx)
 	gatewayStopped := s.stopGateway(ctx)
-	engineStopped := s.stopEngine(ctx)
-	knowledgeStopped := s.stopKnowledgeService(ctx)
 	s.stopXerj()
-	launcherStopped := s.stopLocalStack(s.tr.LauncherGrace)
+	localStackStopped := s.stopLocalStack(s.tr.LauncherGrace)
 
 	s.mu.Lock()
 	owned := s.ownedDataDir
@@ -2742,10 +2043,8 @@ func (s *Stack) Stop(ctx context.Context) StopResult {
 	}
 
 	return StopResult{
-		GatewayStopped:   gatewayStopped,
-		EngineStopped:    engineStopped,
-		KnowledgeStopped: knowledgeStopped,
-		LauncherStopped:  launcherStopped,
+		GatewayStopped:  gatewayStopped,
+		LauncherStopped: localStackStopped,
 	}
 }
 

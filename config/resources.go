@@ -3,7 +3,6 @@ package config
 import (
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 )
 
@@ -14,7 +13,7 @@ const (
 	// repoMarkerRelPath 用来判断"某个目录是不是仓库根"。
 	//
 	// 判据用 `migrations/sql`（静态 SQL，Go 侧建库的唯一来源），
-	// **不能再用 `migrations/versions`**：Alembic 那套已随 python-engine 一起删除，
+	// **不能再用 `migrations/versions`**：Alembic 那套已随 Python 引擎一起删除，
 	// 用它当判据会让 `findRepoRoot` 永远找不到仓库根，从仓库跑 dev 就找不到 sql。
 	repoMarkerRelPath = "migrations/sql"
 )
@@ -62,40 +61,6 @@ func webRootIn(roots []string) string {
 			dir := filepath.Join(root, rel)
 			if isFile(filepath.Join(dir, "index.html")) {
 				return dir
-			}
-		}
-	}
-	return ""
-}
-
-func UVBin() string {
-	return uvBinIn(ResourceRoots())
-}
-
-func uvBinIn(roots []string) string {
-	exe := uvExecutableName()
-	key := uvPlatformKey()
-	rels := []string{
-		filepath.Join("uv", key, exe),
-		filepath.Join("uv", exe),
-		filepath.Join("frontend-vue", "assets", "uv", key, exe),
-	}
-	for _, root := range roots {
-		for _, rel := range rels {
-			if p := filepath.Join(root, rel); isFile(p) {
-				return p
-			}
-		}
-		entries, err := os.ReadDir(filepath.Join(root, "uv"))
-		if err != nil {
-			continue
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			if p := filepath.Join(root, "uv", entry.Name(), exe); isFile(p) {
-				return p
 			}
 		}
 	}
@@ -195,35 +160,4 @@ func isDir(path string) bool {
 func isFile(path string) bool {
 	st, err := os.Stat(path)
 	return err == nil && !st.IsDir()
-}
-
-func uvExecutableName() string {
-	if runtime.GOOS == "windows" {
-		return "uv.exe"
-	}
-	return "uv"
-}
-
-func uvPlatformKey() string {
-	var platform string
-	switch runtime.GOOS {
-	case "windows":
-		platform = "win32"
-	case "darwin":
-		platform = "darwin"
-	default:
-		platform = "linux"
-	}
-	var arch string
-	switch runtime.GOARCH {
-	case "amd64":
-		arch = "x64"
-	case "arm64":
-		arch = "arm64"
-	case "386":
-		arch = "x86"
-	default:
-		arch = runtime.GOARCH
-	}
-	return platform + "-" + arch
 }

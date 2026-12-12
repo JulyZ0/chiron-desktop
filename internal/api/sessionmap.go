@@ -57,10 +57,10 @@ type SessionMapWorkspace struct {
 }
 
 type SessionMapHandler struct {
-	python *engine.PythonClient
+	python *engine.UpstreamClient
 }
 
-func NewSessionMapHandler(python ...*engine.PythonClient) *SessionMapHandler {
+func NewSessionMapHandler(python ...*engine.UpstreamClient) *SessionMapHandler {
 	h := &SessionMapHandler{}
 	if len(python) > 0 {
 		h.python = python[0]

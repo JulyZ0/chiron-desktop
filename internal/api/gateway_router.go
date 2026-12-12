@@ -139,7 +139,7 @@ func realIPHeader(trustedCIDRs []string) func(http.Handler) http.Handler {
 func NewGatewayRouter(
 	lifecycleCtx context.Context,
 	cfg *config.Config,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	eventHub *broadcast.Hub,
 	sessionMgr *session.Manager,
 	fileStore *storage.AtomicStore,
@@ -248,7 +248,7 @@ func NewGatewayRouter(
 		StartDeviceFSRouting(lifecycleCtx, atomicRedis)
 	}
 
-	submitHandler := NewSubmitHandler(pythonClient, sessionMgr, eventHub, cfg)
+	submitHandler := NewSubmitHandler(upstreamClient, sessionMgr, eventHub, cfg)
 
 	// 标题生成：优先 Go 本地（P7-3），没配 provider 时保持走引擎。
 	// 失败只记一行日志——标题是增强功能，不该拦住启动。
@@ -283,18 +283,18 @@ func NewGatewayRouter(
 		}
 	}
 
-	pluginHandler := NewPluginHandler(cfg, authenticator, pythonClient)
+	pluginHandler := NewPluginHandler(cfg, authenticator, upstreamClient)
 	zcodePluginsHandler := NewZcodePluginsHandler()
 
 	searchHandler := NewSearchHandler()
 
-	conversationHandler := NewConversationHandler(authenticator, sessionMgr, pythonClient)
+	conversationHandler := NewConversationHandler(authenticator, sessionMgr, upstreamClient)
 	shareHandler := NewShareHandler(authenticator, sessionMgr, cfg)
 	planHandler := NewPlanHandler(db.Redis, sessionMgr)
 
-	toolHandler := NewToolHandler(pythonClient, authenticator)
+	toolHandler := NewToolHandler(upstreamClient, authenticator)
 
-	systemHandler := NewSystemHandlerWithEngine(pythonClient)
+	systemHandler := NewSystemHandlerWithEngine(upstreamClient)
 
 	mediaHandler := NewMediaHandler(fileStore, authenticator)
 	mediaHandler.SetMediaRoot(cfg.StorageRoot + "/media")
@@ -316,11 +316,11 @@ func NewGatewayRouter(
 
 	StartSettingsSubscriber(lifecycleCtx, atomicRedis, distLimiter, settingsStore, fileStore)
 
-	isolationHandler := NewIsolationHandler(pythonClient, settingsStore)
+	isolationHandler := NewIsolationHandler(upstreamClient, settingsStore)
 	isolationHandler.RegisterRoutes(mux, authMW, rlMW)
-	SetShadowPythonClient(pythonClient)
+	SetShadowUpstreamClient(upstreamClient)
 
-	skillHandler := NewSkillHandler(pythonClient)
+	skillHandler := NewSkillHandler(upstreamClient)
 
 	var traceHandler *TraceHandler
 	if atomicRedis != nil {
@@ -334,20 +334,20 @@ func NewGatewayRouter(
 	kbRateLimiter := NewTenantRateLimiter(kbRateRedis, 50, 100)
 	kbRateMW := kbRateLimiter.Middleware
 
-	adminHandler := NewAdminHandler(cfg, authenticator, fileStore, atomicRedis, pythonClient)
+	adminHandler := NewAdminHandler(cfg, authenticator, fileStore, atomicRedis, upstreamClient)
 	adminHandler.rateLimiter = distLimiter
 	adminHandler.appSecret = cfg.AppSecret
 	adminHandler.settingsStore = settingsStore
 
 	registerPublicEndpoints(mux, authMW, rlMW, publicMW, searchHandler, shareHandler, systemHandler, mediaHandler, cfg, fileStore)
-	registerAgentRoutes(mux, authMW, rlMW, publicMW, sanitizeMW, submitHandler, agentSem, userSem, eventHub, sessionMgr, authenticator, cfg.AgentSubmitTimeout, pythonClient, atomicRedis)
+	registerAgentRoutes(mux, authMW, rlMW, publicMW, sanitizeMW, submitHandler, agentSem, userSem, eventHub, sessionMgr, authenticator, cfg.AgentSubmitTimeout, upstreamClient, atomicRedis)
 
 	mux.Handle("POST /v1/conversations/{id}/fork", authMW(rlMW(ForkConversationHandler(sessionMgr))))
-	mux.Handle("POST /v1/conversations/{id}/branch", authMW(rlMW(BranchConversationHandler(sessionMgr, pythonClient))))
-	mux.Handle("POST /v1/conversations/{id}/branch/retry", authMW(rlMW(BranchRetryHandler(sessionMgr, pythonClient))))
+	mux.Handle("POST /v1/conversations/{id}/branch", authMW(rlMW(BranchConversationHandler(sessionMgr, upstreamClient))))
+	mux.Handle("POST /v1/conversations/{id}/branch/retry", authMW(rlMW(BranchRetryHandler(sessionMgr, upstreamClient))))
 	registerAuthRoutes(mux, authHandler, authMW, rlMW)
 
-	registerSystemRoutes(mux, authMW, rlMW, sanitizeMW, toolHandler, systemHandler, traceHandler, pythonClient)
+	registerSystemRoutes(mux, authMW, rlMW, sanitizeMW, toolHandler, systemHandler, traceHandler, upstreamClient)
 	mux.Handle("GET /v1/activities", authMW(rlMW(http.HandlerFunc(handleActivities))))
 	NewNotificationHandler().RegisterRoutes(mux, authMW, rlMW)
 	registerConversationRoutes(mux, conversationHandler, shareHandler, planHandler, authMW, rlMW)
@@ -358,14 +358,14 @@ func NewGatewayRouter(
 	apiKeyHandler.RegisterRoutes(mux, authMW, rlMW)
 	gitCredHandler := NewGitCredentialHandler(cfg.AppSecret)
 	gitCredHandler.RegisterRoutes(mux, authMW, rlMW)
-	NewProjectGitDeliveryHandler(gitCredHandler, pythonClient).RegisterRoutes(mux, authMW, rlMW)
-	registerProxyRoutes(mux, authMW, rlMW, kbRateMW, pythonClient, userSem, fileStore)
-	registerDesktopRoutes(mux, authMW, rlMW, pythonClient)
-	mux.Handle("POST /v1/audio/transcribe", authMW(rlMW(AudioTranscribeHandler(pythonClient))))
-	mux.Handle("GET /v1/audio/availability", authMW(rlMW(AudioAvailabilityHandler(pythonClient))))
-	registerOpenAICompatRoutes(mux, authMW, rlMW, pythonClient)
+	NewProjectGitDeliveryHandler(gitCredHandler, upstreamClient).RegisterRoutes(mux, authMW, rlMW)
+	registerProxyRoutes(mux, authMW, rlMW, kbRateMW, upstreamClient, userSem, fileStore)
+	registerDesktopRoutes(mux, authMW, rlMW, upstreamClient)
+	mux.Handle("POST /v1/audio/transcribe", authMW(rlMW(AudioTranscribeHandler(upstreamClient))))
+	mux.Handle("GET /v1/audio/availability", authMW(rlMW(AudioAvailabilityHandler(upstreamClient))))
+	registerOpenAICompatRoutes(mux, authMW, rlMW, upstreamClient)
 
-	agentHandler := NewAgentHandler(authenticator, pythonClient, agentSem)
+	agentHandler := NewAgentHandler(authenticator, upstreamClient, agentSem)
 	mux.Handle("GET /v1/agents", authMW(rlMW(http.HandlerFunc(agentHandler.List))))
 	mux.Handle("POST /v1/agents", authMW(rlMW(http.HandlerFunc(agentHandler.Create))))
 	mux.Handle("GET /v1/agents/{id}", authMW(rlMW(http.HandlerFunc(agentHandler.Get))))
@@ -376,7 +376,7 @@ func NewGatewayRouter(
 	mux.Handle("GET /v1/agents/sessions", authMW(rlMW(http.HandlerFunc(agentHandler.ListSessions))))
 	mux.Handle("GET /v1/agents/sessions/{id}", authMW(rlMW(http.HandlerFunc(agentHandler.GetSession))))
 
-	superagentHandler := NewSuperagentHandler(pythonClient)
+	superagentHandler := NewSuperagentHandler(upstreamClient)
 	superagentHandler.RegisterRoutes(mux, authMW, rlMW)
 
 	sessionRuntimeHandler := NewSessionRuntimeHandler(db.Redis, sessionMgr)
@@ -390,7 +390,7 @@ func NewGatewayRouter(
 	mux.Handle("GET /v1/billing/prices", authMW(rlMW(http.HandlerFunc(ListModelPrices))))
 	mux.Handle("GET /v1/billing/routing-suggestions", authMW(rlMW(http.HandlerFunc(GetRoutingSuggestions))))
 	mux.Handle("POST /v1/agents/dispatch", authMW(rlMW(sanitizeMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			InternalError(w, "python engine not available")
 			return
 		}
@@ -404,7 +404,7 @@ func NewGatewayRouter(
 			body["user_id"] = claims.UserID
 		}
 		var resp map[string]interface{}
-		if err := pythonClient.PostJSON(r.Context(), "/v1/agents/dispatch", body, &resp); err != nil {
+		if err := upstreamClient.PostJSON(r.Context(), "/v1/agents/dispatch", body, &resp); err != nil {
 			InternalError(w, "python agent dispatch failed")
 			return
 		}
@@ -413,14 +413,14 @@ func NewGatewayRouter(
 
 	skillHandler.RegisterRoutes(mux, authMW, rlMW, sanitizeMW)
 
-	marketSvc := newMarketService(cfg, pythonClient, settingsStore)
+	marketSvc := newMarketService(cfg, upstreamClient, settingsStore)
 	marketHandler := NewMarketHandler(marketSvc)
 	marketHandler.RegisterRoutes(mux, authMW, rlMW)
 
-	NewMarketInstallHandler(marketSvc, pythonClient, pluginHandler, cfg, fileStore).
+	NewMarketInstallHandler(marketSvc, upstreamClient, pluginHandler, cfg, fileStore).
 		RegisterRoutes(mux, authMW, rlMW)
 
-	registerAdminRoutes(mux, authMW, rlMW, adminHandler, pythonClient)
+	registerAdminRoutes(mux, authMW, rlMW, adminHandler, upstreamClient)
 
 	if cfg != nil {
 		webRoot := strings.TrimSpace(cfg.WebRoot)

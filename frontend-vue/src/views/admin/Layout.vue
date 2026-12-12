@@ -40,7 +40,6 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   BulbOutlined,
-  DownloadOutlined,
 
   MailOutlined,
 } from '@ant-design/icons-vue'
@@ -120,7 +119,6 @@ const menuGroups = computed(() => [
       { key: '/admin/service', label: t('admin.service.page_title'), icon: () => h(CloudServerOutlined) },
       { key: '/admin/knowledge', label: t('admin.knowledge.page_title'), icon: () => h(BookOutlined) },
       { key: '/admin/market', label: t('admin.market.page_title'), icon: () => h(ShopOutlined) },
-      { key: '/admin/runtimes', platformOwnerOnly: true, label: t('admin.shadow_title'), icon: () => h(DownloadOutlined) },
     ],
   },
 ])

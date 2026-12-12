@@ -3,33 +3,37 @@ package stack
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 )
 
-// 本地栈的两种实现：
-//
-//	launcher —— Python 引导器（`desktop-local/app/launcher.py`），迁移期的回退路径
-//	native   —— Go 原生（本文件 + localstack.go），P7-1 的目标形态
-//
-// 选择规则（自动模式）：`<resources>/pg/bin/initdb.exe` 与
-// `<resources>/redis/redis-server.exe` 都在 → native；否则回退 launcher。
-// 这样**没打包 PG/Redis 的旧产物仍然能启动**，不会因为迁移到一半就不可用。
+// 本地栈只有一种实现：Go native（本文件 + localstack.go）。
+// Python 引导器（desktop-local/app/launcher.py）已随运行时一起移除，
+// 不再保留回退路径——缺少内置 PG/Redis 时直接报错，避免选择不确定的端口。
 
-// LocalStackModeAuto / Native / Launcher 是 LocalStackMode 的取值。
+// LocalStackModeAuto / Native 是 LocalStackMode 的取值。
 const (
-	LocalStackModeAuto     = ""
-	LocalStackModeNative   = "native"
-	LocalStackModeLauncher = "launcher"
+	LocalStackModeAuto   = ""
+	LocalStackModeNative = "native"
 )
 
-// useNativeLocalStack 判断这次启动走哪条路。
+// LocalStackPaths 记录"这次实际走了哪条路"。
+const (
+	// LocalStackPathNative 是 Go 原生栈（PG/Redis 由 Go 直接拉起）。
+	LocalStackPathNative = "native"
+)
+
+// useNativeLocalStack 判断这次启动能否走 Go native。
+//
+// 返回 false 时 startLocalStack 会给出具体缺什么；这里不再回退 Python。
 func (s *Stack) useNativeLocalStack() bool {
-	switch strings.ToLower(strings.TrimSpace(s.opt.LocalStackMode)) {
+	mode := strings.ToLower(strings.TrimSpace(s.opt.LocalStackMode))
+	switch mode {
 	case LocalStackModeNative:
+		// 强制原生：即使二进制缺失也尝试，由 startNativeLocalStack 报具体错误。
 		return true
-	case LocalStackModeLauncher:
+	case LocalStackModeAuto:
+	default:
 		return false
 	}
 	resources := s.opt.ResourcesDir
@@ -45,58 +49,23 @@ func (s *Stack) useNativeLocalStack() bool {
 	return true
 }
 
-// LocalStackPaths 记录"这次实际走了哪条路"。
-const (
-	// LocalStackPathNative 是 Go 原生栈（PG/Redis 由 Go 直接拉起）。
-	LocalStackPathNative = "native"
-	// LocalStackPathLauncher 是 Python 引导器（`desktop-local/app/launcher.py`）。
-	//
-	// **已弃用**：P7-5 之后安装包不再带 Python 运行时，这条路只为
-	// "装了旧版资源、没有内置 PG/Redis"的环境保留，并会打 WARN。
-	LocalStackPathLauncher = "launcher"
-)
-
-// AllowLauncherEnv 为 1 时允许回退到 Python 引导器。
-//
-// 默认**允许**（存量环境仍需要），但路径会作为 `localStackPath` 暴露出去，
-// 并在日志里标记 deprecated。等 P7-5 收尾后再把默认改成禁止。
-const AllowLauncherEnv = "CHIRON_ALLOW_PY_LAUNCHER"
-
-// launcherAllowed 判断是否允许回退到 Python 引导器。
-func launcherAllowed() bool {
-	switch strings.ToLower(strings.TrimSpace(os.Getenv(AllowLauncherEnv))) {
-	case "0", "false", "no", "off":
-		return false
-	}
-	return true
-}
-
-// startLocalStack 按模式拉起本地栈。
+// startLocalStack 拉起 Go 原生本地栈。
 func (s *Stack) startLocalStack(ctx context.Context) (LauncherInfo, error) {
-	if s.useNativeLocalStack() {
-		info, err := s.startNativeLocalStack(ctx)
-		if err != nil {
-			return info, err
+	if !s.useNativeLocalStack() {
+		resources := s.opt.ResourcesDir
+		if resources == "" {
+			resources = s.resourcesDir()
 		}
-		s.setLocalStackPath(LocalStackPathNative)
-		return info, nil
-	}
-
-	// 走到这里说明没找到内置 PG/Redis。默认允许用 Python 引导器兜底，
-	// 但**必须让这件事可见**：日志 WARN + `localStackPath=launcher`。
-	if !launcherAllowed() {
 		return LauncherInfo{}, fmt.Errorf(
-			"内置 PostgreSQL/Redis 缺失，且 %s=0 禁止回退 Python 引导器；"+
-				"请用带内置 PG/Redis 的安装包（resources/pg、resources/redis）",
-			AllowLauncherEnv)
+			"内置 PostgreSQL/Redis 不可用（%s）：Python 引导器已移除，"+
+				"请使用包含 resources/pg 与 resources/redis 的完整安装包",
+			describeNativeUnavailable(resources))
 	}
-	s.logf("[local-stack] 内置 PG/Redis 缺失，回退 Python 引导器（已弃用路径，P7-5 后移除）")
-	s.note("localstack.launcher.deprecated")
-	info, err := s.startLauncher(ctx)
+	info, err := s.startNativeLocalStack(ctx)
 	if err != nil {
 		return info, err
 	}
-	s.setLocalStackPath(LocalStackPathLauncher)
+	s.setLocalStackPath(LocalStackPathNative)
 	return info, nil
 }
 
@@ -115,9 +84,6 @@ func (s *Stack) LocalStackPath() string {
 }
 
 // startNativeLocalStack 用 Go 拉起 PG 与 Redis。
-//
-// 失败时**不回退**到 Python 引导器：两条路同时跑会让「PG 起在哪个端口」
-// 变成不确定的，排查成本远高于直接报错。回退只发生在「二进制不存在」这一层。
 func (s *Stack) startNativeLocalStack(ctx context.Context) (LauncherInfo, error) {
 	resources := s.opt.ResourcesDir
 	if resources == "" {
@@ -146,24 +112,19 @@ func (s *Stack) startNativeLocalStack(ctx context.Context) (LauncherInfo, error)
 	return info, nil
 }
 
-// stopLocalStack 按实际使用的实现停止本地栈。
+// stopLocalStack 停止 Go 原生本地栈。
 func (s *Stack) stopLocalStack(grace time.Duration) bool {
 	s.mu.Lock()
 	native := s.nativeStack
 	s.nativeStack = nil
 	s.mu.Unlock()
 
-	stopped := false
-	if native != nil {
-		s.note("localstack.native.stop")
-		native.Stop(grace)
-		stopped = true
+	if native == nil {
+		return false
 	}
-	// 引导器路径：native 为空时才会真正动它（两条路互斥）。
-	if s.stopLauncher(grace) {
-		stopped = true
-	}
-	return stopped
+	s.note("localstack.native.stop")
+	native.Stop(grace)
+	return true
 }
 
 // resourcesDir 返回本次启动使用的 resources 目录。
@@ -171,6 +132,6 @@ func (s *Stack) resourcesDir() string {
 	if strings.TrimSpace(s.opt.ResourcesDir) != "" {
 		return s.opt.ResourcesDir
 	}
-	// 与 components 的 ResolveRuntime 保持同一来源：exe 同级 resources。
+	// 与 gateway/安装器保持同一来源：exe 同级 resources。
 	return defaultResourcesDir()
 }

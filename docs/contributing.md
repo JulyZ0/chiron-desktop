@@ -1,5 +1,5 @@
 > 面向提交代码的人（包括未来的自己）。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 贡献指南
 
@@ -36,10 +36,10 @@ fix(api): 代理失败不再报 500
 go build ./...
 go vet ./...
 go test ./internal/... ./cmd/... -count=1
-python scripts/check_gofmt.py
-python scripts/check_text_encoding.py
-python scripts/check_doc_links.py
-python scripts/check_doc_line_refs.py
+go run ./cmd/chiron-check gofmt
+go run ./cmd/chiron-check encoding
+go run ./cmd/chiron-check doclinks
+
 ```
 
 这些脚本与 CI 用的是同一套（见 [ci.md](ci.md)），本地绿了 CI 才会绿。

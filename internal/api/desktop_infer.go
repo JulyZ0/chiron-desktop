@@ -15,14 +15,14 @@ const (
 	desktopInferMaxBodyBytes = 16 << 20
 )
 
-func DesktopInferHandler(pythonClient *engine.PythonClient) http.HandlerFunc {
+func DesktopInferHandler(upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil || claims.UserID == "" || claims.TenantID == 0 {
 			Unauthorized(w, "missing tenant context")
 			return
 		}
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			InternalError(w, "python engine not available")
 			return
 		}
@@ -42,6 +42,6 @@ func DesktopInferHandler(pythonClient *engine.PythonClient) http.HandlerFunc {
 			"content_length", r.ContentLength,
 		)
 
-		pythonClient.ForwardRequest(w, r, desktopInferPath+"?"+q.Encode())
+		upstreamClient.ForwardRequest(w, r, desktopInferPath+"?"+q.Encode())
 	}
 }

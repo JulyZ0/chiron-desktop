@@ -119,26 +119,6 @@ func TestRuntimeInstallControl(t *testing.T) {
 	}
 }
 
-func TestRuntimeMirrorRetry(t *testing.T) {
-	service, _ := newTestService(t)
-	ctx, _ := service.control.Reset()
-
-	result := service.RetryRuntimeInstallWithMirror()
-	if result["ok"] != true {
-		t.Fatalf("切镜像应当成功：%+v", result)
-	}
-	mirror, ok := result["mirror"].(map[string]any)
-	if !ok || mirror["url"] != PipIndexMirrors[0].URL {
-		t.Fatalf("镜像信息不对：%+v", result["mirror"])
-	}
-	if service.control.IndexURL() != PipIndexMirrors[0].URL {
-		t.Fatalf("控制器的镜像源没更新：%s", service.control.IndexURL())
-	}
-	if err := ctx.Err(); err == nil {
-		t.Fatal("切镜像会中断当前安装，context 应当已结束")
-	}
-}
-
 func TestRestartComponentGuards(t *testing.T) {
 	service, _ := newTestService(t)
 

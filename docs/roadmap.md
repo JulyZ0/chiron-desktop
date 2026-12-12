@@ -1,7 +1,7 @@
 # 路线图
 
 > 面向使用者与贡献者。施工记录在 git 历史与 Issue 中，不写进本文件。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 ## 1. 产品方向：影子运行时
 

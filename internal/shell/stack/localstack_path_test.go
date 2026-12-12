@@ -6,21 +6,8 @@ import (
 	"testing"
 )
 
-// 这组测试钉住"Python 引导器已不再是默认路径"：
-// 有内置 PG/Redis 时必须走 native；缺失时回退要**被允许**且**被记录**。
-
-func TestLauncherAllowedDefaultsOn(t *testing.T) {
-	t.Setenv(AllowLauncherEnv, "")
-	if !launcherAllowed() {
-		t.Fatal("默认允许回退（存量资源环境仍需它）")
-	}
-	for _, off := range []string{"0", "false", "NO", "off"} {
-		t.Setenv(AllowLauncherEnv, off)
-		if launcherAllowed() {
-			t.Fatalf("%q 应当禁止回退", off)
-		}
-	}
-}
+// 这组测试钉住"本地栈只有 Go native 一条路"：
+// 有内置 PG/Redis 时必须走 native；缺失时直接报错，不再回退 Python 引导器。
 
 func TestLocalStackPathRecorded(t *testing.T) {
 	s := &Stack{}
@@ -31,25 +18,16 @@ func TestLocalStackPathRecorded(t *testing.T) {
 	if got := s.LocalStackPath(); got != LocalStackPathNative {
 		t.Fatalf("应当记录 native：%q", got)
 	}
-	s.setLocalStackPath(LocalStackPathLauncher)
-	if got := s.LocalStackPath(); got != LocalStackPathLauncher {
-		t.Fatalf("应当记录 launcher：%q", got)
-	}
 }
 
-func TestStartLocalStackRefusesLauncherWhenForbidden(t *testing.T) {
-	// 资源目录里没有 pg/redis → 不会走 native；开关禁止回退 → 必须报错，
-	// 且错误里点名开关与缺什么（不能只报"启动失败"）。
-	t.Setenv(AllowLauncherEnv, "0")
+func TestStartLocalStackRefusesWithoutBinaries(t *testing.T) {
+	// 资源目录里没有 pg/redis → 必须报错，并说明缺什么。
 	s := &Stack{opt: Options{ResourcesDir: t.TempDir()}}
 	_, err := s.startLocalStack(context.Background())
 	if err == nil {
-		t.Fatal("禁止回退时必须报错")
+		t.Fatal("缺少内置 PG/Redis 时必须报错")
 	}
 	message := err.Error()
-	if !strings.Contains(message, AllowLauncherEnv) {
-		t.Fatalf("错误应当点名开关：%s", message)
-	}
 	if !strings.Contains(message, "PostgreSQL") || !strings.Contains(message, "Redis") {
 		t.Fatalf("错误应当说明缺什么：%s", message)
 	}
@@ -69,6 +47,6 @@ func TestStartLocalStackPrefersNativeWhenBinariesPresent(t *testing.T) {
 	writeFile(t, resources+"/redis/redis-server.exe", "")
 	s := &Stack{opt: Options{ResourcesDir: resources}}
 	if !s.useNativeLocalStack() {
-		t.Fatal("内置 PG/Redis 都在时必须选 native（不碰 Python 引导器）")
+		t.Fatal("内置 PG/Redis 都在时必须选 native")
 	}
 }

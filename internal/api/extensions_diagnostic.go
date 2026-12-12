@@ -36,13 +36,13 @@ type extensionsDiagResponse struct {
 }
 
 type extensionsDiagnosticHandler struct {
-	py      *engine.PythonClient
+	py      *engine.UpstreamClient
 	catalog func() []market.Item
 }
 
 func (h *AdminHandler) GetExtensionsDiagnostic(w http.ResponseWriter, r *http.Request) {
 	(&extensionsDiagnosticHandler{
-		py:      h.pythonClient,
+		py:      h.upstreamClient,
 		catalog: market.BuiltinItems,
 	}).Get(w, r)
 }

@@ -111,43 +111,6 @@ stage_vendor() {
   fi
 }
 
-stage_schema() {
-  python scripts/check_migration_head.py
-}
-
-stage_python() {
-  if ! python -c "import pytest" >/dev/null 2>&1; then
-    echo "   ↷ python 环境缺 pytest：先 pip install -r python-engine/requirements-dev.txt"
-    return 2
-  fi
-
-  local targets="tests"
-  local os_name
-  os_name="$(uname -s 2>/dev/null || echo unknown)"
-  if [ -n "${CI:-}" ] || [ "${CHIRON_SMOKE_PY_FULL:-0}" = "1" ]; then
-    echo "   （CI / CHIRON_SMOKE_PY_FULL=1：全量单测）"
-  else
-    case "$os_name" in
-      MINGW* | MSYS* | CYGWIN*)
-        targets="tests/api tests/test_engine.py tests/test_modes.py tests/test_guards.py"
-        echo "   （Windows 本机：跑稳定子集；全量请设 CHIRON_SMOKE_PY_FULL=1，结果以 CI 为准）"
-        ;;
-    esac
-  fi
-
-  local tmp="${TMPDIR:-/tmp}/chiron-ci-smoke-pytest"
-  mkdir -p "$tmp" || true
-  (
-    cd python-engine || exit 1
-    JWT_SECRET="${JWT_SECRET:-ci-python-jwt-secret-0123456789abcdef}" \
-      APP_SECRET="${APP_SECRET:-ci-python-app-secret-0123456789abcdef}" \
-      TEMP="$tmp" TMP="$tmp" \
-      python -m pytest $targets -q \
-      -m "not live and not integration and not network" \
-      --ignore-glob="tests/test_chiron_client_sdk*.py"
-  )
-}
-
 stage_frontend_static() {
   node --test frontend-vue/electron/__tests__/packaging.test.cjs
 }
@@ -194,13 +157,6 @@ else
   stage go-vendor "go vendor 一致性" stage_vendor
 fi
 
-stage schema "schema（迁移单 head）" stage_schema
-
-if skipped python; then
-  skip_stage python "engine（pytest 单测）" "CHIRON_SMOKE_SKIP 指定"
-else
-  stage python "engine（pytest 单测）" stage_python
-fi
 
 if skipped frontend; then
   skip_stage frontend "frontend" "CHIRON_SMOKE_SKIP 指定"

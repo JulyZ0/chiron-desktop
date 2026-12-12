@@ -23,14 +23,6 @@ else
   skip "govulncheck 未安装（go install golang.org/x/vuln/cmd/govulncheck@latest）"
 fi
 
-note "Python (pip-audit)"
-if command -v pip-audit >/dev/null 2>&1; then
-  ran=$((ran + 1))
-  ( cd "$ROOT/python-engine" && pip-audit -r requirements.txt ) || failed=$((failed + 1))
-else
-  skip "pip-audit 未安装（pip install pip-audit）"
-fi
-
 note "Node (pnpm audit --prod)"
 if command -v pnpm >/dev/null 2>&1; then
   ran=$((ran + 1))

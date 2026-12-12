@@ -253,11 +253,8 @@ func Build(opts Options) (*Gateway, error) {
 	gw.hub = eventHub
 	gw.add("hub", eventHub.Close)
 
-	// ---------- python engine（main.go:167-193）----------
-	pythonClient, err := buildPythonClient(lifecycleCtx, cfg)
-	if err != nil {
-		return gw.abort("python", err)
-	}
+	// Python 引擎已移除：不再构造客户端，依赖上游能力的路由在请求期返回 503。
+	var upstreamClient *engine.UpstreamClient
 
 	// ---------- storage / session（main.go:195-209）----------
 	fileStore, err := storage.NewStore(cfg.StorageBackend, cfg.StorageRoot, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3UseSSL)
@@ -293,60 +290,9 @@ func Build(opts Options) (*Gateway, error) {
 	}
 
 	// ---------- handler 树（main.go:232）----------
-	gw.handler = api.NewGatewayRouter(lifecycleCtx, cfg, pythonClient, eventHub, sessionMgr, atomicStore, atomicRedis)
+	gw.handler = api.NewGatewayRouter(lifecycleCtx, cfg, upstreamClient, eventHub, sessionMgr, atomicStore, atomicRedis)
 	slog.Info("gateway handler tree built")
 	return gw, nil
-}
-
-// buildPythonClient 复现 main.go:167-193，但把「静默少注册 9 条路由」变成 error：
-// pythonClient 为 nil 时 /v1/agent/dispatch、/v1/kb/*、/v1/capabilities 等会不注册，
-// 前端拿到的是 SPA 兜底的 200 index.html，比启动失败更难查。
-func buildPythonClient(lifecycleCtx context.Context, cfg *config.Config) (*engine.PythonClient, error) {
-	// Python 引擎已移除：桌面只跑 Go 侧，不再构造/发现引擎。
-	if cfg != nil {
-		return engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout), nil
-	}
-	if strings.TrimSpace(cfg.PythonEngineAddress) == "" {
-		// **引擎可选**（P7-5 第 1 步）。
-		//
-		// 原实现直接报错，理由是"pythonClient 为 nil 会让 9 条路由静默不注册"。
-		// 那条理由现在已经不成立：逐条查过，真正依赖注册的只剩
-		// `/v1/agent/output-controls` 一条；其余 44 条代理路由都**先注册、请求期判空**
-		// （nil 时回 503 `engine_not_configured`），统计类接口也都自带 nil 分支。
-		//
-		// 所以这里改成"可选"：默认仍要求配置（fail-closed，避免用户以为功能坏了却没人知道），
-		// 显式设 `CHIRON_ALLOW_NO_ENGINE=1` 才允许无引擎启动——这是"纯 Go 运行"的入口。
-		if !allowNoEngine() {
-			return nil, errors.New(
-				"PYTHON_ENGINE_ADDRESS 为空：需要引擎的代理路由会回 503。" +
-					"若确认只跑 Go 侧能力，设 CHIRON_ALLOW_NO_ENGINE=1")
-		}
-		slog.Warn("python engine not configured: running Go-only " +
-			"(engine-dependent routes answer 503 engine_not_configured)")
-		return nil, nil
-	}
-	var addrs []string
-	for _, a := range strings.Split(cfg.PythonEngineAddress, ",") {
-		a = strings.TrimSpace(a)
-		if a == "" {
-			continue
-		}
-		if !strings.HasPrefix(a, "http://") && !strings.HasPrefix(a, "https://") {
-			a = "http://" + a
-		}
-		addrs = append(addrs, a)
-	}
-	if len(addrs) == 0 {
-		return nil, fmt.Errorf("PYTHON_ENGINE_ADDRESS 无法解析出地址：%q", cfg.PythonEngineAddress)
-	}
-
-	client := engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout, addrs...)
-	client.SetInternalToken(cfg.InternalToken)
-	if cfg.InternalToken == "" {
-		return nil, errors.New("PYTHON_ENGINE_ADDRESS 已配置但 INTERNAL_TOKEN 为空")
-	}
-	slog.Info("python engine configured", "addresses", addrs)
-	return client, nil
 }
 
 // Handler 返回这棵树本身。调用方用它断言「两态用的是同一个实例」（04-gateway.md 的约束 4）：

@@ -299,11 +299,11 @@ type pyEngineInfo struct {
 }
 
 func (h *AdminHandler) fetchPyEngineInfo(ctx context.Context) *pyEngineInfo {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		return nil
 	}
 	var info pyEngineInfo
-	if err := h.pythonClient.GetJSON(ctx, "/info", &info); err != nil {
+	if err := h.upstreamClient.GetJSON(ctx, "/info", &info); err != nil {
 		return nil
 	}
 	return &info

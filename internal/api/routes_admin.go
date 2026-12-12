@@ -13,7 +13,7 @@ func registerAdminRoutes(
 	authMW routeMiddleware,
 	rlMW routeMiddleware,
 	adminHandler *AdminHandler,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 ) {
 	adminReadMW := RequirePermission(auth.PermAdminRead)
 	adminWriteMW := RequirePermission(auth.PermAdminWrite)
@@ -56,13 +56,13 @@ func registerAdminRoutes(
 	mux.Handle("POST /v1/admin/maintenance", authMW(rlMW(platformWriteMW(adminStrip))))
 	mux.Handle("POST /v1/admin/checkpoints/gc", authMW(rlMW(platformWriteMW(http.HandlerFunc(CheckpointGcHandler())))))
 	mux.Handle("GET /v1/admin/kb", authMW(rlMW(adminReadMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if pythonClient == nil || !pythonClient.IsConnected() {
+		if upstreamClient == nil || !upstreamClient.IsConnected() {
 			InternalError(w, "python engine not available")
 			return
 		}
 		claims := auth.GetClaims(r.Context())
 		r.Header.Set("X-User-Role", claims.Role)
-		pythonClient.ForwardRequest(w, r, "/v1/admin/kb?user_id="+url.QueryEscape(claims.UserID)+"&tenant_id="+url.QueryEscape(tenantStr(claims.TenantID)))
+		upstreamClient.ForwardRequest(w, r, "/v1/admin/kb?user_id="+url.QueryEscape(claims.UserID)+"&tenant_id="+url.QueryEscape(tenantStr(claims.TenantID)))
 	})))))
 
 	mux.Handle("GET /v1/admin/personas", authMW(rlMW(adminReadMW(adminStrip))))
@@ -140,7 +140,4 @@ func registerAdminRoutes(
 
 	mux.Handle("GET /v1/admin/plugin-allowlist", authMW(rlMW(platformReadMW(http.HandlerFunc(adminHandler.GetPluginAllowlist)))))
 	mux.Handle("PUT /v1/admin/plugin-allowlist", authMW(rlMW(platformWriteMW(http.HandlerFunc(adminHandler.UpdatePluginAllowlist)))))
-	// 依赖管理已经是进程内实现了：不再需要 pythonClient 参数。
-	registerDepsRoutes(mux, authMW, rlMW)
-
 }

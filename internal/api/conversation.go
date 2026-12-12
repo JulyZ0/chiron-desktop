@@ -18,13 +18,13 @@ import (
 )
 
 type ConversationHandler struct {
-	authenticator *auth.Authenticator
-	sessionMgr    *session.Manager
-	pythonClient  *engine.PythonClient
+	authenticator  *auth.Authenticator
+	sessionMgr     *session.Manager
+	upstreamClient *engine.UpstreamClient
 }
 
-func NewConversationHandler(a *auth.Authenticator, sm *session.Manager, pythonClient *engine.PythonClient) *ConversationHandler {
-	return &ConversationHandler{authenticator: a, sessionMgr: sm, pythonClient: pythonClient}
+func NewConversationHandler(a *auth.Authenticator, sm *session.Manager, upstreamClient *engine.UpstreamClient) *ConversationHandler {
+	return &ConversationHandler{authenticator: a, sessionMgr: sm, upstreamClient: upstreamClient}
 }
 
 const (
@@ -417,11 +417,11 @@ func (h *ConversationHandler) Delete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *ConversationHandler) interruptEngineSession(ctx context.Context, sessionID, userID, reason string) error {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		return nil
 	}
 	var out map[string]any
-	return h.pythonClient.PostJSON(ctx, "/v1/agent/interrupt", map[string]string{
+	return h.upstreamClient.PostJSON(ctx, "/v1/agent/interrupt", map[string]string{
 		"session_id": sessionID,
 		"user_id":    userID,
 		"reason":     reason,

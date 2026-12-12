@@ -99,7 +99,7 @@ func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claim
 	}
 
 	if len(p.Skills) > 0 {
-		// **Go 原生枚举**——不再走 `pythonClient.GetJSON("/v1/skills")`。
+		// **Go 原生枚举**——不再走 `upstreamClient.GetJSON("/v1/skills")`。
 		//
 		// 与 Python 的 `SkillStore.list()` 等价：数据源都是文件系统，枚举
 		// 规则也一致（单文件技能 + SKILL.md 目录两种形式），第 233 轮做过

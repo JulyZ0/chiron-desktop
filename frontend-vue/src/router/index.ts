@@ -241,14 +241,7 @@ const routes = [
         component: () => import('../views/admin/MarketSourcesPanel.vue'),
         meta: { title: t('admin.market.page_title') },
       },
-      {
-        path: 'runtimes',
-        name: 'AdminRuntimes',
-        component: () => import('../views/admin/RuntimeManagerView.vue'),
-        meta: { requiresPlatformOwner: true, title: t('admin.shadow_title') },
-      },
-      // 旧路径保留重定向：改名前有书签/外链的仍然能用。
-      { path: 'deps', redirect: '/admin/runtimes' },
+      // Python 运行时管理页已随 internal/runtime 一起移除。
       { path: 'redis', redirect: { path: '/admin/datastores', query: { tab: 'redis' } } },
       { path: 'database', redirect: { path: '/admin/datastores', query: { tab: 'database' } } },
     ],

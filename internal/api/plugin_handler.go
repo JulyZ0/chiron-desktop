@@ -26,7 +26,7 @@ type PluginHandler struct {
 	authenticator *auth.Authenticator
 	dataDir       string
 	mu            sync.Mutex
-	python        *engine.PythonClient
+	python        *engine.UpstreamClient
 }
 
 type MCPPlugin struct {
@@ -51,7 +51,7 @@ type pluginsFile struct {
 	CommandsEnabled bool        `json:"commands_enabled,omitempty"`
 }
 
-func NewPluginHandler(cfg *config.Config, authenticator *auth.Authenticator, python ...*engine.PythonClient) *PluginHandler {
+func NewPluginHandler(cfg *config.Config, authenticator *auth.Authenticator, python ...*engine.UpstreamClient) *PluginHandler {
 	dir := cfg.PluginDataDir
 	if dir == "" {
 		dir = filepath.Join(".", "data", "plugins")
@@ -80,7 +80,7 @@ func (h *PluginHandler) resolveUser(r *http.Request) string {
 }
 
 func (h *PluginHandler) Builtin(w http.ResponseWriter, r *http.Request) {
-	// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/plugins/builtin")`。
+	// **Go 原生**——不再走 `upstreamClient.GetJSON("/v1/plugins/builtin")`。
 	//
 	// 对应 Python 的 `builtin_plugin_list`：8 个字段，其中 `available`
 	// 是按「命令在 PATH 上」算出来的，不是配置里的值。

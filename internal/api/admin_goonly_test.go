@@ -9,7 +9,7 @@ import (
 // 管理面是最容易把"未配置"渲染成"红色异常"的地方，而那是谎报。
 
 func TestPythonStatsModeWithoutEngine(t *testing.T) {
-	handler := &AdminHandler{} // pythonClient 为 nil
+	handler := &AdminHandler{} // upstreamClient 为 nil
 	stats := handler.performanceStats(context.Background())
 	if stats.Python.Mode != "go-only" {
 		t.Fatalf("未配置引擎应当报 go-only：%q", stats.Python.Mode)

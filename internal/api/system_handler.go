@@ -20,24 +20,24 @@ import (
 )
 
 type SystemHandler struct {
-	pythonClient *engine.PythonClient
+	upstreamClient *engine.UpstreamClient
 }
 
 func NewSystemHandler() *SystemHandler {
 	return &SystemHandler{}
 }
 
-func NewSystemHandlerWithEngine(pyClient *engine.PythonClient) *SystemHandler {
-	return &SystemHandler{pythonClient: pyClient}
+func NewSystemHandlerWithEngine(pyClient *engine.UpstreamClient) *SystemHandler {
+	return &SystemHandler{upstreamClient: pyClient}
 }
 
 func (h *SystemHandler) BrowserStatus(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		ServiceUnavailable(w, "python engine not available")
 		return
 	}
 	var resp map[string]interface{}
-	if err := h.pythonClient.GetJSON(r.Context(), "/v1/system/browser-status", &resp); err != nil {
+	if err := h.upstreamClient.GetJSON(r.Context(), "/v1/system/browser-status", &resp); err != nil {
 		JSONWithCode(w, http.StatusBadGateway, CodeServiceUnavailable, nil,
 			"failed to read browser status: "+err.Error())
 		return
@@ -300,8 +300,8 @@ func (h *SystemHandler) ComponentsHealth(w http.ResponseWriter, r *http.Request)
 		"healthy": false,
 		"error":   "python engine not configured",
 	}
-	if h.pythonClient != nil {
-		engineResult = h.pythonClient.HealthCheck(ctx)
+	if h.upstreamClient != nil {
+		engineResult = h.upstreamClient.HealthCheck(ctx)
 	}
 
 	snap := monitor.Snapshot()
@@ -356,8 +356,8 @@ func (h *SystemHandler) componentMemory(ctx context.Context) map[string]interfac
 		}
 	}
 
-	if h.pythonClient != nil {
-		if text, err := h.pythonClient.GetText(ctx, "/metrics"); err == nil {
+	if h.upstreamClient != nil {
+		if text, err := h.upstreamClient.GetText(ctx, "/metrics"); err == nil {
 			if v, ok := parsePromGauge(text, "process_memory_rss_bytes"); ok {
 				out["engine"] = map[string]interface{}{"rss_bytes": v}
 			}
@@ -420,7 +420,7 @@ func (h *SystemHandler) DatabaseHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *SystemHandler) PythonEngineHealth(w http.ResponseWriter, r *http.Request) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		OK(w, map[string]interface{}{
 			"healthy": false,
 			"error":   "python engine not configured",
@@ -429,7 +429,7 @@ func (h *SystemHandler) PythonEngineHealth(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	result := h.pythonClient.HealthCheck(ctx)
+	result := h.upstreamClient.HealthCheck(ctx)
 	OK(w, result)
 }
 

@@ -12,10 +12,10 @@ import (
 )
 
 type SkillHandler struct {
-	python *engine.PythonClient
+	python *engine.UpstreamClient
 }
 
-func NewSkillHandler(python *engine.PythonClient) *SkillHandler {
+func NewSkillHandler(python *engine.UpstreamClient) *SkillHandler {
 	return &SkillHandler{python: python}
 }
 

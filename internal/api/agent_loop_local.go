@@ -191,7 +191,7 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 			}
 			h.publish(broadcast.Event{
 				Type: "text", SessionID: sessionID,
-				Data: engine.PythonEvent{Type: "text", Content: reply.Content},
+				Data: engine.Event{Type: "text", Content: reply.Content},
 			})
 		},
 		ApprovalGate: localApprovalGate,
@@ -349,7 +349,7 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 		}
 		h.publish(broadcast.Event{
 			Type: "text", SessionID: sessionID,
-			Data: engine.PythonEvent{Type: "text", Content: message},
+			Data: engine.Event{Type: "text", Content: message},
 		})
 		h.publishLoopDone(sessionID, outcome, "failed")
 		// 失败不推进目标：让调用方停下，而不是带动 goal 继续跑。
@@ -381,7 +381,7 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 	if raw, marshalErr := json.Marshal(completionPayload{report, acceptance}); marshalErr == nil {
 		h.publish(broadcast.Event{
 			Type: "completion", SessionID: sessionID,
-			Data: engine.PythonEvent{Type: "completion", Content: string(raw)},
+			Data: engine.Event{Type: "completion", Content: string(raw)},
 		})
 	}
 	return &turnResult{Report: &report, Items: items}

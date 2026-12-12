@@ -1,7 +1,7 @@
 # 性能基线
 
 > 基准只用于**相对回归**：同一台机器、同一 Go 版本下比较，不承诺跨机器绝对数字。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 ## 关键路径
 

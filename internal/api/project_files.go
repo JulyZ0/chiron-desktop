@@ -506,7 +506,7 @@ func (h *SessionMapHandler) resolveReadRoot(r *http.Request, loc projectLocator)
 	if raw != "1" && !strings.EqualFold(raw, "true") {
 		return loc.RootPath, false
 	}
-	active, err := activeShadowRoot(r.Context(), shadowPythonClient, loc.ID, loc.RootPath)
+	active, err := activeShadowRoot(r.Context(), shadowUpstreamClient, loc.ID, loc.RootPath)
 	if err != nil || strings.TrimSpace(active) == "" {
 		return loc.RootPath, false
 	}

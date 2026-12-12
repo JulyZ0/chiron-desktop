@@ -1,6 +1,6 @@
 # 插件生态
 
-> 现状与边界，不写施工日志。修改后请跑 `python scripts/check_doc_links.py`。
+> 现状与边界，不写施工日志。修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 ## 1. 现状
 

@@ -70,7 +70,7 @@ func writeTypedProxyError(w http.ResponseWriter, payload interface{}) bool {
 func registerProxyRoutes(
 	mux *http.ServeMux,
 	authMW, rlMW, kbRateMW routeMiddleware,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	userSem *UserSemaphorePool,
 	fileStore *storage.AtomicStore,
 ) {
@@ -84,7 +84,7 @@ func registerProxyRoutes(
 	newProxy := func(prefix string, opt proxyOpt) func(func(*http.Request) string) http.HandlerFunc {
 		return func(buildPath func(*http.Request) string) http.HandlerFunc {
 			return func(w http.ResponseWriter, r *http.Request) {
-				if pythonClient == nil {
+				if upstreamClient == nil {
 					// **503 而不是 500**：这是"运行时未配置"，不是服务器故障。
 					// 客户端据此可以区分"该功能没装"与"服务挂了"。
 					JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
@@ -115,7 +115,7 @@ func registerProxyRoutes(
 				var reqBody map[string]interface{}
 				switch r.Method {
 				case "GET":
-					err = pythonClient.GetJSON(r.Context(), proxiedPath, &resp)
+					err = upstreamClient.GetJSON(r.Context(), proxiedPath, &resp)
 				case "POST":
 					body, ok := decodeOptionalJSON(w, r)
 					if !ok {
@@ -132,7 +132,7 @@ func registerProxyRoutes(
 					if sid, _ := body["session_id"].(string); sid != "" {
 						reqCtx = engine.WithSession(reqCtx, sid)
 					}
-					err = pythonClient.PostJSON(reqCtx, proxiedPath, body, &resp)
+					err = upstreamClient.PostJSON(reqCtx, proxiedPath, body, &resp)
 				case "PUT":
 					body, ok := decodeOptionalJSON(w, r)
 					if !ok {
@@ -145,9 +145,9 @@ func registerProxyRoutes(
 						return
 					}
 					reqBody = body
-					err = pythonClient.PutJSON(r.Context(), proxiedPath, body, &resp)
+					err = upstreamClient.PutJSON(r.Context(), proxiedPath, body, &resp)
 				case "DELETE":
-					err = pythonClient.DeleteJSON(r.Context(), proxiedPath, &resp)
+					err = upstreamClient.DeleteJSON(r.Context(), proxiedPath, &resp)
 				}
 				if err != nil {
 					slog.Error(opt.logTag+" proxy error", "path", proxiedPath, "error", err)
@@ -206,13 +206,13 @@ func registerProxyRoutes(
 	mux.Handle("PUT /v1/kb/{id}", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseUpdateHandler()))))
 	mux.Handle("DELETE /v1/kb/{id}", authMW(kbRateMW(http.HandlerFunc(KnowledgeBaseDeleteHandler(fileStore)))))
 	mux.Handle("POST /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
 				"python engine is not configured; document upload still requires the engine")
 			return
 		}
 		claims := auth.GetClaims(r.Context())
-		pythonClient.ForwardRequest(w, r, "/v1/kb/"+escSeg(r.PathValue("id"))+"/documents?user_id="+url.QueryEscape(claims.UserID)+"&tenant_id="+url.QueryEscape(tenantStr(claims.TenantID)))
+		upstreamClient.ForwardRequest(w, r, "/v1/kb/"+escSeg(r.PathValue("id"))+"/documents?user_id="+url.QueryEscape(claims.UserID)+"&tenant_id="+url.QueryEscape(tenantStr(claims.TenantID)))
 	}))))
 	mux.Handle("GET /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(KnowledgeDocumentsHandler()))))
 	mux.Handle("POST /v1/kb/{id}/build", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/build")))))
@@ -233,7 +233,7 @@ func registerProxyRoutes(
 	}))))
 	mux.Handle("POST /v1/kb/{id}/reindex", authMW(kbRateMW(kbP(pathParamSuffix("/v1/kb", "/reindex")))))
 	mux.Handle("DELETE /v1/kb/{id}/documents", authMW(kbRateMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			JSONWithCode(w, http.StatusServiceUnavailable, "engine_not_configured", nil,
 				"python engine is not configured; document upload still requires the engine")
 			return
@@ -246,7 +246,7 @@ func registerProxyRoutes(
 		target := "/v1/kb/" + escSeg(r.PathValue("id")) + "/documents?doc_id=" + url.QueryEscape(r.URL.Query().Get("doc_id")) +
 			"&user_id=" + url.QueryEscape(claims.UserID) + "&tenant_id=" + url.QueryEscape(tenantStr(claims.TenantID))
 		var resp interface{}
-		if err := pythonClient.DeleteJSON(r.Context(), target, &resp); err != nil {
+		if err := upstreamClient.DeleteJSON(r.Context(), target, &resp); err != nil {
 			logAndRespond(w, err, http.StatusInternalServerError, "python engine error")
 			return
 		}

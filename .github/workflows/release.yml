@@ -81,10 +81,9 @@ jobs:
           go build ./...
           go vet ./...
           go test ./internal/... ./cmd/... -count=1
-          python scripts/check_gofmt.py
-          python scripts/check_text_encoding.py
-          python scripts/check_doc_links.py
-          python scripts/check_doc_line_refs.py
+          go run ./cmd/chiron-check gofmt
+          go run ./cmd/chiron-check encoding
+          go run ./cmd/chiron-check doclinks
 
       - name: 构建前端
         working-directory: frontend-vue
@@ -150,9 +149,8 @@ jobs:
 
       - name: 装配安装包（NSIS）
         shell: pwsh
-        # `-GoOnly`：不带 python-engine / python-runtime / uv / desktop-local /
-        # pageindex-service。P7 之后这些不再是运行必需（agent loop 在 Go 里，
-        # 网关在进程内构建），代价是知识库检索需要 runtime-python 按需下载。
+        # 载荷始终是纯 Go：不含 Python 运行时、组件安装器与本地知识库服务。
+        # agent loop 与网关都在 Go 进程内；知识库检索改为可选外部服务。
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v', 'V')
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1 `
@@ -238,9 +236,9 @@ jobs:
             - `resources/migrations/sql`：静态 SQL，Go 侧自己建库（不再需要 Alembic）
             - `resources/zcode-plugins`：内置插件
 
-            **本包是 `-GoOnly` 载荷**：不含 python-engine / python-runtime / uv /
-            desktop-local / pageindex-service。聊天、工具、检查点、目标续跑、子代理、
-            内置 PG/Redis 全部可用；**知识库检索需要 runtime-python 按需下载**。
+            **本包是纯 Go 载荷**：不含 Python 运行时、组件安装器与本地知识库服务。
+            聊天、工具、检查点、目标续跑、子代理、内置 PG/Redis 全部可用；
+            **知识库检索需要在设置中配置外部 pageindex-service**。
 
             ## 运行时附件（按需下载）
 
@@ -257,52 +255,3 @@ jobs:
             ## 变更
 
             见仓库中的 `CHANGELOG.md`。该版本的主题见对应条目。
-
-  # 运行时附件（P8-6）。
-  #
-  # 默认**跳过**：上游是几十到几百 MB 的第三方下载，限流/改版都可能让 job 失败，
-  # 不该因此阻断产品发布。需要发布运行时附件时，在仓库变量里设
-  # `PUBLISH_RUNTIMES=true` 再打 tag。
-  #
-  # 仓库里只入库 `scripts/runtimes/manifest.yaml`（几 KB），二进制全部走附件。
-  runtime-assets:
-    if: vars.PUBLISH_RUNTIMES == 'true'
-    needs: release
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.14'
-
-      - name: 下载并生成 index.json
-        shell: pwsh
-        run: |
-          $base = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
-          python scripts/build_runtime_index.py `
-            --fetch `
-            --vendor-dir dist/runtime-assets `
-            --out dist/runtimes/index.json `
-            --base-url $base
-          if (-not (Test-Path 'dist/runtimes/index.json')) {
-            Write-Host "::error::index.json 未生成"
-            exit 1
-          }
-
-      - name: 校验 index.json 完整性
-        # 客户端会强制校验 sha256 / size_bytes：缺字段等于那一条装不上。
-        # 逻辑在 scripts/check_runtime_index.py 里——抽成脚本才好在本地验证
-        # （内联在 workflow 里的那段，本地根本跑不到）。
-        run: python scripts/check_runtime_index.py dist/runtimes/index.json
-
-      - name: 上传附件
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.ref_name }}
-          # 追加到已有 Release（不覆盖 exe 与 body）
-          files: |
-            dist/runtimes/index.json
-            dist/runtime-assets/runtimes/**/*

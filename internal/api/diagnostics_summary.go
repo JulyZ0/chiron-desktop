@@ -51,7 +51,6 @@ func (h *AdminHandler) GetDiagnosticsSummary(w http.ResponseWriter, r *http.Requ
 		h.checkTables(r.Context()),
 		h.checkKnowledge(r.Context()),
 		h.checkCheckpoints(r.Context(), auth.GetClaims(r.Context())),
-		h.checkDeps(r.Context()),
 	}
 	OK(w, buildDiagSummary(checks, time.Now().Unix()))
 }
@@ -121,7 +120,7 @@ type engineTablesResult struct {
 
 // checkTables 校验必需数据表是否齐全。
 //
-// **Go 原生**——不再走 `pythonClient.GetJSON("/internal/diagnostics/tables")`。
+// **Go 原生**——不再走 `upstreamClient.GetJSON("/internal/diagnostics/tables")`。
 //
 // 判定逻辑与 Python 的 `diagnostics_tables` 等价，只是查法不同：
 //
@@ -223,7 +222,7 @@ type engineKnowledgeState struct {
 
 // checkKnowledge 校验知识库服务状态。
 //
-// **Go 原生**——不再走 `pythonClient.GetJSON("/v1/internal/knowledge-runtime?probe=true")`。
+// **Go 原生**——不再走 `upstreamClient.GetJSON("/v1/internal/knowledge-runtime?probe=true")`。
 //
 // Python 那个端点做三件事，这里逐一对应：
 //
@@ -447,45 +446,6 @@ func checkpointsItem(st checkpointStats, err error) DiagSummaryCheck {
 		item.Status = diagStateOK
 	}
 	return item
-}
-
-// checkDeps 检查依赖管理通道。
-//
-// **P6-B 之后这一项不再问引擎**：`/v1/admin/deps/*` 已经是进程内实现，
-// 列包只依赖 Python 环境本身。诊断如果还去 ping 引擎的
-// `/internal/deps/list`，引擎不在时就会报出一个「其实没坏」的告警。
-func (h *AdminHandler) checkDeps(ctx context.Context) DiagSummaryCheck {
-	ctx, cancel := context.WithTimeout(ctx, diagDepsTimeout)
-	defer cancel()
-
-	item := DiagSummaryCheck{
-		Key:    "deps",
-		Title:  "依赖管理通道",
-		Status: diagStateUnknown,
-	}
-	tool := depsResolveTool()
-	packages, err := CurrentDepsPackages(ctx)
-	switch {
-	case err == nil:
-		item.Status = diagStateOK
-		item.Detail = fmt.Sprintf("进程内列包可用：%d 个包（工具 %s）", len(packages), tool.Kind)
-		if tool.Kind == DepsToolMetadata {
-			item.Status = diagStateWarn
-			item.Detail += "；只读模式（没有 uv 也没有 pip），安装与卸载不可用"
-			item.Fix = "安装 uv 或设置 CHIRON_UV_BIN 后即可安装/卸载依赖。"
-		}
-		return item
-	case ctx.Err() != nil:
-		item.Status = diagStateWarn
-		item.Detail = fmt.Sprintf("列包在 %s 内未返回（包很多时 pip list 会慢，不代表不可用）", diagDepsTimeout)
-		item.Fix = "若「依赖管理」页能正常列出包，可忽略此项。"
-		return item
-	default:
-		item.Status = diagStateWarn
-		item.Detail = "列包失败：" + truncErr(err, 200)
-		item.Fix = "确认 Python 环境完好（pip 可运行）；必要时用 CHIRON_PYTHON 指向正确的解释器。"
-		return item
-	}
 }
 
 func buildDiagSummary(checks []DiagSummaryCheck, now int64) DiagSummaryResponse {

@@ -72,7 +72,7 @@ func writeOpenAIError(w http.ResponseWriter, status int, message, errType, code 
 	})
 }
 
-func OpenAICompletionsHandler(pythonClient *engine.PythonClient) http.HandlerFunc {
+func OpenAICompletionsHandler(upstreamClient *engine.UpstreamClient) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		claims := auth.GetClaims(r.Context())
 		if claims == nil || claims.UserID == "" || claims.TenantID == 0 {
@@ -86,7 +86,7 @@ func OpenAICompletionsHandler(pythonClient *engine.PythonClient) http.HandlerFun
 				"rate_limit_error", "daily_cost_limit_exceeded")
 			return
 		}
-		if pythonClient == nil {
+		if upstreamClient == nil {
 			writeOpenAIError(w, http.StatusServiceUnavailable,
 				"inference engine is not available", "server_error", "engine_unavailable")
 			return
@@ -128,10 +128,10 @@ func OpenAICompletionsHandler(pythonClient *engine.PythonClient) http.HandlerFun
 		)
 
 		if req.Stream {
-			proxyOpenAIStream(w, r, pythonClient, target, raw, claims)
+			proxyOpenAIStream(w, r, upstreamClient, target, raw, claims)
 			return
 		}
-		proxyOpenAIOnce(w, r, pythonClient, target, raw, claims)
+		proxyOpenAIOnce(w, r, upstreamClient, target, raw, claims)
 	}
 }
 
@@ -155,12 +155,12 @@ func validateOpenAIRequest(req *openAIChatRequest) (denied bool, msg, code strin
 func proxyOpenAIOnce(
 	w http.ResponseWriter,
 	r *http.Request,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	target string,
 	body []byte,
 	claims *auth.Claims,
 ) {
-	resp, err := pythonClient.PostResponse(r.Context(), target, body)
+	resp, err := upstreamClient.PostResponse(r.Context(), target, body)
 	if err != nil {
 		slog.Error("openai completions: engine call failed", "error", err)
 		writeOpenAIError(w, http.StatusBadGateway,
@@ -197,12 +197,12 @@ func proxyOpenAIOnce(
 func proxyOpenAIStream(
 	w http.ResponseWriter,
 	r *http.Request,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	target string,
 	body []byte,
 	claims *auth.Claims,
 ) {
-	resp, err := pythonClient.PostStreamResponse(r.Context(), target, body)
+	resp, err := upstreamClient.PostStreamResponse(r.Context(), target, body)
 	if err != nil {
 		slog.Error("openai completions: engine stream call failed", "error", err)
 		writeOpenAIError(w, http.StatusBadGateway,
@@ -341,7 +341,7 @@ func recordOpenAIUsage(
 func registerOpenAICompatRoutes(
 	mux *http.ServeMux,
 	authMW, rlMW routeMiddleware,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 ) {
-	mux.Handle("POST /v1/chat/completions", authMW(rlMW(OpenAICompletionsHandler(pythonClient))))
+	mux.Handle("POST /v1/chat/completions", authMW(rlMW(OpenAICompletionsHandler(upstreamClient))))
 }

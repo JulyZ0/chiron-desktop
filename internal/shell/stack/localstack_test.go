@@ -120,10 +120,10 @@ func TestUseNativeLocalStackSelection(t *testing.T) {
 		resources string
 		want      bool
 	}{
-		{"自动 + 缺二进制 → 回退引导器", "", empty, false},
+		{"自动 + 缺二进制 → 不可用", "", empty, false},
 		{"自动 + 有二进制 → 原生", "", fakeNativeResources(t), true},
 		{"强制原生（即使缺二进制）", LocalStackModeNative, empty, true},
-		{"强制引导器（即使有二进制）", LocalStackModeLauncher, fakeNativeResources(t), false},
+		{"未知模式 → 不可用", "launcher", fakeNativeResources(t), false},
 	}
 	for _, tc := range cases {
 		s := &Stack{opt: Options{ResourcesDir: tc.resources, LocalStackMode: tc.mode}}

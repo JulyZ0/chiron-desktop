@@ -9,16 +9,6 @@ groups:
           summary: "网关实例不可达"
           description: "{{ $labels.instance }} 已 2 分钟抓取失败；先看进程/端口，再看 /ready。"
 
-      - alert: ChironEngineDown
-        expr: up{job="python-engine"} == 0
-        for: 2m
-        labels: { severity: critical }
-        annotations:
-          summary: "Python 引擎实例不可达"
-          description: "长任务与工具执行会全部失败；检查容器状态与引擎 /readyz。"
-
-  - name: chiron-sse
-    rules:
       - alert: ChironSSEPublishBacklog
         expr: chiron_sse_publish_queued > 1000
         for: 5m

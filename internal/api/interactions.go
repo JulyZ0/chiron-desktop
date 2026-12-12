@@ -15,11 +15,11 @@ import (
 )
 
 type InteractionHandler struct {
-	python     *engine.PythonClient
+	python     *engine.UpstreamClient
 	sessionMgr *session.Manager
 }
 
-func NewInteractionHandler(python *engine.PythonClient, sessionMgr *session.Manager) *InteractionHandler {
+func NewInteractionHandler(python *engine.UpstreamClient, sessionMgr *session.Manager) *InteractionHandler {
 	return &InteractionHandler{python: python, sessionMgr: sessionMgr}
 }
 

@@ -1,6 +1,6 @@
 > 只列**有实际作用**且能从代码确认的项。默认值以代码为准，本文件与代码不一致时以代码为准，
 > 并请提 issue 修正文档。
-> 修改后请跑 `python scripts/check_doc_links.py`。
+> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
 
 # 配置与环境变量
 
@@ -62,10 +62,10 @@
 | 变量 | 作用 |
 |---|---|
 | `CHIRON_GIT_BIN` | 指定 git 可执行文件（检查点的 git 后端用） |
-| `CHIRON_PYTHON` | 指定 Python 解释器（仅 `-GoOnly` 之外的完整包有意义） |
-| `CHIRON_PAGEINDEX_PYTHON` | 指定知识库服务的解释器 |
-| `CHIRON_UV_BIN` | 指定 uv 路径（依赖安装用） |
-| `CHIRON_PIP_INDEX_URL` | pip 镜像源（依赖安装慢时用） |
+
+Python 运行时、uv 与 pip 相关变量（`CHIRON_PYTHON`、`CHIRON_PAGEINDEX_PYTHON`、
+`CHIRON_UV_BIN`、`CHIRON_PIP_INDEX_URL`）已随运行时移除，不再读取。
+知识库检索改为可选外部服务：自行部署 pageindex-service，并在设置中填写端点。
 
 ## 7. 模型与提供商
 

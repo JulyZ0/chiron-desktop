@@ -1,5 +1,5 @@
 > 本文件由人工维护，CI 会校验其中的相对链接与行号引用。
-> 修改后请跑：`python scripts/check_doc_links.py` 与 `python scripts/check_doc_line_refs.py`。
+> 修改后请跑：`go run ./cmd/chiron-check doclinks` 与 ``。
 
 # CI/CD
 
@@ -65,7 +65,7 @@ Windows runner 上装 `wails3`，跑 `wails3 task build:release`，上传
 `cmd/chiron-desktop/bin/chiron-desktop.exe` 作为 artifact。
 
 **不产出安装包**：安装包需要 `PostgreSQL` 二进制（约 53 MB）与 `Redis` 二进制，
-两者都不进仓库（见 `.gitignore` 的 `/tmp/`、`/desktop-local/bin/`）。
+两者都不进仓库（见 `.gitignore` 的 `/tmp/`）。
 要出包得在带这些资源的环境里跑：
 
 ```powershell
@@ -98,10 +98,10 @@ pnpm run build
 pnpm run test
 
 # 文档
-python scripts/check_doc_links.py
-python scripts/check_doc_line_refs.py
-python scripts/check_comment_hygiene.py
-python scripts/inventory_python_engine_refs.py --check
+go run ./cmd/chiron-check doclinks
+
+
+go run ./cmd/chiron-check pyrefs
 ```
 
 Taskfile 里也有对应入口：`wails3 task build` / `build:release` / `package` /

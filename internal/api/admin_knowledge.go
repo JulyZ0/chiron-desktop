@@ -55,7 +55,7 @@ func (h *AdminHandler) buildKnowledgeInfo(r *http.Request) adminKnowledgeInfo {
 func (h *AdminHandler) fetchKnowledgeRuntime(
 	ctx context.Context, probe bool, serviceURL string,
 ) (map[string]interface{}, bool) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		return nil, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
@@ -69,7 +69,7 @@ func (h *AdminHandler) fetchKnowledgeRuntime(
 		}
 	}
 	var out map[string]interface{}
-	if err := h.pythonClient.GetJSON(ctx, path, &out); err != nil {
+	if err := h.upstreamClient.GetJSON(ctx, path, &out); err != nil {
 		slog.Debug("knowledge runtime unavailable", "error", err)
 		return nil, false
 	}

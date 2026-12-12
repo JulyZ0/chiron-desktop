@@ -31,7 +31,7 @@ func registerAgentRoutes(
 	sessionMgr *session.Manager,
 	authenticator *auth.Authenticator,
 	submitTimeout time.Duration,
-	pythonClient *engine.PythonClient,
+	upstreamClient *engine.UpstreamClient,
 	redis db.RedisClient,
 ) {
 	mux.Handle("POST /v1/agent/approval", authMW(rlMW(http.HandlerFunc(submitHandler.SubmitApproval))))
@@ -46,17 +46,17 @@ func registerAgentRoutes(
 	mux.Handle("GET /v1/agent/loop/selftest",
 		authMW(rlMW(http.HandlerFunc(submitHandler.AgentLoopSelfCheckHandler()))))
 
-	if pythonClient != nil {
+	if upstreamClient != nil {
 		mux.Handle("GET /v1/agent/output-controls",
 			authMW(rlMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				pythonClient.ForwardRequest(w, r, "/v1/agent/output-controls")
+				upstreamClient.ForwardRequest(w, r, "/v1/agent/output-controls")
 			}))))
 		mux.Handle("POST /v1/agent/refine",
 			authMW(rlMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				pythonClient.ForwardRequest(w, r, "/v1/agent/refine")
+				upstreamClient.ForwardRequest(w, r, "/v1/agent/refine")
 			}))))
 
-		interactionH := NewInteractionHandler(pythonClient, sessionMgr)
+		interactionH := NewInteractionHandler(upstreamClient, sessionMgr)
 		mux.Handle("GET /v1/agent/sessions/{session_id}/interactions",
 			authMW(rlMW(http.HandlerFunc(interactionH.List))))
 		mux.Handle("POST /v1/agent/interactions/{interaction_id}/resolve",

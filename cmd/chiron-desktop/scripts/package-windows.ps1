@@ -73,7 +73,10 @@ if ($pgLibCount -lt 10) {
     Fail "PostgreSQL lib/ 不完整（$pgLibCount 个文件）：$PGDir"
 }
 if (-not $RedisDir) {
-    $RedisDir = Join-Path $repoRoot 'desktop-local\bin\redis'
+    $RedisDir = $env:CHIRON_REDIS_PACK_DIR
+}
+if (-not $RedisDir) {
+    Fail "Redis 二进制目录未指定。用 -RedisDir 或 CHIRON_REDIS_PACK_DIR 指定（需含 redis-server.exe/redis-cli.exe）。"
 }
 foreach ($rel in @('redis-server.exe', 'redis-cli.exe')) {
     if (-not (Test-Path (Join-Path $RedisDir $rel))) {
@@ -81,24 +84,11 @@ foreach ($rel in @('redis-server.exe', 'redis-cli.exe')) {
     }
 }
 
-# ---------- 1.5 纯 Go 打包开关（P7-5 第 3 步） ----------
+# ---------- 1.5 Python 侧排除（P7-5 收口） ----------
 #
-# 默认仍打包 Python 侧（存量用户不受影响）；`-GoOnly` 时不带
-# python-engine / python-runtime / uv / desktop-local / pageindex-service。
-#
-# 注意：desktop-local 与 pageindex-service 目前**还不能去掉**——前者是本地栈的
-# 引导器，后者是知识库检索服务（按既定决策留在 Python，改由 runtime-python 按需下载）。
-# `-GoOnly` 现在只用于**验证"Go 侧能独立起来"**，不是立即发布的形态。
-
-# `-GoOnly` 的排除集合：**全部 Python 侧内容**。
-#
-# 之前只排除 python-engine / python-runtime / uv，仍带 desktop-local 与
-# pageindex-service——那两者即使带上也跑不起来（没有解释器），等于「带了不能用的代码」。
-# 现在一并排除，得到**真正不含 Python 源码的安装包**：
-#   聊天/工具/检查点/目标续跑/子代理 + 内置 PG/Redis + Go 建库 全部可用
-#   知识库检索不可用（需 runtime-python，见 docs/plans.md 依赖矩阵）
-# python-engine 已从仓库删除（P7-5），留在列表里仅用于自检
-# 「万一它又出现了」——不是期望的同步源。
+# Python 引擎、随包 Python 运行时、uv、desktop-local 引导器与 pageindex-service
+# 都已从仓库/打包流程移除。`-GoOnly` 现在只是兼容开关：安装包**始终**是纯 Go。
+# 知识库检索改为可选外部服务，由用户自行部署 pageindex-service 并在设置里填端点。
 $PythonSideDirs = @('python-engine', 'python-runtime', 'uv', 'desktop-local', 'pageindex-service')
 
 # ---------- 2. 装配 staging ----------
@@ -119,20 +109,10 @@ function Sync-Tree($source, $target, [string[]]$excludes = @(), [string[]]$fileE
 $junk = @('.venv', 'venv', '__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache',
           '.h8-pytest-tmp', 'node_modules', '.git', '.idea', 'logs', 'data')
 $res = Join-Path $stage 'resources'
-
-# P7 收口前仍然随包的 Python 侧（P7-5 删除）
 if ($GoOnly) {
-    Write-Host "[package] -GoOnly：跳过 $($PythonSideDirs -join ', ')（纯 Go 验证包）" -ForegroundColor Yellow
-} else {
-    Sync-Tree (Join-Path $repoRoot 'frontend-vue\assets\uv') (Join-Path $res 'uv')
-    Sync-Tree (Join-Path $repoRoot 'frontend-vue\assets\python-runtime') (Join-Path $res 'python-runtime')
+    Write-Host "[package] -GoOnly 已默认：安装包始终不含 Python 侧内容" -ForegroundColor Yellow
 }
-# desktop-local（引导器）与 pageindex-service（知识库检索）：
-# 完整包**必须带**；`-GoOnly` 包不带（没有解释器，带上只是死代码）。
-if (-not $GoOnly) {
-    Sync-Tree (Join-Path $repoRoot 'desktop-local') (Join-Path $res 'desktop-local') $junk '*.pyc'
-    Sync-Tree (Join-Path $repoRoot 'pageindex-service') (Join-Path $res 'pageindex-service') $junk '*.pyc'
-}
+
 Sync-Tree (Join-Path $repoRoot 'bundled\zcode-plugins') (Join-Path $res 'zcode-plugins')
 
 # 迁移：**只带静态 SQL**（Go 侧建库，见 docs/plans.md §P7-5）。
@@ -146,17 +126,15 @@ Sync-Tree (Join-Path $repoRoot 'migrations\sql') (Join-Path $migrationsRes 'sql'
 # P7-1：PG 与 Redis 内置
 Sync-Tree $PGDir (Join-Path $res 'pg')
 
-# 自检（P7-5 第 3 步）：`-GoOnly` 的载荷里**不允许**出现 Python 侧目录。
+# 自检：载荷里**不允许**出现任何 Python 侧目录。
 # 放在装配末尾而不是开头：读完所有同步语句之后再验，防止后面又加回来。
-if ($GoOnly) {
-    foreach ($dir in $PythonSideDirs) {
-        $leaked = Join-Path $res $dir
-        if (Test-Path $leaked) {
-            Fail "-GoOnly 载荷里不该有 $dir（实际存在：$leaked）"
-        }
+foreach ($dir in $PythonSideDirs) {
+    $leaked = Join-Path $res $dir
+    if (Test-Path $leaked) {
+        Fail "载荷里不该有 $dir（实际存在：$leaked）"
     }
-    Write-Host "[package] -GoOnly 自检通过：载荷不含 $($PythonSideDirs -join ', ')" -ForegroundColor Green
 }
+Write-Host "[package] 自检通过：载荷不含 $($PythonSideDirs -join ', ')" -ForegroundColor Green
 Sync-Tree $RedisDir (Join-Path $res 'redis')
 
 # 二进制契约：记录随包 PG/Redis 的 SHA256 与大小，运行时启动前校验。
@@ -179,16 +157,6 @@ $lockJson = $lock | ConvertTo-Json -Depth 4
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $res 'binaries.lock.json'), $lockJson, $utf8NoBom)
 Write-Host "[package] 二进制契约：记录 $($lockFiles.Count) 个文件" -ForegroundColor Green
-
-# 按需下载清单（P7-5 之后安装包不带 Python 运行时，用清单换取体积）
-# 设置 CHIRON_RUNTIME_PYTHON_MANIFEST=<runtime-python.json> 即会打进 resources。
-if ($env:CHIRON_RUNTIME_PYTHON_MANIFEST) {
-    $manifestSrc = $env:CHIRON_RUNTIME_PYTHON_MANIFEST
-    if (-not (Test-Path $manifestSrc)) { Fail "CHIRON_RUNTIME_PYTHON_MANIFEST 指向的文件不存在：$manifestSrc" }
-    $manifestDir = Join-Path $res 'runtime-python'
-    New-Item -ItemType Directory -Force -Path $manifestDir | Out-Null
-    Copy-Item $manifestSrc (Join-Path $manifestDir 'runtime-python.json') -Force
-}
 
 # ---------- 3. 编译安装包 ----------
 

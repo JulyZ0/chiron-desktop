@@ -503,7 +503,7 @@ func expandFileRefs(ctx context.Context, sessionID, text string) string {
 		return text
 	}
 	if loc.Provider != smProviderClient && loc.ID != "" {
-		if shadowRoot, err := activeShadowRoot(ctx, shadowPythonClient, loc.ID, root); err == nil && shadowRoot != "" {
+		if shadowRoot, err := activeShadowRoot(ctx, shadowUpstreamClient, loc.ID, root); err == nil && shadowRoot != "" {
 			root = shadowRoot
 		}
 	}

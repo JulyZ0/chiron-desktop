@@ -56,11 +56,11 @@ type SuperagentSettings struct {
 }
 
 type SuperagentHandler struct {
-	pythonClient *engine.PythonClient
+	upstreamClient *engine.UpstreamClient
 }
 
-func NewSuperagentHandler(pc *engine.PythonClient) *SuperagentHandler {
-	return &SuperagentHandler{pythonClient: pc}
+func NewSuperagentHandler(pc *engine.UpstreamClient) *SuperagentHandler {
+	return &SuperagentHandler{upstreamClient: pc}
 }
 
 const superagentTakeoverColumns = `
@@ -435,11 +435,11 @@ func (h *SuperagentHandler) PutSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (h *SuperagentHandler) proxy(w http.ResponseWriter, r *http.Request, path string) {
-	if h.pythonClient == nil {
+	if h.upstreamClient == nil {
 		InternalError(w, "python engine not available")
 		return
 	}
-	h.pythonClient.ForwardRequest(w, r, path)
+	h.upstreamClient.ForwardRequest(w, r, path)
 }
 
 func (h *SuperagentHandler) RegisterRoutes(

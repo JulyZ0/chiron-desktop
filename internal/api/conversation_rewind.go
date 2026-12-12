@@ -139,7 +139,7 @@ func (h *ConversationHandler) Rewind(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			waitProjectIdle(r.Context(), projectID)
-			applied, err := restoreCheckpointForRewind(r, w, h.pythonClient, claims, cid, req)
+			applied, err := restoreCheckpointForRewind(r, w, h.upstreamClient, claims, cid, req)
 			if err != nil {
 				slog.Warn("rewind: checkpoint restore failed, conversation left intact",
 					"session_id", id, "checkpoint", cid, "error", err)
@@ -212,7 +212,7 @@ func pickRewindCheckpoint(ctx context.Context, claims *auth.Claims,
 var errRewindRestoreFailed = errors.New("workspace restore failed")
 
 func restoreCheckpointForRewind(r *http.Request, w http.ResponseWriter,
-	python *engine.PythonClient, claims *auth.Claims, cid string, req rewindRequest) (bool, error) {
+	python *engine.UpstreamClient, claims *auth.Claims, cid string, req rewindRequest) (bool, error) {
 	if python == nil {
 		JSONWithCode(w, http.StatusServiceUnavailable, CodeServiceUnavailable, nil,
 			"python engine not available, cannot roll back the workspace")

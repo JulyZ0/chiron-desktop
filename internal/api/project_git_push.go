@@ -37,10 +37,10 @@ var (
 type ProjectGitDeliveryHandler struct {
 	*SessionMapHandler
 	creds  *GitCredentialHandler
-	python *engine.PythonClient
+	python *engine.UpstreamClient
 }
 
-func NewProjectGitDeliveryHandler(creds *GitCredentialHandler, python *engine.PythonClient) *ProjectGitDeliveryHandler {
+func NewProjectGitDeliveryHandler(creds *GitCredentialHandler, python *engine.UpstreamClient) *ProjectGitDeliveryHandler {
 	return &ProjectGitDeliveryHandler{
 		SessionMapHandler: NewSessionMapHandler(python),
 		creds:             creds,
