@@ -119,7 +119,7 @@ func TestAuthorizeOpenPath(t *testing.T) {
 		if !got.OK || got.Action != "open" {
 			t.Fatalf("得到 %+v", got)
 		}
-		if compareKey(got.ApprovedRoot) != compareKey(declared) {
+		if compareKey(got.ApprovedRoot) != compareKey(canonicalizeDir(declared)) {
 			t.Fatalf("approvedRoot=%q，期望 %q", got.ApprovedRoot, declared)
 		}
 	})

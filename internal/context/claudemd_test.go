@@ -445,7 +445,14 @@ func TestClaudeMdLoaderLoad(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	reader := &fakeReader{contents: map[string]string{mdPath: "repo rules"}}
+	reader := &fakeReader{contents: map[string]string{}}
+	// Loader 内部会把根解析成真实路径（Windows 上 8.3 短名会展开），
+	// 注入的 reader 按同一个形式登记，才能模拟读到文件。
+	canonical, err := resolvePath(mdPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader.contents[canonical] = "repo rules"
 	loader := NewClaudeMdLoader(home, reader.read)
 
 	chain := loader.Load(repo)

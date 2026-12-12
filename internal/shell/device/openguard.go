@@ -166,7 +166,10 @@ func authorizeOpenPath(
 
 	approvedRoot := ""
 	for _, root := range roots {
-		if isWithin(root, target) {
+		// 白名单可能来自手工编辑的 approved-roots.json 或旧版本落盘，
+		// 未必是 canonical 形式（8.3 短名 / 符号链接）。target 已经
+		// canonicalize，这里也解析一次根，避免合法路径被误拒。
+		if isWithin(canonicalizeDir(root), target) {
 			approvedRoot = root
 			break
 		}

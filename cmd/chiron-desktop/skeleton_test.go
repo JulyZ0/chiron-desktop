@@ -24,6 +24,12 @@ const probePkgPath = "github.com/JulyZ0/chiron-desktop/internal/shell/api"
 
 func newTestHandler(t *testing.T) *configInjector {
 	t.Helper()
+	// CI 的 go test job 不构建前端，只在 dist 里放一个占位文件让 embed
+	// 能编译。需要真实 index.html 的断言在这种环境下应跳过，而不是
+	// 把「产物未同步」当成代码缺陷（生产路径仍会硬失败，不会起空窗口）。
+	if _, err := iofs.Stat(embeddedDist, assetDir+"/"+indexHTML); err != nil {
+		t.Skipf("前端产物未同步（%v）；先运行 `task sync-assets`", err)
+	}
 	t.Setenv("CHIRON_DESKTOP_API_URL", "http://127.0.0.1:18080")
 	t.Setenv("CHIRON_DESKTOP_MODE", "local")
 	t.Setenv("CHIRON_DESKTOP_VERSION", "test-version")

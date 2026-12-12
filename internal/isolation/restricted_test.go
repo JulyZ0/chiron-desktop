@@ -23,26 +23,9 @@ func TestCreateRestrictedToken(t *testing.T) {
 	}
 }
 
-// DISABLE_MAX_PRIVILEGE 的核心效果：受限令牌不能再是提权的。
-// 如果这条不成立，整个沙箱假设就塌了。
-func TestRestrictedTokenIsNotElevated(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("受限令牌只在 Windows 上")
-	}
-	rt, err := CreateRestrictedToken()
-	if err != nil {
-		t.Skipf("创建受限令牌失败（环境不支持）：%v", err)
-	}
-	defer func() { _ = rt.Close() }()
-
-	elevated, err := TokenElevated(rt.Token)
-	if err != nil {
-		t.Fatalf("读受限令牌的提权状态失败：%v", err)
-	}
-	if elevated {
-		t.Fatal("受限令牌仍处于提权状态——DISABLE_MAX_PRIVILEGE 没生效")
-	}
-}
+// DISABLE_MAX_PRIVILEGE 的验证在 restricted_elevation_windows_test.go：
+// Windows 的 TokenElevation 对「从已提权进程派生的受限令牌」仍返回 true，
+// 不能在跨平台测试里用一条绝对断言表达。
 
 // 受限令牌的用户 SID 必须与原令牌一致：它剥的是特权与写权限，不是身份。
 func TestRestrictedTokenKeepsUserIdentity(t *testing.T) {

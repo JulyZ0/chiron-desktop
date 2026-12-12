@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 )
 
 // Go 侧工具执行器（P7-2）。
@@ -72,7 +74,10 @@ func NewExecutor(root string) (*Executor, error) {
 	if trimmed == "" {
 		return nil, errors.New("工作区根为空")
 	}
-	abs, err := filepath.Abs(trimmed)
+	// **解析到真实路径**：Windows 上 `t.TempDir()` 之类可能给出 8.3 短名
+	// （`C:\Users\RUNNER~1\...`），而后续 `EvalSymlinks` 返回长名。根与
+	// 目标不统一时 `withinRoot` 会把合法写入误判成逃逸。
+	abs, err := pathresolve.Resolve(trimmed)
 	if err != nil {
 		return nil, fmt.Errorf("解析工作区根失败：%w", err)
 	}

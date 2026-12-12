@@ -70,7 +70,7 @@ func TestIsWithin(t *testing.T) {
 // canonicalizeDir：大小写与 8.3 短名在 Windows 上必须折叠成同一个真实路径。
 func TestCanonicalizeDir(t *testing.T) {
 	dir := t.TempDir()
-	if got := canonicalizeDir("  " + dir + "  "); compareKey(got) != compareKey(dir) {
+	if got := canonicalizeDir("  " + dir + "  "); compareKey(got) != compareKey(canonicalizeDir(dir)) {
 		t.Fatalf("canonicalizeDir 去空白失败：%q vs %q", got, dir)
 	}
 	// 不存在的路径退回 Abs（与 path.resolve 等价），但仍然是绝对路径。
@@ -89,7 +89,7 @@ func TestCanonicalizeDir(t *testing.T) {
 	// 大小写：Windows 上必须折叠到磁盘上的真实大小写。
 	upper := strings.ToUpper(dir)
 	if resolved := realpathStrict(upper); resolved != "" {
-		if compareKey(canonicalizeDir(upper)) != compareKey(dir) {
+		if compareKey(canonicalizeDir(upper)) != compareKey(canonicalizeDir(dir)) {
 			t.Fatalf("大小写未折叠：%q vs %q", canonicalizeDir(upper), dir)
 		}
 	}
@@ -144,7 +144,7 @@ func TestScreenRootCandidateRejects(t *testing.T) {
 	}
 
 	ok := screenRootCandidate(dir)
-	if !ok.OK || compareKey(ok.Root) != compareKey(dir) {
+	if !ok.OK || compareKey(ok.Root) != compareKey(canonicalizeDir(dir)) {
 		t.Fatalf("合法目录应当通过：%+v", ok)
 	}
 }
@@ -162,7 +162,7 @@ func TestRootStoreRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grant: %v", err)
 	}
-	if compareKey(granted) != compareKey(root) {
+	if compareKey(granted) != compareKey(canonicalizeDir(root)) {
 		t.Fatalf("grant 返回 %q，期望 %q", granted, root)
 	}
 	// 重复授权不新增条目。
@@ -257,7 +257,7 @@ func TestRootStoreRejectsHandEditedEntries(t *testing.T) {
 
 	store := newRootStore(dir, nil)
 	list := store.list()
-	if len(list) != 1 || compareKey(list[0]) != compareKey(root) {
+	if len(list) != 1 || compareKey(list[0]) != compareKey(canonicalizeDir(root)) {
 		t.Fatalf("只应保留合法条目，实际 %v", list)
 	}
 	if hostWindows && store.covers(`C:\Windows\System32`) {
@@ -331,7 +331,7 @@ func TestCanonicalizeDirResolvesExistingPrefix(t *testing.T) {
 
 	// **应解析成根外的路径**
 	want := filepath.Join(outside, "newdir")
-	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(want)) {
+	if !strings.EqualFold(filepath.Clean(got), filepath.Clean(canonicalizeDir(want))) {
 		t.Fatalf("应解析到根外：%q，期望 %q", got, want)
 	}
 

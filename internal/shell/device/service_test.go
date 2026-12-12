@@ -112,7 +112,7 @@ func TestProjectRootsChannels(t *testing.T) {
 		t.Fatalf("相对路径必须拒绝：%+v", got)
 	}
 	granted := svc.GrantProjectRoot(root)
-	if !granted.OK || compareKey(granted.Root) != compareKey(root) {
+	if !granted.OK || compareKey(granted.Root) != compareKey(canonicalizeDir(root)) {
 		t.Fatalf("授权失败：%+v", granted)
 	}
 	if got := svc.ProjectRoots(); len(got.Roots) != 1 {
@@ -177,7 +177,7 @@ func TestOpenPathChannel(t *testing.T) {
 	if got := svc.OpenPath(OpenPathRequest{Target: doc}); !got.OK || got.Action != "open" {
 		t.Fatalf("白名单内文档应当打开：%+v", got)
 	}
-	if len(opened) != 1 || compareKey(opened[0]) != compareKey(doc) {
+	if len(opened) != 1 || compareKey(opened[0]) != compareKey(canonicalizeDir(doc)) {
 		t.Fatalf("opener 收到 %v", opened)
 	}
 	if got := svc.OpenPath(OpenPathRequest{Target: doc, Reveal: true}); !got.OK || got.Action != "reveal" {

@@ -108,9 +108,10 @@ func TestResolveExistingPrefix(t *testing.T) {
 		t.Fatalf("应解析到根外：%q，期望 %q", got, want)
 	}
 
-	// **对照：纯 Abs 会留在根内**
+	// **对照：纯 Abs 会留在根内**（这里必须做字面比较，samePath 会把
+	// 两边都解析成真实路径，反而看不出 Resolve 是否展开符号链接）
 	naive, _ := filepath.Abs(target)
-	if samePath(naive, got) {
+	if strings.EqualFold(filepath.Clean(naive), filepath.Clean(got)) {
 		t.Fatal("解析结果不该与纯 Abs 相同")
 	}
 }
@@ -359,9 +360,15 @@ func TestPathResolveNonexistentTargetEndToEnd(t *testing.T) {
 }
 
 // samePath 比较两个路径是否指向同一个位置（平台无关）。
+//
+// 两边都解析到真实路径再比：Windows 的 `t.TempDir()` 可能返回 8.3 短名
+// （`C:\Users\RUNNER~1\...`），而 `Resolve` 返回长名；直接字符串比较会在
+// 这类环境里误报。`ResolveAbsolute` 对不存在的末段也会解析已存在的前缀。
 func samePath(a, b string) bool {
+	a = ResolveAbsolute(filepath.Clean(a))
+	b = ResolveAbsolute(filepath.Clean(b))
 	if runtime.GOOS == "windows" {
-		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+		return strings.EqualFold(a, b)
 	}
-	return filepath.Clean(a) == filepath.Clean(b)
+	return a == b
 }

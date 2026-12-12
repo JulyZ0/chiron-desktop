@@ -750,10 +750,29 @@ func (s *WriteScheduler) TryAcquire(request AcquireRequest) (func(), int, error)
 	return nil, 0, fmt.Errorf("%s", reason)
 }
 
-// fillRoot 给空的 claim 补上调度器的工作区根。
+// fillRoot 给空的 claim 补上调度器的工作区根，并把根与路径解析成真实路径。
+//
+// 冲突检测（WithinPath）是字符串前缀比较。调用方可能传 8.3 短名
+// （`C:\Users\RUNNER~1\...`）或符号链接形式的路径；不先展开的话，
+// 同一个文件的两种写法会被当成两个位置，冲突检测会漏判。
 func (s *WriteScheduler) fillRoot(paths WritePathSet) WritePathSet {
 	if paths.WorkspaceRoot == "" {
 		paths.WorkspaceRoot = s.root
+	} else {
+		paths.WorkspaceRoot = resolveForClaim(paths.WorkspaceRoot)
+	}
+	if len(paths.Paths) > 0 {
+		resolved := make([]string, len(paths.Paths))
+		for index, path := range paths.Paths {
+			if path == "" {
+				continue
+			}
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(paths.WorkspaceRoot, path)
+			}
+			resolved[index] = resolveForClaim(path)
+		}
+		paths.Paths = resolved
 	}
 	return paths
 }

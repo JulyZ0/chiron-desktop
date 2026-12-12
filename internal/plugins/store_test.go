@@ -80,7 +80,13 @@ func TestPluginDataDir(t *testing.T) {
 	// 环境变量优先
 	dir := t.TempDir()
 	t.Setenv(PluginDataDirEnv, dir)
-	if got := PluginDataDir(); got != dir && !strings.HasPrefix(got, dir) {
+	// 产品会把环境变量解析成真实路径（展开 8.3 短名 / 符号链接），
+	// Windows 的 t.TempDir() 可能返回短名，比较时先对齐。
+	resolvedDir := dir
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		resolvedDir = resolved
+	}
+	if got := PluginDataDir(); got != dir && got != resolvedDir {
 		t.Fatalf("应用环境变量：%q", got)
 	}
 

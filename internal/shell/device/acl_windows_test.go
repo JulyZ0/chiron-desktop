@@ -81,7 +81,10 @@ func TestDecodeConsoleOEM(t *testing.T) {
 	// 「张三」在 CP936 下的字节；OEM 代码页是 936 时断言精确结果。
 	const sample = "张三"
 	encoded := encodeConsoleOEM(sample)
-	if len(encoded) == 0 {
+	// 采样字符在非 936 的 OEM 代码页（如英文 runner 的 CP437）会被编码成
+	// `?`。这时没有可验证的 OEM 往返语义，跳过；但解码器本身坏掉时
+	// encoded 仍是 GBK 字节，不会命中这个分支。
+	if len(encoded) == 0 || strings.ContainsRune(string(encoded), '?') {
 		t.Skip("当前 OEM 代码页无法表示该字符串")
 	}
 	decoded := decodeConsoleOEM(encoded)
