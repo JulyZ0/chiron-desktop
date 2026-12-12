@@ -93,11 +93,10 @@ async function restartBackend(): Promise<void> {
   try {
     const result = await device.restartLocalBackend()
     if (!result.ok) {
-      message.error(
-        t('settings.engine_env_restart_failed', {
-          detail: result.message || result.reason || 'unknown',
-        }),
-      )
+      const detail = result.code
+        ? `${result.code}: ${result.message || result.reason || 'unknown'}`
+        : result.message || result.reason || 'unknown'
+      message.error(t('settings.engine_env_restart_failed', { detail }))
       return
     }
     needsRestart.value = false

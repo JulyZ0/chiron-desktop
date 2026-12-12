@@ -279,6 +279,7 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 		return map[string]any{
 			"ok":      false,
 			"reason":  "stack-failed",
+			"code":    string(CodeOf(err)),
 			"message": err.Error(),
 		}
 	}

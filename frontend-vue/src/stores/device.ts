@@ -55,7 +55,7 @@ export interface ChironDesktopHost {
   getUpdateStatus?: () => Promise<UpdateJobStatus>
   getMountDepsStatus?: () => Promise<MountDepsStatus>
   installMountDep?: (name: MountDepName) => Promise<MountDepInstallResult>
-  restartLocalBackend?: () => Promise<{ ok: boolean; reason?: string; message?: string }>
+  restartLocalBackend?: () => Promise<{ ok: boolean; code?: string; reason?: string; message?: string }>
 
   restartComponent?: (name: string) => Promise<{ ok: boolean; reason?: string; message?: string }>
 
@@ -637,14 +637,16 @@ export const useDeviceStore = defineStore('device', () => {
     }
   }
 
-  async function restartLocalBackend(): Promise<{ ok: boolean; reason?: string; message?: string }> {
+  async function restartLocalBackend(): Promise<{ ok: boolean; code?: string; reason?: string; message?: string }> {
     const host = desktopHost()
     if (!host || typeof host.restartLocalBackend !== 'function') {
       return { ok: false, reason: 'unsupported', message: 'desktop shell does not expose restartLocalBackend' }
     }
     try {
       const result = await host.restartLocalBackend()
-      if (result && typeof result === 'object') return result as { ok: boolean }
+      if (result && typeof result === 'object') {
+        return result as { ok: boolean; code?: string; reason?: string; message?: string }
+      }
       return { ok: true }
     } catch (err) {
       return { ok: false, reason: 'restart-failed', message: (err as Error)?.message || String(err) }

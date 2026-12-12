@@ -58,6 +58,7 @@ migrations/   只含 sql/ 与 head.txt（26 个 .sql + head.txt），不含 Alem
 pg/           内置 PostgreSQL 二进制（四件套 + share/lib）
 redis/        redis-server.exe
 zcode-plugins/ 插件
+binaries.lock.json  随包 PG/Redis 的 SHA256 契约，启动前校验
 ```
 
 **不含**：`python-engine`、`python-runtime`、`uv`、`desktop-local`、`pageindex-service`。
@@ -86,4 +87,4 @@ zcode-plugins/ 插件
 | 安装包无法在 CI 里产出 | 需要 PostgreSQL 二进制（约 53 MB）与 Redis 二进制，都不进仓库。`release.yml` 只产出 exe；安装包需在有资源的环境构建后手工上传 |
 | 真实模型未验证 | 迁移期间没有可用的 provider endpoint/key，所以"多轮对话/审批/中断/steer 在真实模型下"的端到端没有实测过 |
 | 知识库检索依赖 runtime-python | `-GoOnly` 包里不可用，属于设计取舍 |
-| 追踪 service 名仍是 `python-engine` | 改名需要同步看板/告警，不能单独发 |
+| 追踪 service 名已改名 | 从 `python-engine` 改为 `chiron-desktop`；按 `service.name` 过滤的看板/告警需同步 |

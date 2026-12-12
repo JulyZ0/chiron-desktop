@@ -139,8 +139,12 @@ func (b *backendBootstrap) recordFailure(stage, detail string) {
 func describeBackendFailure(result map[string]any) string {
 	reason, _ := result["reason"].(string)
 	message, _ := result["message"].(string)
+	code, _ := result["code"].(string)
 	if reason == "" && message == "" {
 		return fmt.Sprintf("%v", result)
+	}
+	if code != "" {
+		return code + ": " + message
 	}
 	return reason + ": " + message
 }

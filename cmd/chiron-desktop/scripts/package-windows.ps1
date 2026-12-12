@@ -159,6 +159,27 @@ if ($GoOnly) {
 }
 Sync-Tree $RedisDir (Join-Path $res 'redis')
 
+# 二进制契约：记录随包 PG/Redis 的 SHA256 与大小，运行时启动前校验。
+# 清单必须与 internal/shell/stack 的校验范围一致（PG 四件套 + Redis 两件）。
+$lockFiles = @(
+    'pg/bin/initdb.exe', 'pg/bin/postgres.exe', 'pg/bin/pg_ctl.exe', 'pg/bin/pg_isready.exe',
+    'redis/redis-server.exe', 'redis/redis-cli.exe'
+) | Where-Object { Test-Path (Join-Path $res $_) }
+if (-not $lockFiles) { Fail '二进制契约：resources 下没有可记录的 PG/Redis 文件' }
+$lock = [ordered]@{ version = 1; files = [ordered]@{} }
+foreach ($rel in $lockFiles) {
+    $path = Join-Path $res $rel
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+    $lock.files[$rel.Replace('\', '/')] = [ordered]@{
+        sha256 = $hash
+        size   = (Get-Item -LiteralPath $path).Length
+    }
+}
+$lockJson = $lock | ConvertTo-Json -Depth 4
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText((Join-Path $res 'binaries.lock.json'), $lockJson, $utf8NoBom)
+Write-Host "[package] 二进制契约：记录 $($lockFiles.Count) 个文件" -ForegroundColor Green
+
 # 按需下载清单（P7-5 之后安装包不带 Python 运行时，用清单换取体积）
 # 设置 CHIRON_RUNTIME_PYTHON_MANIFEST=<runtime-python.json> 即会打进 resources。
 if ($env:CHIRON_RUNTIME_PYTHON_MANIFEST) {

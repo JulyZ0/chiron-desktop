@@ -96,11 +96,16 @@ chiron-desktop.exe（Wails v3 单进程）
 | [docs/configuration.md](docs/configuration.md) | 环境变量 |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | 现象 → 原因 → 处理 |
 | [docs/roadmap.md](docs/roadmap.md) | 产品方向与代码库优化路线 |
+| [docs/performance.md](docs/performance.md) | 关键路径基准与回归门禁 |
+| [docs/platform-support.md](docs/platform-support.md) | 跨平台现状、四块工作与建议顺序 |
+| [docs/plugin-ecosystem.md](docs/plugin-ecosystem.md) | 插件/命令/技能的现状与边界 |
 | [docs/release.md](docs/release.md) | 版本号、发布步骤、产物构成 |
 | [docs/ci.md](docs/ci.md) | CI 流水线与本地等价命令 |
 | [docs/contributing.md](docs/contributing.md) | 分支、提交、代码约定 |
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
 | [SECURITY.md](SECURITY.md) | 漏洞上报与安全边界 |
+
+文档站本地预览：`cd docs && pnpm install && pnpm docs:dev`（构建用 `pnpm docs:build`）。
 
 ## 贡献
 

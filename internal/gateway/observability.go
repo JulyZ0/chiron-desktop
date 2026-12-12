@@ -379,7 +379,7 @@ func (c *TraceContext) Set(value string) func() {
 // 追踪配置的常量。对应 observability/tracing.py。
 const (
 	// DefaultTracingServiceName 是默认的服务名。
-	DefaultTracingServiceName = "python-engine"
+	DefaultTracingServiceName = "chiron-desktop"
 	// TracingInsecureEnv 是控制是否用明文连接的环境变量。
 	TracingInsecureEnv = "OTEL_EXPORTER_OTLP_INSECURE"
 	// TracingInsecureDefault 是 `insecure` 未指定时的默认值。

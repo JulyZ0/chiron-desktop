@@ -142,8 +142,9 @@ SSE 事件类型以 `frontend-vue/src/composables/useChatSse.ts` 与 `sseProject
 
 ## 8. 追踪与监控
 
-- 分布式追踪的 service 名当前仍是 `"python-engine"`（`internal/gateway/observability.go`）。
-  名字不准确，但改名会让既有看板/告警过滤条件失效——**需要和看板一起改**，不在代码里偷偷改。
+- 分布式追踪的 service 名已从 `"python-engine"` 改为 `"chiron-desktop"`
+  （`internal/gateway/observability.go`）。既有看板/告警若按 `service.name`
+  过滤，需要在升级说明里同步改名。
 - 管理面 `/performance` 的 `python_engine` 字段是对外 JSON 契约；`mode` 区分
   `engine` / `go-only`。
 

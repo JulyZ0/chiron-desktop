@@ -69,7 +69,7 @@ python scripts/check_doc_line_refs.py
 
 文档里的相对链接与 `path:line` 引用会被 `check_doc_links.py` /
 `check_doc_line_refs.py` 校验：**链接指向的文件必须存在**，行号引用不能越界。
-加了新文档记得在 [README.md](../README.md) 的索引里登记。
+加了新文档记得在 [README.md](https://github.com/JulyZ0/chiron-desktop/blob/main/README.md) 的索引里登记。
 
 ## 6. 已知坑（别再踩一遍）
 

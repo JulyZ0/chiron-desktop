@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 )
 
 // Go 原生的本地栈：PostgreSQL + Redis 由本进程直接拉起，不再经过
@@ -230,6 +232,8 @@ type managedProc struct {
 	cmd     *exec.Cmd
 	done    chan struct{}
 	waitErr error
+	// lease 是 KILL_ON_JOB_CLOSE 作业句柄：父进程崩溃时由操作系统兜底杀子进程。
+	lease *isolation.Job
 }
 
 // startManaged 启动一个隐藏窗口的子进程并开始等待。
@@ -248,6 +252,7 @@ func startManaged(ctx context.Context, name, exe string, args, env []string, dir
 		p.waitErr = cmd.Wait()
 		close(p.done)
 	}()
+	p.lease = attachKillOnCloseLease(cmd.Process.Pid)
 	return p, nil
 }
 
@@ -266,7 +271,11 @@ func (p *managedProc) Running() bool {
 
 // Stop 结束子进程：先请它自己退，超时再强杀。
 func (p *managedProc) Stop(grace time.Duration) {
-	if p == nil || p.cmd == nil || p.cmd.Process == nil {
+	if p == nil {
+		return
+	}
+	defer p.closeLease()
+	if p.cmd == nil || p.cmd.Process == nil {
 		return
 	}
 	if !p.Running() {
@@ -279,6 +288,15 @@ func (p *managedProc) Stop(grace time.Duration) {
 		_ = p.cmd.Process.Kill()
 		<-p.done
 	}
+}
+
+// closeLease 释放作业句柄。KILL_ON_JOB_CLOSE 会顺带杀掉仍在运行的子进程。
+func (p *managedProc) closeLease() {
+	if p == nil || p.lease == nil {
+		return
+	}
+	_ = p.lease.Close()
+	p.lease = nil
 }
 
 // LocalStackOptions 是启动本地栈的输入。
@@ -321,20 +339,27 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 
 	binaries, err := LocalPGBinaries(opt.ResourcesDir)
 	if err != nil {
-		return nil, err
+		return nil, stackError(CodeMissingBinaries, "local-pg-binaries", err)
 	}
 	redisBin, err := LocalRedisBinary(opt.ResourcesDir)
 	if err != nil {
-		return nil, err
+		return nil, stackError(CodeMissingBinaries, "local-redis-binary", err)
+	}
+	if err := VerifyBinaryContract(opt.ResourcesDir); err != nil {
+		if errors.Is(err, ErrBinaryLockMissing) {
+			logf("未找到 %s：跳过二进制契约校验（开发态；发布包应包含）", BinaryLockName)
+		} else {
+			return nil, err
+		}
 	}
 
 	pgData := LocalPGDataDir(opt.UserDataDir)
 	redisData := LocalRedisDataDir(opt.UserDataDir)
 	if err := os.MkdirAll(pgData, 0o755); err != nil {
-		return nil, fmt.Errorf("创建 PG 数据目录失败：%w", err)
+		return nil, stackError(CodeDataDirUnavailable, "create-pg-data-dir", err)
 	}
 	if err := os.MkdirAll(redisData, 0o755); err != nil {
-		return nil, fmt.Errorf("创建 Redis 数据目录失败：%w", err)
+		return nil, stackError(CodeDataDirUnavailable, "create-redis-data-dir", err)
 	}
 
 	stack := &nativeStack{pgData: pgData, rdData: redisData, binaries: binaries}
@@ -342,27 +367,28 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 	if !PGDataInitialized(pgData) {
 		logf("初始化 PostgreSQL 数据目录：%s", pgData)
 		if out, initErr := runCapture(ctx, binaries.Initdb, BuildInitdbArgs(pgData), 5*time.Minute); initErr != nil {
-			return nil, fmt.Errorf("initdb 失败：%w\n%s", initErr, tailText(out, 2000))
+			return nil, stackError(CodeInitDBFailed, "initdb",
+				fmt.Errorf("initdb 失败：%w\n%s", initErr, tailText(out, 2000)))
 		}
 	}
 
 	pgPort, err := PickFreePort()
 	if err != nil {
-		return nil, fmt.Errorf("分配 PG 端口失败：%w", err)
+		return nil, stackError(CodePortUnavailable, "pick-pg-port", err)
 	}
 	logf("启动 PostgreSQL（端口 %d）", pgPort)
 	pgProc, err := startManaged(ctx, "postgres", binaries.Postgres, BuildPostgresArgs(pgData, pgPort), nil, binaries.Dir)
 	if err != nil {
-		return nil, err
+		return nil, stackError(CodePGSpawnFailed, "start-postgres", err)
 	}
 	stack.pg = pgProc
 	if err := WaitTCPReady(ctx, "127.0.0.1:"+strconv.Itoa(pgPort), LocalPGReadyTimeout); err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, err
+		return nil, stackError(CodePGStartTimeout, "wait-postgres-tcp", err)
 	}
 	if err := ensurePGDatabase(ctx, pgPort, LocalPGDatabase); err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, err
+		return nil, stackError(CodePGConnectFailed, "ensure-database", err)
 	}
 
 	// 迁移：静态 SQL 由 scripts/gen_migration_sql.py 在构建期生成。
@@ -377,7 +403,7 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 			applied, applyErr := ApplyMigrations(ctx, BuildPGDSN(pgPort, LocalPGDatabase), files, head)
 			if applyErr != nil {
 				stack.Stop(5 * time.Second)
-				return nil, applyErr
+				return nil, stackError(CodeMigrationFailed, "apply-migrations", applyErr)
 			}
 			logf("迁移完成：%s → %s，执行 %d 个（跳过 %d 个，%dms）",
 				applied.From, applied.To, len(applied.Applied), len(applied.Skipped), applied.ElapsedMS)
@@ -396,23 +422,23 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 	redisPort, err := PickFreePort()
 	if err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, fmt.Errorf("分配 Redis 端口失败：%w", err)
+		return nil, stackError(CodePortUnavailable, "pick-redis-port", err)
 	}
 	confPath := filepath.Join(redisData, "redis.conf")
 	if err := os.WriteFile(confPath, []byte(RedisConf(redisPort)), 0o644); err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, fmt.Errorf("写 Redis 配置失败：%w", err)
+		return nil, stackError(CodeRedisConfigFailed, "write-redis-conf", err)
 	}
 	logf("启动 Redis（端口 %d）", redisPort)
 	redisProc, err := startManaged(ctx, "redis", redisBin.Path, BuildRedisArgs(), nil, redisData)
 	if err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, err
+		return nil, stackError(CodeRedisSpawnFailed, "start-redis", err)
 	}
 	stack.redis = redisProc
 	if err := waitRedisReady(ctx, redisPort, LocalRedisReadyTimeout); err != nil {
 		stack.Stop(5 * time.Second)
-		return nil, err
+		return nil, stackError(CodeRedisStartTimeout, "wait-redis-ping", err)
 	}
 
 	stack.info = LauncherInfo{
