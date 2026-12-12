@@ -188,32 +188,9 @@ func main() {
 	defer eventHub.Close()
 
 	var pythonClient *engine.PythonClient
-	if cfg.PythonEngineAddress != "" {
-		var addrs []string
-		for _, a := range strings.Split(cfg.PythonEngineAddress, ",") {
-			a = strings.TrimSpace(a)
-			if a != "" {
-				if !strings.HasPrefix(a, "http://") && !strings.HasPrefix(a, "https://") {
-					a = "http://" + a
-				}
-				addrs = append(addrs, a)
-			}
-		}
-		if len(addrs) > 0 {
-			pythonClient = engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout, addrs...)
-			pythonClient.SetInternalToken(cfg.InternalToken)
-			if cfg.InternalToken == "" {
-				fatalExit("FATAL: INTERNAL_TOKEN not set but python engine is configured — refusing to start " +
-					"(set INTERNAL_TOKEN env var or remove PYTHON_ENGINE_ADDRESS)")
-			}
-			if db.Redis != nil {
-				engine.StartEngineDiscovery(lifecycleCtx, db.Redis, pythonClient)
-			}
-			slog.Info("python engine configured", "addresses", addrs)
-		}
-	} else {
-		slog.Warn("no python engine address configured — agent/graph/skill will be unavailable")
-	}
+	// Python 引擎已移除：不再按 PYTHON_ENGINE_ADDRESS 构造客户端，也不再启动发现。
+	// 保留一个空客户端只是为了满足既有 handler 的 nil-check 与统计接口。
+	pythonClient = engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout)
 
 	var sessionMgr *session.Manager
 	var router http.Handler
@@ -232,7 +209,7 @@ func main() {
 	slog.Info("session manager initialized")
 
 	api.StartBlacklistCleaner(lifecycleCtx)
-	api.StartRetentionCleaner(lifecycleCtx, pythonClient)
+	api.StartRetentionCleaner(lifecycleCtx)
 	api.StartMonitorRollup(lifecycleCtx)
 	api.StartBlacklistPubSub(lifecycleCtx)
 	api.StartAgentCancelSubscriber(lifecycleCtx)
@@ -244,7 +221,7 @@ func main() {
 
 	api.StartSessionMapReconciler(lifecycleCtx)
 
-	api.StartCheckpointGcScheduler(lifecycleCtx, pythonClient)
+	api.StartCheckpointGcScheduler(lifecycleCtx)
 
 	if db.GlobalDBManager != nil {
 		db.GlobalDBManager.SetTuneInterval(5 * time.Minute)

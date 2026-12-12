@@ -38,6 +38,36 @@ const sweeping = ref(false)
 
 const credentialDisabled = computed(() => workspaceMode.value !== 'shadow')
 
+// 后端（Python 引擎）在部分版本/异常情况下可能返回缺字段或 items: null 的
+// 影子列表；这里统一归一化，避免模板在渲染期读 undefined.length 白屏。
+function normalizeUsageList(raw: ShadowUsageList | null | undefined): ShadowUsageList {
+  const items = Array.isArray(raw?.items)
+    ? raw.items
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => {
+          const changes = Number(item.changes)
+          return {
+            ...item,
+            size_bytes: Number(item.size_bytes) || 0,
+            changes: item.changes == null || !Number.isFinite(changes) ? -1 : changes,
+            updated_at: Number(item.updated_at) || 0,
+            busy: Boolean(item.busy),
+          }
+        })
+    : []
+  return {
+    root: raw?.root || '',
+    volume: raw?.volume || {},
+    quota_bytes: Number(raw?.quota_bytes) || 0,
+    global_quota_bytes: Number(raw?.global_quota_bytes) || 0,
+    ttl_seconds: Number(raw?.ttl_seconds) || 0,
+    total_bytes: Number(raw?.total_bytes) || 0,
+    items,
+  }
+}
+
+const usageItems = computed(() => usage.value?.items ?? [])
+
 const usageColumns = computed(() => [
   { key: 'project', title: t('settings.shadow_usage_col_project'), dataIndex: 'project_id' },
   { key: 'size', title: t('settings.shadow_usage_col_size'), width: 110 },
@@ -71,7 +101,7 @@ const volumeSummary = computed(() => {
 async function loadUsage() {
   usageLoading.value = true
   try {
-    usage.value = await withLocalAuth(() => listShadows())
+    usage.value = normalizeUsageList(await withLocalAuth(() => listShadows()))
   } catch {
     usage.value = null
   } finally {
@@ -86,8 +116,8 @@ async function sweep() {
     const result = await withLocalAuth(() => sweepShadows())
     message.success(
       t('settings.shadow_sweep_done', {
-        count: result.removed.length,
-        size: formatBytes(result.freed_bytes),
+        count: Array.isArray(result?.removed) ? result.removed.length : 0,
+        size: formatBytes(result?.freed_bytes),
       }),
     )
     await loadUsage()
@@ -113,11 +143,12 @@ function apply(data: {
   credential_policy: CredentialPolicy
   git_network?: GitNetworkPolicy
   shadow_root?: string
-}) {
-  workspaceMode.value = data.workspace_mode
-  networkPolicy.value = data.network_policy
+} | null | undefined) {
+  if (!data) return
+  workspaceMode.value = data.workspace_mode || 'none'
+  networkPolicy.value = data.network_policy || 'default'
   gitNetwork.value = data.git_network ?? 'allow'
-  credentialPolicy.value = data.credential_policy
+  credentialPolicy.value = data.credential_policy || 'standard'
   shadowRoot.value = data.shadow_root || ''
 }
 
@@ -127,9 +158,9 @@ async function checkRoot() {
   configError.value = ''
   try {
     const result = await withLocalAuth(() => checkShadowRoot(shadowRoot.value))
-    if (!result.ok) {
+    if (!result?.ok) {
       volume.value = null
-      configError.value = result.error || t('settings.shadow_root_invalid')
+      configError.value = result?.error || t('settings.shadow_root_invalid')
       return
     }
     volume.value = result.volume || null
@@ -307,17 +338,17 @@ onMounted(load)
             {{ t('settings.shadow_usage_total', {
               used: formatBytes(usage.total_bytes),
               quota: formatBytes(usage.quota_bytes),
-              count: usage.items.length,
+              count: usageItems.length,
               ttl: Math.round(usage.ttl_seconds / 86400),
             }) }}
           </p>
           <a-table
-            v-if="usage && usage.items.length"
+            v-if="usageItems.length"
             size="small"
             :pagination="false"
             :row-key="(row: ShadowUsageList['items'][number]) => row.project_id"
             :columns="usageColumns"
-            :data-source="usage.items"
+            :data-source="usageItems"
           >
             <template #bodyCell="{ column, record }">
               <template v-if="column.key === 'project'">

@@ -21,46 +21,20 @@ func TestAllowNoEngine(t *testing.T) {
 	}
 }
 
-func TestBuildPythonClientRequiresAddressByDefault(t *testing.T) {
-	t.Setenv(AllowNoEngineEnv, "")
-	client, err := buildPythonClientForTest(t, config.Config{})
-	if err == nil {
-		t.Fatalf("默认应当拒绝无引擎启动：%v", client)
-	}
-	// 错误文案要给出可执行的出路（而不是只说"不能"）。
-	if !containsText(err.Error(), "CHIRON_ALLOW_NO_ENGINE") {
-		t.Fatalf("错误应当提示开关名：%v", err)
-	}
-}
-
-func TestBuildPythonClientAllowsNilWhenGated(t *testing.T) {
-	t.Setenv(AllowNoEngineEnv, "1")
-	client, err := buildPythonClientForTest(t, config.Config{})
-	if err != nil {
-		t.Fatalf("开关打开时不该报错：%v", err)
-	}
-	if client != nil {
-		t.Fatalf("无地址时应当返回 nil client：%v", client)
-	}
-}
-
-func TestBuildPythonClientRejectsUnparsableAddress(t *testing.T) {
-	t.Setenv(AllowNoEngineEnv, "1")
-	// 有地址但全是空白 → 解析不出地址 → 仍然报错（拼错了不该静默降级）。
-	_, err := buildPythonClientForTest(t, config.Config{PythonEngineAddress: " , , "})
-	if err == nil {
-		t.Fatal("地址无法解析时应当报错")
-	}
-}
-
-func TestBuildPythonClientRequiresTokenWhenAddressSet(t *testing.T) {
-	t.Setenv(AllowNoEngineEnv, "1")
-	_, err := buildPythonClientForTest(t, config.Config{PythonEngineAddress: "http://127.0.0.1:1234"})
-	if err == nil {
-		t.Fatal("配了地址却没 token 应当报错")
-	}
-	if !containsText(err.Error(), "INTERNAL_TOKEN") {
-		t.Fatalf("错误应当点名 token：%v", err)
+func TestBuildPythonClientIsGoOnly(t *testing.T) {
+	// Python 引擎已移除：不再校验地址、token 或可解析性，统一返回空客户端。
+	for _, cfg := range []config.Config{
+		{},
+		{PythonEngineAddress: " , , "},
+		{PythonEngineAddress: "http://127.0.0.1:1234"},
+	} {
+		client, err := buildPythonClientForTest(t, cfg)
+		if err != nil {
+			t.Fatalf("引擎已移除，不应再报错：%v", err)
+		}
+		if client == nil {
+			t.Fatal("应返回空客户端以兼容既有 nil-check")
+		}
 	}
 }
 

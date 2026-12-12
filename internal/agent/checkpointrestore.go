@@ -214,6 +214,76 @@ func RestorePlainDirectory(opts PlainRestoreOptions) PlainRestoreResult {
 	return result
 }
 
+// PreviewPlainRestore 与 RestorePlainDirectory 走同一套分类，但**不落盘**：
+// 给检查点预演（diff 预览）用。`Deleted` 表示"若允许删除，这些文件会被删"。
+func PreviewPlainRestore(opts PlainRestoreOptions) PlainRestoreResult {
+	result := PlainRestoreResult{}
+	root := strings.TrimSpace(opts.Root)
+	if root == "" {
+		result.Failed = append(result.Failed, PlainRestoreFailure{Path: ".", Error: "empty root"})
+		return result
+	}
+
+	protected := opts.ProtectedGlobs
+	if len(protected) == 0 {
+		protected = ProtectedGlobs
+	}
+
+	target := make(map[string]string, len(opts.Manifest))
+	for path, digest := range opts.Manifest {
+		normalized := NormalizeCheckpointPath(path)
+		if normalized == "" || digest == "" {
+			continue
+		}
+		target[normalized] = digest
+	}
+
+	current, protectedSeen := plainManifest(root, protected)
+	wanted := make(map[string]struct{}, len(opts.Paths))
+	for _, path := range opts.Paths {
+		if normalized := NormalizeCheckpointPath(path); normalized != "" {
+			wanted[normalized] = struct{}{}
+		}
+	}
+	filter := func(path string) bool {
+		if len(wanted) == 0 {
+			return true
+		}
+		_, ok := wanted[path]
+		return ok
+	}
+
+	result.Deleted = make([]string, 0)
+	for path := range current {
+		if _, exists := target[path]; exists || !filter(path) {
+			continue
+		}
+		result.Deleted = append(result.Deleted, path)
+	}
+	for path := range protectedSeen {
+		if _, exists := target[path]; exists {
+			continue
+		}
+		result.ProtectedRemoved = append(result.ProtectedRemoved, path)
+	}
+	sort.Strings(result.Deleted)
+	sort.Strings(result.ProtectedRemoved)
+
+	for path, digest := range target {
+		if !filter(path) || current[path] == digest {
+			continue
+		}
+		if _, ok := current[path]; ok {
+			result.Written = append(result.Written, path)
+		} else {
+			result.Added = append(result.Added, path)
+		}
+	}
+	sort.Strings(result.Written)
+	sort.Strings(result.Added)
+	return result
+}
+
 // plainManifest 扫工作区算出 rel → sha256。
 //
 // 跳过：受保护路径、`.git` 目录内部、以及**超过上限的文件**（避免为了

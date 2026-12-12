@@ -287,13 +287,13 @@ func registerProxyRoutes(
 	mux.Handle("POST /v1/memory/conflicts/{conflict_id}/resolve", authMW(rlMW(memP(pathParamNamed("/v1/memory/conflicts", "conflict_id", "/resolve")))))
 	mux.Handle("DELETE /v1/memory/conflicts/{conflict_id}", authMW(rlMW(memP(pathParamNamed("/v1/memory/conflicts", "conflict_id", "")))))
 
-	mux.Handle("POST /v1/checkpoints/{cid}/restore", authMW(rlMW(http.HandlerFunc(CheckpointRestoreHandler(pythonClient)))))
+	mux.Handle("POST /v1/checkpoints/{cid}/restore", authMW(rlMW(http.HandlerFunc(CheckpointRestoreHandler()))))
 	mux.Handle("POST /v1/checkpoints/{cid}/preflight", authMW(rlMW(http.HandlerFunc(CheckpointPreflightHandler()))))
 
-	mux.Handle("POST /v1/checkpoints/{cid}/diff", authMW(rlMW(http.HandlerFunc(CheckpointDiffHandler(pythonClient)))))
+	mux.Handle("POST /v1/checkpoints/{cid}/diff", authMW(rlMW(http.HandlerFunc(CheckpointDiffHandler()))))
 
-	mux.Handle("POST /v1/checkpoints/{cid}/index", authMW(rlMW(http.HandlerFunc(CheckpointIndexHandler(pythonClient)))))
-	mux.Handle("GET /v1/checkpoints/{cid}/index-patch/{sha}", authMW(rlMW(http.HandlerFunc(CheckpointIndexPatchHandler(pythonClient)))))
+	mux.Handle("POST /v1/checkpoints/{cid}/index", authMW(rlMW(http.HandlerFunc(CheckpointIndexHandler()))))
+	mux.Handle("GET /v1/checkpoints/{cid}/index-patch/{sha}", authMW(rlMW(http.HandlerFunc(CheckpointIndexPatchHandler()))))
 }
 
 // proxyFailureStatus 把代理失败映射成"可判断的状态码"。

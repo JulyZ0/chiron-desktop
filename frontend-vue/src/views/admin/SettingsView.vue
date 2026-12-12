@@ -259,8 +259,7 @@ const sectionDirty = computed(() => ({
   mail: !equal(mail.value, mailBaseline.value),
 }))
 
-const engineDirty = ref(false)
-const hasUnsaved = computed(() => Object.values(sectionDirty.value).some(Boolean) || engineDirty.value)
+const hasUnsaved = computed(() => Object.values(sectionDirty.value).some(Boolean))
 useUnsavedChangesGuard(hasUnsaved)
 
 function tabDirty(tab: SettingsTabKey): boolean {
@@ -270,7 +269,7 @@ function tabDirty(tab: SettingsTabKey): boolean {
     case 'models':
       return sectionDirty.value.apiKey || sectionDirty.value.modelRate || sectionDirty.value.quota
     case 'runtime':
-      return sectionDirty.value.agent || engineDirty.value
+      return sectionDirty.value.agent
     case 'mail':
       return sectionDirty.value.mail
     case 'data':
@@ -521,7 +520,6 @@ function discard(section: keyof typeof sectionDirty.value): void {
               :state="{ ready: loadedTabs.has(tab.key), dirty: sectionDirty.agent, saving: saving.agent }"
               @save="saveAgent"
               @discard="discard('agent')"
-              @engine-dirty-change="engineDirty = $event"
             />
             <MailPanel
               v-else-if="tab.key === 'mail'"

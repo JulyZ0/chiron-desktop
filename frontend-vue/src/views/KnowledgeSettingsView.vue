@@ -25,14 +25,14 @@ const provider = ref<ProviderName>('selfhosted')
 const cloudKey = ref('')
 const verifyResult = ref<{ ok: boolean; detail: string } | null>(null)
 
-const selfhosted = computed(() => settings.value?.providers.find(p => p.name === 'selfhosted'))
-const cloud = computed(() => settings.value?.providers.find(p => p.name === 'cloud'))
+const selfhosted = computed(() => settings.value?.providers?.find(p => p.name === 'selfhosted'))
+const cloud = computed(() => settings.value?.providers?.find(p => p.name === 'cloud'))
 const cloudConfigured = computed(() => settings.value?.cloud_key_configured ?? false)
 const serviceUrl = computed(() => settings.value?.service_url || '')
 const providerProblem = computed(() => {
   const active = settings.value?.provider
   if (!active) return ''
-  const option = settings.value?.providers.find(p => p.name === active)
+  const option = settings.value?.providers?.find(p => p.name === active)
   if (!option || option.available) return ''
   return option.detail || ''
 })

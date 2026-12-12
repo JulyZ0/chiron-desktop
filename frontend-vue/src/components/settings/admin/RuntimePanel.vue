@@ -2,7 +2,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Form, FormItem, InputNumber, Select, Switch, Row, Col } from 'ant-design-vue'
-import EngineEnvPanel from '../EngineEnvPanel.vue'
 import SettingsSection from './SettingsSection.vue'
 import type { AgentSettingsModel, SettingsSectionState } from './types'
 
@@ -13,10 +12,9 @@ defineProps<{
   isDesktop: boolean
 }>()
 
-const emit = defineEmits<{
+defineEmits<{
   save: []
   discard: []
-  'engine-dirty-change': [value: boolean]
 }>()
 
 const model = defineModel<AgentSettingsModel>({ required: true })
@@ -144,17 +142,6 @@ const narrationOptions = computed(() => [
         </Row>
       </Form>
     </SettingsSection>
-
-    <section
-      v-if="isDesktop"
-      class="engine-section"
-      data-test="engine-env-section"
-    >
-      <header class="engine-section-header">
-        <h2>{{ $t('settings.engine_env_title') }}</h2>
-      </header>
-      <EngineEnvPanel @dirty-change="(value: boolean) => emit('engine-dirty-change', value)" />
-    </section>
   </div>
 </template>
 
@@ -172,28 +159,4 @@ const narrationOptions = computed(() => [
   line-height: var(--lh-normal);
 }
 
-.engine-section {
-  padding: var(--space-5);
-  background: var(--bg-card);
-  border: var(--hairline-width) solid var(--border-card);
-  border-radius: var(--sig-radius-card, var(--radius-lg));
-  box-shadow: var(--shadow-sm);
-}
-
-.engine-section-header {
-  margin-block-end: var(--space-4);
-}
-
-.engine-section-header h2 {
-  margin: 0;
-  color: var(--text-primary);
-  font-size: var(--fs-md);
-  font-weight: var(--fw-semibold);
-}
-
-@media (max-width: 576px) {
-  .engine-section {
-    padding: var(--space-4);
-  }
-}
 </style>

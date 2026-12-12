@@ -153,37 +153,34 @@ export async function getStorage(): Promise<StorageConfig> {
   return data.data
 }
 
-export interface EngineInstance {
-  id: string
-  url: string
-  version?: string
-  last_seen?: string
-  started_at?: number
-  active_tasks: number
-  cpu_percent: number
-  memory_mb: number
-}
-
-export async function getEngines(): Promise<EngineInstance[]> {
-  const { data } = await api.get('/v1/admin/engines')
-  return data.data?.instances ?? []
-}
-
-
 export async function getMonitorOverview(window: MonitorWindow = '15m'): Promise<MonitorOverview> {
   const { data } = await api.get('/v1/admin/monitor/overview', { params: { window } })
-  return data.data
+  const body = data?.data
+  if (!body || typeof body !== 'object') {
+    // 后端在无权限或依赖不可用时可能不返回 data；抛明确错误，避免视图读取
+    // undefined.generated_at 之类的 TypeError。
+    throw new Error('monitor overview unavailable')
+  }
+  return body as MonitorOverview
 }
 
 export async function getMonitorHistory(hours = 24): Promise<MonitorHistory> {
   const { data } = await api.get('/v1/admin/monitor/history', { params: { hours } })
-  return data.data
+  const body = data?.data
+  if (!body || typeof body !== 'object') {
+    throw new Error('monitor history unavailable')
+  }
+  return body as MonitorHistory
 }
 
 
 export async function getRetention(): Promise<AdminRetentionInfo> {
   const { data } = await api.get('/v1/admin/retention')
-  return data.data
+  const body = data?.data
+  if (!body || typeof body !== 'object') {
+    throw new Error('retention info unavailable')
+  }
+  return body as AdminRetentionInfo
 }
 
 

@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"sync/atomic"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const (
@@ -236,23 +236,22 @@ func retentionGcRoots(ctx context.Context) []string {
 	return roots
 }
 
-func runCheckpointRetention(ctx context.Context, python *engine.PythonClient, days int) checkpointGcStats {
+func runCheckpointRetention(ctx context.Context, days int) checkpointGcStats {
 	stats := checkpointGcStats{RetentionDays: days, DryRun: false}
-	if python == nil {
-		stats.Error = "python engine 未配置"
-		return stats
-	}
 	roots := retentionGcRoots(ctx)
 	stats.Roots = len(roots)
-	payload := map[string]interface{}{
-		"roots":          roots,
-		"retention_days": days,
-		"dry_run":        false,
-		"prune_refs":     true,
-	}
-	var result map[string]interface{}
-	if err := python.PostJSON(ctx, "/v1/internal/checkpoints/gc", payload, &result); err != nil {
-		stats.Error = err.Error()
+	dryRun := false
+	result, status, msg := CheckpointGcLocal(ctx, checkpointGcRequest{
+		Roots:         roots,
+		RetentionDays: days,
+		DryRun:        &dryRun,
+		PruneRefs:     true,
+	})
+	if status != http.StatusOK || result == nil {
+		if msg == "" {
+			msg = fmt.Sprintf("checkpoint gc failed (status %d)", status)
+		}
+		stats.Error = msg
 		return stats
 	}
 	stats.Deleted = int64(intOf(result["deleted"]))
@@ -278,8 +277,6 @@ type retentionRunStats struct {
 
 var lastRetentionRun atomic.Pointer[retentionRunStats]
 
-var retentionPythonClient atomic.Pointer[engine.PythonClient]
-
 func runRetentionCycle(ctx context.Context, cfg retentionConfig, dryRun bool) retentionRunStats {
 	cfg = cfg.normalize()
 	started := time.Now()
@@ -302,12 +299,11 @@ func runRetentionCycle(ctx context.Context, cfg retentionConfig, dryRun bool) re
 	shares := runRetentionPurge(cctx, conversationSharesRetentionTable(), "conversation_shares",
 		shareCutoff, retentionBatchLimit, dryRun)
 
-	python := retentionPythonClient.Load()
 	var cpStats checkpointGcStats
 	if dryRun {
-		cpStats = runCheckpointRetentionDryRun(cctx, python, cfg.CheckpointDays)
+		cpStats = runCheckpointRetentionDryRun(cctx, cfg.CheckpointDays)
 	} else {
-		cpStats = runCheckpointRetention(cctx, python, cfg.CheckpointDays)
+		cpStats = runCheckpointRetention(cctx, cfg.CheckpointDays)
 	}
 
 	out.Tasks = append(out.Tasks, usage, shares)
@@ -330,22 +326,21 @@ func runRetentionCycle(ctx context.Context, cfg retentionConfig, dryRun bool) re
 	return out
 }
 
-func runCheckpointRetentionDryRun(ctx context.Context, python *engine.PythonClient, days int) checkpointGcStats {
+func runCheckpointRetentionDryRun(ctx context.Context, days int) checkpointGcStats {
 	stats := checkpointGcStats{RetentionDays: days, DryRun: true}
-	if python == nil {
-		stats.Error = "python engine 未配置"
-		return stats
-	}
 	roots := retentionGcRoots(ctx)
 	stats.Roots = len(roots)
-	payload := map[string]interface{}{
-		"roots":          roots,
-		"retention_days": days,
-		"dry_run":        true,
-	}
-	var result map[string]interface{}
-	if err := python.PostJSON(ctx, "/v1/internal/checkpoints/gc", payload, &result); err != nil {
-		stats.Error = err.Error()
+	dryRun := true
+	result, status, msg := CheckpointGcLocal(ctx, checkpointGcRequest{
+		Roots:         roots,
+		RetentionDays: days,
+		DryRun:        &dryRun,
+	})
+	if status != http.StatusOK || result == nil {
+		if msg == "" {
+			msg = fmt.Sprintf("checkpoint gc failed (status %d)", status)
+		}
+		stats.Error = msg
 		return stats
 	}
 	stats.Deleted = int64(intOf(result["deleted"]))
@@ -383,10 +378,7 @@ func tryAcquireRetentionLock(ctx context.Context) (release func(), ok bool) {
 	}, true
 }
 
-func StartRetentionCleaner(ctx context.Context, python *engine.PythonClient) {
-	if python != nil {
-		retentionPythonClient.Store(python)
-	}
+func StartRetentionCleaner(ctx context.Context) {
 	if db.Pool == nil {
 		slog.Debug("retention cleaner not started: postgres unavailable")
 		return

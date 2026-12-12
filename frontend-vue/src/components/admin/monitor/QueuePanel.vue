@@ -3,20 +3,16 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Card, Descriptions, DescriptionsItem, Spin, Tag } from 'ant-design-vue'
 
-import Sparkline from '@/components/admin/Sparkline.vue'
 import SectionStatus from './SectionStatus.vue'
 import { useMonitorOverview } from '@/composables/useMonitorOverview'
 import { UNKNOWN, fmtDuration, fmtNum } from './format'
 
 const { t } = useI18n()
-const { overview, loading, history } = useMonitorOverview()
+const { overview, loading } = useMonitorOverview()
 
 const queue = computed(() => overview.value?.queue ?? null)
 const runState = computed(() => queue.value?.run_state ?? null)
 const streams = computed(() => queue.value?.streams ?? [])
-
-const engineStream = computed(() => streams.value.find(s => s.name === 'engine') ?? null)
-const queueTrend = computed(() => history.value.queueDepth.slice())
 
 function oldestWait(row: { oldest_wait_seconds: number | null }): string {
   return row.oldest_wait_seconds === null ? UNKNOWN : fmtDuration(row.oldest_wait_seconds)
@@ -41,48 +37,6 @@ function oldestWait(row: { oldest_wait_seconds: number | null }): string {
         <SectionStatus :meta="queue" />
 
         <div class="kpi-grid">
-          <Card class="kpi-card">
-            <div class="kpi-card__label">
-              {{ t('admin.monitor_queue_depth') }}
-            </div>
-            <div
-              class="kpi-card__value"
-              data-test="kpi-queue-depth"
-            >
-              {{ engineStream ? fmtNum(engineStream.depth) : UNKNOWN }}
-            </div>
-            <div class="kpi-card__hint">
-              engine:tasks · XLEN
-            </div>
-          </Card>
-
-          <Card class="kpi-card">
-            <div class="kpi-card__label">
-              {{ t('admin.monitor_pending') }}
-            </div>
-            <div class="kpi-card__value">
-              {{ engineStream ? fmtNum(engineStream.pending) : UNKNOWN }}
-            </div>
-            <div class="kpi-card__hint">
-              {{ t('admin.monitor_lag') }}: {{ engineStream ? fmtNum(engineStream.lag) : UNKNOWN }}
-            </div>
-          </Card>
-
-          <Card class="kpi-card">
-            <div class="kpi-card__label">
-              {{ t('admin.monitor_oldest_wait') }}
-            </div>
-            <div
-              class="kpi-card__value"
-              data-test="kpi-oldest-wait"
-            >
-              {{ engineStream ? oldestWait(engineStream) : UNKNOWN }}
-            </div>
-            <div class="kpi-card__hint">
-              XRANGE (oldest entry)
-            </div>
-          </Card>
-
           <Card class="kpi-card">
             <div class="kpi-card__label">
               {{ t('admin.monitor_active_runs') }}
@@ -122,21 +76,6 @@ function oldestWait(row: { oldest_wait_seconds: number | null }): string {
             </div>
           </Card>
         </div>
-
-        <Card
-          class="trend-card"
-          :title="t('admin.monitor_queue_trend')"
-        >
-          <Sparkline
-            :values="queueTrend"
-             :label="t('admin.monitor_queue_trend')"
-            :empty-label="t('admin.monitor_scope_note')"
-            tone="accent"
-          />
-          <div class="monitor-panel__hint">
-            {{ t('admin.monitor_scope_note') }}
-          </div>
-        </Card>
 
         <Card
           class="stream-card"

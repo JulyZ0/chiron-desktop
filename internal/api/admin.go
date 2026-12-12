@@ -87,7 +87,6 @@ func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
 
 	r.HandleFunc("GET /performance", h.GetPerformance)
 	r.HandleFunc("GET /monitor/overview", h.GetMonitorOverview)
-	r.HandleFunc("GET /engines", h.ListEngines)
 	r.HandleFunc("GET /mail", h.GetMailConfig)
 	r.HandleFunc("PUT /mail", h.SaveMailConfig)
 	r.HandleFunc("POST /mail/test", h.TestMail)

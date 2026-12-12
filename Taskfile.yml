@@ -43,13 +43,14 @@ tasks:
     desc: 生产构建，产出 {{.BIN_DIR}}/{{.APP_NAME}}.exe（嵌入 dist）
     deps: [sync-assets]
     cmds:
-      - go build -trimpath -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+      # -H windowsgui：桌面应用不分配控制台，双击启动不会弹终端窗口。
+      - go build -trimpath -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   build:release:
     desc: 发布构建（-s -w 去符号表，省约 20 MB），产物路径同 build；打安装包用这个
     deps: [sync-assets]
     cmds:
-      - go build -trimpath -ldflags="-s -w" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+      - go build -trimpath -ldflags="-H windowsgui -s -w" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   package:
     desc: 装配 Windows 安装包（内含 PG/Redis/静态 SQL）；需要 makensis 与 CHIRON_PG_PACK_DIR

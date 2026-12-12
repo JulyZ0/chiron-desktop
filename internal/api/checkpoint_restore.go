@@ -12,7 +12,6 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 func currentGitRef(ctx context.Context, root string) (string, string) {
@@ -82,12 +81,8 @@ func projectGitOperationInProgress(ctx context.Context, root string) string {
 	return ""
 }
 
-func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
+func CheckpointRestoreHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if python == nil {
-			InternalError(w, "python engine not available")
-			return
-		}
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
 			Unauthorized(w, "missing auth context")
@@ -305,7 +300,7 @@ func CheckpointRestoreHandler(python *engine.PythonClient) http.HandlerFunc {
 					_, _ = db.GlobalDBManager.Execute(context.Background(),
 						`UPDATE project_checkpoints SET applied_at = NULL WHERE id = $1`, cid)
 					rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 10*time.Minute)
-					rollbackErr := rollbackClientMirror(rollbackCtx, python, result, root)
+					rollbackErr := rollbackClientMirror(rollbackCtx, result, root)
 					rollbackCancel()
 					detail := err.Error()
 					if rollbackErr != nil {
@@ -411,7 +406,7 @@ func CheckpointPreflightHandler() http.HandlerFunc {
 	}
 }
 
-func rollbackClientMirror(ctx context.Context, python *engine.PythonClient, result map[string]interface{}, root string) error {
+func rollbackClientMirror(ctx context.Context, result map[string]interface{}, root string) error {
 	pre, _ := result["pre_restore"].(map[string]interface{})
 	if pre == nil {
 		return errors.New("no pre-restore checkpoint available")
@@ -427,8 +422,6 @@ func rollbackClientMirror(ctx context.Context, python *engine.PythonClient, resu
 	// **本地回滚**（P7-3）：两条后端都能还原了，回滚不再绕引擎。
 	// 回滚必须 `AllowDelete`（把还原时新增的文件收回）且 `SkipBackup`
 	// （否则每次回滚都再拍一张快照，无限套娃）。
-	// `python` 参数保留只为不改调用方签名。
-	_ = python
 	restore := RestoreCheckpointLocal(ctx, RestoreLocalOptions{
 		CheckpointID: id,
 		Root:         root,

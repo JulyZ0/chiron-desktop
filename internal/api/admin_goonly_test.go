@@ -24,35 +24,3 @@ func TestPythonStatsModeWithoutEngine(t *testing.T) {
 		t.Fatalf("纯 Go 模式不该编造引擎指标：%+v", stats.Python)
 	}
 }
-
-func TestMonitorEngineModeWithoutEngine(t *testing.T) {
-	handler := &AdminHandler{}
-	perf := handler.collectMonitorPerformance(context.Background(), 0, nil)
-	if perf.Engine == nil {
-		t.Fatal("应当带回 engine 段")
-	}
-	if perf.Engine.Mode != "go-only" {
-		t.Fatalf("未配置引擎应当报 go-only：%q", perf.Engine.Mode)
-	}
-	if perf.Engine.Configured {
-		t.Fatal("未配置时 configured 必须为 false")
-	}
-	// **关键**：未配置不该进错误列表，否则整块面板显示"有错误"。
-	for _, item := range perf.Errors {
-		if item.Component == "python-engine" {
-			t.Fatalf("纯 Go 模式不该报引擎错误：%+v", item)
-		}
-	}
-}
-
-func TestMonitorEngineModeUnreachable(t *testing.T) {
-	// 配了但探不到：必须是 unreachable + 进错误列表（这才是真问题）。
-	handler := &AdminHandler{}
-	perf := handler.collectMonitorPerformance(context.Background(), 0, nil)
-	// pythonClient 为 nil 的分支已在上面测过；这里只钉枚举取值合法。
-	switch perf.Engine.Mode {
-	case "go-only", "unreachable", "engine":
-	default:
-		t.Fatalf("未知 mode：%q", perf.Engine.Mode)
-	}
-}

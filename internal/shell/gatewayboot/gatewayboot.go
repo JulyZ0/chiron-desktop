@@ -275,7 +275,7 @@ func Build(opts Options) (*Gateway, error) {
 
 	// ---------- 9 个后台任务（main.go:211-230）----------
 	api.StartBlacklistCleaner(lifecycleCtx)
-	api.StartRetentionCleaner(lifecycleCtx, pythonClient)
+	api.StartRetentionCleaner(lifecycleCtx)
 	api.StartMonitorRollup(lifecycleCtx)
 	api.StartBlacklistPubSub(lifecycleCtx)
 	api.StartAgentCancelSubscriber(lifecycleCtx)
@@ -284,7 +284,7 @@ func Build(opts Options) (*Gateway, error) {
 	api.StartInteractionEventsRelay(lifecycleCtx, eventHub)
 	api.StartSessionMapFlusher(lifecycleCtx)
 	api.StartSessionMapReconciler(lifecycleCtx)
-	api.StartCheckpointGcScheduler(lifecycleCtx, pythonClient)
+	api.StartCheckpointGcScheduler(lifecycleCtx)
 
 	if db.GlobalDBManager != nil {
 		db.GlobalDBManager.SetTuneInterval(5 * time.Minute)
@@ -302,6 +302,10 @@ func Build(opts Options) (*Gateway, error) {
 // pythonClient 为 nil 时 /v1/agent/dispatch、/v1/kb/*、/v1/capabilities 等会不注册，
 // 前端拿到的是 SPA 兜底的 200 index.html，比启动失败更难查。
 func buildPythonClient(lifecycleCtx context.Context, cfg *config.Config) (*engine.PythonClient, error) {
+	// Python 引擎已移除：桌面只跑 Go 侧，不再构造/发现引擎。
+	if cfg != nil {
+		return engine.NewPythonClientWithTimeout(cfg.PythonEngineTimeout), nil
+	}
 	if strings.TrimSpace(cfg.PythonEngineAddress) == "" {
 		// **引擎可选**（P7-5 第 1 步）。
 		//
@@ -340,9 +344,6 @@ func buildPythonClient(lifecycleCtx context.Context, cfg *config.Config) (*engin
 	client.SetInternalToken(cfg.InternalToken)
 	if cfg.InternalToken == "" {
 		return nil, errors.New("PYTHON_ENGINE_ADDRESS 已配置但 INTERNAL_TOKEN 为空")
-	}
-	if db.Redis != nil {
-		engine.StartEngineDiscovery(lifecycleCtx, db.Redis, client)
 	}
 	slog.Info("python engine configured", "addresses", addrs)
 	return client, nil

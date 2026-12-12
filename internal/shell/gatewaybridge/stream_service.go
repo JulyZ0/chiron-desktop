@@ -34,13 +34,27 @@ type SSEPayload struct {
 type StreamService struct {
 	mu   sync.RWMutex
 	hub  *broadcast.Hub
-	subs map[string]chan struct{}
+	subs map[string]*streamSub
 	seq  int64
+}
+
+// streamSub 是一次订阅的停止信号。
+//
+// done 会被两个方向关闭：推送 goroutine 退出时（Hub 关了通道），以及前端调用
+// Unsubscribe 时。两边可能同时发生，所以关闭必须幂等 —— 直接 close 会 panic
+// "close of closed channel" 并带崩整个桌面进程。
+type streamSub struct {
+	done chan struct{}
+	once sync.Once
+}
+
+func (s *streamSub) stop() {
+	s.once.Do(func() { close(s.done) })
 }
 
 // NewStreamService 返回未注入 hub 的 Service。
 func NewStreamService() *StreamService {
-	return &StreamService{subs: make(map[string]chan struct{})}
+	return &StreamService{subs: make(map[string]*streamSub)}
 }
 
 // ServiceName 让 Wails 日志能认出这组。
@@ -69,16 +83,16 @@ func (s *StreamService) Subscribe(sessionID string) (string, error) {
 	subID := fmt.Sprintf("wails-%d", atomic.AddInt64(&s.seq, 1))
 	ch := hub.Subscribe(subID)
 
-	done := make(chan struct{})
+	sub := &streamSub{done: make(chan struct{})}
 	s.mu.Lock()
-	s.subs[subID] = done
+	s.subs[subID] = sub
 	s.mu.Unlock()
 
 	go func() {
-		defer close(done)
+		defer sub.stop()
 		for {
 			select {
-			case <-done:
+			case <-sub.done:
 				return
 			case ev, ok := <-ch:
 				if !ok {
@@ -104,7 +118,7 @@ func (s *StreamService) Subscribe(sessionID string) (string, error) {
 func (s *StreamService) Unsubscribe(subID string) {
 	s.mu.Lock()
 	hub := s.hub
-	done, ok := s.subs[subID]
+	sub, ok := s.subs[subID]
 	if ok {
 		delete(s.subs, subID)
 	}
@@ -113,11 +127,8 @@ func (s *StreamService) Unsubscribe(subID string) {
 	if !ok {
 		return
 	}
-	select {
-	case <-done:
-	default:
-		close(done)
-	}
+	// stop 是幂等的：推送 goroutine 可能已经先一步退出并关了 done。
+	sub.stop()
 	if hub != nil {
 		hub.Unsubscribe(subID)
 	}

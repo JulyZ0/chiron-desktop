@@ -65,7 +65,7 @@ func NewMarketInstallHandler(
 		market.KindAgent:     agentMarketInstaller{},
 		market.KindMCP:       mcpMarketInstaller{plugins: plugins},
 		market.KindSkill:     skillMarketInstaller{py: py},
-		market.KindKnowledge: knowledgeMarketInstaller{py: py, store: blobStore},
+		market.KindKnowledge: knowledgeMarketInstaller{store: blobStore},
 	}
 	opts := market.InstallOptions{}
 	if cfg != nil {
@@ -1098,7 +1098,6 @@ func (s skillMarketInstaller) Uninstall(ctx context.Context, item market.Item, r
 }
 
 type knowledgeMarketInstaller struct {
-	py *engine.PythonClient
 	// store 是知识库 blob 存储；为空时本地导入会明确失败（不静默降级）。
 	store *storage.AtomicStore
 }
@@ -1162,9 +1161,6 @@ func (k knowledgeMarketInstaller) Install(ctx context.Context, item market.Item,
 	if claims == nil || claims.UserID == "" {
 		return nil, fmt.Errorf("%w: missing identity", market.ErrBadRequest)
 	}
-	if k.py == nil {
-		return nil, fmt.Errorf("%w: python engine unavailable for knowledge install", errInstallNotImplemented)
-	}
 
 	var p knowledgePayload
 	if len(item.Payload) > 0 {
@@ -1180,18 +1176,24 @@ func (k knowledgeMarketInstaller) Install(ctx context.Context, item market.Item,
 	if visibility == "" {
 		visibility = "private"
 	}
-	body := map[string]any{
-		"name":        item.Name,
-		"description": firstNonEmpty(p.Description, item.Description),
-		"visibility":  visibility,
+	// 创建知识库已本地化（Go 直接写 knowledge_bases），不再依赖 Python 引擎。
+	created := CreateKnowledgeBaseLocal(ctx, KBCreateRequest{
+		Name:        item.Name,
+		Description: firstNonEmpty(p.Description, item.Description),
+		Visibility:  visibility,
+	}, claims.UserID, marketTenantID(claims))
+	if created.Status != http.StatusOK {
+		if created.Status == http.StatusBadRequest {
+			return nil, fmt.Errorf("%w: %s", market.ErrBadRequest, created.Error)
+		}
+		if created.Status == http.StatusServiceUnavailable {
+			return nil, fmt.Errorf("%w: %s", errInstallNotImplemented, created.Error)
+		}
+		return nil, fmt.Errorf("%w: create knowledge base: %s", errInstallUpstream, created.Error)
 	}
-	var resp map[string]any
-	if err := k.py.PostJSON(ctx, withQuery("/v1/kb", identityQuery(claims)), body, &resp); err != nil {
-		return nil, classifyUpstream("create knowledge base", err)
-	}
-	kbID, _ := resp["id"].(string)
+	kbID := refStringOf(created.Item, "id")
 	if kbID == "" {
-		return nil, fmt.Errorf("%w: engine returned no knowledge base id", errInstallUpstream)
+		return nil, fmt.Errorf("%w: created knowledge base has no id", errInstallUpstream)
 	}
 
 	for _, doc := range docs {
@@ -1243,10 +1245,10 @@ func (k knowledgeMarketInstaller) importDocument(
 }
 
 func (k knowledgeMarketInstaller) rollback(ctx context.Context, claims *auth.Claims, kbID, marketID string, cause error) {
-	if delErr := k.py.DeleteJSON(ctx,
-		withQuery("/v1/kb/"+url.PathEscape(kbID), identityQuery(claims)), nil); delErr != nil {
+	res := DeleteKnowledgeBaseLocal(ctx, kbID, claims.UserID, false, k.store)
+	if res.Status != http.StatusOK && res.Status != http.StatusNotFound {
 		slog.Warn("market install: rollback knowledge base failed",
-			"kb_id", kbID, "market_id", marketID, "error", delErr, "cause", cause)
+			"kb_id", kbID, "market_id", marketID, "error", res.Error, "cause", cause)
 		return
 	}
 	slog.Info("market install: rolled back knowledge base after failed document import",
@@ -1262,22 +1264,19 @@ func (k knowledgeMarketInstaller) Uninstall(ctx context.Context, item market.Ite
 	if claims == nil || claims.UserID == "" {
 		return fmt.Errorf("%w: missing identity", market.ErrBadRequest)
 	}
-	if k.py == nil {
-		return nil
-	}
 	kbID := refStringOf(ref, "kb_id")
 	if kbID == "" {
-		slog.Warn("market uninstall: knowledge record has no kb_id, skipping upstream delete",
+		slog.Warn("market uninstall: knowledge record has no kb_id, skipping delete",
 			"market_id", item.ID)
 		return nil
 	}
-	if err := k.py.DeleteJSON(ctx, withQuery("/v1/kb/"+url.PathEscape(kbID), identityQuery(claims)), nil); err != nil {
-		if isUpstreamNotFound(err) {
-			return nil
-		}
-		return classifyUpstream("delete knowledge base", err)
+	// 删除已本地化（Go 直接删 knowledge_bases + blob），不再依赖 Python 引擎。
+	res := DeleteKnowledgeBaseLocal(ctx, kbID, claims.UserID, false, k.store)
+	switch res.Status {
+	case http.StatusOK, http.StatusNotFound:
+		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: delete knowledge base: %s", errInstallUpstream, res.Error)
 }
 
 func identityQuery(claims *auth.Claims) string {

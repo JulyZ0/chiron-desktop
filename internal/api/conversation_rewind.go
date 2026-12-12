@@ -234,7 +234,7 @@ func restoreCheckpointForRewind(r *http.Request, w http.ResponseWriter,
 	sub.ContentLength = int64(len(payload))
 
 	capture := &captureResponse{header: http.Header{}}
-	CheckpointRestoreHandler(python)(capture, sub)
+	CheckpointRestoreHandler()(capture, sub)
 
 	if capture.status == 0 {
 		JSON(w, http.StatusInternalServerError, APIResponse{Success: false, Error: "restore returned no response"})

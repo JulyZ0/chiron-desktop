@@ -10,7 +10,6 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const checkpointIndexMaxPaths = 2000
@@ -20,12 +19,8 @@ type checkpointIndexBody struct {
 	Paths []string `json:"paths"`
 }
 
-func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
+func CheckpointIndexHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if python == nil {
-			InternalError(w, "python engine not available")
-			return
-		}
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
 			Unauthorized(w, "missing auth context")
@@ -139,12 +134,8 @@ func CheckpointIndexHandler(python *engine.PythonClient) http.HandlerFunc {
 	}
 }
 
-func CheckpointIndexPatchHandler(python *engine.PythonClient) http.HandlerFunc {
+func CheckpointIndexPatchHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if python == nil {
-			InternalError(w, "python engine not available")
-			return
-		}
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
 			Unauthorized(w, "missing auth context")

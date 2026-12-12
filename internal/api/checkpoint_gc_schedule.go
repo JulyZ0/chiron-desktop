@@ -2,15 +2,15 @@ package api
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const (
@@ -39,18 +39,21 @@ func checkpointGcInterval() (time.Duration, bool) {
 	return time.Duration(hours * float64(time.Hour)), true
 }
 
+// postCheckpointGc 直接跑本地 GC（Python 引擎已移除）。
 var postCheckpointGc = func(
-	ctx context.Context, python *engine.PythonClient, payload map[string]interface{}, out *map[string]interface{},
-) error {
-	return python.PostJSON(ctx, "/v1/internal/checkpoints/gc", payload, out)
+	ctx context.Context, payload checkpointGcRequest,
+) (map[string]interface{}, error) {
+	result, status, msg := CheckpointGcLocal(ctx, payload)
+	if status != http.StatusOK || result == nil {
+		if msg == "" {
+			msg = "checkpoint gc failed"
+		}
+		return nil, fmt.Errorf("checkpoint gc failed (status %d): %s", status, msg)
+	}
+	return result, nil
 }
 
-func checkpointGcOnce(
-	ctx context.Context, python *engine.PythonClient,
-) (map[string]interface{}, error) {
-	if python == nil {
-		return nil, errors.New("python engine client unavailable")
-	}
+func checkpointGcOnce(ctx context.Context) (map[string]interface{}, error) {
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), checkpointGcTimeout)
 	defer cancel()
 
@@ -62,14 +65,14 @@ func checkpointGcOnce(
 	}
 
 	retentionDays := loadRetentionConfig(cctx).CheckpointDays
-	payload := map[string]interface{}{
-		"roots":          roots,
-		"retention_days": retentionDays,
-		"dry_run":        false,
-		"prune_refs":     true,
-	}
-	var result map[string]interface{}
-	if err := postCheckpointGc(cctx, python, payload, &result); err != nil {
+	dryRun := false
+	result, err := postCheckpointGc(cctx, checkpointGcRequest{
+		Roots:         roots,
+		RetentionDays: retentionDays,
+		DryRun:        &dryRun,
+		PruneRefs:     true,
+	})
+	if err != nil {
 		return nil, err
 	}
 	if result == nil {
@@ -78,8 +81,8 @@ func checkpointGcOnce(
 	return result, nil
 }
 
-func checkpointGcRound(ctx context.Context, python *engine.PythonClient) {
-	result, err := checkpointGcOnce(ctx, python)
+func checkpointGcRound(ctx context.Context) {
+	result, err := checkpointGcOnce(ctx)
 	if err != nil {
 		slog.Warn("checkpoint gc round failed; next round will retry", "error", err)
 		return
@@ -97,14 +100,10 @@ func checkpointGcRound(ctx context.Context, python *engine.PythonClient) {
 		"retention_days", intOf(result["retention_days"]))
 }
 
-func StartCheckpointGcScheduler(ctx context.Context, python *engine.PythonClient) {
+func StartCheckpointGcScheduler(ctx context.Context) {
 	interval, enabled := checkpointGcInterval()
 	if !enabled {
 		slog.Info("checkpoint gc scheduler disabled by env", "env", checkpointGcEnvInterval)
-		return
-	}
-	if python == nil {
-		slog.Info("checkpoint gc scheduler skipped: python engine client unavailable")
 		return
 	}
 	go func() {
@@ -119,7 +118,7 @@ func StartCheckpointGcScheduler(ctx context.Context, python *engine.PythonClient
 				slog.Info("checkpoint gc scheduler stopped")
 				return
 			case <-ticker.C:
-				runBackgroundCycle("checkpoint-gc", func() { checkpointGcRound(ctx, python) })
+				runBackgroundCycle("checkpoint-gc", func() { checkpointGcRound(ctx) })
 			}
 		}
 	}()

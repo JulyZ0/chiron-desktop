@@ -761,17 +761,7 @@ func (h *IsolationHandler) ShadowStatus(w http.ResponseWriter, r *http.Request) 
 	}
 	claims := auth.GetClaims(r.Context())
 	iso := effectiveIsolation(r.Context(), claims, loc.ID, "")
-	body := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID, "shadow_root": iso.ShadowRoot}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/status", body, &out) {
-		return
-	}
-	out["workspace_mode"] = iso.WorkspaceMode
-	out["network_policy"] = iso.NetworkPolicy
-	if _, exists := out["credential_policy"]; !exists {
-		out["credential_policy"] = iso.CredentialPolicy
-	}
-	OK(w, out)
+	OK(w, shadowLocalStatus(r.Context(), loc, iso))
 }
 
 func (h *IsolationHandler) ShadowDiff(w http.ResponseWriter, r *http.Request) {
@@ -779,16 +769,9 @@ func (h *IsolationHandler) ShadowDiff(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body := map[string]interface{}{
-		"root":       loc.RootPath,
-		"project_id": loc.ID,
-		"path":       strings.TrimSpace(r.URL.Query().Get("path")),
-	}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/diff", body, &out) {
-		return
-	}
-	OK(w, out)
+	worktree := shadowLocalWorktree(effectiveIsolation(r.Context(),
+		auth.GetClaims(r.Context()), loc.ID, "").ShadowRoot, loc.ID)
+	OK(w, shadowLocalDiff(r.Context(), worktree, strings.TrimSpace(r.URL.Query().Get("path"))))
 }
 
 func lenStringSlice(value interface{}) int {
@@ -824,18 +807,14 @@ func (h *IsolationHandler) ShadowApply(w http.ResponseWriter, r *http.Request) {
 	_ = DecodeJSON(w, r, &body)
 	claims := auth.GetClaims(r.Context())
 	iso := effectiveIsolation(r.Context(), claims, loc.ID, "")
-	payload := map[string]interface{}{
-		"root":              loc.RootPath,
-		"project_id":        loc.ID,
-		"credential_policy": iso.CredentialPolicy,
-		"shadow_root":       shadowRootForRequest(r.Context()),
-		"allow_delete":      body.AllowDelete,
-		"paths":             body.Paths,
-		"force":             body.Force,
-		"skip_checkpoint":   body.SkipCheckpoint,
-	}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/apply", payload, &out) {
+	out, err := shadowLocalApply(r.Context(), loc, shadowRootForRequest(r.Context()), shadowApplyRequest{
+		AllowDelete:      body.AllowDelete,
+		Paths:            body.Paths,
+		Force:            body.Force,
+		CredentialPolicy: iso.CredentialPolicy,
+	})
+	if err != nil {
+		InternalError(w, "shadow apply failed: "+err.Error())
 		return
 	}
 	if body.Force {
@@ -902,13 +881,12 @@ func (h *IsolationHandler) ShadowDiscard(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	payload := map[string]interface{}{"root": loc.RootPath, "project_id": loc.ID, "shadow_root": shadowRootForRequest(r.Context())}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/discard", payload, &out) {
+	if err := shadowLocalDiscard(r.Context(), loc); err != nil {
+		InternalError(w, "shadow discard failed: "+err.Error())
 		return
 	}
-	auditShadow(r, "isolation.shadow.discard", loc.ID, fmt.Sprintf("ok=%v", out["ok"]))
-	OK(w, out)
+	auditShadow(r, "isolation.shadow.discard", loc.ID, "ok=true")
+	OK(w, map[string]interface{}{"ok": true})
 }
 
 func (h *IsolationHandler) ShadowRebuild(w http.ResponseWriter, r *http.Request) {
@@ -916,16 +894,9 @@ func (h *IsolationHandler) ShadowRebuild(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	claims := auth.GetClaims(r.Context())
-	iso := effectiveIsolation(r.Context(), claims, loc.ID, "")
-	payload := map[string]interface{}{
-		"root":              loc.RootPath,
-		"project_id":        loc.ID,
-		"credential_policy": iso.CredentialPolicy,
-		"shadow_root":       shadowRootForRequest(r.Context()),
-	}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/rebuild", payload, &out) {
+	out, err := shadowLocalRebuild(r.Context(), loc, shadowRootForRequest(r.Context()))
+	if err != nil {
+		InternalError(w, "shadow rebuild failed: "+err.Error())
 		return
 	}
 	auditShadow(r, "isolation.shadow.rebuild", loc.ID, fmt.Sprintf("ok=%v", out["ok"]))
@@ -979,32 +950,15 @@ func (h *IsolationHandler) ShadowConfigCheck(w http.ResponseWriter, r *http.Requ
 		BadRequest(w, "invalid body")
 		return
 	}
-	payload := map[string]interface{}{
-		"shadow_root": strings.TrimSpace(body.ShadowRoot),
-		"root":        strings.TrimSpace(body.Root),
-	}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/config", payload, &out) {
-		return
-	}
-	OK(w, out)
+	OK(w, shadowLocalConfigCheck(strings.TrimSpace(body.ShadowRoot), strings.TrimSpace(body.Root)))
 }
 
 func (h *IsolationHandler) ShadowList(w http.ResponseWriter, r *http.Request) {
-	payload := map[string]interface{}{"shadow_root": shadowRootForRequest(r.Context())}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/list", payload, &out) {
-		return
-	}
-	OK(w, out)
+	OK(w, shadowLocalUsage(r.Context()))
 }
 
 func (h *IsolationHandler) ShadowSweep(w http.ResponseWriter, r *http.Request) {
-	payload := map[string]interface{}{"shadow_root": shadowRootForRequest(r.Context())}
-	var out map[string]interface{}
-	if !h.shadowCall(w, r, "/v1/internal/shadow/sweep", payload, &out) {
-		return
-	}
+	out := shadowLocalSweep(r.Context())
 	claims := auth.GetClaims(r.Context())
 	userID := ""
 	if claims != nil {

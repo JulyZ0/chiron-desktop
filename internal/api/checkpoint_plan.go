@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
-
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const gcPlanDigestVersion = 1
@@ -113,13 +111,12 @@ func gcPlanDigest(workspaceID string, retentionDays int, plan map[string]interfa
 
 func verifyGcPlanAgainstSnapshot(
 	ctx context.Context,
-	python *engine.PythonClient,
 	workspaceID string,
 	roots []string,
 	retentionDays int,
 	provided string,
 ) (string, bool, error) {
-	latest, err := gcPlanSnapshot(ctx, python, workspaceID, roots, retentionDays)
+	latest, err := gcPlanSnapshot(ctx, workspaceID, roots, retentionDays)
 	if err != nil {
 		return "", false, err
 	}

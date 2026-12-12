@@ -558,8 +558,6 @@ func (c *Components) InstallRuntimeFor(target string, force bool) (EnsureResult,
 	switch spec.ID {
 	case "core":
 		sources = c.PackagedCoreDir()
-	case "engine":
-		sources = c.PackagedEngineDir()
 	case "pageindex":
 		sources = c.PackagedKnowledgeServiceDir()
 	}
@@ -671,27 +669,10 @@ func (c *Components) InspectLocalRuntime() LocalRuntimeState {
 		return state
 	}
 
-	engine := keep(c.inspectEngineRuntime(userData))
-	state.Ready = engine.Ready
-	state.Reason = engine.Reason
-	state.Message = engine.Message
-	state.VenvPython = engine.VenvPython
-	state.Target = engine.Target
-	state.TargetLabel = engine.TargetLabel
-	state.Binding = engine.Binding
+	// Python 引擎已移除：core 就绪即整体就绪，不再检查 engine 运行时。
+	state.Ready = true
 	state.Rebinds = rebinds
 	return state
-}
-
-func (c *Components) inspectEngineRuntime(userData string) InspectResult {
-	sources := c.PackagedEngineDir()
-	if sources == "" {
-		return InspectResult{Ready: true, Reason: "dev", Target: "engine"}
-	}
-	return InspectRuntime(c.ctx(), InspectOptions{
-		Target: "engine", UserDataDir: userData, ResourcesDir: c.resourcesDir(),
-		Sources: &sources, Probe: c.opt.Probe,
-	})
 }
 
 // InspectKnowledgeServiceRuntime 对应 inspectKnowledgeServiceRuntime。

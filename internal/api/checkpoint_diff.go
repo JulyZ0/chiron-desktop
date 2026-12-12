@@ -2,15 +2,17 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
+	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
-	"github.com/JulyZ0/chiron-desktop/internal/engine"
 )
 
 const checkpointStatsWindowDays = 30
@@ -75,12 +77,8 @@ const checkpointDiffOwnershipSQL = `SELECT c.id, c.state, c.commit_sha,
 	  LEFT JOIN session_map_workspaces w ON w.id = c.workspace_id AND w.tenant_id = c.tenant_id
 	 WHERE c.id = $1 AND c.tenant_id = $2 AND COALESCE(c.user_id,'') = $3`
 
-func CheckpointDiffHandler(python *engine.PythonClient) http.HandlerFunc {
+func CheckpointDiffHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if python == nil {
-			InternalError(w, "python engine not available")
-			return
-		}
 		claims := auth.GetClaims(r.Context())
 		if claims == nil {
 			Unauthorized(w, "missing auth context")
@@ -115,8 +113,7 @@ func CheckpointDiffHandler(python *engine.PythonClient) http.HandlerFunc {
 			})
 			return
 		}
-		commitSHA := strings.TrimSpace(stringOf(owned["commit_sha"]))
-		if commitSHA == "" {
+		if strings.TrimSpace(stringOf(owned["commit_sha"])) == "" {
 			JSON(w, http.StatusConflict, APIResponse{
 				Success: false, Error: "checkpoint has no commit", Code: CodeRequestFailed,
 			})
@@ -131,36 +128,56 @@ func CheckpointDiffHandler(python *engine.PythonClient) http.HandlerFunc {
 			return
 		}
 
-		payload := map[string]interface{}{
-			"root":          rootPath,
-			"commit_sha":    commitSHA,
-			"session_id":    stringOf(owned["session_id"]),
-			"checkpoint_id": cid,
-			"backend":       stringOf(owned["backend"]),
-			"repo_key":      stringOf(owned["repo_key"]),
-		}
-		if rawRows, err := db.GlobalDBManager.FetchAll(r.Context(),
-			`SELECT path, sha256 FROM checkpoint_raw_files WHERE checkpoint_id = $1`,
-			cid); err == nil && len(rawRows) > 0 {
-			raw := make(map[string]string, len(rawRows))
-			for _, row := range rawRows {
-				p := stringOf(row["path"])
-				if p != "" {
-					raw[p] = stringOf(row["sha256"])
-				}
-			}
-			payload["raw_files"] = raw
-		}
-		var result map[string]interface{}
-		if err := python.PostJSON(r.Context(), "/v1/internal/checkpoints/diff", payload, &result); err != nil {
-			slog.Warn("checkpoint diff failed", "id", cid, "error", err)
+		backend := resolveCheckpointBackend(stringOf(owned["backend"]), rootPath)
+		if backend == CheckpointBackendGit {
 			JSON(w, http.StatusConflict, APIResponse{
-				Success: false, Error: err.Error(), Code: CodeRequestFailed,
+				Success: false,
+				Error:   "git checkpoint diff preview is not implemented in Go yet",
+				Code:    CodeRequestFailed,
 			})
 			return
 		}
-		if result == nil {
-			result = map[string]interface{}{}
+		manifest, manifestErr := loadCheckpointManifest(r.Context(), cid)
+		if manifestErr != nil {
+			InternalError(w, "cannot read checkpoint manifest")
+			return
+		}
+		countRow, countErr := db.GlobalDBManager.FetchOne(r.Context(),
+			`SELECT COALESCE(file_count,0) AS file_count FROM project_checkpoints WHERE id = $1`, cid)
+		if countErr != nil {
+			InternalError(w, "cannot read checkpoint")
+			return
+		}
+		if expected := intOf(countRow["file_count"]); expected > len(manifest) {
+			JSON(w, http.StatusConflict, APIResponse{
+				Success: false,
+				Error:   "checkpoint file manifest is incomplete: refusing to preview a partial snapshot",
+				Code:    CodeRequestFailed,
+			})
+			return
+		}
+		// **本地预览**：同一套分类逻辑，只是不落盘。
+		preview := agent.PreviewPlainRestore(agent.PlainRestoreOptions{
+			Root:      rootPath,
+			Manifest:  manifest,
+			StoreRoot: filepath.Join(checkpointStateDir(), "untracked"),
+		})
+		result := map[string]interface{}{
+			"restored":          preview.Written,
+			"added":             preview.Added,
+			"removed":           preview.Deleted,
+			"protected_removed": preview.ProtectedRemoved,
+			"unsupported":       []string{},
+			"sparse_skipped":    []string{},
+			"untracked_omitted": false,
+			"current_files":     int64(len(manifest)),
+		}
+		if len(preview.Failed) > 0 {
+			unsupported := make([]string, 0, len(preview.Failed))
+			for _, failure := range preview.Failed {
+				unsupported = append(unsupported, failure.Path)
+			}
+			result["unsupported"] = unsupported
 		}
 
 		stats := mergeEngineScaleStats(
@@ -210,22 +227,21 @@ func resolveGcRetention(days int) int {
 
 func gcPlanSnapshot(
 	ctx context.Context,
-	python *engine.PythonClient,
 	workspaceID string,
 	roots []string,
 	retentionDays int,
 ) (string, error) {
-	var plan map[string]interface{}
-	payload := map[string]interface{}{
-		"roots":          roots,
-		"retention_days": retentionDays,
-		"dry_run":        true,
-	}
-	if err := python.PostJSON(ctx, "/v1/internal/checkpoints/gc", payload, &plan); err != nil {
-		return "", err
-	}
-	if plan == nil {
-		return "", fmt.Errorf("checkpoint dry-run returned no plan")
+	dryRun := true
+	plan, status, msg := CheckpointGcLocal(ctx, checkpointGcRequest{
+		Roots:         roots,
+		RetentionDays: retentionDays,
+		DryRun:        &dryRun,
+	})
+	if status != http.StatusOK || plan == nil {
+		if msg == "" {
+			msg = fmt.Sprintf("checkpoint dry-run failed (status %d)", status)
+		}
+		return "", errors.New(msg)
 	}
 	return gcPlanDigest(workspaceID, retentionDays, plan), nil
 }
@@ -234,12 +250,8 @@ func workspaceIDOf(id string) string {
 	return strings.TrimSpace(id)
 }
 
-func CheckpointGcHandler(python *engine.PythonClient) http.HandlerFunc {
+func CheckpointGcHandler() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if python == nil {
-			InternalError(w, "python engine not available")
-			return
-		}
 		if db.GlobalDBManager == nil {
 			JSON(w, http.StatusServiceUnavailable, APIResponse{Success: false, Error: "database unavailable"})
 			return
@@ -265,7 +277,7 @@ func CheckpointGcHandler(python *engine.PythonClient) http.HandlerFunc {
 
 		if !dryRun {
 			latest, same, err := verifyGcPlanAgainstSnapshot(
-				r.Context(), python, workspaceIDOf(body.WorkspaceID), roots, retention, body.PlanDigest)
+				r.Context(), workspaceIDOf(body.WorkspaceID), roots, retention, body.PlanDigest)
 			if err != nil {
 				logAndRespond(w, err, http.StatusServiceUnavailable, "checkpoint plan re-derivation failed")
 				return

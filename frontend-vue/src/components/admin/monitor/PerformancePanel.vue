@@ -1,12 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Card, Descriptions, DescriptionsItem, Spin, Tag } from 'ant-design-vue'
+import { Card, Descriptions, DescriptionsItem, Spin } from 'ant-design-vue'
 
 import Sparkline from '@/components/admin/Sparkline.vue'
 import SectionStatus from './SectionStatus.vue'
 import { useMonitorOverview } from '@/composables/useMonitorOverview'
-import { getEngines, type EngineInstance } from '@/api/admin'
 import { UNKNOWN, fmtDuration, fmtMB, fmtMs, fmtNum, fmtPct, seriesOf } from './format'
 
 const { t } = useI18n()
@@ -25,21 +24,7 @@ const sampleNote = computed(() => {
   return `${t('admin.monitor_samples')}: ${fmtNum(reqs.value.samples)}`
 })
 
-const engine = computed(() => perf.value?.engine ?? null)
 const pool = computed(() => perf.value?.db_pool ?? null)
-
-const engines = ref<EngineInstance[]>([])
-async function loadEngines() {
-  try {
-    engines.value = (await getEngines()) ?? []
-  } catch {
-    engines.value = []
-  }
-}
-watch(overview, v => {
-  if (v) void loadEngines()
-})
-onMounted(loadEngines)
 </script>
 
 <template>
@@ -142,7 +127,7 @@ onMounted(loadEngines)
           <Card :title="t('admin.monitor_request_trend')">
             <Sparkline
               :values="requestTrend"
-               :label="t('admin.monitor_request_trend')"
+              :label="t('admin.monitor_request_trend')"
               :empty-label="t('admin.monitor_no_samples')"
               tone="accent"
             />
@@ -150,7 +135,7 @@ onMounted(loadEngines)
           <Card :title="t('admin.monitor_latency_trend')">
             <Sparkline
               :values="latencyTrend"
-               :label="t('admin.monitor_latency_trend')"
+              :label="t('admin.monitor_latency_trend')"
               :empty-label="t('admin.monitor_no_samples')"
               tone="danger"
             />
@@ -158,7 +143,7 @@ onMounted(loadEngines)
           <Card :title="t('admin.monitor_error_trend')">
             <Sparkline
               :values="errorTrend"
-               :label="t('admin.monitor_error_trend')"
+              :label="t('admin.monitor_error_trend')"
               :empty-label="t('admin.monitor_no_samples')"
               tone="danger"
             />
@@ -191,87 +176,6 @@ onMounted(loadEngines)
                 {{ fmtDuration(perf.go_runtime.uptime_seconds) }}
               </DescriptionsItem>
             </Descriptions>
-          </Card>
-
-          <Card :title="t('admin.monitor_engine_process')">
-            <template v-if="engine && engine.reachable">
-              <Descriptions
-                bordered
-                size="small"
-                :column="1"
-              >
-                <DescriptionsItem :label="t('admin.monitor_engine_rss')">
-                  {{ fmtMB(engine.memory_mb) }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="t('common.cpu_usage')">
-                  {{ fmtPct(engine.cpu_percent) }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="t('admin.monitor_engine_active_tasks')">
-                  {{ fmtNum(engine.active_tasks) }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="t('common.instances')">
-                  {{ fmtNum(engine.instances) }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="t('common.version')">
-                  {{ engine.version || UNKNOWN }}
-                </DescriptionsItem>
-                <DescriptionsItem :label="t('common.run_time')">
-                  {{ fmtDuration(engine.uptime_seconds) }}
-                </DescriptionsItem>
-              </Descriptions>
-            </template>
-            <div
-              v-else
-              class="monitor-panel__empty"
-              data-test="engine-unknown"
-            >
-              <Tag color="red">
-                {{ engine?.configured ? t('admin.monitor_engine_unreachable') : t('admin.monitor_engine_not_configured') }}
-              </Tag>
-              <span class="monitor-panel__hint">{{ engine?.source || UNKNOWN }}</span>
-            </div>
-          </Card>
-
-          <Card :title="t('admin.monitor_engines_title')">
-            <div
-              v-if="!engines.length"
-              class="monitor-panel__hint"
-              data-test="engine-pool-empty"
-            >
-              {{ t('admin.monitor_engines_empty') }}
-            </div>
-            <table
-              v-else
-              class="engine-table"
-              data-test="engine-table"
-            >
-              <thead>
-                <tr>
-                  <th>{{ t('admin.monitor_engine_url') }}</th>
-                  <th>{{ t('common.version') }}</th>
-                  <th>{{ t('admin.monitor_engine_active_tasks') }}</th>
-                  <th>{{ t('admin.monitor_engine_rss') }}</th>
-                  <th>{{ t('common.cpu_usage') }}</th>
-                  <th>{{ t('admin.monitor_engine_heartbeat') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="e in engines"
-                  :key="e.id"
-                >
-                  <td class="engine-table__url">
-                    {{ e.url }}
-                    <span class="monitor-panel__hint">{{ e.id }}</span>
-                  </td>
-                  <td>{{ e.version || UNKNOWN }}</td>
-                  <td>{{ fmtNum(e.active_tasks) }}</td>
-                  <td>{{ e.memory_mb > 0 ? fmtMB(e.memory_mb) : UNKNOWN }}</td>
-                  <td>{{ e.memory_mb > 0 ? fmtPct(e.cpu_percent) : UNKNOWN }}</td>
-                  <td>{{ e.last_seen || UNKNOWN }}</td>
-                </tr>
-              </tbody>
-            </table>
           </Card>
 
           <Card :title="t('admin.monitor_db_pool')">
@@ -385,33 +289,6 @@ onMounted(loadEngines)
 
 .monitor-panel__hint {
   font-size: var(--fs-xs, 12px);
-  overflow-wrap: anywhere;
-}
-
-.engine-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-sm, 13px);
-  font-variant-numeric: tabular-nums;
-}
-
-.engine-table th,
-.engine-table td {
-  padding: 6px 8px;
-  text-align: start;
-  border-bottom: var(--hairline-width) solid var(--border-card);
-}
-
-.engine-table th {
-  color: var(--text-tertiary);
-  font-weight: var(--fw-medium);
-  font-size: var(--fs-xs, 12px);
-}
-
-.engine-table__url {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
   overflow-wrap: anywhere;
 }
 </style>

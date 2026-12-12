@@ -102,31 +102,15 @@ type MonitorGoRuntime struct {
 	CPUNote       string  `json:"cpu_note"`
 }
 
-type MonitorEngineProcess struct {
-	// Mode 区分三种形态：engine（已配置且在跑）/ unreachable（配置了但探不到）/ go-only。
-	Mode          string  `json:"mode"`
-	Configured    bool    `json:"configured"`
-	Reachable     bool    `json:"reachable"`
-	Instances     int     `json:"instances"`
-	Version       string  `json:"version"`
-	UptimeSeconds int64   `json:"uptime_seconds"`
-	MemoryMB      float64 `json:"memory_mb"`
-	CPUPercent    float64 `json:"cpu_percent"`
-	ActiveTasks   int     `json:"active_tasks"`
-	Source        string  `json:"source"`
-	CPUNote       string  `json:"cpu_note"`
-}
-
 type MonitorPerformance struct {
 	MonitorSectionMeta
-	WindowSeconds int                   `json:"window_seconds"`
-	Window        string                `json:"window"`
-	Requests      MonitorRequestStats   `json:"requests"`
-	DBPool        *MonitorDBPool        `json:"db_pool"`
-	GoRuntime     MonitorGoRuntime      `json:"go_runtime"`
-	Engine        *MonitorEngineProcess `json:"engine"`
-	RedisLatency  *float64              `json:"redis_latency_ms"`
-	DBLatency     *float64              `json:"db_latency_ms"`
+	WindowSeconds int                 `json:"window_seconds"`
+	Window        string              `json:"window"`
+	Requests      MonitorRequestStats `json:"requests"`
+	DBPool        *MonitorDBPool      `json:"db_pool"`
+	GoRuntime     MonitorGoRuntime    `json:"go_runtime"`
+	RedisLatency  *float64            `json:"redis_latency_ms"`
+	DBLatency     *float64            `json:"db_latency_ms"`
 }
 
 type MonitorStreamConsumption struct {
@@ -234,22 +218,20 @@ func (h *AdminHandler) GetMonitorOverview(w http.ResponseWriter, r *http.Request
 		WindowSeconds: int(window.Seconds()),
 		Window:        label,
 	}
-	engineInfo := h.fetchPyEngineInfo(ctx)
-	out.Performance = h.collectMonitorPerformance(ctx, window, engineInfo)
+	out.Performance = h.collectMonitorPerformance(ctx, window)
 	out.Queue = h.collectMonitorQueue(ctx)
-	out.Cache = h.collectMonitorCache(ctx, engineInfo)
+	out.Cache = h.collectMonitorCache(ctx)
 	out.Partial = out.Performance.Status != monitorStatusOK ||
 		out.Queue.Status != monitorStatusOK ||
 		out.Cache.Status != monitorStatusOK
 	OK(w, out)
 }
 
-func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window time.Duration, engineInfo *pyEngineInfo) MonitorPerformance {
+func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window time.Duration) MonitorPerformance {
 	meta := newSectionMeta(
 		"monitor.RequestWindowStats（MonitoringMiddleware 逐请求采样）",
 		"monitor.Snapshot() + runtime.ReadMemStats",
 		"pgxpool.Stat()",
-		"engine GET /info",
 	)
 	p := MonitorPerformance{
 		MonitorSectionMeta: meta,
@@ -352,42 +334,6 @@ func (h *AdminHandler) collectMonitorPerformance(ctx context.Context, window tim
 			AcquireDurationMs: round2(float64(st.AcquireDuration().Microseconds()) / 1000),
 			UtilizationPct:    util,
 			Source:            "pgxpool.Stat()",
-		}
-	}
-
-	if h.pythonClient == nil {
-		// **未配置引擎不是故障**：P7-5 之后"纯 Go 运行"是合法形态。
-		// 所以这里不进 `fail(...)`（那会让整块性能面板显示"有错误"），
-		// 只如实说明形态，让运维一眼看出"没配引擎"而不是"引擎挂了"。
-		p.Engine = &MonitorEngineProcess{
-			Configured: false, Reachable: false,
-			Mode:   "go-only",
-			Source: "引擎未配置（纯 Go 模式）",
-		}
-	} else {
-		instances := len(h.pythonClient.StaticAddresses())
-		info := engineInfo
-		if info == nil {
-			p.Engine = &MonitorEngineProcess{
-				Mode:       "unreachable",
-				Configured: true, Reachable: false, Instances: instances,
-				Source: "引擎 /info 不可达",
-			}
-			p.fail("engine", "GET /info 不可达，引擎 RSS/CPU 未知")
-		} else {
-			p.Engine = &MonitorEngineProcess{
-				Mode:          "engine",
-				Configured:    true,
-				Reachable:     true,
-				Instances:     instances,
-				Version:       info.Version,
-				UptimeSeconds: info.UptimeSeconds,
-				MemoryMB:      round2(info.MemoryMB),
-				CPUPercent:    round2(info.CPUPercent),
-				ActiveTasks:   info.ActiveTasks,
-				Source:        "python-engine GET /info（psutil 进程 RSS/CPU）",
-				CPUNote:       "CPU 为 psutil 自上次调用以来的均值；刚启动或空闲时偏低。",
-			}
 		}
 	}
 
@@ -682,10 +628,9 @@ func countRunLeases(ctx context.Context) (int64, error) {
 	return int64(len(keys)), nil
 }
 
-func (h *AdminHandler) collectMonitorCache(ctx context.Context, engineInfo *pyEngineInfo) MonitorCache {
+func (h *AdminHandler) collectMonitorCache(ctx context.Context) MonitorCache {
 	meta := newSectionMeta(
 		"Redis INFO memory/stats/keyspace",
-		"引擎 GET /info → gateway.cache",
 	)
 	c := MonitorCache{MonitorSectionMeta: meta}
 
@@ -697,24 +642,6 @@ func (h *AdminHandler) collectMonitorCache(ctx context.Context, engineInfo *pyEn
 			c.fail("redis", "INFO 采集失败: "+err.Error())
 		} else {
 			c.Redis = rc
-		}
-	}
-
-	if h.pythonClient == nil {
-		c.fail("python-engine", "引擎未配置，LLM 缓存命中未知")
-	} else if engineInfo == nil {
-		c.fail("python-engine", "GET /info 不可达，LLM 缓存命中未知")
-	} else if engineInfo.Gateway.Cache == nil {
-		c.fail("python-engine", "引擎未上报 gateway.cache（旧版本或缓存未启用）")
-	} else {
-		cache := engineInfo.Gateway.Cache
-		c.LLM = &MonitorLLMCache{
-			L1Hits:         cache.L1Hits,
-			L2Hits:         cache.L2Hits,
-			L3Hits:         cache.L3Hits,
-			Misses:         cache.Misses,
-			HitRatePercent: round2(cache.HitRate * 100),
-			Source:         "python-engine GET /info → gateway.cache（hit_rate 为 0-1 小数，这里换成百分比）",
 		}
 	}
 

@@ -23,7 +23,7 @@ func (h *AdminHandler) GetDiagnostics(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep {
-	deps := make([]diagnostics.Dep, 0, 3)
+	deps := make([]diagnostics.Dep, 0, 2)
 
 	pg := diagnostics.Dep{
 		ID:    "dep.postgres",
@@ -72,22 +72,6 @@ func (h *AdminHandler) probeDependencies(ctx context.Context) []diagnostics.Dep 
 		}
 	}
 	deps = append(deps, rd)
-
-	en := diagnostics.Dep{
-		ID:    "dep.engine",
-		Title: "Python 引擎",
-		Fix:   "检查引擎进程与地址（静态清单 / 服务发现）。引擎未就绪时，提交会失败并留下 failed 的 turn。",
-	}
-	switch {
-	case h.pythonClient == nil:
-		en.Detail = "客户端未配置"
-	case !h.pythonClient.IsConnected():
-		en.Detail = "不可达（连接失败或未完成握手）"
-	default:
-		en.Reached = true
-		en.Detail = "可达"
-	}
-	deps = append(deps, en)
 
 	return deps
 }

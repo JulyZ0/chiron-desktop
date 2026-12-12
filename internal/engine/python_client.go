@@ -48,6 +48,12 @@ func runAffinityFromCtx(ctx context.Context) bool {
 	return ok && v
 }
 
+// ErrEngineRemoved 表示 Python 引擎已从产品中移除。
+//
+// 所有转发方法都经 `do` / `doStream`，这两个入口直接返回该错误，
+// 不再建立任何到引擎的网络连接。能力缺口由 Go 侧逐个补齐。
+var ErrEngineRemoved = errors.New("python engine removed: capability must run in Go")
+
 type PythonClient struct {
 	mu          sync.RWMutex
 	addrs       []pyAddrEntry
@@ -123,6 +129,10 @@ func NewPythonClientWithTimeout(timeout time.Duration, addresses ...string) *Pyt
 }
 
 func (c *PythonClient) HealthCheck(ctx context.Context) map[string]interface{} {
+	// 不探测引擎：直接报告“已移除”，避免任何 net/http 请求。
+	if c != nil {
+		return map[string]interface{}{"ok": false, "error": ErrEngineRemoved.Error()}
+	}
 	result := make(map[string]interface{})
 	allUp := true
 	type addrStatus struct {
@@ -239,14 +249,18 @@ func (c *PythonClient) SyncTimeout() time.Duration {
 const maxUpstreamErrBody = 4 << 10
 
 func (c *PythonClient) do(req *http.Request, opts ...RequestOption) (*http.Response, error) {
-	return c.doWith(c.client, req, opts...)
+	// Python 引擎已移除：不建立连接，直接把缺口交回调用方。
+	return nil, ErrEngineRemoved
 }
 
 func (c *PythonClient) doStream(req *http.Request, opts ...RequestOption) (*http.Response, error) {
-	return c.doWith(c.streamClient, req, opts...)
+	return nil, ErrEngineRemoved
 }
 
 func (c *PythonClient) doWith(httpClient *http.Client, req *http.Request, opts ...RequestOption) (*http.Response, error) {
+	if c != nil {
+		return nil, ErrEngineRemoved
+	}
 	propagator := propagation.TraceContext{}
 	propagator.Inject(req.Context(), propagation.HeaderCarrier(req.Header))
 

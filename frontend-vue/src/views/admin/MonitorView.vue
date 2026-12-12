@@ -81,7 +81,7 @@ async function loadRetention() {
   try {
     const info = await getRetention()
     retention.value = info
-    retentionForm.value = { ...info.config }
+    retentionForm.value = { ...retentionForm.value, ...(info?.config ?? {}) }
   } catch (e) {
     retentionError.value = e instanceof Error ? e.message : String(e)
   }

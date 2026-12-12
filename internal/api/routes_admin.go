@@ -37,7 +37,6 @@ func registerAdminRoutes(
 	mux.Handle("POST /v1/admin/users/{id}/force-logout", authMW(rlMW(usersManageMW(adminStrip))))
 	mux.Handle("GET /v1/admin/system", authMW(rlMW(adminReadMW(adminStrip))))
 	mux.Handle("GET /v1/admin/diagnostics", authMW(rlMW(adminReadMW(adminStrip))))
-	mux.Handle("GET /v1/admin/engines", authMW(rlMW(platformReadMW(adminStrip))))
 	mux.Handle("GET /v1/admin/mail", authMW(rlMW(platformReadMW(adminStrip))))
 	mux.Handle("PUT /v1/admin/mail", authMW(rlMW(platformWriteMW(adminStrip))))
 	mux.Handle("POST /v1/admin/mail/test", authMW(rlMW(platformWriteMW(adminStrip))))
@@ -55,7 +54,7 @@ func registerAdminRoutes(
 	mux.Handle("POST /v1/admin/billing/backfill-provider", authMW(rlMW(platformWriteMW(BackfillModelPriceProviders(dbProviderBackfillStore{})))))
 	mux.Handle("GET /v1/admin/onboarding/funnel", authMW(rlMW(adminReadMW(adminStrip))))
 	mux.Handle("POST /v1/admin/maintenance", authMW(rlMW(platformWriteMW(adminStrip))))
-	mux.Handle("POST /v1/admin/checkpoints/gc", authMW(rlMW(platformWriteMW(http.HandlerFunc(CheckpointGcHandler(pythonClient))))))
+	mux.Handle("POST /v1/admin/checkpoints/gc", authMW(rlMW(platformWriteMW(http.HandlerFunc(CheckpointGcHandler())))))
 	mux.Handle("GET /v1/admin/kb", authMW(rlMW(adminReadMW(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if pythonClient == nil || !pythonClient.IsConnected() {
 			InternalError(w, "python engine not available")

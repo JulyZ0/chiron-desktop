@@ -42,7 +42,7 @@ export function refreshMonitorOverview(): Promise<void> {
     try {
       const data = await getMonitorOverview(windowRange.value)
       overview.value = data
-      updatedAt.value = data.generated_at
+      updatedAt.value = data.generated_at ?? null
       error.value = null
       const engineStream = data.queue?.streams?.find(s => s.name === 'engine')
       pushHistory(history.value.queueDepth, engineStream?.depth)
