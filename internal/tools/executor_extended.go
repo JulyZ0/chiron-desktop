@@ -29,6 +29,8 @@ func (e *Executor) executeExtended(ctx context.Context, name string, args map[st
 		return e.execSkill(ctx, name, args), true
 	case "tool_search", "use_capability":
 		return e.execCapability(ctx, name, args), true
+	case "report_blocked":
+		return e.execReportBlocked(args), true
 	case "prd_generate", "task_decompose", "tech_design", "requirement_validate":
 		return e.execWorkflow(ctx, name, args), true
 	case "execute_python", "run_code", "replace_in_files", "outline_file", "persistent_shell":
@@ -38,6 +40,25 @@ func (e *Executor) executeExtended(ctx context.Context, name string, args map[st
 		return e.execMediaTool(ctx, name, args), true
 	}
 	return nil, false
+}
+
+// execReportBlocked 让模型显式宣告阻塞。
+//
+// 返回 `blocked=true` 是给循环看的信号：RunLoop 会以 StopBlocked 结束，
+// 不再花一轮让模型重复解释。缺 reason 时返回普通工具错误，模型可以重试。
+func (e *Executor) execReportBlocked(args map[string]any) map[string]any {
+	reason := strings.TrimSpace(stringArg(args, "reason", ""))
+	if reason == "" {
+		return toolError("report_blocked requires a non-empty reason")
+	}
+	out := map[string]any{"blocked": true, "reason": reason}
+	if details := strings.TrimSpace(stringArg(args, "details", "")); details != "" {
+		out["details"] = details
+	}
+	if suggestions := stringListArg(args["suggestions"]); len(suggestions) > 0 {
+		out["suggestions"] = suggestions
+	}
+	return out
 }
 
 // toolError 生成统一的工具错误字典。

@@ -96,6 +96,8 @@ var executorToolNames = []string{
 	// 工具发现 / 能力
 	"tool_search",
 	"use_capability",
+	// 显式阻塞：由循环识别并终止，不需要第二轮模型调用。
+	"report_blocked",
 }
 
 var executorToolSet = func() map[string]struct{} {

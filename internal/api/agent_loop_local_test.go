@@ -102,7 +102,7 @@ func TestLocalSystemPromptReadsConfig(t *testing.T) {
 		"tools_mode":     "ask",
 		"persona_prompt": "说中文",
 	}
-	prompt := localSystemPrompt(llmConfig, `C:\repo`)
+	prompt := localSystemPrompt(llmConfig, `C:\repo`, "")
 	for _, want := range []string{"Approval mode is `ask`", "说中文", "Workspace root: `C:\\repo`"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("提示缺少 %q：\n%s", want, prompt)
@@ -235,4 +235,19 @@ func (c *readOnlyCaller) Chat(ctx context.Context, req gateway.ChatRequest) gate
 		}
 	}
 	return gateway.ChatResponse{Content: "完成", FinishReason: "stop"}
+}
+
+func TestLocalSystemPromptAppendsSkillCatalog(t *testing.T) {
+	catalog := "<available_skills>\n- demo: 演示技能\n</available_skills>"
+	prompt := localSystemPrompt(nil, `C:\repo`, catalog)
+	if !strings.Contains(prompt, catalog) {
+		t.Fatalf("技能目录应追加到系统提示：\n%s", prompt)
+	}
+	plain := localSystemPrompt(nil, `C:\repo`, "")
+	if plain == prompt {
+		t.Fatal("空目录不该产生技能文本")
+	}
+	if strings.Contains(plain, "<available_skills>") {
+		t.Fatalf("空目录不该有技能块：\n%s", plain)
+	}
 }

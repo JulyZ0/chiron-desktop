@@ -13,12 +13,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/internal/agent"
+	agentapi "github.com/JulyZ0/chiron-desktop/internal/api"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/api"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/device"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewayboot"
@@ -161,9 +164,12 @@ type backendBootstrap struct {
 	stack   *stack.Service
 	gateway *gatewaybridge.Service
 	stream  *gatewaybridge.StreamService
+	// startedAt 用于退出报告里的运行时长；零值表示启动回调还没跑到。
+	startedAt time.Time
 }
 
 func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
+	b.startedAt = time.Now()
 	go func() {
 		// 先占住网关端口再拉栈：引擎与知识库在启动期就会连 GATEWAY_INTERNAL_URL，
 		// 端口上没人监听时它们拿到的是「连接被拒」并直接退出（实测 code=1）。
@@ -188,6 +194,14 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 			return
 		}
 
+		// 上次还原没走完：只告警并保留意图文件，交给恢复界面/用户确认。
+		// 自动重放会覆盖用户之后的新改动，比留下一条提示更危险。
+		if intent := agentapi.PendingCheckpointRestore(); intent != nil {
+			slog.Warn("检测到未完成的检查点还原，请先确认工作区状态",
+				"checkpoint", intent.CheckpointID, "root", intent.Root,
+				"age_s", intent.AgeSeconds())
+		}
+
 		// 网关环境变量原本塞给被 spawn 的子进程；现在塞回本进程，让 gatewayboot
 		// 走 config.Load()。MIGRATIONS_DIR / CHIRON_WEB_ROOT / STORAGE_ROOT 都在里面——
 		// 漏了 MIGRATIONS_DIR 会伪装成「数据库 schema 校验失败」，一行 SQL 都没执行到。
@@ -209,6 +223,10 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 			b.recordFailure("gateway:"+step, err.Error())
 			return
 		}
+
+		// 检查点 GC：启动先跑一次，之后每天一次；读不到引用集时只记日志，
+		// 绝不因为清理任务失败而阻断网关。
+		agentapi.StartCheckpointMaintenance(ctx)
 
 		// /ws/device-fs 是全网关唯一一条 WebSocket。桥没有 Hijacker，gorilla 的 Upgrade
 		// 会直接写一个普通 500（ErrUpgrade 根本不触发，因为没有任何 handler 走到 101）。
@@ -307,4 +325,39 @@ func (p *placeholderServer) Shutdown() {
 	_ = p.srv.Shutdown(shutdownCtx)
 }
 
-func (b *backendBootstrap) ServiceShutdown() error { return nil }
+func (b *backendBootstrap) ServiceShutdown() error {
+	b.writeExitReport()
+	return nil
+}
+
+// writeExitReport 在退出时落一份 atexit 崩溃报告。
+//
+// 正常退出也写：它记录「这次运行到哪」，下次启动看不到报告才是硬崩溃
+// （进程被直接杀掉时来不及写）。写失败只告警，不阻止退出。
+func (b *backendBootstrap) writeExitReport() {
+	if b.stack == nil {
+		return
+	}
+	logDir := agent.ResolveCrashLogDir(agent.CrashLogDirOptions{DataDir: b.stack.UserDataDir()})
+	now := time.Now()
+	path := agent.CrashReportPath(logDir, now, os.Getpid(), func(candidate string) bool {
+		_, err := os.Stat(candidate)
+		return err == nil
+	})
+	uptime := 0.0
+	if !b.startedAt.IsZero() {
+		uptime = time.Since(b.startedAt).Seconds()
+	}
+	report := agent.BuildCrashReport(agent.CrashReportInput{
+		Kind:          "atexit",
+		Timestamp:     now.UTC().Format(time.RFC3339Nano),
+		PID:           os.Getpid(),
+		UptimeSeconds: uptime,
+		Runtime:       runtime.Version(),
+		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
+		Argv0:         os.Args[0],
+	})
+	if err := agent.AtomicWriteCrashFile(path, report); err != nil {
+		slog.Warn("崩溃报告写入失败", "path", path, "err", err)
+	}
+}

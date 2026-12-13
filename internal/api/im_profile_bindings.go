@@ -111,7 +111,7 @@ func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claim
 		//
 		// **不再要求 Python 可用**：这是相对原实现的可用性提升。Python 挂掉
 		// 时工具校验仍会失败（工具定义来自 Python），但技能校验能过。
-		extraRoots := plugins.EnabledZcodeSkillRoots(plugins.ResolveZcodeRoot())
+		extraRoots := plugins.AllEnabledZcodeSkillRoots()
 		roots, err := skill.ResolveSkillRootsWith(
 			"", int64(claims.TenantID), claims.UserID, "", extraRoots)
 		if err != nil {

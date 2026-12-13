@@ -207,3 +207,34 @@ func TestExecToolSearchUsesAliases(t *testing.T) {
 		t.Fatalf("note = %v", result["note"])
 	}
 }
+
+func TestReportBlockedTool(t *testing.T) {
+	e, err := NewExecutor(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewExecutor: %v", err)
+	}
+	res, err := e.Execute("report_blocked", map[string]any{
+		"reason":      " 缺少 API 密钥 ",
+		"suggestions": []any{"配置密钥后重试"},
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if blocked, _ := res["blocked"].(bool); !blocked {
+		t.Fatalf("应当标记 blocked：%+v", res)
+	}
+	if res["reason"] != "缺少 API 密钥" {
+		t.Fatalf("reason 应当去空白：%+v", res)
+	}
+	if _, ok := res["suggestions"]; !ok {
+		t.Fatalf("suggestions 应原样返回：%+v", res)
+	}
+
+	bad, err := e.Execute("report_blocked", map[string]any{})
+	if err != nil {
+		t.Fatalf("空 reason 不应返回 Go 错误：%v", err)
+	}
+	if _, ok := bad["error"]; !ok {
+		t.Fatalf("空 reason 应返回工具错误：%+v", bad)
+	}
+}

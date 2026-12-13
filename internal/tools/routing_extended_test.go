@@ -2,7 +2,7 @@ package tools
 
 import "testing"
 
-// TestAllExtendedToolsDeclaredAndRoutable 是 39 个接线工具的端到端守门：
+// TestAllExtendedToolsDeclaredAndRoutable 是 40 个接线工具的端到端守门：
 // 每个都必须在 catalog 里声明、能被路由，并且真的出现在发给模型的声明里。
 func TestAllExtendedToolsDeclaredAndRoutable(t *testing.T) {
 	extended := []string{
@@ -23,9 +23,11 @@ func TestAllExtendedToolsDeclaredAndRoutable(t *testing.T) {
 		"prd_generate", "task_decompose", "tech_design", "requirement_validate",
 		// 工具发现
 		"tool_search", "use_capability",
+		// 显式阻塞（Go 侧新增，不在 Python 基线里）
+		"report_blocked",
 	}
-	if len(extended) != 39 {
-		t.Fatalf("清单应为 39 个，实际 %d", len(extended))
+	if len(extended) != 40 {
+		t.Fatalf("清单应为 40 个，实际 %d", len(extended))
 	}
 
 	defs, err := Catalog()

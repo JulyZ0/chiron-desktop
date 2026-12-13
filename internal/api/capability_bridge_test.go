@@ -37,7 +37,7 @@ func (f *capabilityFakeSkills) Generate(ctx context.Context, description, name s
 
 func TestCapabilityFromSkillsLists(t *testing.T) {
 	skills := &capabilityFakeSkills{list: map[string]any{"skills": []any{"demo"}}}
-	bridge := capabilityFromSkills(skills)
+	bridge := capabilityFromSkills(skills, nil)
 	result, err := bridge(context.Background(), "  ", nil)
 	if err != nil {
 		t.Fatalf("list: %v", err)
@@ -52,7 +52,7 @@ func TestCapabilityFromSkillsLists(t *testing.T) {
 
 func TestCapabilityFromSkillsRuns(t *testing.T) {
 	skills := &capabilityFakeSkills{run: map[string]any{"ok": true, "output": "结果"}}
-	bridge := capabilityFromSkills(skills)
+	bridge := capabilityFromSkills(skills, nil)
 	result, err := bridge(context.Background(), "demo", map[string]any{"x": 1})
 	if err != nil {
 		t.Fatalf("run: %v", err)
@@ -70,7 +70,7 @@ func TestCapabilityFromSkillsRuns(t *testing.T) {
 }
 
 func TestCapabilityFromSkillsRequiresStore(t *testing.T) {
-	bridge := capabilityFromSkills(nil)
+	bridge := capabilityFromSkills(nil, nil)
 	_, err := bridge(context.Background(), "x", nil)
 	if err == nil || !strings.Contains(err.Error(), "no capability registry") {
 		t.Fatalf("err = %v", err)

@@ -380,3 +380,50 @@ func TestNoProviderMessageMentionsFamily(t *testing.T) {
 		t.Fatalf("应提到需要的 provider：%s", message)
 	}
 }
+
+// 首选 provider 失败后应换到同模型的其它候选，而不是整轮失败。
+func TestOrchestratorChatFallsBackToNextProvider(t *testing.T) {
+	bad := &countingProvider{name: "bad", err: wrapErr(500, "", "boom")}
+	good := &countingProvider{name: "good", response: ChatResponse{Content: "ok", FinishReason: "stop"}}
+	selector := NewSelector(map[string]LLMProvider{"bad": bad, "good": good}, nil)
+	orch := &Orchestrator{Selector: selector}
+
+	req := simpleReq("m")
+	req.ProviderHint = "bad"
+	response := orch.Chat(context.Background(), req)
+	if IsErrorResponse(response) {
+		t.Fatalf("应当换到 good：%s", response.Message)
+	}
+	if response.Provider != "good" {
+		t.Fatalf("应由 good 回答，实际 %q", response.Provider)
+	}
+	if bad.calls.Load() != 1 || good.calls.Load() != 1 {
+		t.Fatalf("调用次数不对：bad=%d good=%d", bad.calls.Load(), good.calls.Load())
+	}
+}
+
+// 400 这类请求本身的错误换 provider 也没用，不应打其它候选。
+func TestOrchestratorChatStopsOnDeterministicError(t *testing.T) {
+	bad := &countingProvider{name: "bad", err: wrapErr(400, "", "bad request")}
+	good := &countingProvider{name: "good", response: ChatResponse{Content: "ok", FinishReason: "stop"}}
+	selector := NewSelector(map[string]LLMProvider{"bad": bad, "good": good}, nil)
+	orch := &Orchestrator{Selector: selector}
+
+	req := simpleReq("m")
+	req.ProviderHint = "bad"
+	response := orch.Chat(context.Background(), req)
+	if !IsErrorResponse(response) {
+		t.Fatalf("400 不应换候选：%+v", response)
+	}
+	if good.calls.Load() != 0 {
+		t.Fatalf("确定性错误后不应再调用其它 provider，实际 %d", good.calls.Load())
+	}
+}
+
+// 同模型所有 provider 都失败时，Chat 要能拿到同系列降级模型。
+func TestOrchestratorSelectsSeriesFallback(t *testing.T) {
+	orch := &Orchestrator{Selector: NewSelector(map[string]LLMProvider{}, nil)}
+	if got := orch.selectFallbackModel("gpt-4", ""); got != "gpt-4o-mini" {
+		t.Fatalf("gpt-4 应降级到 gpt-4o-mini，实际 %q", got)
+	}
+}

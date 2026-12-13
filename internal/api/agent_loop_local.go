@@ -109,7 +109,16 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 	// 会话归属 + 可选能力装配：必须在注册运行之后（ask_user 需要 handle）。
 	executor.SetSession(sessionID, kbTenantString(auth.GetClaims(ctx)))
 
-	messages := buildLoopMessagesWithSystem(history, content, localSystemPrompt(llmConfig, root))
+	// 技能目录：只列 auto_inject 的技能（正文由 skill_run 按需加载）。
+	// 扫描失败不阻断本轮——技能是增强，不是前提。
+	skillCatalog := ""
+	if root != "" {
+		store := &skillToolStore{root: root, tenant: subagentTenant(auth.GetClaims(ctx)), userID: userID}
+		if listed, err := store.List(ctx); err == nil {
+			skillCatalog = tools.BuildSkillCatalog(listed, tools.SkillBuildOptions{})
+		}
+	}
+	messages := buildLoopMessagesWithSystem(history, content, localSystemPrompt(llmConfig, root, skillCatalog))
 	model := ""
 	if llmConfig != nil {
 		if value, ok := llmConfig["model"].(string); ok {
@@ -137,7 +146,7 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 		},
 	})
 
-	executor.Deps = buildToolDeps(root, sessionID, userID, subagentTenant(auth.GetClaims(ctx)),
+	executor.Deps = buildToolDeps(ctx, root, sessionID, userID, subagentTenant(auth.GetClaims(ctx)),
 		handle, chat, h.localChat, runner, model)
 
 	result := agent.RunLoop(ctx, chat, runner, agent.LoopOptions{
@@ -147,6 +156,8 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 		Compactor: compactor,
 		// 结果落盘：超长工具输出存工作区，模型用 read_tool_result 翻页。
 		SessionID: sessionID,
+		// 用户/父代理的中途插话：每轮模型调用前消费一次。
+		Steer: h.steer,
 		Spill: func(spillSession, callID, text string) (string, bool) {
 			return spillToolResult(root, spillSession, callID, text)
 		},
@@ -305,7 +316,7 @@ func checkCommandTextForTool(name string, args map[string]any, root string) stri
 //
 // 输入全部来自 llmConfig（模式、审批模式、计划阶段）与工作区根；
 // `persona_prompt` 是 submitOnce 从租户 persona 注入的可选字段。
-func localSystemPrompt(llmConfig map[string]interface{}, root string) string {
+func localSystemPrompt(llmConfig map[string]interface{}, root, skillCatalog string) string {
 	mode := ""
 	persona := ""
 	toolsMode := ""
@@ -317,7 +328,7 @@ func localSystemPrompt(llmConfig map[string]interface{}, root string) string {
 		planPhase, _ = llmConfig["plan_phase"].(string)
 	}
 	tools := agent.DefaultModeConfig(mode).AllTools()
-	return agent.BuildSystemPrompt(agent.SystemPromptInput{
+	prompt := agent.BuildSystemPrompt(agent.SystemPromptInput{
 		Mode:       mode,
 		Persona:    persona,
 		WorkingDir: root,
@@ -325,6 +336,12 @@ func localSystemPrompt(llmConfig map[string]interface{}, root string) string {
 		ToolsMode:  toolsMode,
 		PlanPhase:  planPhase,
 	})
+	// 技能目录放在系统提示末尾：它随技能安装/禁用变化，不应挤占
+	// 角色与工具规则的位置。空目录不产生任何文本。
+	if strings.TrimSpace(skillCatalog) != "" {
+		prompt += "\n\n" + skillCatalog
+	}
+	return prompt
 }
 
 // buildLoopMessages 拼起始消息：历史（截断）+ 本轮内容。

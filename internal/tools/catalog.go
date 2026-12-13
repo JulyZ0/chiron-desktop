@@ -89,6 +89,31 @@ func loadCatalog() {
 		byName[def.Name] = def
 		list = append(list, def)
 	}
+	// Go 侧新增工具（不在 Python AST 快照里）：与基线工具走同一套校验。
+	// 基线测试只校验 baseline → Go 的单向覆盖，追加不会冲突。
+	for _, def := range extraToolDefs {
+		if def.Name == "" {
+			catalogErr = errors.New("内置工具目录里有空名字")
+			return
+		}
+		if _, dup := byName[def.Name]; dup {
+			catalogErr = fmt.Errorf("内置工具目录里名字重复：%s", def.Name)
+			return
+		}
+		if len(def.Parameters) == 0 {
+			def.Parameters = json.RawMessage(`{"type":"object","properties":{}}`)
+		}
+		var probe map[string]any
+		if err := json.Unmarshal(def.Parameters, &probe); err != nil {
+			catalogErr = fmt.Errorf("工具 %s 的 parameters 不是 JSON 对象：%w", def.Name, err)
+			return
+		}
+		if def.Source == "" {
+			def.Source = ToolSourceBuiltin
+		}
+		byName[def.Name] = def
+		list = append(list, def)
+	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	catalogList = list
 	catalogBy = byName

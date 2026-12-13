@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"time"
@@ -54,6 +55,8 @@ type Orchestrator struct {
 	Cache    *SemanticCache
 	Budget   *TokenBudget
 	Keys     *KeyRing
+	// Degrader 在模型不可用时挑同系列替代品；nil 时用内置档位表。
+	Degrader *ModelDegrader
 
 	// CacheIdentity 解析缓存身份，为 nil 时不做缓存。
 	CacheIdentity CacheIdentity
@@ -172,13 +175,6 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 	}
 
 	start := time.Now()
-	span := o.span(providerSpanInfo{model: req.Model, provider: provider.Name(), tenantID: req.TenantID})
-	finalize := func() {
-		if o.OnSpanEnd != nil {
-			o.OnSpanEnd(span)
-		}
-	}
-
 	opts := ChatOptions{
 		MaxTokens:      req.MaxTokens,
 		Temperature:    req.Temperature,
@@ -186,64 +182,83 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 		ResponseFormat: req.ResponseFormat,
 	}
 
-	response, callErr := provider.Chat(ctx, messages, req.Model, opts)
-	latency := time.Since(start)
-
-	// 延迟按指数平滑累积。直接覆盖的话单次抖动会立刻改变选路偏好，
-	// 而持续变慢又反应太慢；0.8*old + 0.2*new 兼顾两者。
-	if o.Selector != nil {
-		name := provider.Name()
-		previous := o.Selector.Latencies[name]
-		if previous == 0 {
-			previous = 500
+	// 候选链：首选 provider 失败后，同模型的其它 provider 继续尝试。
+	// 确定性客户端错误（400/401/404…）换 provider 也没用，直接返回。
+	model := req.Model
+	var (
+		response     ChatResponse
+		callErr      error
+		used         LLMProvider
+		lastProvider string
+	)
+	attempted := make(map[string]struct{}, 2)
+	deterministic := false
+	for _, candidate := range o.chatCandidates(provider, model) {
+		attempted[candidate.Name()] = struct{}{}
+		lastProvider = candidate.Name()
+		response, callErr = o.chatOnce(ctx, candidate, model, messages, opts, req.TenantID)
+		if callErr == nil {
+			used = candidate
+			break
 		}
-		o.Selector.Latencies[name] = previous*(1-LatencySmoothing) +
-			float64(latency.Milliseconds())*LatencySmoothing
+		if IsDeterministicClientError(callErr) {
+			deterministic = true
+			break
+		}
 	}
 
-	if callErr != nil {
-		// 确定性客户端错误不计入熔断：它们说明请求本身有问题，
-		// 记成 provider 故障会让熔断器被无效请求打爆。
-		if !IsDeterministicClientError(callErr) {
-			o.breakerFor(provider.Name()).RecordFailure()
+	// 同模型的所有 provider 都失败后，再试同系列降级模型（SeriesFallback）。
+	if used == nil && !deterministic {
+		if fallbackModel := o.selectFallbackModel(model, provider.Name()); fallbackModel != "" && o.Selector != nil {
+			if fallbackProvider := o.Selector.Select(fallbackModel, "", req.TenantID, false, nil); fallbackProvider != nil {
+				if _, dup := attempted[fallbackProvider.Name()]; !dup {
+					model = fallbackModel
+					lastProvider = fallbackProvider.Name()
+					response, callErr = o.chatOnce(ctx, fallbackProvider, model, messages, opts, req.TenantID)
+					if callErr == nil {
+						used = fallbackProvider
+					}
+				}
+			}
 		}
-		if o.Keys != nil {
-			o.Keys.NoteLastError(provider.Name(), callErr)
-		}
-		if o.OnError != nil {
-			o.OnError(provider.Name(), req.Model, callErr)
-		}
-		finalize()
+	}
 
+	if used == nil {
 		// 失败要释放预扣，否则这笔额度要等 24 小时 TTL 才回来。
 		if reservation != nil {
 			if releaseErr := ReleaseBudget(ctx, o.Budget, reservation); releaseErr != nil {
 				slog.Warn("释放预算预扣失败", "tenant", req.TenantID, "err", releaseErr)
 			}
 		}
-		return errorResponse(req.Model, provider.Name(), callErr.Error())
+		if callErr == nil {
+			callErr = errors.New("all providers failed")
+		}
+		return errorResponse(req.Model, lastProvider, callErr.Error())
 	}
 
-	response.Provider = provider.Name()
-	response.Model = req.Model
+	latency := time.Since(start)
+	provider = used
+	response.Provider = used.Name()
+	response.Model = model
 	response.LatencyMS = float64(latency.Milliseconds())
 
 	if o.OnUsage != nil {
-		o.OnUsage(provider.Name(), req.Model, req.TenantID, response, latency)
+		o.OnUsage(used.Name(), model, req.TenantID, response, latency)
 	}
 
-	o.breakerFor(provider.Name()).RecordSuccess()
+	o.breakerFor(used.Name()).RecordSuccess()
 
-	// 存缓存（有 cacheReady 说明缓存路径是可用的）
-	if o.Cache != nil && cacheReady && len(req.Tools) == 0 && response.FinishReason != "error" {
+	// 存缓存（有 cacheReady 说明缓存路径是可用的）。
+	// 降级模型的结果不按原模型缓存，否则会把弱模型回答喂给强模型请求。
+	if o.Cache != nil && cacheReady && model == req.Model && len(req.Tools) == 0 && response.FinishReason != "error" {
 		opts := CacheOptions{
 			UserID:         cacheUser,
 			Private:        cachePrivate,
 			PolicyDigest:   req.PolicyDigest,
-			ModelLineage:   provider.Name() + ":" + req.Model,
+			ModelLineage:   used.Name() + ":" + model,
 			ResponseFormat: req.ResponseFormat,
 		}
-		o.Cache.Store(tenantString(cacheTenant, req.TenantID), req.Model,
+		o.Cache.Store(tenantString(cacheTenant, req.TenantID), model,
 			messages, req.Tools, req.Temperature, response, opts)
 	}
 
@@ -254,8 +269,82 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 		}
 	}
 
-	finalize()
 	return response
+}
+
+// chatCandidates 返回本次调用的 provider 尝试顺序：首选在前，其余同模型候选按名字排。
+//
+// 熔断中的 provider 不进入候选——选它只会再失败一次并拖长请求。
+// 首选来自 Select（可能走租户绑定或 hint），不一定在 FindCandidates 里，
+// 因此先放首选再去重追加。
+func (o *Orchestrator) chatCandidates(primary LLMProvider, model string) []LLMProvider {
+	if primary == nil {
+		return nil
+	}
+	out := []LLMProvider{primary}
+	seen := map[string]struct{}{primary.Name(): {}}
+	if o.Selector == nil {
+		return out
+	}
+	for _, candidate := range o.Selector.FindCandidates(model) {
+		if _, dup := seen[candidate.Name()]; dup {
+			continue
+		}
+		if !o.breakerFor(candidate.Name()).Allow() {
+			continue
+		}
+		seen[candidate.Name()] = struct{}{}
+		out = append(out, candidate)
+	}
+	return out
+}
+
+// chatOnce 调用一个 provider，并记录延迟、熔断、错误与追踪。
+func (o *Orchestrator) chatOnce(ctx context.Context, provider LLMProvider, model string, messages []ChatMessage, opts ChatOptions, tenantID int64) (ChatResponse, error) {
+	span := o.span(providerSpanInfo{model: model, provider: provider.Name(), tenantID: tenantID})
+	start := time.Now()
+	response, err := provider.Chat(ctx, messages, model, opts)
+	latency := time.Since(start)
+
+	if o.Selector != nil {
+		name := provider.Name()
+		previous := o.Selector.Latencies[name]
+		if previous == 0 {
+			previous = 500
+		}
+		o.Selector.Latencies[name] = previous*(1-LatencySmoothing) +
+			float64(latency.Milliseconds())*LatencySmoothing
+	}
+
+	if err != nil {
+		// 确定性客户端错误不计入熔断：它们说明请求本身有问题，
+		// 记成 provider 故障会让熔断器被无效请求打爆。
+		if !IsDeterministicClientError(err) {
+			o.breakerFor(provider.Name()).RecordFailure()
+		}
+		if o.Keys != nil {
+			o.Keys.NoteLastError(provider.Name(), err)
+		}
+		if o.OnError != nil {
+			o.OnError(provider.Name(), model, err)
+		}
+	}
+	if o.OnSpanEnd != nil {
+		o.OnSpanEnd(span)
+	}
+	return response, err
+}
+
+// selectFallbackModel 选同系列降级模型；未知模型返回空串。
+func (o *Orchestrator) selectFallbackModel(model, failedProvider string) string {
+	if o.Selector == nil {
+		return ""
+	}
+	degrader := o.Degrader
+	if degrader == nil {
+		degrader = NewModelDegrader(nil)
+	}
+	return degrader.Select(model, failedProvider, map[string]struct{}{model: {}})
 }
 
 func (o *Orchestrator) breakerFor(name string) *CircuitBreaker {

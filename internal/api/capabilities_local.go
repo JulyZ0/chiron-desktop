@@ -108,9 +108,8 @@ func (h *SystemHandler) SearchCapabilitiesLocal(w http.ResponseWriter, r *http.R
 		limit = capabilitySearchMaxLimit
 	}
 
-	root := plugins.ResolveZcodeRoot()
-	capabilities := localCommandCapabilities(plugins.LoadZcodeCommands(root))
-	capabilities = append(capabilities, localSkillCapabilities(plugins.EnabledZcodeSkillRoots(root))...)
+	capabilities := localCommandCapabilities(plugins.AllZcodeCommands())
+	capabilities = append(capabilities, localSkillCapabilities(plugins.AllEnabledZcodeSkillRoots())...)
 	results := core.SearchCapabilities(capabilities, core.CapabilitySearchRequest{
 		Query:           query,
 		WorkstationType: strings.TrimSpace(body.WorkstationType),

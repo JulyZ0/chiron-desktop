@@ -18,7 +18,7 @@ import (
 //
 // 只填当前能确定实现的项；其余字段保持 nil，对应工具返回结构化错误，
 // 而不是 panic 或伪装成功。后续（记忆/知识库/技能/媒体）在这里继续填。
-func buildToolDeps(root, sessionID, userID, tenant string, handle *agent.RunHandle, chatTurn agent.ChatTurnFunc, chat llm.ChatCaller, runner agent.ToolRunner, model string) *tools.Deps {
+func buildToolDeps(ctx context.Context, root, sessionID, userID, tenant string, handle *agent.RunHandle, chatTurn agent.ChatTurnFunc, chat llm.ChatCaller, runner agent.ToolRunner, model string) *tools.Deps {
 	deps := &tools.Deps{SessionID: sessionID}
 
 	deps.ReadResult = func(ref string, offset, limit int) (map[string]any, error) {
@@ -93,7 +93,7 @@ func buildToolDeps(root, sessionID, userID, tenant string, handle *agent.RunHand
 		}
 	}
 	deps.Skills = skills
-	deps.UseCapability = capabilityFromSkills(skills)
+	deps.UseCapability = capabilityFromSkills(skills, sharedMCPRegistry(ctx, root))
 
 	// 媒体：图片/视频走现有对话网关（多模态消息），音频/图像生成走
 	// OpenAI 兼容端点（CHIRON_MEDIA_* 或 OPENAI_*）；缺密钥时返回结构化错误。

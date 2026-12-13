@@ -87,13 +87,14 @@ type StartOptions struct {
 //	desktop:runtime-stage（M→R）         → RuntimeStageEvent 事件
 //	desktop:engine-crash（M→R）          → EngineCrashEvent 事件
 type Service struct {
-	mu      sync.Mutex
-	stack   *Stack
-	deps    *MountDeps
-	control installControl
-	dataDir string
-	emit    func(name string, data any)
-	ctx     context.Context
+	mu           sync.Mutex
+	stack        *Stack
+	deps         *MountDeps
+	control      installControl
+	dataDir      string
+	emit         func(name string, data any)
+	ctx          context.Context
+	backupCancel context.CancelFunc
 }
 
 // ServiceName 覆盖 Wails 日志里的服务名。
@@ -112,6 +113,7 @@ func (s *Service) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 			app.Event.Emit(name, data)
 		}
 	}
+	s.backupCancel = s.startBackupLoop(ctx)
 	s.mu.Unlock()
 	return nil
 }
@@ -121,7 +123,11 @@ func (s *Service) ServiceShutdown() error {
 	s.mu.Lock()
 	instance := s.stack
 	ctx := s.ctx
+	cancel := s.backupCancel
 	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if instance == nil {
 		return nil
 	}

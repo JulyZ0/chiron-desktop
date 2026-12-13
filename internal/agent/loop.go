@@ -129,6 +129,10 @@ type LoopOptions struct {
 	Compactor Compactor
 	// SessionID 是本次运行所属会话（结果落盘与工具事件归属）。
 	SessionID string
+	// Steer 是插话队列；每轮调用模型前 drain 一次。
+	//
+	// 历史上只有写入端（`Enqueue`），循环从不消费，用户中途插话等于没发生。
+	Steer *SteerQueue
 	// Spill 把过长的工具结果原文落盘，返回引用（sp_…）。
 	//
 	// nil 表示不落盘：超长结果仍会截断，但 `read_tool_result` 读不到全文。
@@ -180,6 +184,8 @@ const (
 	StopToolError = "tool_error"
 	// StopCancelled 表示上下文被取消（用户中止）。
 	StopCancelled = "cancelled"
+	// StopBlocked 表示模型显式调用 report_blocked 宣告无法继续。
+	StopBlocked = "blocked"
 )
 
 // RunLoop 执行代理循环。
@@ -225,6 +231,25 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 				if opts.OnCompact != nil {
 					opts.OnCompact(compacted.Detail)
 				}
+			}
+		}
+
+		// 插话在压缩之后、模型调用之前注入：既不会被本轮压缩误删，
+		// 又能让模型在下一轮立刻看到。
+		if opts.Steer != nil && opts.SessionID != "" {
+			drained := opts.Steer.DrainLocal(opts.SessionID)
+			for _, entry := range drained {
+				content := strings.TrimSpace(entry[0])
+				if content == "" {
+					continue
+				}
+				if source := strings.TrimSpace(entry[1]); source != "" && source != "user" {
+					content = "[" + source + "] " + content
+				}
+				result.Messages = append(result.Messages, map[string]any{"role": "user", "content": content})
+			}
+			if len(drained) > 0 {
+				opts.Steer.ReleasePending(opts.SessionID, drained)
 			}
 		}
 
@@ -368,6 +393,20 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 				continue
 			}
 			payload := encodeToolResult(toolResult)
+			// 显式阻塞：工具结果本身就是终态，再让模型解释一轮只会浪费 token。
+			if blocked, _ := toolResult["blocked"].(bool); blocked {
+				reason := strings.TrimSpace(fmt.Sprint(toolResult["reason"]))
+				if reason == "" {
+					reason = payload
+				}
+				if opts.OnToolResult != nil {
+					opts.OnToolResult(call, payload, false)
+				}
+				result.Content = reason
+				result.StopReason = StopBlocked
+				result.Messages = append(result.Messages, toolMessage(call.ID, payload))
+				return result
+			}
 			if opts.Spill != nil && len([]rune(payload)) > SpillThreshold {
 				if ref, available := opts.Spill(opts.SessionID, call.ID, payload); available {
 					total := len([]rune(payload))

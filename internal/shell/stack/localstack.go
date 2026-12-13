@@ -59,6 +59,7 @@ type PGBinaries struct {
 	Postgres string
 	PgcTL    string
 	PSQL     string
+	PgDump   string
 	IsReady  string
 }
 
@@ -84,6 +85,7 @@ func LocalPGBinaries(resourcesDir string) (PGBinaries, error) {
 		Postgres: exe("postgres.exe"),
 		PgcTL:    exe("pg_ctl.exe"),
 		PSQL:     exe("psql.exe"),
+		PgDump:   exe("pg_dump.exe"),
 		IsReady:  exe("pg_isready.exe"),
 	}
 	for _, required := range []string{paths.Initdb, paths.Postgres, paths.PgcTL, paths.IsReady} {

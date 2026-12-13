@@ -75,10 +75,10 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 
 	msgRows, err := pool.Query(r.Context(),
 		`SELECT m.id, m.session_id, m.content, s.title,
-			ts_rank(to_tsvector('simple', m.content), plainto_tsquery('simple', $1)) as rank
+			ts_rank(m.content_tsv, plainto_tsquery('simple', $1)) as rank
 		 FROM messages m
 		 LEFT JOIN sessions s ON s.id = m.session_id
-		 WHERE to_tsvector('simple', m.content) @@ plainto_tsquery('simple', $1)
+		 WHERE m.content_tsv @@ plainto_tsquery('simple', $1)
 		   AND s.tenant_id = $2 AND s.user_id = $3`+msgConds+`
 		 ORDER BY rank DESC LIMIT 20`, msgArgs...)
 	if err == nil {
@@ -107,9 +107,9 @@ func (h *SearchHandler) Search(w http.ResponseWriter, r *http.Request) {
 
 	fileRows, err := pool.Query(r.Context(),
 		`SELECT id, name, file_path,
-			ts_rank(to_tsvector('simple', COALESCE(name,'')), plainto_tsquery('simple', $1)) as rank
+			ts_rank(name_tsv, plainto_tsquery('simple', $1)) as rank
 		 FROM media_assets
-		 WHERE to_tsvector('simple', COALESCE(name,'')) @@ plainto_tsquery('simple', $1)
+		 WHERE name_tsv @@ plainto_tsquery('simple', $1)
 		   AND tenant_id = $2 AND user_id = $3
 		 ORDER BY rank DESC LIMIT 10`, q, claims.TenantID, claims.UserID)
 	if err == nil {

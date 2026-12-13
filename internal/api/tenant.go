@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
 type contextKey string
@@ -36,6 +37,7 @@ func withTenantCtx(ctx context.Context, claims *auth.Claims) context.Context {
 		return ctx
 	}
 	if claims.TenantID != 0 {
+		ctx = db.WithTenant(ctx, tenantStr(claims.TenantID))
 		ctx = context.WithValue(ctx, CtxKeyTenantID, claims.TenantID)
 	}
 	if claims.UserID != "" {

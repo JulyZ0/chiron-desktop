@@ -487,9 +487,9 @@ func TestGuardWithDefaultPolicy(t *testing.T) {
 func TestToolSetSizes(t *testing.T) {
 	// 数量变化说明策略表被改动，**必须同步更新这里的期望值并说明原因**。
 	// 最近一次：39 个工具重新接线（语音/视频/图像、工作流、记忆/知识库、
-	// 技能、子代理生命周期）→ 只读 35→38、写 15→19、外部 3→4。
-	if len(readTools) != 38 {
-		t.Fatalf("只读工具应有 38 个，实际 %d", len(readTools))
+	// 技能、子代理生命周期）→ 只读 35→39、写 15→19、外部 3→4。
+	if len(readTools) != 39 {
+		t.Fatalf("只读工具应有 39 个，实际 %d", len(readTools))
 	}
 	if len(writeTools) != 19 {
 		t.Fatalf("写工具应有 19 个，实际 %d", len(writeTools))

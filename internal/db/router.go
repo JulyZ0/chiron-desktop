@@ -67,6 +67,7 @@ func newPool(ctx context.Context, dsn string, cfg PoolConfig) (*pgxpool.Pool, er
 	poolCfg.HealthCheckPeriod = cfg.HealthCheckPeriod
 	applyClientTimeouts(poolCfg)
 	applySessionTimeouts(poolCfg)
+	applyTenantHooks(poolCfg)
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {

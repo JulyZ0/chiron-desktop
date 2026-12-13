@@ -66,6 +66,7 @@ func ConnectPostgres(ctx context.Context, dsn string, maxConn, minConn int) erro
 	cfg.ConnConfig.RuntimeParams["default_transaction_isolation"] = "read committed"
 
 	applyClientTimeouts(cfg)
+	applyTenantHooks(cfg)
 
 	appliedTimeouts := applySessionTimeouts(cfg)
 	slog.Info("PG 会话超时已写入 startup packet", "params", appliedTimeouts)

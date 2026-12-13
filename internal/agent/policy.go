@@ -53,6 +53,8 @@ var readTools = stringSet(
 	// 语音/视频/图像分析只读输入、返回文本。
 	"vision_analyze", "video_analyze", "speech_to_text",
 	"tool",
+	// 显式阻塞只改变循环状态，不写外部世界。
+	"report_blocked",
 )
 
 // writeTools 是写操作工具。对应 _WRITE_TOOLS。
