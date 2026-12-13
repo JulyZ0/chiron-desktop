@@ -41,11 +41,20 @@ git tag -a v1.4.0 -m 'v1.4.0'
 git push origin main --tags
 ```
 
-推送 tag 后 `.github/workflows/release.yml` 会自动构建 exe、生成 Release、
-上传资产。`runtime-assets` job 随后按 `scripts/runtimes/manifest.yaml` 下载
+推送 tag 后 `.github/workflows/release.yml` 会自动构建 exe 与安装包、生成
+Release 并上传资产。同一个 job 内按 `scripts/runtimes/manifest.yaml` 下载
 官方正式版运行时（Python / Node / JDK / Go / .NET / uv，以及 pnpm 组件），
-生成 `runtimes/index.json`（含 sha256 与 size_bytes）并作为同一 Release 的附件上传。
+生成 `runtimes/index.json`（含 sha256 与 size_bytes），一份产物同时用于
+安装包内置清单与 Release 附件——运行时只下载一次。
 默认开启；上游临时不可用时设仓库变量 `PUBLISH_RUNTIMES=false` 跳过。
+
+依赖下载走 `actions/cache`：
+
+- `tmp/web-deps/{pg,redis,rg,scoop}`：key 取 `fetch-web-deps.ps1` 的哈希；
+- `dist/runtime-assets`：key 取 `scripts/runtimes/manifest.yaml` 的哈希；
+- `~/go/bin/wails3.exe`：key 取 `go.mod` 的哈希，CLI 版本与库版本一致。
+
+缓存未命中时才联网；脚本本身会校验目录完整性，缓存残缺会触发重新下载。
 
 ## 3. 产物构成
 
@@ -90,7 +99,7 @@ binaries.lock.json  随包 PG/Redis 的 SHA256 契约，启动前校验
 
 | 限制 | 说明 |
 |---|---|
-| 安装包无法在 CI 里产出 | 需要 PostgreSQL 二进制（约 53 MB）与 Redis 二进制，都不进仓库。`release.yml` 只产出 exe；安装包需在有资源的环境构建后手工上传 |
+| 安装包依赖 CI 下载的二进制 | PostgreSQL / Redis / ripgrep / Scoop 资源不进仓库，由 `fetch-web-deps.ps1` 下载；缓存未命中时首次构建会多花几分钟 |
 | 真实模型未验证 | 迁移期间没有可用的 provider endpoint/key，所以"多轮对话/审批/中断/steer 在真实模型下"的端到端没有实测过 |
 | 知识库检索使用外部 pageindex-service | `-GoOnly` 包里不可用，属于设计取舍 |
 | 追踪 service 名已改名 | 从 `python-engine` 改为 `chiron-desktop`；按 `service.name` 过滤的看板/告警需同步 |

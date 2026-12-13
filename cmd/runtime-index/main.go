@@ -23,6 +23,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -213,18 +214,31 @@ func materialize(item manifestEntry, vendorDir string, fetch bool) (indexRecord,
 }
 
 // convert 把上游文件变成清单声明的附件格式（目前只支持 zip）。
+//
+// 注意：source 是下载后的临时文件（统一叫 *.download），不能拿它判断来源格式；
+// 必须看清单里的 item.Source（URL），否则 tar.gz/exe 会被原样复制成 zip。
 func convert(item manifestEntry, source, target string) error {
 	toZip := strings.EqualFold(filepath.Ext(target), ".zip")
+	name := archiveName(item.Source)
 	switch {
-	case toZip && isTarGz(source):
+	case toZip && isTarGz(name):
 		return tarGzToZip(source, target, item.Root, item.Entry)
-	case toZip && strings.EqualFold(filepath.Ext(source), ".exe"):
-		return singleFileToZip(source, target, filepath.Base(source))
-	case toZip && strings.EqualFold(filepath.Ext(source), ".zip"):
+	case toZip && strings.EqualFold(filepath.Ext(name), ".exe"):
+		return singleFileToZip(source, target, item.Entry)
+	case toZip && strings.EqualFold(filepath.Ext(name), ".zip"):
 		return copyFile(source, target)
 	default:
 		return copyFile(source, target)
 	}
+}
+
+// archiveName 取下载源 URL 的路径部分（去掉 query/fragment），
+// 便于按扩展名判断来源格式；非 URL 的本地路径原样返回。
+func archiveName(raw string) string {
+	if u, err := url.Parse(raw); err == nil && u.Path != "" {
+		return u.Path
+	}
+	return raw
 }
 
 func isTarGz(file string) bool {
