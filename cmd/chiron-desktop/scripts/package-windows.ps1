@@ -114,7 +114,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
-        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+        # Compress-Archive 在 Windows PowerShell 5.1 里可能用反斜杠作条目分隔符。
+        $names = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
         foreach ($entry in $entries) {
             if (-not ($names -contains $entry)) {
                 Fail "$label 缺少 $entry：$zipPath"
@@ -128,7 +129,7 @@ Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', '
 $mingitZip = Join-Path $ScoopDepsDir 'mingit.zip'
 $mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
 try {
-    $mingitNames = @($mingitArchive.Entries | ForEach-Object { $_.FullName })
+    $mingitNames = @($mingitArchive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
     if (-not ($mingitNames -contains 'cmd/git.exe') -and -not ($mingitNames -contains 'bin/git.exe')) {
         Fail "MinGit zip 里找不到 cmd/git.exe 或 bin/git.exe：$mingitZip"
     }
