@@ -59,6 +59,10 @@ type Executor struct {
 	// （零分支、零额外分配）。注入逻辑由 api 层用 runtime.BuildOverlay/Apply
 	// 组装好后交进来——tools 不认识 overlay，也不需要认识。
 	RuntimeEnv RuntimeEnvProvider
+	// Interpreters 可选：execute_python / run_code 的解释器来源。
+	//
+	// nil 表示没有受管运行时，两个工具回落到系统 PATH 里的 python。
+	Interpreters InterpreterResolver
 	// ripgrepExe 是探测到的 rg 可执行文件；空表示不可用，grep_files 回退内置扫描。
 	ripgrepExe string
 	// ripgrepRun 可注入（测试用）；nil 时使用 runRipgrep。
@@ -93,6 +97,14 @@ type Executor struct {
 //	返回   最终 env（可以是同一个 map）+ 要合并进工具结果的摘要
 //	error  非 nil 时命令**不执行**（fail-closed，R2）
 type RuntimeEnvProvider func(base map[string]string, workspace string) (map[string]string, map[string]any, error)
+
+// InterpreterResolver 由上层提供受管解释器。
+//
+// workspace 是工作区根（作用域键）；kind 目前是 "python"。
+// ok=false 表示没有受管解释器，调用方回落系统 PATH。
+type InterpreterResolver interface {
+	ResolveInterpreter(ctx context.Context, workspace, kind string) (path, source string, ok bool)
+}
 
 // NewExecutor 构造执行器。
 func NewExecutor(root string) (*Executor, error) {

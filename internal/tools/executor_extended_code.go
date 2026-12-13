@@ -120,6 +120,21 @@ func findPython() (string, string) {
 	return "", ""
 }
 
+// resolveInterpreter 优先用受管运行时；没有绑定时回落系统 PATH。
+func (e *Executor) resolveInterpreter(ctx context.Context, kind string) (string, string, string) {
+	if e.Interpreters != nil {
+		if path, source, ok := e.Interpreters.ResolveInterpreter(ctx, e.Root, kind); ok && strings.TrimSpace(path) != "" {
+			return path, source, "managed"
+		}
+	}
+	if kind == "python" {
+		if path, name := findPython(); path != "" {
+			return path, name, "system"
+		}
+	}
+	return "", "", ""
+}
+
 // randomToken 生成临时文件名后缀。
 func randomToken() string {
 	var buffer [8]byte
@@ -135,7 +150,7 @@ func (e *Executor) execPython(ctx context.Context, args map[string]any) map[stri
 	if strings.TrimSpace(code) == "" {
 		return toolError("code is required")
 	}
-	interpreter, interpreterName := findPython()
+	interpreter, interpreterName, interpreterSource := e.resolveInterpreter(ctx, "python")
 	if interpreter == "" {
 		return toolError("execute_python unavailable: no python interpreter found in PATH")
 	}
@@ -150,7 +165,11 @@ func (e *Executor) execPython(ctx context.Context, args map[string]any) map[stri
 	defer func() { _ = os.Remove(script) }()
 
 	timeout := clampInt(intArg(args, "timeout", 60), 1, 300)
-	run := e.sandboxRunPython(ctx, []string{interpreter, script}, e.Root, e.sandboxedEnvironment(nil), timeout)
+	env, runtimeSummary, envErr := e.commandEnvironment(nil)
+	if envErr != nil {
+		return map[string]any{"error": "runtime unavailable: " + envErr.Error(), "runtime_required": true}
+	}
+	run := e.sandboxRunPython(ctx, []string{interpreter, script}, e.Root, env, timeout)
 	if !run.Started() {
 		return map[string]any{"error": run.SpawnError, "interpreter": interpreterName}
 	}
@@ -159,11 +178,15 @@ func (e *Executor) execPython(ctx context.Context, args map[string]any) map[stri
 		exitCode = *run.ExitCode
 	}
 	result := map[string]any{
-		"exit_code":   exitCode,
-		"stdout":      run.Stdout,
-		"stderr":      run.Stderr,
-		"interpreter": interpreterName,
-		"truncated":   len(run.Stdout) >= 1<<20 || len(run.Stderr) >= 1<<20,
+		"exit_code":          exitCode,
+		"stdout":             run.Stdout,
+		"stderr":             run.Stderr,
+		"interpreter":        interpreterName,
+		"interpreter_source": interpreterSource,
+		"truncated":          len(run.Stdout) >= 1<<20 || len(run.Stderr) >= 1<<20,
+	}
+	if runtimeSummary != nil {
+		result["runtime"] = runtimeSummary
 	}
 	if exitCode == 124 {
 		result["error"] = "timeout"
@@ -659,7 +682,7 @@ func (e *Executor) execRunCode(ctx context.Context, args map[string]any) map[str
 	if err := ValidateRunCodeInput(code); err != nil {
 		return toolError("%v", err)
 	}
-	interpreter, interpreterName := findPython()
+	interpreter, interpreterName, interpreterSource := e.resolveInterpreter(ctx, "python")
 	if interpreter == "" {
 		unavailable := UnavailableRunCodeResult()
 		return map[string]any{"ok": false, "error": unavailable.Message, "logs": unavailable.Logs}
@@ -713,10 +736,13 @@ func (e *Executor) execRunCode(ctx context.Context, args map[string]any) map[str
 	}
 	defer func() { _ = os.Remove(script) }()
 
-	env := e.sandboxedEnvironment(map[string]string{
+	env, runtimeSummary, envErr := e.commandEnvironment(map[string]string{
 		runCodeToolsURLEnv:   "http://" + listener.Addr().String() + "/tool",
 		runCodeToolsTokenEnv: token,
 	})
+	if envErr != nil {
+		return map[string]any{"ok": false, "error": "runtime unavailable: " + envErr.Error(), "runtime_required": true}
+	}
 	run := e.sandboxRunPython(ctx, []string{interpreter, "-u", script}, e.Root, env, timeout)
 	if !run.Started() {
 		unavailable := UnavailableRunCodeResult()
@@ -733,15 +759,19 @@ func (e *Executor) execRunCode(ctx context.Context, args map[string]any) map[str
 		Logs:    logs,
 	})
 	payload := map[string]any{
-		"ok":          !outcome.IsError,
-		"exit_code":   exitCode,
-		"logs":        logs,
-		"stdout":      run.Stdout,
-		"stderr":      run.Stderr,
-		"tool_calls":  calls.Load(),
-		"language":    "python",
-		"interpreter": interpreterName,
-		"timeout":     timeout,
+		"ok":                 !outcome.IsError,
+		"exit_code":          exitCode,
+		"logs":               logs,
+		"stdout":             run.Stdout,
+		"stderr":             run.Stderr,
+		"tool_calls":         calls.Load(),
+		"language":           "python",
+		"interpreter":        interpreterName,
+		"interpreter_source": interpreterSource,
+		"timeout":            timeout,
+	}
+	if runtimeSummary != nil {
+		payload["runtime"] = runtimeSummary
 	}
 	if outcome.IsError {
 		payload["error"] = outcome.Message

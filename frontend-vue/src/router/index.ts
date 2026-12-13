@@ -207,8 +207,14 @@ const routes = [
       {
         path: 'shadows',
         name: 'AdminShadowRuntime',
-        component: () => import('../views/admin/ShadowRuntimeView.vue'),
+        component: () => import('../views/admin/ShadowWorkspaceView.vue'),
         meta: { title: t('admin.shadow_runtime.page_title') },
+      },
+      {
+        path: 'runtimes',
+        name: 'AdminRuntimes',
+        component: () => import('../views/admin/RuntimesView.vue'),
+        meta: { title: t('admin.runtime.page_title') },
       },
       { path: 'engine-env', redirect: { path: '/admin/settings' } },
       {

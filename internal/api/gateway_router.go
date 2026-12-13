@@ -349,7 +349,7 @@ func NewGatewayRouter(
 	mux.Handle("POST /v1/conversations/{id}/branch/retry", authMW(rlMW(BranchRetryHandler(sessionMgr, upstreamClient))))
 	registerAuthRoutes(mux, authHandler, authMW, rlMW)
 
-	registerSystemRoutes(mux, authMW, rlMW, sanitizeMW, toolHandler, systemHandler, traceHandler, upstreamClient)
+	registerSystemRoutes(mux, authMW, rlMW, sanitizeMW, toolHandler, systemHandler, traceHandler, upstreamClient, NewRuntimeHandler())
 	mux.Handle("GET /v1/activities", authMW(rlMW(http.HandlerFunc(handleActivities))))
 	NewNotificationHandler().RegisterRoutes(mux, authMW, rlMW)
 	registerConversationRoutes(mux, conversationHandler, shareHandler, planHandler, authMW, rlMW)

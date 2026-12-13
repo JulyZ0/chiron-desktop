@@ -15,6 +15,7 @@ func registerSystemRoutes(
 	systemHandler *SystemHandler,
 	traceHandler *TraceHandler,
 	upstreamClient *engine.UpstreamClient,
+	runtimeHandler *RuntimeHandler,
 ) {
 	mux.Handle("GET /v1/tools", authMW(rlMW(http.HandlerFunc(toolHandler.ListTools))))
 
@@ -35,6 +36,9 @@ func registerSystemRoutes(
 	}
 
 	registerSubagentRoutes(mux, authMW, rlMW, NewSubagentHandler(db.Redis, upstreamClient))
+	if runtimeHandler != nil {
+		runtimeHandler.RegisterRoutes(mux, authMW, rlMW)
+	}
 }
 
 func registerSubagentRoutes(

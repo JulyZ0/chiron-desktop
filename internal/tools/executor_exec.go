@@ -34,6 +34,25 @@ const (
 	ExecuteCommandMaxTimeout = 120
 )
 
+// commandEnvironment 组装子进程环境，并在绑定运行时后注入受管 PATH。
+//
+// fail-closed：注入失败返回 error，调用方拒绝执行，而不是让命令在
+// 半个环境里跑（agent 会把「环境缺东西」误读成「命令写错了」）。
+func (e *Executor) commandEnvironment(extra map[string]string) (map[string]string, map[string]any, error) {
+	env := e.sandboxedEnvironment(extra)
+	if e.RuntimeEnv == nil {
+		return env, nil, nil
+	}
+	injected, summary, err := e.RuntimeEnv(env, e.Root)
+	if err != nil {
+		return nil, nil, err
+	}
+	if injected != nil {
+		env = injected
+	}
+	return env, summary, nil
+}
+
 // executeCommand 执行命令并收集输出。
 func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[string]any, error) {
 	if strings.TrimSpace(command) == "" {
@@ -49,29 +68,14 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 
 	name, args := shellCommand(command)
 
-	sandboxTmp := filepath.Join(e.Root, ".tmp")
-	_ = os.MkdirAll(sandboxTmp, 0o755)
-	finalEnv := SandboxedEnv(EnvOptions{
-		BaseEnv:       environMap(),
-		Workspace:     e.Root,
-		TmpDir:        sandboxTmp,
-		NetworkPolicy: ResolveNetworkPolicy(e.NetworkPolicy != "", e.NetworkPolicy),
-	})
-	var runtimeSummary map[string]any
-	if e.RuntimeEnv != nil {
+	finalEnv, runtimeSummary, envErr := e.commandEnvironment(nil)
+	if envErr != nil {
 		// fail-closed（R2）：注入失败就不执行命令。
 		// 让命令在半个环境里跑，agent 只会把「环境缺东西」读成「命令写错了」。
-		injected, summary, injectErr := e.RuntimeEnv(finalEnv, e.Root)
-		if injectErr != nil {
-			return map[string]any{
-				"error":            "runtime unavailable: " + injectErr.Error(),
-				"runtime_required": true,
-			}, nil
-		}
-		if injected != nil {
-			finalEnv = injected
-		}
-		runtimeSummary = summary
+		return map[string]any{
+			"error":            "runtime unavailable: " + envErr.Error(),
+			"runtime_required": true,
+		}, nil
 	}
 	run := isolation.RunSandboxed(isolation.SandboxRunOptions{
 		Argv:       append([]string{name}, args...),

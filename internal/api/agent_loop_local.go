@@ -146,6 +146,12 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 		},
 	})
 
+	// 受管运行时：清单缺失或 DB 不可用时静默跳过，回落系统解释器。
+	if runtimeService := sharedRuntimeService(); runtimeService != nil {
+		executor.RuntimeEnv = runtimeService.EnvProvider
+		executor.Interpreters = runtimeService
+	}
+
 	executor.Deps = buildToolDeps(ctx, root, sessionID, userID, subagentTenant(auth.GetClaims(ctx)),
 		handle, chat, h.localChat, runner, model)
 

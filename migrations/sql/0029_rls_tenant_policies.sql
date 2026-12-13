@@ -25,9 +25,10 @@ DO $$
 DECLARE
     schema_name text;
     table_name text;
+    data_type text;
 BEGIN
-    FOR schema_name, table_name IN
-        SELECT c.table_schema, c.table_name
+    FOR schema_name, table_name, data_type IN
+        SELECT c.table_schema, c.table_name, c.data_type
         FROM information_schema.columns c
         JOIN information_schema.tables t
           ON t.table_schema = c.table_schema
@@ -40,9 +41,21 @@ BEGIN
         EXECUTE format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', schema_name, table_name);
         EXECUTE format('ALTER TABLE %I.%I FORCE ROW LEVEL SECURITY', schema_name, table_name);
         EXECUTE format('DROP POLICY IF EXISTS tenant_isolation ON %I.%I', schema_name, table_name);
-        EXECUTE format(
-            'CREATE POLICY tenant_isolation ON %I.%I USING (tenant_id = app_current_tenant()) WITH CHECK (tenant_id = app_current_tenant())',
-            schema_name, table_name);
+        IF data_type = 'uuid' THEN
+            EXECUTE format(
+                'CREATE POLICY tenant_isolation ON %I.%I USING (tenant_id::text = app_current_tenant()::text) WITH CHECK (tenant_id::text = app_current_tenant()::text)',
+                schema_name, table_name);
+        ELSIF data_type IN ('text', 'character varying') THEN
+            -- runtime_policy.tenant_id 是 text 且允许空串表示全局策略；
+            -- 与 app_current_tenant() 的 smallint 比较必须显式转 text。
+            EXECUTE format(
+                'CREATE POLICY tenant_isolation ON %I.%I USING (tenant_id = %L OR tenant_id::text = app_current_tenant()::text) WITH CHECK (tenant_id = %L OR tenant_id::text = app_current_tenant()::text)',
+                schema_name, table_name, '', '');
+        ELSE
+            EXECUTE format(
+                'CREATE POLICY tenant_isolation ON %I.%I USING (tenant_id = app_current_tenant()) WITH CHECK (tenant_id = app_current_tenant())',
+                schema_name, table_name);
+        END IF;
     END LOOP;
 END $$;
 
