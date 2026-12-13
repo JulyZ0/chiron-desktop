@@ -147,7 +147,7 @@ func (e *Executor) execPython(ctx context.Context, args map[string]any) map[stri
 	if err := os.WriteFile(script, []byte(code), 0o600); err != nil {
 		return toolError("write script failed: %v", err)
 	}
-	defer os.Remove(script)
+	defer func() { _ = os.Remove(script) }()
 
 	timeout := clampInt(intArg(args, "timeout", 60), 1, 300)
 	run := e.sandboxRunPython(ctx, []string{interpreter, script}, e.Root, e.sandboxedEnvironment(nil), timeout)
@@ -701,7 +701,7 @@ func (e *Executor) execRunCode(ctx context.Context, args map[string]any) map[str
 	})
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = server.Serve(listener) }()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 
 	dir := filepath.Join(e.Root, ".chiron", "tmp", "run-code")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -711,7 +711,7 @@ func (e *Executor) execRunCode(ctx context.Context, args map[string]any) map[str
 	if err := os.WriteFile(script, []byte(runCodeBootstrap(code)), 0o600); err != nil {
 		return toolError("cannot write run_code script: %v", err)
 	}
-	defer os.Remove(script)
+	defer func() { _ = os.Remove(script) }()
 
 	env := e.sandboxedEnvironment(map[string]string{
 		runCodeToolsURLEnv:   "http://" + listener.Addr().String() + "/tool",

@@ -219,7 +219,7 @@ func (e *Executor) readAnalyzerSource(source string) ([]byte, string, string, er
 		if err != nil {
 			return nil, "", "", fmt.Errorf("download failed: %w", err)
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			return nil, "", "", fmt.Errorf("download failed: HTTP %d", response.StatusCode)
 		}
@@ -348,7 +348,7 @@ func readZipFile(file *zip.File, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer opened.Close()
+	defer func() { _ = opened.Close() }()
 	return io.ReadAll(io.LimitReader(opened, limit))
 }
 

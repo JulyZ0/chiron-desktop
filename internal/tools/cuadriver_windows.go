@@ -79,7 +79,7 @@ func assignCuaJobObject(cmd *exec.Cmd) uintptr {
 	}
 	info := cuaJobExtendedLimitInformation{}
 	info.BasicLimitInformation.LimitFlags = cuaJobObjectLimitKillOnJobClose
-	procSetInformationJobObject.Call(
+	_, _, _ = procSetInformationJobObject.Call(
 		job,
 		cuaJobObjectExtendedLimitInformation,
 		uintptr(unsafe.Pointer(&info)),
@@ -87,12 +87,12 @@ func assignCuaJobObject(cmd *exec.Cmd) uintptr {
 	)
 	handle, _, _ := procOpenProcess.Call(cuaProcessAllAccess, 0, uintptr(cmd.Process.Pid))
 	if handle == 0 {
-		procCloseHandle.Call(job)
+		_, _, _ = procCloseHandle.Call(job)
 		return 0
 	}
-	defer procCloseHandle.Call(handle)
+	defer func() { _, _, _ = procCloseHandle.Call(handle) }()
 	if ok, _, _ := procAssignProcessToJobObject.Call(job, handle); ok == 0 {
-		procCloseHandle.Call(job)
+		_, _, _ = procCloseHandle.Call(job)
 		return 0
 	}
 	return job
@@ -100,15 +100,14 @@ func assignCuaJobObject(cmd *exec.Cmd) uintptr {
 
 func closeCuaJobObject(job uintptr) {
 	if job != 0 {
-		procCloseHandle.Call(job)
+		_, _, _ = procCloseHandle.Call(job)
 	}
 }
 
 var (
-	cuaSingleMu     sync.Mutex
-	cuaSingleTried  bool
-	cuaSingleOK     bool
-	cuaSingleHandle uintptr
+	cuaSingleMu    sync.Mutex
+	cuaSingleTried bool
+	cuaSingleOK    bool
 )
 
 // acquireCuaSingleInstance 用会话级命名互斥体保证一个桌面会话只有一个驱动。
@@ -131,10 +130,9 @@ func acquireCuaSingleInstance() bool {
 		return false
 	}
 	if errno, ok := callErr.(syscall.Errno); ok && errno == cuaErrorAlreadyExists {
-		procCloseHandle.Call(handle)
+		_, _, _ = procCloseHandle.Call(handle)
 		return false
 	}
-	cuaSingleHandle = handle
 	cuaSingleOK = true
 	return true
 }

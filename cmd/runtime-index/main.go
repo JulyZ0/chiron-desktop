@@ -171,7 +171,7 @@ func materialize(item manifestEntry, vendorDir string, fetch bool) (indexRecord,
 			return indexRecord{}, fmt.Errorf("下载 %s: %w", item.Source, err)
 		}
 		if err := convert(item, download, target); err != nil {
-			os.Remove(download)
+			_ = os.Remove(download)
 			return indexRecord{}, err
 		}
 		if err := os.Remove(download); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -241,16 +241,16 @@ func fetchFile(url, target string) error {
 			lastErr = err
 		} else if resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("HTTP %s", resp.Status)
-			resp.Body.Close()
+			_ = resp.Body.Close()
 		} else {
 			out, err := os.Create(target)
 			if err != nil {
-				resp.Body.Close()
+				_ = resp.Body.Close()
 				return err
 			}
 			_, copyErr := io.Copy(out, resp.Body)
 			closeErr := out.Close()
-			resp.Body.Close()
+			_ = resp.Body.Close()
 			if copyErr == nil {
 				copyErr = closeErr
 			}
@@ -269,13 +269,13 @@ func copyFile(source, target string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	out, err := os.Create(target)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	return out.Close()
@@ -287,12 +287,12 @@ func tarGzToZip(source, target, root, entry string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { _ = in.Close() }()
 	gz, err := gzip.NewReader(in)
 	if err != nil {
 		return fmt.Errorf("解压 gzip: %w", err)
 	}
-	defer gz.Close()
+	defer func() { _ = gz.Close() }()
 
 	out, err := os.Create(target)
 	if err != nil {
@@ -307,14 +307,14 @@ func tarGzToZip(source, target, root, entry string) error {
 			break
 		}
 		if err != nil {
-			zw.Close()
-			out.Close()
+			_ = zw.Close()
+			_ = out.Close()
 			return fmt.Errorf("读取 tar: %w", err)
 		}
 		name, err := safeArchivePath(hdr.Name)
 		if err != nil {
-			zw.Close()
-			out.Close()
+			_ = zw.Close()
+			_ = out.Close()
 			return err
 		}
 		if name == "" {
@@ -329,13 +329,13 @@ func tarGzToZip(source, target, root, entry string) error {
 			header.Modified = hdr.ModTime
 			writer, err := zw.CreateHeader(header)
 			if err != nil {
-				zw.Close()
-				out.Close()
+				_ = zw.Close()
+				_ = out.Close()
 				return err
 			}
 			if _, err := io.Copy(writer, tr); err != nil {
-				zw.Close()
-				out.Close()
+				_ = zw.Close()
+				_ = out.Close()
 				return err
 			}
 			names[name] = true
@@ -345,7 +345,7 @@ func tarGzToZip(source, target, root, entry string) error {
 		}
 	}
 	if err := zw.Close(); err != nil {
-		out.Close()
+		_ = out.Close()
 		return err
 	}
 	if err := out.Close(); err != nil {
@@ -387,7 +387,7 @@ func validateArchive(file, root, entry string) error {
 	if err != nil {
 		return fmt.Errorf("打开附件 %s: %w", file, err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	names := make(map[string]bool, len(reader.File))
 	for _, f := range reader.File {
 		names[f.Name] = true
@@ -420,7 +420,7 @@ func hashFile(file string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	hash := sha256.New()
 	size, err := io.Copy(hash, f)
 	if err != nil {

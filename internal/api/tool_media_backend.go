@@ -221,7 +221,7 @@ func (c mediaHTTPConfig) Transcribe(ctx context.Context, audioURL, language, pro
 	if err != nil {
 		return "", err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
 		return "", err
@@ -252,7 +252,7 @@ func (c mediaHTTPConfig) readAudio(ctx context.Context, source string) ([]byte, 
 		if err != nil {
 			return nil, "", err
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			return nil, "", fmt.Errorf("download audio failed: HTTP %d", response.StatusCode)
 		}
@@ -315,7 +315,7 @@ func (c mediaHTTPConfig) Speech(ctx context.Context, text, voice, format string,
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 25<<20))
 	if err != nil {
 		return nil, err
@@ -367,7 +367,7 @@ func (c mediaHTTPConfig) ImageGen(ctx context.Context, prompt, category string, 
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 40<<20))
 	if err != nil {
 		return nil, err
@@ -416,7 +416,7 @@ func (c mediaHTTPConfig) downloadBase64(ctx context.Context, url string) (string
 	if err != nil {
 		return "", err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("download generated image failed: HTTP %d", response.StatusCode)
 	}
@@ -441,7 +441,7 @@ func videoAnalyzeBackend(vision func(context.Context, string, string, string) (s
 		if err != nil {
 			return nil, err
 		}
-		defer os.RemoveAll(dir)
+		defer func() { _ = os.RemoveAll(dir) }()
 
 		// 每 2 秒一帧，最多 4 帧：足够覆盖短视频的关键画面，又不至于烧掉预算。
 		args := []string{

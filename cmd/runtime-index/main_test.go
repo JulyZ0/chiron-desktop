@@ -80,7 +80,7 @@ func readZip(t *testing.T, file string) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	out := map[string]string{}
 	for _, f := range reader.File {
 		if strings.HasSuffix(f.Name, "/") {
@@ -91,7 +91,7 @@ func readZip(t *testing.T, file string) map[string]string {
 			t.Fatal(err)
 		}
 		data, err := io.ReadAll(rc)
-		rc.Close()
+		_ = rc.Close()
 		if err != nil {
 			t.Fatal(err)
 		}

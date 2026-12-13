@@ -321,7 +321,7 @@ func (s *skillToolStore) fetch(ctx context.Context, rawURL string) (string, erro
 	if err != nil {
 		return "", err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return "", fmt.Errorf("skill fetch failed: HTTP %d", response.StatusCode)
 	}

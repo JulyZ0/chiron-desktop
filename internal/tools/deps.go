@@ -122,14 +122,3 @@ type Deps struct {
 	// UseCapability 调用一个已注册能力（MCP 工具、技能、zcode 命令）。
 	UseCapability func(ctx context.Context, name string, args map[string]any) (map[string]any, error)
 }
-
-// sessionID 返回会话标识（空则用 "default"）。
-func (d *Deps) sessionID() string {
-	if d == nil {
-		return "default"
-	}
-	if d.SessionID == "" {
-		return "default"
-	}
-	return d.SessionID
-}

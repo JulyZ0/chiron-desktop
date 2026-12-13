@@ -29,7 +29,6 @@ type subagentToolStore struct {
 	userID    string
 	chat      agent.ChatTurnFunc
 	runner    agent.ToolRunner
-	depth     int
 	store     subagentToolDB
 }
 

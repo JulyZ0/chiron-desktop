@@ -42,7 +42,7 @@ func TestWritePGPasswordFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("写 pwfile 失败：%v", err)
 	}
-	defer os.Remove(path)
+	defer func() { _ = os.Remove(path) }()
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("读 pwfile 失败：%v", err)
