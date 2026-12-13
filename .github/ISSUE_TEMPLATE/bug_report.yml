@@ -1,0 +1,54 @@
+name: Bug 报告
+description: 报告可复现的缺陷
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **安全问题请不要走这里**，按 [SECURITY.md](../blob/main/SECURITY.md) 私下报告。
+
+        提之前请先搜一下已有 issue，并在 [docs/troubleshooting.md](../blob/main/docs/troubleshooting.md) 里对一下现象。
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 实际发生了什么。有错误文本就原文贴，不要转述。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望
+      description: 你认为应该发生什么。
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+      description: 能稳定复现的最小步骤。
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境
+      placeholder: |
+        Chiron 版本：
+        Windows 版本：
+        Go / Node 版本（若是从源码构建）：
+        是否用内置 PG/Redis：
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志
+      description: 相关日志片段。**提交前请删掉 token、路径里的用户名、内网地址。**
+      render: text
+    validations:
+      required: false

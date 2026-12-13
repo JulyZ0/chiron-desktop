@@ -15,8 +15,8 @@
 
 | 分支 | 用途 |
 |---|---|
-| `main` | 发布线 |
-| `faster` | 开发线 |
+| `main` | 发布线，始终可构建 |
+| `feat/*` / `fix/*` | 从 `main` 切出，一个分支只做一件事 |
 
 提交信息用 conventional commits，正文中文，说明**为什么**而不只是**做了什么**：
 
@@ -67,9 +67,9 @@ go run ./cmd/chiron-check doclinks
 | [release.md](release.md) | 发布步骤与产物 |
 | [ci.md](ci.md) | 流水线与本地等价命令 |
 
-文档里的相对链接与 `path:line` 引用会被 `check_doc_links.py` /
-`check_doc_line_refs.py` 校验：**链接指向的文件必须存在**，行号引用不能越界。
-加了新文档记得在 [README.md](https://github.com/JulyZ0/chiron-desktop/blob/main/README.md) 的索引里登记。
+文档里的相对链接与 `path:line` 引用会被 `go run ./cmd/chiron-check doclinks`
+校验：**链接指向的文件必须存在**，行号引用不能越界。
+加了新文档记得在根目录 [README.md](../README.md) 的索引里登记。
 
 ## 6. 已知坑（别再踩一遍）
 
@@ -79,10 +79,9 @@ go run ./cmd/chiron-check doclinks
    Python 读写带 BOM 的文件要成对用 `utf-8-sig`，混用会产生双 BOM
    （PowerShell 会报"赋值表达式无效"，指向 `param()` 那一行）。
 3. **`gofmt -l internal cmd` 在 Windows 上是假红灯**（CRLF）。用
-   `check_gofmt.py`。
-4. **别拿恒红的检查当"不许改"的理由**。曾经因为
-   `check_tool_policy_parity.py` 一直红，就以为策略表不能删东西——
-   实际上那个脚本读的符号早已不存在。**永久红的检查比没有检查更糟**，
+   `go run ./cmd/chiron-check gofmt`，它按 git blob（LF）内容判定。
+4. **别拿恒红的检查当"不许改"的理由**。曾经有条检查长期报红，就有人以为对应的
+   策略表不能删东西——实际上那个检查读的符号早已不存在。**永久红的检查比没有检查更糟**，
    它会掩盖真正的漂移。发现检查本身坏了，先修检查。
 5. **同一件事可能有两套启动路径**：`gatewayboot.Build`（桌面端）与
    `cmd/chiron/main.go`（独立网关）。改"启动期行为"时两处都要看，

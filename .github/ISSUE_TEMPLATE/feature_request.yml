@@ -1,0 +1,42 @@
+name: 功能建议
+description: 提出新功能或行为改进
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先看 [docs/roadmap.md](../blob/main/docs/roadmap.md) 是否已经规划过。
+        本仓库只交付 Windows 桌面壳，非 Windows 一律走降级分支——这类"支持其他平台"的建议不在范围内。
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到什么问题
+      description: 先讲问题，不要直接讲方案。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你设想的做法
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 考虑过的替代方案
+      description: 包括"什么都不做"为什么不合适。
+    validations:
+      required: false
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 影响范围
+      options:
+        - 前端 UI
+        - 后端 / 网关
+        - 工具执行 / 沙箱
+        - 打包与发布
+        - 文档
+        - 不确定
+    validations:
+      required: true

@@ -446,6 +446,10 @@ func dirSize(root string) int64 {
 	return total
 }
 
+// maxZipEntryBytes 是单个条目的解压上限。运行时包从网络下载，
+// 头部声明的大小不可信，超出即判为压缩炸弹。
+const maxZipEntryBytes = 4 << 30
+
 func extractZip(archive, dest string) error {
 	reader, err := zip.OpenReader(archive)
 	if err != nil {
@@ -477,11 +481,15 @@ func extractZip(archive, dest string) error {
 			_ = source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(output, source)
+		written, copyErr := io.Copy(output, io.LimitReader(source, maxZipEntryBytes))
 		_ = source.Close()
 		closeErr := output.Close()
 		if copyErr != nil {
 			return copyErr
+		}
+		if written >= maxZipEntryBytes {
+			_ = os.Remove(target)
+			return fmt.Errorf("压缩包条目解压超过上限 %d 字节：%s", int64(maxZipEntryBytes), file.Name)
 		}
 		if closeErr != nil {
 			return closeErr

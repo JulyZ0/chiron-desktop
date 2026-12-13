@@ -279,8 +279,17 @@ func (a *adapter) dialConnection(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: connTimeout}
-	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
-	return conn, err
+	conn, resp, err := dialer.DialContext(ctx, wsURL, nil)
+	if err != nil {
+		// 握手失败时 gorilla 会带回响应体，调用方负责读净并关闭。
+		// 不关的话每次重连失败都留一条连接，退避重试会把它累积成句柄泄漏。
+		if resp != nil && resp.Body != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+			_ = resp.Body.Close()
+		}
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (a *adapter) runWithRetry(ctx context.Context, conn *websocket.Conn) {

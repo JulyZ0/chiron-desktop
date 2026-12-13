@@ -136,6 +136,12 @@ jobs:
         # 来源是官方/上游固定版本的 zip；sha256 常量留空时会打印实际值便于锁定。
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
+          # 原生命令失败只设 $LASTEXITCODE，不会中断脚本。
+          # 不显式判，后面的步骤会拿不到依赖并报出无关的错误。
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::fetch-web-deps.ps1 失败（exit $LASTEXITCODE）"
+            exit 1
+          }
 
       - name: 安装 NSIS（makensis）
         shell: pwsh
@@ -222,6 +228,14 @@ jobs:
             -GoOnly `
             -RuntimeIndex $runtimeIndex `
             -Version $version
+          # 必须在这里判 $LASTEXITCODE：原生命令失败不会中断脚本，
+          # 而 dist/ 已被前面的 runtime-index 步骤创建，下面那段
+          # "dist/ 不存在" 的兜底判不出来，会一路走到 "没有 Setup exe"
+          # 把真正的原因（解析失败 / 缺 makensis）盖掉。
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::package-windows.ps1 失败（exit $LASTEXITCODE），dist/ 产物不可信"
+            exit 1
+          }
           # 前面失败时 dist/ 根本不存在，直接 Get-ChildItem 会抛一句"路径不存在"
           # 盖住真正的原因（比如 NSIS 缺失 / PG 目录不全）。先判目录再判文件。
           if (-not (Test-Path 'dist')) {

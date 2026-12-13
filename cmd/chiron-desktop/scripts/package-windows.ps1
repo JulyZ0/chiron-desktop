@@ -1,4 +1,4 @@
-# 装配 Windows 安装包（内含 PostgreSQL 与 Redis）。
+﻿# 装配 Windows 安装包（内含 PostgreSQL 与 Redis）。
 #
 # 用法（在仓库根执行）：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1

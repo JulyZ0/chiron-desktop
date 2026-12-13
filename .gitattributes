@@ -1,0 +1,41 @@
+# 二进制资产：让 git 不要尝试做文本 diff，也避免打包/合并时按文本处理。
+*.wasm   binary
+*.exe    binary
+*.dll    binary
+*.so     binary
+*.dylib  binary
+*.syso   binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.icns   binary
+*.otf    binary
+*.ttf    binary
+*.woff   binary
+*.woff2  binary
+*.pdf    binary
+*.zip    binary
+*.7z     binary
+*.gz     binary
+*.pq     binary
+*.db     binary
+*.sqlite binary
+
+# 第三方资源的语言统计：这些不是本项目代码，不该计入 GitHub 语言构成。
+bundled/**                        linguist-vendored
+frontend-vue/public/wasm/**       linguist-vendored
+frontend-vue/public/vendor/**     linguist-vendored
+licenses/**                       linguist-documentation
+
+# 文档目录按文档统计。
+docs/**                           linguist-documentation
+*.md                              linguist-documentation
+
+# 锁文件折叠在 diff 里。
+go.sum                            linguist-generated
+frontend-vue/pnpm-lock.yaml       linguist-generated
+pageindex-service/requirements.lock linguist-generated
+frontend-vue/src/components.d.ts  linguist-generated
+frontend-vue/src/auto-imports.d.ts linguist-generated

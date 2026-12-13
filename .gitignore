@@ -121,8 +121,9 @@ Thumbs.db
 
 /.artifacts/
 /frontend-vue/vitest-report.json
-*.pytest-h25-final/*
-/python-engine/.h8-pytest-tmp/*
+# 本地跑 pytest 时的临时根目录
+*.pytest-tmp-final/*
+.pytest-tmp-final/
 
 /tmp/
 

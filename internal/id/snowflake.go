@@ -1,8 +1,9 @@
 package id
 
 import (
+	cryptorand "crypto/rand"
+	"encoding/binary"
 	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -59,7 +60,11 @@ func (g *Generator) nextInt64() int64 {
 	if now <= g.lastTime {
 		g.seq = (g.seq + 1) & seqMax
 		if g.seq == 0 {
+			// 这一毫秒的 4096 个序号用完了，只能等下一毫秒。
+			// 这里不能空转：ID 生成速率高时会把一个核烧满，还会让等锁的
+			// goroutine 全部排队。按剩余毫秒数睡过去即可。
 			for now <= g.lastTime {
+				time.Sleep(time.Duration(g.lastTime-now+1) * time.Millisecond)
 				now = time.Now().UnixMilli() - epochMillis
 			}
 			g.lastTime = now
@@ -91,7 +96,7 @@ func resolveWorkerID() int64 {
 			return n
 		}
 	}
-	n := rand.Int63n(workerMax + 1)
+	n := randomWorkerID()
 	if dir := filepath.Dir(path); dir != "" {
 		_ = os.MkdirAll(dir, 0o755)
 	}
@@ -99,6 +104,19 @@ func resolveWorkerID() int64 {
 		fmt.Fprintf(os.Stderr, "id: failed to persist worker id: %v\n", err)
 	}
 	return n
+}
+
+// randomWorkerID 用 CSPRNG 取一个 worker ID。
+//
+// 原来用 math/rand：两个进程同时首次启动时可能撞号，
+// 撞号后两个进程各自生成的雪花 ID 会整段重复（时间戳与序号都从 0 起）。
+func randomWorkerID() int64 {
+	var buffer [2]byte
+	if _, err := cryptorand.Read(buffer[:]); err != nil {
+		return time.Now().UnixNano() & workerMax
+	}
+	// workerMax 是 2 的幂减一，直接掩码即均匀分布。
+	return int64(binary.BigEndian.Uint16(buffer[:])) & workerMax
 }
 
 func workerIDFromHostname(host string) (int64, bool) {

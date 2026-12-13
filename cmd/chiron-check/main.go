@@ -127,7 +127,48 @@ func skipped(path string) bool {
 	return false
 }
 
-// checkEncoding 要求受跟踪文本是 UTF-8、无 BOM、无 NUL。
+// utf8BOM 是 UTF-8 字节序标记。
+var utf8BOM = []byte{0xEF, 0xBB, 0xBF}
+
+// bomNeeded 表示该扩展名的文件读取中文时必须带 BOM：
+// Windows PowerShell 5.1 按系统 ANSI 代码页解释无 BOM 脚本（CI 用的是
+// `powershell -File`，即 5.1），makensis 无 BOM 时同样按 ANSI 读源码。
+func bomNeeded(ext string) bool {
+	return ext == ".ps1" || ext == ".nsi"
+}
+
+func hasNonASCII(raw []byte) bool {
+	for _, b := range raw {
+		if b > 0x7F {
+			return true
+		}
+	}
+	return false
+}
+
+// bomVerdict 判定 BOM 是否符合仓库规则，返回问题描述（空串即合规）与去掉 BOM 后的正文。
+//
+// 规则（docs/contributing.md）：`.ps1` / `.nsi` 需要 BOM，其它类型不允许。
+// 含非 ASCII 却无 BOM 的脚本必须报错——否则本地 pwsh 7 能跑、CI 的 5.1 直接解析失败，
+// 表现为一堆看不懂的乱码 token 错误。
+func bomVerdict(path string, raw []byte) (string, []byte) {
+	ext := strings.ToLower(filepath.Ext(path))
+	body := raw
+	hasBOM := bytes.HasPrefix(raw, utf8BOM)
+	if hasBOM {
+		body = raw[len(utf8BOM):]
+	}
+	switch {
+	case hasBOM && !bomNeeded(ext):
+		return path + "：含 UTF-8 BOM（只有 .ps1 / .nsi 允许）", body
+	case !hasBOM && bomNeeded(ext) && hasNonASCII(raw):
+		return path + "：含非 ASCII 字符但缺少 UTF-8 BOM——" +
+			"Windows PowerShell 5.1 与 makensis 会按 ANSI 解码，导致乱码乃至解析失败", body
+	}
+	return "", body
+}
+
+// checkEncoding 要求受跟踪文本是 UTF-8、无 NUL，且 .ps1/.nsi 的 BOM 符合规则。
 func checkEncoding() error {
 	files, err := trackedFiles()
 	if err != nil {
@@ -142,17 +183,15 @@ func checkEncoding() error {
 		if err != nil {
 			return err
 		}
-		// PowerShell / NSIS 读取中文依赖 BOM，保持与旧门禁一致的例外。
-		ext := strings.ToLower(filepath.Ext(path))
-		if bytes.HasPrefix(raw, []byte{0xEF, 0xBB, 0xBF}) && ext != ".ps1" && ext != ".nsi" {
-			problems = append(problems, path+"：含 UTF-8 BOM")
-			raw = raw[3:]
+		problem, body := bomVerdict(path, raw)
+		if problem != "" {
+			problems = append(problems, problem)
 		}
-		if bytes.IndexByte(raw, 0) >= 0 {
+		if bytes.IndexByte(body, 0) >= 0 {
 			problems = append(problems, path+"：含 NUL 字节")
 			continue
 		}
-		if !utf8.Valid(raw) {
+		if !utf8.Valid(body) {
 			problems = append(problems, path+"：不是合法 UTF-8")
 		}
 	}

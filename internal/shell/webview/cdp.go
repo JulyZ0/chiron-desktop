@@ -86,8 +86,8 @@ func ActivePortCandidates(userDataDir string) []string {
 //   - Wails 默认的 WebviewUserDataPath 是 %APPDATA%\<exe 名>（application_options.go:294 注释）；
 //   - Electron 的 userData 是 shared.cjs 决定的名字（2a 的 userDataDir 同源）。
 //
-// 刻意**不**把 %APPDATA% 本身放进候选：那是所有应用的公共目录，会扫到别家的
-// DevToolsActivePort（实测本机就有 @byted/vela、QoderCN、Electron 等多个残留）。
+// 刻意**不**把 %APPDATA% 本身放进候选：那是所有应用的公共目录，会扫到别家
+// 应用留下的 DevToolsActivePort，进而连到不该连的端口上。
 func CDPSearchRoots() []string {
 	var roots []string
 	if override := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_USER_DATA")); override != "" {
@@ -184,8 +184,7 @@ type CDPValidateFunc func(endpoint string) bool
 // ProbeCDPEndpoint 用 HTTP /json/version 探活：只有真在监听的端点才算数。
 //
 // 为什么必须探活：DevToolsActivePort 是**落盘文件**，进程退出后残留。
-// 实测本机 %APPDATA%\gh_JulyZ0_chiron\DevToolsActivePort 里还留着 Electron 时代的 44199，
-// 不探活就会把这个死端口当成自己的端点交给引擎。
+// 残留的端口号会被后来的进程复用，不探活就会把这个死端口当成自己的端点交给引擎。
 func ProbeCDPEndpoint(endpoint string) bool {
 	if endpoint == "" {
 		return false

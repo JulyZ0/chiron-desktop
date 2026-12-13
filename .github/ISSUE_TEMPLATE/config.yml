@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞
+    url: https://github.com/JulyZ0/chiron-desktop/security/advisories/new
+    about: 请不要用公开 issue 报告安全问题，按 SECURITY.md 私下提交。
+  - name: 使用问题 / 排障
+    url: https://github.com/JulyZ0/chiron-desktop/blob/main/docs/troubleshooting.md
+    about: 常见现象与处理方式先看这里。

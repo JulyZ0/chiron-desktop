@@ -1,4 +1,4 @@
-; Chiron Desktop 安装程序（NSIS 3）
+﻿; Chiron Desktop 安装程序（NSIS 3）
 ;
 ; 由 `scripts/package-windows.ps1` 调用：脚本先装配 staging 目录，
 ; 再执行 `makensis /DSTAGE=<staging> /DOUTFILE=<输出> installer.nsi`。
