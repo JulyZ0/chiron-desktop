@@ -194,8 +194,11 @@ func TestStatusNotesHaveNoStageCodes(t *testing.T) {
 			t.Fatalf("状态 note 里不应出现 %q：\n%s", banned, joined)
 		}
 	}
-	if !strings.Contains(joined, "执行档位：") {
-		t.Fatalf("状态 note 必须写执行档位：\n%s", joined)
+	// 档位说明只走结构化 execution，**不再**塞进 Notes：前端要按语言渲染这句话，
+	// 靠"执行档位："这种文案前缀去重/过滤太脆（换个措辞或换个语言就漏）。
+	// Notes 只留"缺什么、怎么办"这类附加提示。
+	if strings.Contains(joined, "执行档位") {
+		t.Fatalf("档位说明应只在 status.Execution 里，Notes 里不该重复：\n%s", joined)
 	}
 	if !strings.Contains(status.Execution.Actual, "low_il") && !strings.Contains(status.Execution.Actual, "medium") {
 		t.Fatalf("actual = %q", status.Execution.Actual)
