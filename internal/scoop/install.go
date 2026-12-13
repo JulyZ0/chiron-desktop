@@ -145,15 +145,22 @@ func (s *Service) Install(ctx context.Context, req InstallRequest) (runtimepkg.I
 	if err != nil {
 		return runtimepkg.Install{}, err
 	}
-	if s.Config.CompactEnabled {
-		root := install.RootPath
-		go func() {
-			compactCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-			defer cancel()
-			_ = Compact(compactCtx, root)
-		}()
+	if !s.Config.DisableCompact {
+		s.compactAsync(install.RootPath)
 	}
 	return install, nil
+}
+
+// compactAsync 在后台压缩安装目录；失败只影响磁盘占用，不影响安装结果。
+func (s *Service) compactAsync(dir string) {
+	if s.Config.DisableCompact || strings.TrimSpace(dir) == "" {
+		return
+	}
+	go func() {
+		compactCtx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		_ = Compact(compactCtx, dir)
+	}()
 }
 
 // syncInstalled 以磁盘为准重建 runtime_installs 一行。
@@ -251,7 +258,12 @@ func (s *Service) resolveInstalledDir(app, requestedVersion string) (string, str
 	return filepath.Join(base, name), name, nil
 }
 
-// Uninstall 卸载应用；仍被 binding 引用时返回 ErrInUse。
+// Uninstall 卸载应用；仍被 binding 或 venv 引用时返回 ErrInUse。
+//
+// 检查顺序不能反：先拦 binding（运行时绑定），再拦 venv（Python base
+// 被 workspace 的 venv 引用）。后者不拦会直接删掉 base 目录，让所有
+// venv 的 pyvenv.cfg 指向不存在的解释器，用户只会看到 init_fs_encoding
+// 一类底层错误——那时已经很难归因到"刚才卸载了 python"。
 func (s *Service) Uninstall(ctx context.Context, app, version string) error {
 	if err := validateAppName(app); err != nil {
 		return err
@@ -262,6 +274,13 @@ func (s *Service) Uninstall(ctx context.Context, app, version string) error {
 	}
 	if len(scopes) > 0 {
 		return &InUseError{App: app, Version: version, Scopes: scopes}
+	}
+	venvScopes, venvs, err := s.venvScopes(ctx, app, version)
+	if err != nil {
+		return err
+	}
+	if len(venvs) > 0 {
+		return &InUseError{App: app, Version: version, Scopes: venvScopes, Venvs: venvs}
 	}
 	release, ok := s.Locks.TryLock(globalLockKey)
 	if !ok {
@@ -307,7 +326,48 @@ func (s *Service) Update(ctx context.Context, app string) (runtimepkg.Install, e
 		scoopScript(s.Config.ScoopPS1(), "update", app), s.runnerEnv(gitPath)); err != nil {
 		return runtimepkg.Install{}, err
 	}
-	return s.syncInstalled(ctx, preview, "")
+	install, err := s.syncInstalled(ctx, preview, "")
+	if err != nil {
+		return runtimepkg.Install{}, err
+	}
+	s.compactAsync(install.RootPath)
+	return install, nil
+}
+
+// appVersions 返回 app 需要检查的版本集合；version 为空时合并 DB 记录与磁盘目录。
+func (s *Service) appVersions(ctx context.Context, app, version string) ([]string, error) {
+	if version != "" {
+		return []string{version}, nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(candidate string) {
+		if candidate == "" || seen[candidate] {
+			return
+		}
+		seen[candidate] = true
+		out = append(out, candidate)
+	}
+	if s.Runtime != nil {
+		installs, err := s.Runtime.Installs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, install := range installs {
+			if install.Kind == app {
+				add(install.Version)
+			}
+		}
+	}
+	// DB 行可能缺失（手工放置/旧数据），磁盘目录是兜底来源。
+	if apps, err := s.Apps(ctx); err == nil {
+		for _, item := range apps {
+			if item.Name == app {
+				add(item.Version)
+			}
+		}
+	}
+	return out, nil
 }
 
 // boundScopes 收集引用 app（可限定版本）的作用域；version 为空时覆盖所有已装版本。
@@ -315,24 +375,13 @@ func (s *Service) boundScopes(ctx context.Context, app, version string) ([]runti
 	if s.Runtime == nil {
 		return nil, nil
 	}
-	versions := []string{version}
-	if version == "" {
-		installs, err := s.Runtime.Installs(ctx)
-		if err != nil {
-			return nil, err
-		}
-		for _, install := range installs {
-			if install.Kind == app {
-				versions = append(versions, install.Version)
-			}
-		}
+	versions, err := s.appVersions(ctx, app, version)
+	if err != nil {
+		return nil, err
 	}
 	seen := map[string]bool{}
 	var out []runtimepkg.Scope
 	for _, candidate := range versions {
-		if candidate == "" {
-			continue
-		}
 		scopes, err := s.Runtime.BindingScopes(ctx, app, candidate)
 		if err != nil {
 			return nil, err
@@ -347,6 +396,35 @@ func (s *Service) boundScopes(ctx context.Context, app, version string) ([]runti
 		}
 	}
 	return out, nil
+}
+
+// venvScopes 收集引用 app（可限定版本）的 venv 与其作用域。
+//
+// 卸载 Python base 前必须调用：runtime_venvs 里的 venv 都靠
+// pyvenv.cfg 的 home 指向这个 base，删掉后它们全部变成悬空环境。
+func (s *Service) venvScopes(ctx context.Context, app, version string) ([]runtimepkg.Scope, []runtimepkg.Venv, error) {
+	if s.Runtime == nil {
+		return nil, nil, nil
+	}
+	// version 为空时 Store 返回该 kind 的全部版本，避免漏掉 DB/磁盘
+	// 记录之外的残留 venv。
+	list, err := s.Runtime.VenvsByBase(ctx, app, version)
+	if err != nil {
+		return nil, nil, err
+	}
+	seen := map[string]bool{}
+	var scopes []runtimepkg.Scope
+	var venvs []runtimepkg.Venv
+	for _, venv := range list {
+		key := venv.ScopeKind + ":" + venv.ScopeID
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		venvs = append(venvs, venv)
+		scopes = append(scopes, runtimepkg.Scope{Kind: venv.ScopeKind, ID: venv.ScopeID})
+	}
+	return scopes, venvs, nil
 }
 
 func (s *Service) deleteInstallRows(ctx context.Context, app, version string) error {

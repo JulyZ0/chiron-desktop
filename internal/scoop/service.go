@@ -35,14 +35,18 @@ type Config struct {
 	VendorPath string
 	// MinGitPath 是系统没有 git 时使用的 MinGit 压缩包/目录。
 	MinGitPath string
+	// SevenZipPath 是随包的 7zr.exe（文件）或其所在目录；
+	// 为空时只探测 <scoop>\support\7zip\7zr.exe 与 PATH。
+	SevenZipPath string
 	// Whitelist 是允许安装的 bucket 名；为空时取 Buckets 的名字。
 	Whitelist []string
 	// Buckets 是 bootstrap 时要确保存在的 bucket。
 	Buckets []BucketSpec
 	// CacheLimitBytes 是下载缓存上限；<=0 表示用 5 GiB。
 	CacheLimitBytes int64
-	// CompactEnabled 控制安装后是否异步 compact。
-	CompactEnabled bool
+	// DisableCompact 设为 true 可关闭安装后的异步 NTFS 压缩。
+	// 零值表示开启（compact 只是磁盘优化，失败不阻断安装）。
+	DisableCompact bool
 }
 
 // WithDefaults 补齐空值，保证服务可以直接使用。
@@ -191,18 +195,24 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if !status.Bootstrapped {
 		status.Notes = append(status.Notes, "未初始化：先调用 POST /v1/system/scoop/bootstrap")
 	}
+	if _, err := locateVendor(s.Config); err != nil {
+		status.Notes = append(status.Notes,
+			"缺少 Scoop 本体："+err.Error()+"；请设置 CHIRON_SCOOP_VENDOR 或随包 resources/scoop/scoop-vendor.zip")
+	}
 	if !s.Runner.LowIntegrity {
 		status.Notes = append(status.Notes, "sandbox=medium：low_il 执行尚未启用（P5）")
 	}
 	if git, err := findGit(s.Config); err == nil {
 		status.GitPath = git
 	} else {
-		status.Notes = append(status.Notes, "未找到 git："+err.Error())
+		status.Notes = append(status.Notes,
+			"未找到 git："+err.Error()+"；请安装 git 或随包 resources/scoop/mingit.zip（CHIRON_SCOOP_MINGIT）")
 	}
 	if sevenZip, err := findSevenZip(s.Config); err == nil {
 		status.SevenZipPath = sevenZip
 	} else {
-		status.Notes = append(status.Notes, "未找到 7zr/7z："+err.Error())
+		status.Notes = append(status.Notes,
+			"未找到 7zr/7z："+err.Error()+"；请随包 resources/scoop/7zr.exe（CHIRON_SCOOP_7ZR）")
 	}
 	buckets, err := s.Buckets(ctx)
 	if err != nil {
@@ -220,14 +230,16 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 
 // App 是磁盘上的一个已安装 Scoop 应用（不依赖 DB）。
 type App struct {
-	Name        string   `json:"name"`
-	Version     string   `json:"version"`
-	RootPath    string   `json:"root_path"`
-	SizeBytes   int64    `json:"size_bytes"`
-	BinDirs     []string `json:"bin_dirs"`
-	BinPaths    []string `json:"bin_paths,omitempty"`
-	Bucket      string   `json:"bucket,omitempty"`
-	ManifestRef string   `json:"manifest_ref,omitempty"`
+	Name         string   `json:"name"`
+	Version      string   `json:"version"`
+	RootPath     string   `json:"root_path"`
+	SizeBytes    int64    `json:"size_bytes"`
+	BinDirs      []string `json:"bin_dirs"`
+	BinPaths     []string `json:"bin_paths,omitempty"`
+	Bucket       string   `json:"bucket,omitempty"`
+	ManifestRef  string   `json:"manifest_ref,omitempty"`
+	PersistFiles int      `json:"persist_files,omitempty"`
+	PersistBytes int64    `json:"persist_bytes,omitempty"`
 }
 
 // AppSummary 是 API/UI 看到的一行：磁盘状态 + DB 绑定信息。
@@ -384,6 +396,9 @@ func (s *Service) readInstalled(name, version string) (App, error) {
 		SizeBytes: dirSize(root),
 		BinDirs:   binDirs,
 	}
+	// persist\<app> 是所有 workspace 共享的；非空时管理页要显式告警，
+	// 否则用户会看到"配置被别的项目改了"这类无法归因的现象。
+	app.PersistFiles, app.PersistBytes = dirStats(filepath.Join(s.Config.Root(), "persist", name))
 	if entry := EntryPath(manifest); entry != "" {
 		app.BinPaths = append(app.BinPaths, filepath.Join(root, filepath.FromSlash(entry)))
 	}

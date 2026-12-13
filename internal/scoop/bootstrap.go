@@ -60,11 +60,15 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	if err != nil {
 		return BootstrapState{}, err
 	}
-	sevenZip, sevenZipErr := findSevenZip(s.Config)
+	sevenZip, sevenZipErr := s.ensureSevenZip()
 	if sevenZipErr != nil {
 		// 不阻断 bootstrap：部分 bucket 的包可用 tar/Expand-Archive 解。
-		// 但把原因写进状态，管理页能直接看到。
-		sevenZip = ""
+		// 但把原因留在状态里，管理页能直接看到缺的是哪一样。
+		if found, findErr := findSevenZip(s.Config); findErr == nil {
+			sevenZip = found
+		} else {
+			sevenZip = ""
+		}
 	}
 
 	if err := s.ensureBuckets(ctx, gitPath); err != nil {
@@ -163,16 +167,30 @@ func locateVendor(cfg Config) (string, error) {
 	return "", fmt.Errorf("%w: 未找到 scoop-vendor.zip（查找 CHIRON_SCOOP_VENDOR、<root>\\vendor\\）", ErrVendorMissing)
 }
 
-// scoopSourceIn 在解包目录里定位 scoop.ps1 所在目录，兼容两种 zip 布局：
+// scoopSourceIn 在解包目录里定位 scoop.ps1 所在目录，兼容三种 zip 布局：
 //
-//	scoop.ps1          在顶层
-//	scoop\scoop.ps1    带一层目录
+//	scoop.ps1              在顶层
+//	scoop\scoop.ps1        带一层固定目录
+//	Scoop-master\scoop.ps1 GitHub archive 自动生成的一层目录
 func scoopSourceIn(root string) (string, error) {
 	if fileExists(filepath.Join(root, "scoop.ps1")) {
 		return root, nil
 	}
 	if fileExists(filepath.Join(root, "scoop", "scoop.ps1")) {
 		return filepath.Join(root, "scoop"), nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		candidate := filepath.Join(root, entry.Name())
+		if fileExists(filepath.Join(candidate, "scoop.ps1")) {
+			return candidate, nil
+		}
 	}
 	return "", errors.New("没有 scoop.ps1")
 }
@@ -190,6 +208,44 @@ func (s *Service) ensureGit(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("安装 MinGit 失败：%w", err)
 	}
 	return git, nil
+}
+
+// ensureSevenZip 把随包的 7zr.exe 落到 <SCOOP>\support\7zip\7zr.exe。
+//
+// Scoop 解压 zip 依赖它；安装包里随 resources/scoop/7zr.exe 分发，
+// 启动时由 scoop_service_local 把路径填进 Config.SevenZipPath。
+// 已安装的文件优先，重复 bootstrap 不会覆盖（幂等）。
+func (s *Service) ensureSevenZip() (string, error) {
+	installed := filepath.Join(s.Config.ScoopDir(), "support", "7zip", "7zr.exe")
+	if fileExists(installed) {
+		return installed, nil
+	}
+	configured := strings.TrimSpace(s.Config.SevenZipPath)
+	if configured == "" {
+		return "", fmt.Errorf("%w: 未提供 7zr.exe（设置 CHIRON_SCOOP_7ZR，或随包 resources/scoop/7zr.exe）", ErrVendorMissing)
+	}
+	info, err := os.Stat(configured)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", ErrVendorMissing, configured)
+	}
+	source := configured
+	if info.IsDir() {
+		source = filepath.Join(configured, "7zr.exe")
+	}
+	if !fileExists(source) {
+		return "", fmt.Errorf("%w: %s 中没有 7zr.exe", ErrVendorMissing, configured)
+	}
+	if err := os.MkdirAll(filepath.Dir(installed), 0o700); err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(source)
+	if err != nil {
+		return "", fmt.Errorf("读取 7zr.exe 失败：%w", err)
+	}
+	if err := os.WriteFile(installed, data, 0o700); err != nil {
+		return "", fmt.Errorf("写入 %s 失败：%w", installed, err)
+	}
+	return installed, nil
 }
 
 func (s *Service) installMinGit() (string, error) {
@@ -455,6 +511,19 @@ func findGit(cfg Config) (string, error) {
 func findSevenZip(cfg Config) (string, error) {
 	if candidate := filepath.Join(cfg.ScoopDir(), "support", "7zip", "7zr.exe"); fileExists(candidate) {
 		return candidate, nil
+	}
+	// 随包资源（resources\scoop\7zr.exe）在 bootstrap 前也应可见，
+	// 否则状态页会把"有资源、只是还没复制"误报成缺失。
+	if configured := strings.TrimSpace(cfg.SevenZipPath); configured != "" {
+		if info, err := os.Stat(configured); err == nil {
+			candidate := configured
+			if info.IsDir() {
+				candidate = filepath.Join(configured, "7zr.exe")
+			}
+			if fileExists(candidate) {
+				return candidate, nil
+			}
+		}
 	}
 	for _, name := range []string{"7zr.exe", "7z.exe", "7zr", "7z"} {
 		if path, err := exec.LookPath(name); err == nil {

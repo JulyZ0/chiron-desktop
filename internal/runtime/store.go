@@ -135,6 +135,8 @@ type Store interface {
 	SaveSnapshot(ctx context.Context, snap Snapshot) error
 
 	// venv 索引：Python 依赖按作用域隔离，卸载 base 前用它判断引用。
+	// VenvsByBase 的 version 为空时返回该 kind 的全部版本——卸载整个应用
+	// 时必须用这个语义，否则会漏掉已不在 runtime_installs / apps 里的残留 venv。
 	VenvByScope(ctx context.Context, scope Scope) (Venv, bool, error)
 	VenvsByBase(ctx context.Context, kind, version string) ([]Venv, error)
 	UpsertVenv(ctx context.Context, venv Venv) error

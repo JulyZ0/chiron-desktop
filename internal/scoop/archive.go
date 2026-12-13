@@ -103,15 +103,21 @@ func copyTree(source, dest string) error {
 
 // dirSize 统计目录占用字节数（跟随普通文件，跳过符号链接）。
 func dirSize(root string) int64 {
-	var total int64
+	_, bytes := dirStats(root)
+	return bytes
+}
+
+// dirStats 统计目录下的文件数与总字节；目录不存在或读取失败时返回零值。
+func dirStats(root string) (files int, bytes int64) {
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return nil
 		}
+		files++
 		if info, statErr := entry.Info(); statErr == nil {
-			total += info.Size()
+			bytes += info.Size()
 		}
 		return nil
 	})
-	return total
+	return files, bytes
 }

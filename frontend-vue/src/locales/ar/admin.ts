@@ -268,6 +268,7 @@ export default {
     update_started: "Update started",
     update_confirm: "Update {app} to the latest version in its bucket?",
     uninstall_confirm: "Uninstall {app}? This is refused while any scope binds it.",
+    persist_shared_warning: "يحتوي دليل persist على {count} من الملفات ({size}): هذه البيانات مشتركة بين جميع مساحات العمل، لذا تأكد من أن التطبيق لا يحتاج إلى إعدادات منفصلة لكل مساحة عمل.",
     job_title: "Job progress",
     job_action: "Action",
     job_error: "Error",

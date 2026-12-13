@@ -1,18 +1,22 @@
-﻿# 下载 Windows 安装包需要的二进制依赖：PostgreSQL、Redis 与 ripgrep。
+﻿# 下载 Windows 安装包需要的二进制依赖：PostgreSQL、Redis、ripgrep，
+# 以及 Scoop 依赖管理的随包资源（scoop-vendor.zip / MinGit / 7zr.exe）。
 #
 # 为什么需要它：`package-windows.ps1` 要求 `-PGDir`（含 bin\initdb.exe）、
-# `-RedisDir`（含 redis-server.exe）与 `-RgDir`（含 rg.exe），而这些二进制
-# 都不进仓库（PG 解包后 53 MB）。仓库里没有它们，CI 就打不出安装包。
+# `-RedisDir`（含 redis-server.exe）、`-RgDir`（含 rg.exe）与 `-ScoopDepsDir`
+# （含 scoop-vendor.zip / mingit.zip / 7zr.exe），而这些二进制都不进仓库。
+# 仓库里没有它们，CI 就打不出安装包，Scoop 功能在真实安装包里也起不来。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
-#   → 产出 tmp/web-deps/pg、tmp/web-deps/redis 与 tmp/web-deps/rg，路径打印在最后几行
+#   → 产出 tmp/web-deps/pg、redis、rg 与 scoop，路径打印在最后几行
 #
 # 本地已有二进制时跳过下载（不联网也能验证打包链路）：
-#   ... -PGSource <已有 pg 目录> -RedisSource <已有 redis 目录> -RipgrepSource <已有 rg 目录>
+#   ... -PGSource <pg 目录> -RedisSource <redis 目录> -RipgrepSource <rg 目录>
+#       -ScoopSource <Scoop 源码目录或 zip> -MinGitSource <MinGit 目录或 zip>
 #
 # 版本与 sha256：sha256 留空表示"首次运行只计算并打印"，把打印值填回常量即可锁定。
 # 这是刻意的渐进硬化——先让流水线跑通，再锁字节。
+# Scoop 本体跟随 master（上游没有版本化 release）；MinGit 固定版本以保证可复现。
 
 param(
     [string]$OutDir = 'tmp/web-deps',
@@ -25,9 +29,16 @@ param(
     [string]$RipgrepVersion = '16.0.0',
     [string]$RipgrepUrl = '',
     [string]$RipgrepSha256 = 'f418ae83e63046a94a7b5f3a44bf3a169f66e689164856ecee02547131c73931',
+    [string]$ScoopUrl = '',
+    [string]$ScoopSha256 = '',
+    [string]$MinGitVersion = '2.47.1',
+    [string]$MinGitUrl = '',
+    [string]$MinGitSha256 = '',
     [string]$PGSource = '',
     [string]$RedisSource = '',
-    [string]$RipgrepSource = ''
+    [string]$RipgrepSource = '',
+    [string]$ScoopSource = '',
+    [string]$MinGitSource = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +58,14 @@ if (-not $RedisUrl) {
 }
 if (-not $RipgrepUrl) {
     $RipgrepUrl = "https://github.com/BurntSushi/ripgrep/releases/download/$RipgrepVersion/ripgrep-$RipgrepVersion-x86_64-pc-windows-msvc.zip"
+}
+if (-not $ScoopUrl) {
+    # Scoop 上游没有版本化 release；vendor 生成后按 sha256 记录实际字节，
+    # 需要完全可复现时用 -ScoopSource 指向固定 commit 的源码目录。
+    $ScoopUrl = 'https://github.com/ScoopInstaller/Scoop/archive/refs/heads/master.zip'
+}
+if (-not $MinGitUrl) {
+    $MinGitUrl = "https://github.com/git-for-windows/git/releases/download/v$MinGitVersion.windows.1/MinGit-$MinGitVersion-64-bit.zip"
 }
 
 $stage = Join-Path $repoRoot $OutDir
@@ -255,7 +274,130 @@ if (-not (Test-Path (Join-Path $rgTarget 'rg.exe'))) {
     Fail "ripgrep 目录不完整（缺 rg.exe）：$rgTarget"
 }
 
+# ---------- Scoop 依赖管理资源 ----------
+#
+# 运行时 bootstrap 需要三样东西（internal/scoop/bootstrap.go）：
+#   1. scoop-vendor.zip：vendored scoop 本体（顶层 scoop.ps1 + lib/ + support/）
+#   2. 7zr.exe：scoop 解压 zip 用，bootstrap 会复制到 <SCOOP>\support\7zip\
+#   3. mingit.zip：系统没有 git 时解包到 <SCOOP>\support\git\
+# 三者缺一个，管理页的「初始化」就会报 scoop.vendor_missing。
+$scoopTarget = Join-Path $stage 'scoop'
+New-Item -ItemType Directory -Force -Path $scoopTarget | Out-Null
+$vendorZip = Join-Path $scoopTarget 'scoop-vendor.zip'
+$sevenZipExe = Join-Path $scoopTarget '7zr.exe'
+$mingitZip = Join-Path $scoopTarget 'mingit.zip'
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+        foreach ($entry in $entries) {
+            if (-not ($names -contains $entry)) {
+                Fail "$label 缺少 $entry：$zipPath"
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+
+# 1. Scoop 本体。ScoopSource 可以是目录或 zip；目录里允许有 Scoop-master/ 一层。
+$scoopSourceDir = ''
+if ($ScoopSource) {
+    Write-Host "[fetch] 用现成的 Scoop 源码：$ScoopSource"
+    if (Test-Path $ScoopSource -PathType Container) {
+        $scoopSourceDir = $ScoopSource
+    } else {
+        $extract = Join-Path $stage 'scoop-src'
+        if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($ScoopSource, $extract)
+        $scoopSourceDir = $extract
+    }
+} elseif (-not (Test-Path $vendorZip)) {
+    $archivePath = Join-Path $stage 'scoop-master.zip'
+    Get-Archive $ScoopUrl $archivePath
+    Assert-Sha256 $archivePath $ScoopSha256 'Scoop'
+    $extract = Join-Path $stage 'scoop-src'
+    if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $extract)
+    $scoopSourceDir = $extract
+} else {
+    Write-Host "[fetch] 复用已生成的 Scoop vendor：$vendorZip"
+}
+
+if ($scoopSourceDir) {
+    # GitHub archive 顶层是 Scoop-master/；其它来源可能是扁平目录。
+    $root = $scoopSourceDir
+    if (-not (Test-Path (Join-Path $root 'scoop.ps1'))) {
+        $candidate = Get-ChildItem $root -Directory |
+            Where-Object { Test-Path (Join-Path $_.FullName 'scoop.ps1') } |
+            Select-Object -First 1
+        if (-not $candidate) { Fail "Scoop 源码里找不到 scoop.ps1：$root" }
+        $root = $candidate.FullName
+    }
+    $build = Join-Path $stage 'scoop-vendor-build'
+    if (Test-Path $build) { Remove-Item $build -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path $build | Out-Null
+    foreach ($item in @('scoop.ps1', 'lib', 'support', 'schema.json')) {
+        $from = Join-Path $root $item
+        if (Test-Path $from) { Copy-Item $from (Join-Path $build $item) -Recurse -Force }
+    }
+    if (-not (Test-Path (Join-Path $build 'scoop.ps1'))) {
+        Fail 'vendor 构建失败：缺少 scoop.ps1'
+    }
+    if (-not (Test-Path (Join-Path $build 'lib\core.ps1'))) {
+        Fail 'vendor 构建失败：缺少 lib\core.ps1'
+    }
+    # scoop 解压 zip 依赖 support\7zip\7zr.exe；单独抽出来给运行时复制。
+    $seven = Join-Path $build 'support\7zip\7zr.exe'
+    if (-not (Test-Path $seven)) {
+        Fail 'Scoop 源码里缺少 support\7zip\7zr.exe（可从 Scoop 仓库 support/7zip 获取）'
+    }
+    Copy-Item $seven $sevenZipExe -Force
+    if (Test-Path $vendorZip) { Remove-Item $vendorZip -Force }
+    Compress-Archive -Path (Join-Path $build '*') -DestinationPath $vendorZip -CompressionLevel Optimal
+    Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item (Join-Path $stage 'scoop-src') -Recurse -Force -ErrorAction SilentlyContinue
+}
+Assert-ZipContains $vendorZip @('scoop.ps1', 'lib/core.ps1') 'Scoop vendor'
+if (-not (Test-Path $sevenZipExe)) { Fail "缺少 7zr.exe：$sevenZipExe" }
+$sevenSize = (Get-Item $sevenZipExe).Length
+if ($sevenSize -lt 100KB) { Fail "7zr.exe 体积异常（$sevenSize 字节）：$sevenZipExe" }
+
+# 2. MinGit。MinGitSource 可以是 zip 或目录（目录会重新压成 zip）。
+if ($MinGitSource) {
+    Write-Host "[fetch] 用现成的 MinGit：$MinGitSource"
+    if (Test-Path $MinGitSource -PathType Container) {
+        $mingitBuild = Join-Path $stage 'mingit-build'
+        if (Test-Path $mingitBuild) { Remove-Item $mingitBuild -Recurse -Force }
+        Copy-Item $MinGitSource $mingitBuild -Recurse -Force
+        if (Test-Path $mingitZip) { Remove-Item $mingitZip -Force }
+        Compress-Archive -Path (Join-Path $mingitBuild '*') -DestinationPath $mingitZip -CompressionLevel Optimal
+        Remove-Item $mingitBuild -Recurse -Force -ErrorAction SilentlyContinue
+    } else {
+        Copy-Item $MinGitSource $mingitZip -Force
+    }
+} elseif (-not (Test-Path $mingitZip)) {
+    Get-Archive $MinGitUrl $mingitZip
+    Assert-Sha256 $mingitZip $MinGitSha256 'MinGit'
+} else {
+    Write-Host "[fetch] 复用已下载的 MinGit：$mingitZip"
+}
+$mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
+try {
+    $names = @($mingitArchive.Entries | ForEach-Object { $_.FullName })
+    if (-not ($names -contains 'cmd/git.exe') -and -not ($names -contains 'bin/git.exe')) {
+        Fail "MinGit zip 里找不到 cmd/git.exe 或 bin/git.exe：$mingitZip"
+    }
+} finally {
+    $mingitArchive.Dispose()
+}
+Write-Host "[fetch] Scoop 资源完整（vendor + 7zr + MinGit）"
+
 Write-Host ''
 Write-Host "[fetch] PG=$pgTarget"
 Write-Host "[fetch] Redis=$redisTarget"
 Write-Host "[fetch] ripgrep=$rgTarget"
+Write-Host "[fetch] Scoop=$scoopTarget"

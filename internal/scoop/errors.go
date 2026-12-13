@@ -42,10 +42,15 @@ func (e *ScriptRequiresError) Error() string {
 func (e *ScriptRequiresError) Unwrap() error { return ErrScriptRequiresConfirm }
 
 // InUseError 携带仍引用该应用的作用域列表，API 直接返回给 UI。
+//
+// Venvs 非空表示拒绝原因是仍有 Python venv 引用这个 base（runtime_venvs）：
+// 直接删掉 base 会让所有 venv 的 pyvenv.cfg 悬空，用户下次运行 python
+// 只会看到 init_fs_encoding 一类的底层错误，根本看不出根因。
 type InUseError struct {
 	App     string
 	Version string
 	Scopes  []runtimepkg.Scope
+	Venvs   []runtimepkg.Venv
 }
 
 func (e *InUseError) Error() string {
@@ -56,6 +61,10 @@ func (e *InUseError) Error() string {
 	target := e.App
 	if e.Version != "" {
 		target += "@" + e.Version
+	}
+	if len(e.Venvs) > 0 {
+		return fmt.Sprintf("%s: %s 仍被 %d 个 venv 引用（%s）；先重建或删除这些 workspace 的 venv",
+			ErrInUse, target, len(e.Venvs), strings.Join(scopes, ", "))
 	}
 	return fmt.Sprintf("%s: %s 仍被 %d 个作用域绑定：%s",
 		ErrInUse, target, len(e.Scopes), strings.Join(scopes, ", "))

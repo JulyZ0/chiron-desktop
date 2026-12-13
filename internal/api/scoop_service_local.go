@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/runtime"
 	"github.com/JulyZ0/chiron-desktop/internal/scoop"
@@ -41,9 +42,10 @@ func sharedScoopService() *scoop.Service {
 		store = runtime.NewPGStore(pool)
 	}
 	config := scoop.Config{
-		DataDir:    runtime.DefaultDataDir(),
-		VendorPath: strings.TrimSpace(os.Getenv("CHIRON_SCOOP_VENDOR")),
-		MinGitPath: strings.TrimSpace(os.Getenv("CHIRON_SCOOP_MINGIT")),
+		DataDir:      runtime.DefaultDataDir(),
+		VendorPath:   resourceOrEnv("CHIRON_SCOOP_VENDOR", "scoop/scoop-vendor.zip"),
+		MinGitPath:   resourceOrEnv("CHIRON_SCOOP_MINGIT", "scoop/mingit.zip"),
+		SevenZipPath: resourceOrEnv("CHIRON_SCOOP_7ZR", "scoop/7zr.exe"),
 	}
 	scoopServiceInstance = scoop.NewService(
 		config,
@@ -62,4 +64,13 @@ func scoopServiceUnavailableReason() string {
 		return "Scoop 服务未初始化"
 	}
 	return scoopServiceErr.Error()
+}
+
+// resourceOrEnv 优先用显式环境变量，其次找安装包 resources/ 下的随包资源。
+// 两者都没有时返回空串，bootstrap 会在 Status 里明确报 vendor_missing。
+func resourceOrEnv(envName, rel string) string {
+	if value := strings.TrimSpace(os.Getenv(envName)); value != "" {
+		return value
+	}
+	return config.ResourcePath(rel)
 }

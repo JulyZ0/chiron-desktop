@@ -393,10 +393,14 @@ func (s *PGStore) VenvByScope(ctx context.Context, scope Scope) (Venv, bool, err
 }
 
 func (s *PGStore) VenvsByBase(ctx context.Context, kind, version string) ([]Venv, error) {
-	rows, err := s.Pool.Query(ctx,
-		`SELECT `+venvSelectColumns+` FROM runtime_venvs
-		 WHERE base_kind=$1 AND base_version=$2
-		 ORDER BY created_at DESC`, kind, version)
+	query := `SELECT ` + venvSelectColumns + ` FROM runtime_venvs WHERE base_kind=$1`
+	args := []any{kind}
+	if version != "" {
+		query += ` AND base_version=$2`
+		args = append(args, version)
+	}
+	query += ` ORDER BY created_at DESC`
+	rows, err := s.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

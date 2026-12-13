@@ -9,6 +9,8 @@
 #   PostgreSQL 二进制目录（见 -PGDir / CHIRON_PG_PACK_DIR；形如 pginstall，含 bin/share/lib）
 #   Redis 二进制目录（见 -RedisDir / CHIRON_REDIS_PACK_DIR；含 redis-server.exe）
 #   ripgrep 目录（见 -RgDir / CHIRON_RG_PACK_DIR；含 rg.exe，可由 fetch-web-deps.ps1 下载）
+#   Scoop 资源目录（见 -ScoopDepsDir；含 scoop-vendor.zip / mingit.zip / 7zr.exe，
+#   由 fetch-web-deps.ps1 生成）
 #
 # 产物：<repo>/dist/Chiron-Desktop-Setup-<version>.exe
 #
@@ -21,6 +23,7 @@ param(
     [string]$PGDir = $env:CHIRON_PG_PACK_DIR,
     [string]$RedisDir = "",
     [string]$RgDir = $env:CHIRON_RG_PACK_DIR,
+    [string]$ScoopDepsDir = $env:CHIRON_SCOOP_DEPS_DIR,
     [string]$RuntimeIndex = $env:CHIRON_RUNTIME_INDEX,
     [switch]$SkipFrontendCheck,
     # 纯 Go 验证包：不带 python-engine / python-runtime / uv（P7-5 第 3 步）
@@ -95,6 +98,47 @@ if (-not (Test-Path (Join-Path $RgDir 'rg.exe'))) {
           "先跑 cmd/chiron-desktop/scripts/fetch-web-deps.ps1，或用 -RgDir / CHIRON_RG_PACK_DIR 指定。")
 }
 
+# Scoop 依赖管理资源：缺任意一样，真实安装包里「初始化」都会失败，
+# 所以这里与 PG/Redis 同级硬失败，而不是运行时才暴露 scoop.vendor_missing。
+if (-not $ScoopDepsDir) {
+    $ScoopDepsDir = Join-Path $repoRoot 'tmp\web-deps\scoop'
+}
+$scoopFiles = @('scoop-vendor.zip', 'mingit.zip', '7zr.exe')
+foreach ($file in $scoopFiles) {
+    if (-not (Test-Path (Join-Path $ScoopDepsDir $file))) {
+        Fail ("Scoop 资源不完整（缺 $file）：$ScoopDepsDir。" +
+              "先跑 cmd/chiron-desktop/scripts/fetch-web-deps.ps1，或用 -ScoopDepsDir 指定。")
+    }
+}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+        foreach ($entry in $entries) {
+            if (-not ($names -contains $entry)) {
+                Fail "$label 缺少 $entry：$zipPath"
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+}
+Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', 'lib/core.ps1') 'Scoop vendor'
+$mingitZip = Join-Path $ScoopDepsDir 'mingit.zip'
+$mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
+try {
+    $mingitNames = @($mingitArchive.Entries | ForEach-Object { $_.FullName })
+    if (-not ($mingitNames -contains 'cmd/git.exe') -and -not ($mingitNames -contains 'bin/git.exe')) {
+        Fail "MinGit zip 里找不到 cmd/git.exe 或 bin/git.exe：$mingitZip"
+    }
+} finally {
+    $mingitArchive.Dispose()
+}
+if ((Get-Item (Join-Path $ScoopDepsDir '7zr.exe')).Length -lt 100KB) {
+    Fail "7zr.exe 体积异常：$ScoopDepsDir\7zr.exe"
+}
+
 # ---------- 1.5 Python 侧排除（P7-5 收口） ----------
 #
 # Python 引擎、随包 Python 运行时、uv、desktop-local 引导器与 pageindex-service
@@ -153,6 +197,15 @@ $binRes = Join-Path $res 'bin'
 New-Item -ItemType Directory -Force -Path $binRes | Out-Null
 Copy-Item (Join-Path $RgDir 'rg.exe') (Join-Path $binRes 'rg.exe') -Force
 Write-Host '[package] 已内置 ripgrep：resources\bin\rg.exe' -ForegroundColor Green
+
+# Scoop 依赖管理：vendor 本体 + MinGit + 7zr。运行时 bootstrap 从这里取，
+# 由 internal/scoop 解包到 <dataDir>\scoop，不写用户 PATH / HKCU。
+$scoopRes = Join-Path $res 'scoop'
+New-Item -ItemType Directory -Force -Path $scoopRes | Out-Null
+foreach ($file in $scoopFiles) {
+    Copy-Item (Join-Path $ScoopDepsDir $file) (Join-Path $scoopRes $file) -Force
+}
+Write-Host '[package] 已内置 Scoop 资源：resources\scoop\{scoop-vendor.zip,mingit.zip,7zr.exe}' -ForegroundColor Green
 
 # 二进制契约：记录随包 PG/Redis/ripgrep 的 SHA256 与大小，运行时启动前校验。
 # 清单必须与 internal/shell/stack 的校验范围一致（PG 四件套 + Redis 两件 + rg）。

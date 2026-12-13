@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -235,3 +236,116 @@ func (n *noopRuntimeStore) VenvsByBase(context.Context, string, string) ([]runti
 }
 func (n *noopRuntimeStore) UpsertVenv(context.Context, runtimepkg.Venv) error  { return nil }
 func (n *noopRuntimeStore) DeleteVenv(context.Context, runtimepkg.Scope) error { return nil }
+
+// venvRuntimeStore 模拟 runtime_venvs 里仍有 python base 的引用。
+type venvRuntimeStore struct {
+	noopRuntimeStore
+	lastVersion string
+}
+
+func (v *venvRuntimeStore) VenvsByBase(_ context.Context, kind, version string) ([]runtimepkg.Venv, error) {
+	v.lastVersion = version
+	return []runtimepkg.Venv{{
+		ScopeKind:   runtimepkg.ScopeWorkspace,
+		ScopeID:     "ws-a",
+		BaseKind:    kind,
+		BaseVersion: "3.14.1",
+		VenvPath:    filepath.Join("venvs", "ws-a"),
+	}}, nil
+}
+
+func TestUninstallRejectsVenvReference(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		version string
+	}{
+		{"explicit version", "3.14.1"},
+		{"all versions", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &venvRuntimeStore{}
+			service := NewService(Config{DataDir: t.TempDir()}, nil, store, nil)
+			err := service.Uninstall(context.Background(), "python", tc.version)
+			if !errors.Is(err, ErrInUse) {
+				t.Fatalf("err=%v, want ErrInUse", err)
+			}
+			var inUse *InUseError
+			if !errors.As(err, &inUse) {
+				t.Fatalf("err=%T, want *InUseError", err)
+			}
+			if len(inUse.Venvs) != 1 || inUse.Venvs[0].ScopeID != "ws-a" {
+				t.Fatalf("Venvs=%+v", inUse.Venvs)
+			}
+			if len(inUse.Scopes) != 1 || inUse.Scopes[0].ID != "ws-a" {
+				t.Fatalf("Scopes=%+v", inUse.Scopes)
+			}
+			if !strings.Contains(err.Error(), "venv") || !strings.Contains(err.Error(), "workspace/ws-a") {
+				t.Fatalf("错误信息未说明 venv 引用：%v", err)
+			}
+			if tc.version == "" && store.lastVersion != "" {
+				t.Fatalf("version 为空时应按 kind 查全部版本，实际传了 %q", store.lastVersion)
+			}
+		})
+	}
+}
+
+func TestStatusReportsMissingVendor(t *testing.T) {
+	t.Setenv("CHIRON_SCOOP_VENDOR", "")
+	service := NewService(Config{DataDir: t.TempDir()}, nil, nil, nil)
+	status, err := service.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, note := range status.Notes {
+		if strings.Contains(note, "缺少 Scoop 本体") && strings.Contains(note, "scoop-vendor.zip") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("notes 未逐项指出缺失的 vendor：%v", status.Notes)
+	}
+}
+
+func TestAppsReportsPersistUsage(t *testing.T) {
+	dataDir := t.TempDir()
+	cfg := Config{DataDir: dataDir}
+	writeApp := func(name, version, manifest string) {
+		dir := filepath.Join(cfg.AppsDir(), name, version)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeApp("demo", "1.0.0", `{"version":"1.0.0","bin":["demo.exe"]}`)
+	writeApp("clean", "1.0.0", `{"version":"1.0.0","bin":["clean.exe"]}`)
+	persistDir := filepath.Join(cfg.Root(), "persist", "demo", "config")
+	if err := os.MkdirAll(persistDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(persistDir, "settings.json"), []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := NewService(cfg, nil, nil, nil)
+	apps, err := service.Apps(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 2 {
+		t.Fatalf("apps=%d, want 2", len(apps))
+	}
+	for _, app := range apps {
+		switch app.Name {
+		case "demo":
+			if app.PersistFiles != 1 || app.PersistBytes != 5 {
+				t.Fatalf("demo persist=%d files/%d bytes, want 1/5", app.PersistFiles, app.PersistBytes)
+			}
+		case "clean":
+			if app.PersistFiles != 0 || app.PersistBytes != 0 {
+				t.Fatalf("clean persist=%d files/%d bytes, want 0", app.PersistFiles, app.PersistBytes)
+			}
+		}
+	}
+}

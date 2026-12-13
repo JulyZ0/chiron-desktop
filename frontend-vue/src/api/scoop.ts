@@ -68,6 +68,8 @@ export interface ScoopApp {
   status: string
   bound_scopes: number
   has_script_risk?: boolean
+  persist_files?: number
+  persist_bytes?: number
 }
 
 export interface ScoopJob {

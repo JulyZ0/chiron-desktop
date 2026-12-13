@@ -262,6 +262,7 @@ export default {
     update_started: "更新已开始",
     update_confirm: "更新 {app} 到 bucket 中的最新版本？",
     uninstall_confirm: "卸载 {app}？被作用域绑定时会被拒绝。",
+    persist_shared_warning: "persist 目录已有 {count} 个文件（{size}）：这些数据会被所有 workspace 共享，请确认应用不需要按 workspace 隔离配置。",
     job_title: "任务进度",
     job_action: "动作",
     job_error: "错误",

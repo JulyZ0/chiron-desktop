@@ -268,6 +268,7 @@ export default {
     update_started: "Update started",
     update_confirm: "Update {app} to the latest version in its bucket?",
     uninstall_confirm: "Uninstall {app}? This is refused while any scope binds it.",
+    persist_shared_warning: "The persist directory holds {count} files ({size}): this data is shared by every workspace, so confirm the app does not need per-workspace configuration.",
     job_title: "Job progress",
     job_action: "Action",
     job_error: "Error",

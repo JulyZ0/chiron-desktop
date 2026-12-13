@@ -417,6 +417,17 @@ onBeforeUnmount(() => {
                   >
                     {{ t('admin.scoop.bound_count', { count: record.bound_scopes }) }}
                   </a-tag>
+                  <a-tooltip
+                    v-if="record.persist_files"
+                    :title="t('admin.scoop.persist_shared_warning', {
+                      count: record.persist_files,
+                      size: formatBytes(record.persist_bytes ?? 0),
+                    })"
+                  >
+                    <a-tag color="orange">
+                      persist
+                    </a-tag>
+                  </a-tooltip>
                 </a-space>
               </template>
               <template v-else-if="column.key === 'actions'">

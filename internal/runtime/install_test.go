@@ -165,7 +165,7 @@ func (m *memStore) VenvByScope(_ context.Context, scope Scope) (Venv, bool, erro
 func (m *memStore) VenvsByBase(_ context.Context, kind, version string) ([]Venv, error) {
 	var out []Venv
 	for _, venv := range m.venvs {
-		if venv.BaseKind == kind && venv.BaseVersion == version {
+		if venv.BaseKind == kind && (version == "" || venv.BaseVersion == version) {
 			out = append(out, venv)
 		}
 	}

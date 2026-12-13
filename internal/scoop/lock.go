@@ -2,7 +2,6 @@ package scoop
 
 import (
 	"sync"
-	"time"
 )
 
 // Locks 是进程内的按键互斥。
@@ -65,6 +64,3 @@ func (l *Locks) acquire(key string, block bool) (func(), bool) {
 
 // globalLockKey 是 scoop 写共享 buckets/cache 时必须持有的键。
 const globalLockKey = "scoop:_global"
-
-// sleep 是测试可替换的等待函数（保留给重试逻辑）。
-var sleep = time.Sleep
