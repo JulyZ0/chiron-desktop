@@ -19,6 +19,8 @@ __pycache__/
 .pytest-tmp*/
 .basetemp/
 *.egg-info/
+# go-task（wails3 task）的本地缓存
+.task/
 
 node_modules/
 .next/

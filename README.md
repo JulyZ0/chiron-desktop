@@ -2,6 +2,10 @@
 
 **Windows 桌面 AI 工作台：纯 Go 运行时，本地优先，开箱即用。**
 
+<p align="center">
+  <img src="assets/appicon/appicon-256.png" alt="Chiron 应用图标" width="128" height="128">
+</p>
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8.svg)](go.mod)
 [![Wails](https://img.shields.io/badge/Wails-v3-DF0000.svg)](https://wails.io)
@@ -19,6 +23,38 @@ Chiron 把 AI 编码代理做成了一个本地应用：Wails v3 桌面壳 + Vue
   本地 PG 仅监听 loopback。
 - **可观测**：`/metrics`（请求、LLM、工具、SSE、进程指标）与 `/v1/admin/metrics/catalogue`。
 - **Windows 安装包**：NSIS 打包，内置 PG/Redis，无需预装数据库。
+- **自绘桌面壳**：Wails v3 无边框窗口 + 应用内菜单栏（文件/编辑/视图/帮助、窗口控制、
+  键盘可达、RTL 镜像）；`CHIRON_NATIVE_TITLEBAR=1` 可退回系统标题栏。
+
+## 品牌与图标
+
+图标直接取自仓库里的品牌资源 [assets/chiron-logo-detail.svg](assets/chiron-logo-detail.svg)
+（赤陶 `#d97757` + 米白 `#f5f4f1` 的线描半人马 + 手写体 `chiron` 字标），按尺寸分两档，
+不是两套 logo：
+
+| 尺寸 | 图形 | 原因 |
+|---|---|---|
+| ≥ 64 px | 赤陶圆角底 + 米白**手写字标** | 线描半人马在 64 px 以下必然糊成一团；字标是品牌最强的资产 |
+| < 64 px | 赤陶圆角底 + 米白**粗体 C** | 16~48 px 只剩 2~3 个"面"能被辨认；裁出来的手写 `c` 会被读成 `cl` |
+
+两档共用同一块赤陶底与同一份墨色，所以在任务栏、开始菜单、资源管理器大图标之间切换时
+看起来仍是一套图标。
+
+产物与接线：
+
+| 文件 | 用途 |
+|---|---|
+| `assets/appicon/appicon.png`（1024） | 运行时窗口/任务栏图标（`application.Options.Icon`，`go:embed`） |
+| `assets/appicon/appicon.ico`（256→16 多尺寸） | exe 资源（`wails3 generate syso`）与 NSIS 安装包 `Icon`/`MUI_ICON` |
+| `assets/appicon/appicon-{512,256,128,64,48,32}.png` | 前端菜单栏图标、文档与商店物料 |
+| `frontend-vue/src/assets/app-icon.png` | 自绘菜单栏左上角的应用图标 |
+
+重新生成：图形源在 `assets/appicon/appicon.png`（1024 母版），换图后跑
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/build-appicon.ps1
+wails3 task generate:syso   # 只在 .ico 变化时需要，build/package 会作为依赖自动跑
+```
 
 ## 快速开始
 
@@ -69,6 +105,7 @@ go run ./cmd/chiron-check doclinks
 |---|---|
 | `CHIRON_ALLOW_NO_ENGINE=1` | 允许无引擎启动（纯 Go 模式）；引擎代理路径回 `503 engine_not_configured` |
 | `CHIRON_GO_AGENT_LOOP=1/0` | 显式覆盖代理循环开关（缺省已开启） |
+| `CHIRON_NATIVE_TITLEBAR=1` | 退回系统标题栏（自绘无边框窗口出问题时的逃生阀） |
 | `CHIRON_SQL_BOOTSTRAP=0` | 关闭 Go 侧自动建库（缺省开启） |
 | `CHIRON_ALLOW_PY_LAUNCHER=0` | 禁止回退 Python 引导器（缺省允许，回退会打 WARN） |
 | `CHIRON_ALLOW_SCHEMA_DRIFT` | 诊断用：schema 不匹配时仍启动 |
@@ -78,8 +115,10 @@ go run ./cmd/chiron-check doclinks
 内置 Scoop 把应用装在 `<dataDir>\scoop`：运行时只读共享、包按 workspace 隔离，但以下边界无法消除：
 
 1. 安装脚本（`installer.script`）在本机以当前用户权限执行，来源限于白名单 bucket 的固定 commit。
-   我们提供 manifest 预览、显式确认与审计，但 `low_il` 沙箱尚未启用：`/v1/system/scoop/status`
-   会持续报告 `sandbox=medium`，管理页状态条也会显示黄色警告。
+   我们提供 manifest 预览、显式确认与审计；执行档位按事实上报：低完整性可用时是
+   `low_il（已隔离）`，不可用时降级并给出原因（`/v1/system/scoop/status` 的 `execution`
+   字段与管理页状态条）。要拿到 `low_il` 需要进程具备 `SeIncreaseQuotaPrivilege`
+   （以管理员身份启动）且 Scoop 目录可写。
 2. 写注册表或注册 Windows 服务的应用不支持“仅影子模式可见”。
 3. GUI 应用不受 PATH 隔离影响，按用户全局安装对待。
 4. `persist\<app>` 是所有 workspace 共享的目录；安装后发现已有数据会显式告警，需要隔离的应用应改用项目内配置或环境变量注入。
@@ -89,12 +128,12 @@ go run ./cmd/chiron-check doclinks
 
 ```
 chiron-desktop.exe（Wails v3 单进程）
-├── WebView（go:embed 的 Vue 前端）
+├── WebView（go:embed 的 Vue 前端）+ 自绘菜单栏
 ├── 本地栈：PostgreSQL + Redis（Go 直接拉起，端口动态分配）
-└── HTTP 网关（进程内）
-    ├── Go 代理循环 → LLM → 工具执行 / 审批 / 检查点
+└── HTTP 网关（进程内，同时提供 SPA 深链回退）
+    ├── Go 代理循环 → LLM（provider/key 来自「后台-服务商管理」） → 工具执行 / 审批 / 检查点
     ├── 建库：migrations/sql/*.sql（Go 执行）
-    └── 未实现的路径代理到引擎；未配置时回 503
+    └── 已删除的 Python 引擎路径统一回结构化错误，不再静默转圈
 ```
 
 包依赖方向与一次对话的完整路径见 [docs/architecture.md](docs/architecture.md)。

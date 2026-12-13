@@ -58,7 +58,7 @@ func TestGitCmdHidesConsoleWindow(t *testing.T) {
 			t.Fatal("SysProcAttr.HideWindow 应当为 true")
 		}
 		const (
-			createNoWindow  = 0x08000000
+			createNoWindow   = 0x08000000
 			createNewConsole = 0x00000010
 		)
 		if cmd.SysProcAttr.CreationFlags&createNoWindow == 0 {
