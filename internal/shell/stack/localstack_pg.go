@@ -2,7 +2,11 @@ package stack
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -14,11 +18,11 @@ import (
 // 连的是 `postgres` 维护库：`CREATE DATABASE` 不能在事务里跑，
 // 也不能在目标库自身上执行。`IF NOT EXISTS` 对 DATABASE 不被支持，
 // 所以先查 pg_database 再建。
-func ensurePGDatabase(ctx context.Context, port int, database string) error {
+func ensurePGDatabase(ctx context.Context, port int, database, password string) error {
 	connectCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	conn, err := connectPGRetry(connectCtx, BuildPGDSN(port, "postgres"))
+	conn, err := connectPGRetry(connectCtx, BuildPGDSN(port, "postgres", password))
 	if err != nil {
 		return fmt.Errorf("连接 PostgreSQL 维护库失败：%w", err)
 	}
@@ -75,10 +79,11 @@ func quoteIdent(name string) string {
 	return quoted + `"`
 }
 
-// waitRedisReady 等 Redis 应答 PING。
-func waitRedisReady(ctx context.Context, port int, timeout time.Duration) error {
+// waitRedisReady 等 Redis 应答 PING（带 requirepass 口令）。
+func waitRedisReady(ctx context.Context, port int, password string, timeout time.Duration) error {
 	client := redis.NewClient(&redis.Options{
 		Addr:         RedisAddr(port),
+		Password:     password,
 		DialTimeout:  time.Second,
 		ReadTimeout:  time.Second,
 		WriteTimeout: time.Second,
@@ -106,9 +111,10 @@ func waitRedisReady(ctx context.Context, port int, timeout time.Duration) error 
 }
 
 // ShutdownRedis 请求 Redis 自己退出（比直接杀进程安全：会写完日志）。
-func ShutdownRedis(ctx context.Context, port int) error {
+func ShutdownRedis(ctx context.Context, port int, password string) error {
 	client := redis.NewClient(&redis.Options{
 		Addr:        RedisAddr(port),
+		Password:    password,
 		DialTimeout: 2 * time.Second,
 	})
 	defer func() { _ = client.Close() }()
@@ -117,4 +123,158 @@ func ShutdownRedis(ctx context.Context, port int) error {
 	// SHUTDOWN 不返回响应，连接被服务端关闭是预期行为。
 	_ = client.ShutdownSave(shutdownCtx).Err()
 	return nil
+}
+
+// ensurePGAuth 确保超级用户有口令、且 pg_hba.conf 使用 scram-sha-256。
+//
+// 两条路径：
+//   - 新目录（initdb -A scram-sha-256）：带口令连接成功，直接返回。
+//   - 旧目录（initdb -A trust）：带口令连不上，但 pg_hba 里还有 trust 行，
+//     于是用无口令连接补设口令、改写 pg_hba、reload，再用口令验证。
+//
+// 若 pg_hba 已经收紧且口令文件丢了，没有可用的恢复路径（这正是安全的目标），
+// 返回 errPGPasswordLost 让用户显式重置本地数据，而不是悄悄退回 trust。
+func ensurePGAuth(ctx context.Context, port int, dataDir, password string) error {
+	if !validLocalPassword(password) {
+		return errors.New("PostgreSQL 口令格式不合法（应为 32 字节以上的 hex）")
+	}
+
+	checkCtx, checkCancel := context.WithTimeout(ctx, 10*time.Second)
+	defer checkCancel()
+	if conn, err := pgx.Connect(checkCtx, BuildPGDSN(port, "postgres", password)); err == nil {
+		_ = conn.Close(context.Background())
+		return nil
+	}
+
+	if !pgHBATrusts(dataDir) {
+		return errPGPasswordLost
+	}
+
+	migrateCtx, migrateCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer migrateCancel()
+	conn, err := connectPGRetry(migrateCtx, BuildPGDSN(port, "postgres", ""))
+	if err != nil {
+		return fmt.Errorf("连接 PostgreSQL 失败：%w", err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+
+	// ALTER ROLE 是 utility 语句，不支持参数占位符；口令已用
+	// validLocalPassword 限成 hex，直接拼字面量是安全的。
+	stmt := "ALTER ROLE " + quoteIdent(LocalPGSuperuser) + " PASSWORD '" + password + "'"
+	if _, err := conn.Exec(migrateCtx, stmt); err != nil {
+		return fmt.Errorf("设置 PostgreSQL 口令失败：%w", err)
+	}
+	if err := rewritePGHBA(dataDir); err != nil {
+		return fmt.Errorf("收紧 pg_hba.conf 失败：%w", err)
+	}
+	if _, err := conn.Exec(migrateCtx, "SELECT pg_reload_conf()"); err != nil {
+		return fmt.Errorf("重载 PostgreSQL 配置失败：%w", err)
+	}
+
+	verify, err := pgx.Connect(migrateCtx, BuildPGDSN(port, "postgres", password))
+	if err != nil {
+		return fmt.Errorf("收紧认证后仍无法用口令连接：%w", err)
+	}
+	_ = verify.Close(context.Background())
+	return nil
+}
+
+// validLocalPassword 只接受 hex 口令：它会被拼进 ALTER ROLE 字面量，
+// 也是 EnsureLocalPassword 的唯一产物形状。
+func validLocalPassword(password string) bool {
+	if len(password) < 32 {
+		return false
+	}
+	for _, r := range password {
+		switch {
+		case r >= '0' && r <= '9':
+		case r >= 'a' && r <= 'f':
+		case r >= 'A' && r <= 'F':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// pgHBATrusts 判断 pg_hba.conf 里是否还有生效的 trust 行。
+func pgHBATrusts(dataDir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dataDir, "pg_hba.conf"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		method := hbaMethodIndex(fields)
+		if method >= 0 && fields[method] == "trust" {
+			return true
+		}
+	}
+	return false
+}
+
+// rewritePGHBA 把 pg_hba.conf 里的认证方式统一收紧成 scram-sha-256。
+//
+// 只动认证列，保留顺序、注释与地址行；第一次迁移前留一份
+// `pg_hba.conf.trust.bak`，方便排查「升级后连不上」。
+func rewritePGHBA(dataDir string) error {
+	path := filepath.Join(dataDir, "pg_hba.conf")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	backup := path + ".trust.bak"
+	if _, statErr := os.Stat(backup); errors.Is(statErr, os.ErrNotExist) {
+		if err := os.WriteFile(backup, raw, 0o600); err != nil {
+			return err
+		}
+	}
+	lines := strings.Split(string(raw), "\n")
+	for i, line := range lines {
+		lines[i] = scramPGHBALine(line)
+	}
+	return os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0o600)
+}
+
+// scramPGHBALine 把一行 pg_hba 的认证方式换成 scram-sha-256。
+func scramPGHBALine(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+		return line
+	}
+	fields := strings.Fields(trimmed)
+	method := hbaMethodIndex(fields)
+	if method < 0 {
+		return line
+	}
+	// reject/peer/ident/cert 有明确语义，不强行改写。
+	switch fields[method] {
+	case "scram-sha-256", "reject", "peer", "ident", "cert":
+		return line
+	}
+	fields[method] = "scram-sha-256"
+	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+	return indent + strings.Join(fields, "\t")
+}
+
+// hbaMethodIndex 返回认证方式在字段里的下标；字段不足返回 -1。
+//
+// 行格式：`local db user method` 或 `host db user addr method`，
+// 因此 local 的认证列是第 4 列（下标 3），其余是第 5 列（下标 4）。
+func hbaMethodIndex(fields []string) int {
+	if len(fields) < 4 {
+		return -1
+	}
+	method := 4
+	if fields[0] == "local" {
+		method = 3
+	}
+	if method >= len(fields) {
+		return -1
+	}
+	return method
 }

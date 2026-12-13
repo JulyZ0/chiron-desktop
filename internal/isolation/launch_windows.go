@@ -81,12 +81,39 @@ func LaunchRestricted(opts LaunchOptions) LaunchResult {
 		return meta
 	}
 
+	// P1：low-IL 没有 AppContainer profile，写白名单靠给受限令牌的用户
+	// SID 授权目录（与 AppContainer 共用 icacls 路径）。
+	if err := grantLowILWriteDirs(meta.TokenUserSID, opts.AllowWrite); err != nil {
+		meta.SpawnError = err.Error()
+		return meta
+	}
+
 	result, err := spawnAsUser(opts, target, meta)
 	if err != nil {
 		meta.SpawnError = err.Error()
 		return meta
 	}
 	return result
+}
+
+// grantLowILWriteDirs 给受限令牌的用户 SID 授权额外可写目录。
+func grantLowILWriteDirs(sid string, dirs []string) error {
+	for _, dir := range dirs {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		if msg := deniedSystemPath(dir); msg != "" {
+			return errors.New("sandbox.denied_write: " + msg)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("创建写目录 %s 失败：%v", dir, err)
+		}
+		if err := GrantAppContainerPath(sid, dir, true); err != nil {
+			return fmt.Errorf("写目录 %s 授权失败：%v", dir, err)
+		}
+	}
+	return nil
 }
 
 // spawnAsUser 是真正的 CreateProcessAsUser 调用与收尾。

@@ -314,3 +314,65 @@ func rejectedHandle(t *testing.T, toolCallID string) *RunHandle {
 	}()
 	return handle
 }
+
+func TestRunLoopToolGuardBlocksAndContinues(t *testing.T) {
+	chat := &fakeChat{turns: []ChatTurn{
+		{ToolCalls: []ToolCallRequest{
+			{ID: "tc-1", Name: "execute_command", Arguments: `{"command":"rm -rf /"}`},
+		}},
+		{Content: "我换个安全做法"},
+	}}
+	runner := &fakeRunner{}
+	var blockedPayload string
+
+	result := RunLoop(context.Background(), chat.fn, runner, LoopOptions{
+		ToolGuard: func(name string, args map[string]any) ToolVerdict {
+			return ToolVerdict{Action: VerdictBlock, Reason: "escape pattern blocked"}
+		},
+		OnToolResult: func(call ToolCallRequest, payload string, failed bool) {
+			if failed {
+				blockedPayload = payload
+			}
+		},
+	})
+	if result.StopReason != StopCompleted {
+		t.Fatalf("block 不应当终止整轮：%+v", result)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("被 block 的工具绝不能执行：%v", runner.calls)
+	}
+	if !strings.Contains(blockedPayload, "tool blocked") {
+		t.Fatalf("block 原因应当回灌：%q", blockedPayload)
+	}
+	found := false
+	for _, message := range result.Messages {
+		if content, ok := message["content"].(string); ok && strings.Contains(content, "tool blocked") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("block 原因应当进消息：%v", result.Messages)
+	}
+}
+
+func TestRunLoopToolGuardConfirmUsesApproval(t *testing.T) {
+	chat := &fakeChat{turns: []ChatTurn{
+		{ToolCalls: []ToolCallRequest{
+			{ID: "tc-1", Name: "write_file", Arguments: `{"path":"a"}`},
+		}},
+		{Content: "完成"},
+	}}
+	runner := &fakeRunner{}
+	result := RunLoop(context.Background(), chat.fn, runner, LoopOptions{
+		ToolGuard: func(name string, args map[string]any) ToolVerdict {
+			return ToolVerdict{Action: VerdictConfirm, Reason: "needs approval"}
+		},
+		Approvals: rejectedHandle(t, "tc-1"),
+	})
+	if result.StopReason != StopApprovalRejected {
+		t.Fatalf("应当走审批并被拒：%+v", result)
+	}
+	if len(runner.calls) != 0 {
+		t.Fatalf("被拒的工具绝不能执行：%v", runner.calls)
+	}
+}

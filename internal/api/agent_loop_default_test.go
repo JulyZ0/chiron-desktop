@@ -33,7 +33,9 @@ func TestGoAgentLoopEnabledPrecedence(t *testing.T) {
 	}
 
 	// 清理全局状态，避免污染同包其它测试。
-	SetAgentLoopDefault(false, "test: cleanup")
+	// **必须清掉 set 标记**：只设 false 会让后续测试把"没人设置"误读成
+	// "自检说不行"，与本包"缺省开启"的前提冲突。
+	resetAgentLoopDefault()
 	t.Setenv(GoAgentLoopEnv, "")
 }
 

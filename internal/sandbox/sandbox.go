@@ -1,15 +1,14 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"os/exec"
 	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 )
 
 // 执行语义（对齐 `python-engine/app/tools/sandbox.py` 的本地后端）：
@@ -94,41 +93,40 @@ func (r LocalRunner) Run(ctx context.Context, req ExecRequest) ExecResult {
 	if time.Duration(timeout)*time.Second > MaxTimeout {
 		timeout = int(MaxTimeout.Seconds())
 	}
-	runCtx, cancel := context.WithTimeout(ctx, time.Duration(timeout)*time.Second)
-	defer cancel()
 
 	name, args := shellCommand(req.Command)
-	cmd := exec.CommandContext(runCtx, name, args...)
-	cmd.Dir = r.Dir
+	var env map[string]string
 	if r.Env != nil {
-		cmd.Env = r.Env
+		env = make(map[string]string, len(r.Env))
+		for _, entry := range r.Env {
+			if key, value, ok := strings.Cut(entry, "="); ok {
+				env[key] = value
+			}
+		}
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	cmd.WaitDelay = 5 * time.Second
-
-	err := cmd.Run()
-	exitCode := 0
-	switch {
-	case err == nil:
-		exitCode = 0
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	run := isolation.RunSandboxed(isolation.SandboxRunOptions{
+		Argv:      append([]string{name}, args...),
+		Cwd:       r.Dir,
+		Env:       env,
+		Timeout:   time.Duration(timeout) * time.Second,
+		MaxOutput: MaxOutputBytes,
+	})
+	if !run.Started() {
+		return ExecResult{Stderr: run.SpawnError, ExitCode: -1}
+	}
+	if run.ExitCode != nil && *run.ExitCode == 124 {
 		return ExecResult{
 			Stderr:   fmt.Sprintf("timed out after %ds", timeout),
 			ExitCode: -1,
 		}
-	default:
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			return ExecResult{Stderr: fmt.Sprintf("failed to start command: %v", err), ExitCode: -1}
-		}
+	}
+	exitCode := 0
+	if run.ExitCode != nil {
+		exitCode = *run.ExitCode
 	}
 
-	outText, outTrunc := TruncateOutput(stdout.String())
-	errText, errTrunc := TruncateOutput(stderr.String())
+	outText, outTrunc := TruncateOutput(run.Stdout)
+	errText, errTrunc := TruncateOutput(run.Stderr)
 	return ExecResult{
 		Stdout:    outText,
 		Stderr:    errText,

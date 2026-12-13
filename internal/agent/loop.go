@@ -65,6 +65,14 @@ type HistoryCompact struct {
 	Detail string
 }
 
+// ForcedCompactor 是 Compactor 的可选扩展：忽略触发阈值，强制压缩一次。
+//
+// `compact_conversation` 工具语义是"现在就压"，不能因为 token 还没到阈值
+// 而什么都不做；适配器不实现这个接口时退回普通 Compact。
+type ForcedCompactor interface {
+	CompactForce(ctx context.Context, messages []map[string]any, keepRecent int) HistoryCompact
+}
+
 // CheckpointHook 在**破坏性工具执行前**拍一张快照（回滚点）。
 //
 // 为什么挂在工具前而不是轮次前：一轮里模型可能先读十个文件再写一个，
@@ -105,11 +113,30 @@ type LoopOptions struct {
 	// OnTurn 在每轮模型返回后调用（事件推送/日志挂点）；可为空。
 	OnTurn func(turn int, chat ChatTurn)
 	// ApprovalGate 可选：返回 true 表示该工具调用需要人工审批。
+	//
+	// 兼容旧调用方；ToolGuard 非空时以 ToolGuard 的判定为准，
+	// 两者不会重复询问。
 	ApprovalGate func(name string, args map[string]any) bool
+	// ToolGuard 可选：静态判定一次工具调用。
+	//
+	// VerdictBlock 不执行工具，把原因回灌给模型继续（让它换做法）；
+	// VerdictConfirm 走审批；allow 直接执行。判定发生在参数解析与
+	// 循环检测之后、审批与快照之前。
+	ToolGuard func(name string, args map[string]any) ToolVerdict
 	// Approvals 可选：审批交互句柄（由 run registry 提供）。
 	Approvals *RunHandle
 	// Compactor 可选：每轮调用模型前收缩历史。
 	Compactor Compactor
+	// SessionID 是本次运行所属会话（结果落盘与工具事件归属）。
+	SessionID string
+	// Spill 把过长的工具结果原文落盘，返回引用（sp_…）。
+	//
+	// nil 表示不落盘：超长结果仍会截断，但 `read_tool_result` 读不到全文。
+	Spill func(sessionID, callID, text string) (ref string, available bool)
+	// Archive 在压缩前把原始历史落盘，返回引用（ar_…）。
+	//
+	// 压缩摘要会丢掉细节；存档让模型能用 `read_archive` 把丢掉的部分读回来。
+	Archive func(sessionID, text string) (ref string, available bool)
 	// OnCompact 在压缩发生后调用（推事件/日志）；可为空。
 	OnCompact func(detail string)
 	// Checkpoints 可选：破坏性工具执行前拍快照。
@@ -192,6 +219,7 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 		// 但那是"为了省 token 而花 token"，必须在主调用之前算清预算。
 		if opts.Compactor != nil {
 			if compacted := opts.Compactor.Compact(ctx, result.Messages); compacted.Changed {
+				appendArchiveNote(compacted.Messages, archiveHistory(opts, result.Messages))
 				result.Compactions++
 				result.Messages = compacted.Messages
 				if opts.OnCompact != nil {
@@ -252,7 +280,32 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 				return result
 			}
 
-			if opts.ApprovalGate != nil && opts.ApprovalGate(call.Name, args) {
+			// 工具守卫：静态判定（密钥、路径逃逸、命令文本、风险等级）。
+			// **block 不终止整轮**——把原因回灌给模型，让它换个做法；
+			// 终止会把一次「命令写错了」升级成整轮失败。
+			var guardVerdict ToolVerdict
+			if opts.ToolGuard != nil {
+				guardVerdict = opts.ToolGuard(call.Name, args)
+			}
+			if guardVerdict.Action == VerdictBlock {
+				blocked := "tool blocked: " + guardVerdict.Reason
+				if opts.OnToolCall != nil {
+					opts.OnToolCall(call, args)
+				}
+				if opts.OnToolResult != nil {
+					opts.OnToolResult(call, blocked, true)
+				}
+				result.Messages = append(result.Messages, toolMessage(call.ID, blocked))
+				result.ToolCalls++
+				continue
+			}
+
+			needApproval := guardVerdict.Action == VerdictConfirm
+			// ToolGuard 非空时由它统一裁决；ApprovalGate 只在旧调用方下生效。
+			if !needApproval && opts.ToolGuard == nil && opts.ApprovalGate != nil {
+				needApproval = opts.ApprovalGate(call.Name, args)
+			}
+			if needApproval {
 				decision, approved := awaitApproval(ctx, opts, call)
 				if !approved {
 					rejected := "tool call rejected by user"
@@ -288,7 +341,23 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 				opts.OnToolCall(call, args)
 			}
 
-			toolResult, runErr := runner.Run(ctx, call.Name, args)
+			// compact_conversation 是"对循环自身"的操作：执行器看不到当前历史，
+			// 只能在这里处理。压缩时排除刚追加的 assistant（它的 tool_calls
+			// 还没有结果，单元切分会被当成不完整单元丢掉），压完再放回去。
+			if isCompactToolName(call.Name) {
+				if opts.OnToolCall != nil {
+					opts.OnToolCall(call, args)
+				}
+				payload := compactConversationInLoop(ctx, opts, &result, args)
+				if opts.OnToolResult != nil {
+					opts.OnToolResult(call, payload, false)
+				}
+				result.Messages = append(result.Messages, toolMessage(call.ID, payload))
+				result.ToolCalls++
+				continue
+			}
+
+			toolResult, runErr := runner.Run(WithToolCallID(ctx, call.ID), call.Name, args)
 			result.ToolCalls++
 			if runErr != nil {
 				failure := "tool failed: " + runErr.Error()
@@ -299,6 +368,13 @@ func RunLoop(ctx context.Context, chat ChatTurnFunc, runner ToolRunner, opts Loo
 				continue
 			}
 			payload := encodeToolResult(toolResult)
+			if opts.Spill != nil && len([]rune(payload)) > SpillThreshold {
+				if ref, available := opts.Spill(opts.SessionID, call.ID, payload); available {
+					total := len([]rune(payload))
+					payload = clipForModel(payload, SpillHeadChars, SpillTailChars) +
+						fmt.Sprintf("\n\n[完整结果已保存：ref=%s（%d 字符）。需要更多内容时调用 read_tool_result。]", ref, total)
+				}
+			}
 			if opts.OnToolResult != nil {
 				opts.OnToolResult(call, payload, false)
 			}
@@ -349,6 +425,134 @@ func assistantMessage(turn ChatTurn) map[string]any {
 }
 
 // toolMessage 构造工具结果轮。
+// toolCallIDContextKey 是工具调用 id 在 ctx 里的键。
+type toolCallIDContextKey struct{}
+
+// WithToolCallID 返回携带当前工具调用 id 的 ctx。
+//
+// 跨包桥接用：`llm` 适配器把它转成 `tools` 包的同名 ctx 值，
+// 让 `ask_user` 的等待与 `/v1/agent/answer` 的回答对齐。
+func WithToolCallID(ctx context.Context, id string) context.Context {
+	if id == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, toolCallIDContextKey{}, id)
+}
+
+// ToolCallIDFromContext 读取当前工具调用 id。
+func ToolCallIDFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	value, _ := ctx.Value(toolCallIDContextKey{}).(string)
+	return value
+}
+
+// 工具结果落盘阈值（字符）。超过后把原文存进结果存储，只把首尾回灌给模型。
+const (
+	SpillThreshold = 12000
+	SpillHeadChars = 6000
+	SpillTailChars = 2000
+)
+
+// isCompactToolName 判断是否是"压缩对话"工具（兼容旧名 compact）。
+func isCompactToolName(name string) bool {
+	return name == "compact_conversation" || name == "compact"
+}
+
+// compactConversationInLoop 执行一次循环内压缩，返回回灌给模型的说明。
+func compactConversationInLoop(ctx context.Context, opts LoopOptions, result *LoopResult, args map[string]any) string {
+	if opts.Compactor == nil {
+		return "context compaction is not available in this run"
+	}
+	// 最后一条是刚追加的 assistant（含本次 tool_calls）。
+	if len(result.Messages) == 0 {
+		return "conversation is empty; nothing to compact"
+	}
+	history := result.Messages[:len(result.Messages)-1]
+	assistant := result.Messages[len(result.Messages)-1]
+	keepRecent := compactIntArg(args, "keep_recent", 0)
+
+	var compacted HistoryCompact
+	if forced, ok := opts.Compactor.(ForcedCompactor); ok {
+		compacted = forced.CompactForce(ctx, history, keepRecent)
+	} else {
+		compacted = opts.Compactor.Compact(ctx, history)
+	}
+	if !compacted.Changed {
+		return "conversation is already compact; nothing to do"
+	}
+	appendArchiveNote(compacted.Messages, archiveHistory(opts, history))
+	trimmed := make([]map[string]any, 0, len(compacted.Messages)+1)
+	trimmed = append(trimmed, compacted.Messages...)
+	trimmed = append(trimmed, assistant)
+	result.Messages = trimmed
+	result.Compactions++
+	if opts.OnCompact != nil {
+		opts.OnCompact(compacted.Detail)
+	}
+	return "conversation compacted: " + compacted.Detail
+}
+
+// archiveHistory 在压缩前把原始历史写入存档，返回给模型的提示。
+//
+// 存档失败不影响压缩：摘要是主体，存档只是"细节还能找回来"的保险。
+func archiveHistory(opts LoopOptions, messages []map[string]any) string {
+	if opts.Archive == nil || len(messages) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(messages)
+	if err != nil {
+		return ""
+	}
+	ref, ok := opts.Archive(opts.SessionID, string(raw))
+	if !ok || ref == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n\n[压缩前的原始历史已存档：ref=%s，可用 read_archive 读取]", ref)
+}
+
+// appendArchiveNote 把存档提示附到最后一条 system 消息（摘要）上。
+func appendArchiveNote(messages []map[string]any, note string) {
+	if note == "" {
+		return
+	}
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i]["role"] != "system" {
+			continue
+		}
+		content, _ := messages[i]["content"].(string)
+		messages[i]["content"] = content + note
+		return
+	}
+}
+
+// compactIntArg 读取整数参数（agent 包不依赖 tools 的参数 helper）。
+func compactIntArg(args map[string]any, key string, fallback int) int {
+	value, ok := args[key]
+	if !ok {
+		return fallback
+	}
+	switch typed := value.(type) {
+	case float64:
+		return int(typed)
+	case int:
+		return typed
+	case int64:
+		return int(typed)
+	}
+	return fallback
+}
+
+// clipForModel 保留首尾、省略中间。
+func clipForModel(text string, head, tail int) string {
+	runes := []rune(text)
+	if len(runes) <= head+tail {
+		return text
+	}
+	return string(runes[:head]) + "\n... [middle omitted] ...\n" + string(runes[len(runes)-tail:])
+}
+
 func toolMessage(toolCallID, content string) map[string]any {
 	return map[string]any{
 		"role":         "tool",

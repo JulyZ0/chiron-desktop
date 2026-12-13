@@ -8,42 +8,34 @@ import (
 	"strings"
 )
 
-// CoreToolNames 是常规模式的工具集。对应 CORE_TOOL_NAMES（45 个）。
+// CoreToolNames 是常规模式的工具集。
 //
-// 这是"一个通用助手需要的全部能力"：记忆、技能、网络、文件、
-// 命令、后台任务、浏览器、桌面。数量多但都是日常会用到的。
+// **只列可路由的工具**：这里每一条都必须能被 `tools.Executor` 执行，
+// 或由 `llm.DelegatingToolRunner`（subagent）拦截。目录里仍有引擎退场后
+// 留下的声明（browser_*、skill_*、speech_* …），列进来只会让模型调用
+// 不存在的实现。`shell_exec` 是目录名，执行器入口会归一成 execute_command。
+//
+// 数量比导入时少是**修正**而不是退化：旧表 45 个里只有 20 出头能跑。
 var CoreToolNames = []string{
-	"recall", "remember", "skill_list", "skill_run",
+	"ls", "read_file", "write_file", "edit_file", "delete_file",
+	"glob_files", "grep_files", "shell_exec",
+	"git_status", "git_diff", "git_log", "git_commit", "git_branch",
+	"run_in_background", "job_output", "job_kill", "job_list",
+	"todo_write", "subagent",
 	"web_search", "web_fetch",
-	"search_files", "shell_exec", "execute_python",
-	"git_status", "read_file", "ls", "write_file", "replace_in_files",
-	"delete_file", "grep_files", "media_create",
-	"subagent", "run_in_background",
-	"job_output", "job_kill", "job_list",
-	"use_capability",
-	"browser_navigate", "browser_click", "browser_type", "browser_read",
-	"browser_screenshot", "browser_scroll", "browser_get_state",
-	"browser_tab_list", "browser_tab_create", "browser_tab_switch", "browser_tab_close",
-	"computer_list_windows", "computer_get_app_state", "computer_click",
-	"computer_type", "computer_set_value", "computer_key", "computer_scroll",
-	"computer_screenshot",
-	"best_of_n", "compact_conversation", "todo_write",
+	"computer_read", "computer_act",
 }
 
-// CodeToolNames 是代码模式的工具集。对应 CODE_TOOL_NAMES（24 个）。
+// CodeToolNames 是代码模式的工具集。
 //
-// **去掉的是浏览器与桌面控制**：编码时用不到它们，
-// 而每多一个工具就多一份模型选错的概率与一份提示词开销。
+// **去掉的是桌面控制**：编码时用不到它们，而每多一个工具就多一份
+// 模型选错的概率与一份提示词开销。其余与 CoreToolNames 保持一致。
 var CodeToolNames = []string{
-	"read_file", "write_file", "edit_file", "replace_in_files",
-	"ls", "grep_files", "glob_files",
-	"shell_exec", "persistent_shell", "run_in_background",
-	"job_output", "job_kill", "job_list",
-	"run_code",
-	"git_status", "git_diff",
-	"use_capability",
-	"subagent", "skill_list", "skill_run",
-	"compact_conversation", "todo_write",
+	"ls", "read_file", "write_file", "edit_file", "delete_file",
+	"glob_files", "grep_files", "shell_exec",
+	"git_status", "git_diff", "git_log", "git_commit", "git_branch",
+	"run_in_background", "job_output", "job_kill", "job_list",
+	"todo_write", "subagent",
 	"web_search", "web_fetch",
 }
 

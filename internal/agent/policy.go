@@ -47,19 +47,21 @@ var readTools = stringSet(
 	"read_subagent_result", "read_tool_result", "read_archive", "list_subagent_runs",
 	"job_output", "job_list", "stderr_drain",
 	"lsp_definition", "lsp_diagnostics",
-	"requirement_validate", "task_decompose", "tech_design", "prd_generate",
-	// 语音/视频类工具（speech_to_text、video_analyze）随引擎退场已移除，
-	// 见 docs/plans.md「移除语音专业工具」。空名不再登记：未知工具走 LevelWrite（更严格）。
-	"vision_analyze",
+	"requirement_validate",
+	// 交互/发现/代码浏览都不改外部状态。
+	"ask_user", "best_of_n", "tool_search", "outline_file",
+	// 语音/视频/图像分析只读输入、返回文本。
+	"vision_analyze", "video_analyze", "speech_to_text",
 	"tool",
 )
 
-// writeTools 是写操作工具。对应 _WRITE_TOOLS（17 个）。
+// writeTools 是写操作工具。对应 _WRITE_TOOLS。
 var writeTools = stringSet(
 	"write_file", "edit_file", "replace_in_files",
 	"git_commit", "git_branch",
 	"remember", "media_create",
-	"image_generate", "skill_generate",
+	"image_generate", "text_to_speech", "skill_generate",
+	"prd_generate", "tech_design", "task_decompose",
 	"subagent", "workflow_run", "graph_run",
 	"graph_create",
 	"rerun_subagent",
@@ -69,8 +71,8 @@ var writeTools = stringSet(
 // deleteTools 是删除类工具。对应 _DELETE_TOOLS（4 个）。
 var deleteTools = stringSet("job_kill", "forget", "delete_file", "kb_delete")
 
-// externalTools 是外部交互工具。对应 _EXTERNAL_TOOLS（3 个）。
-var externalTools = stringSet("web_fetch", "web_search", "skill_install")
+// externalTools 是外部交互工具。对应 _EXTERNAL_TOOLS。
+var externalTools = stringSet("web_fetch", "web_search", "skill_install", "use_capability")
 
 // prefixLevels 是前缀规则。
 //

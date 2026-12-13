@@ -89,9 +89,16 @@ func TestCatalogMatchesPythonBaseline(t *testing.T) {
 			continue
 		}
 		if want == nil {
-			// 基线里没有 schema：Go 侧补了空对象，允许这一种差异。
-			if obj, ok := got.(map[string]any); !ok || len(obj) != 2 {
-				schemaMismatch = append(schemaMismatch, item.Name+"(补空 schema 的形状不对)")
+			// 基线里没有 schema：Go 侧补的参数契约必须是带非空 properties 的对象
+			// （见 catalog_overrides.go）。只接受这一种差异。
+			obj, ok := got.(map[string]any)
+			if !ok {
+				schemaMismatch = append(schemaMismatch, item.Name+"(补 schema 不是对象)")
+				continue
+			}
+			properties, _ := obj["properties"].(map[string]any)
+			if len(properties) == 0 && len(obj) != 2 {
+				schemaMismatch = append(schemaMismatch, item.Name+"(补 schema 缺少 properties)")
 			}
 			continue
 		}

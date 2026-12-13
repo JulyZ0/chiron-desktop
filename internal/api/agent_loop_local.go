@@ -84,6 +84,20 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 	// 搜索后端每轮读取一次：管理员改配置后下一轮生效。
 	executor.SetSearchConfig(loadSearchRuntimeConfig(ctx))
 
+	// 网络策略每轮读取一次。全局 DB 不可用时**保持空**——执行器会
+	// fail-closed 到 offline，而不是在配置读不到时把网络放开。
+	if db.GlobalDBManager != nil {
+		iso := effectiveIsolation(ctx, auth.GetClaims(ctx), "", sessionID)
+		executor.NetworkPolicy = iso.NetworkPolicy
+	}
+
+	toolsMode := ""
+	planPhase := ""
+	if llmConfig != nil {
+		toolsMode, _ = llmConfig["tools_mode"].(string)
+		planPhase, _ = llmConfig["plan_phase"].(string)
+	}
+
 	// **登记运行**：控制接口（approval/answer/interrupt）靠它找到这次运行。
 	registry := agent.DefaultRunRegistry()
 	handle, regErr := registry.Register(ctx, sessionID, userID)
@@ -92,7 +106,10 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 	}
 	defer registry.Release(sessionID)
 
-	messages := buildLoopMessages(history, content)
+	// 会话归属 + 可选能力装配：必须在注册运行之后（ask_user 需要 handle）。
+	executor.SetSession(sessionID, kbTenantString(auth.GetClaims(ctx)))
+
+	messages := buildLoopMessagesWithSystem(history, content, localSystemPrompt(llmConfig, root))
 	model := ""
 	if llmConfig != nil {
 		if value, ok := llmConfig["model"].(string); ok {
@@ -120,11 +137,22 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 		},
 	})
 
+	executor.Deps = buildToolDeps(root, sessionID, userID, subagentTenant(auth.GetClaims(ctx)),
+		handle, chat, h.localChat, runner, model)
+
 	result := agent.RunLoop(ctx, chat, runner, agent.LoopOptions{
 		Messages:  messages,
 		MaxTurns:  h.loopMaxTurns(llmConfig),
 		Approvals: handle,
 		Compactor: compactor,
+		// 结果落盘：超长工具输出存工作区，模型用 read_tool_result 翻页。
+		SessionID: sessionID,
+		Spill: func(spillSession, callID, text string) (string, bool) {
+			return spillToolResult(root, spillSession, callID, text)
+		},
+		Archive: func(archiveSession, text string) (string, bool) {
+			return archiveToolHistory(root, archiveSession, text)
+		},
 		// 检查点：破坏性工具执行前拍快照（可回滚）。
 		Checkpoints: newLoopCheckpointHook(checkpointsEnabledForLoop(), sessionID,
 			workspaceIDForRoot(ctx, root), kbTenantString(auth.GetClaims(ctx)), userID, root),
@@ -196,7 +224,7 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 				Data: engine.Event{Type: "text", Content: reply.Content},
 			})
 		},
-		ApprovalGate: localApprovalGate,
+		ToolGuard: localToolGuardFor(toolsMode, planPhase, root),
 	})
 	_ = model
 
@@ -207,26 +235,116 @@ func (h *SubmitHandler) RunLocalAgentTurnDetailed(ctx context.Context, userID, s
 	return outcome, result.Err
 }
 
-// localApprovalGate 决定哪些工具需要人工确认。
+// localToolGuardFor 构造工具守卫：静态判定 + 按 tools_mode 决定确认。
 //
-// 只拦**破坏性**工具：读文件、列目录、搜索这些让用户逐次点确认只会把体验毁掉，
-// 而删除/执行命令一旦误操作不可逆。名单与前端"需要确认"的提示保持一致。
-func localApprovalGate(name string, args map[string]any) bool {
-	switch name {
-	case "delete_file", "edit_file", "write_file", "execute_command":
-		return true
+// 判定顺序（不能被 mode 短路）：
+//
+//  1. 命令文本检查（逃逸/语法/路径/内置）——命中直接 block，
+//     连 yolo 也不放行；
+//  2. `agent.EvaluateTool`：密钥、路径逃逸、计划阶段、风险等级；
+//  3. yolo 不再确认（用户明确选了最松的模式）。
+//
+// 之前这里只有一份写死的 4 个工具名单，完全不看 mode：
+// `ask` 不会更严，`yolo` 也不会更松，用户改设置等于没改。
+func localToolGuardFor(toolsMode, planPhase, root string) func(string, map[string]any) agent.ToolVerdict {
+	mode := normalizeToolsMode(toolsMode)
+	return func(name string, args map[string]any) agent.ToolVerdict {
+		if reason := checkCommandTextForTool(name, args, root); reason != "" {
+			return agent.ToolVerdict{
+				Action:    agent.VerdictBlock,
+				Reason:    reason,
+				RiskLevel: agent.RiskHigh,
+			}
+		}
+		verdict := agent.EvaluateTool(name, args, mode, planPhase, agent.DefaultToolPolicy{})
+		if mode == ModeYOLO && verdict.Action == agent.VerdictConfirm {
+			verdict.Action = agent.VerdictAllow
+			verdict.Reason = ""
+			verdict.RiskLevel = agent.RiskLow
+		}
+		return verdict
 	}
-	return false
+}
+
+// checkCommandTextForTool 对命令类工具做静态文本检查。
+//
+// 覆盖所有会执行 shell 的工具（CommandTools）；`run_in_background`
+// 同样执行命令，只是不等待结果，不能漏掉。
+func checkCommandTextForTool(name string, args map[string]any, root string) string {
+	if _, isCommand := agent.CommandTools[name]; !isCommand {
+		return ""
+	}
+	command := agent.CommandText(args)
+	if strings.TrimSpace(command) == "" {
+		return ""
+	}
+	reason := tools.CheckCommandText(tools.CheckCommandTextInput{
+		Command: command,
+		Dialect: tools.DialectOf(),
+		CheckEscape: func(text string) string {
+			check := tools.CheckEscape(text)
+			if check.Blocked {
+				return check.Reason
+			}
+			return ""
+		},
+		Reason: tools.CommandTextInput{
+			SafeJoin: func(target string) error {
+				_, err := tools.SafeJoin(root, target)
+				return err
+			},
+		},
+	})
+	if reason != "" {
+		return "command rejected: " + reason
+	}
+	return ""
+}
+
+// localSystemPrompt 组装本地循环的系统提示。
+//
+// 输入全部来自 llmConfig（模式、审批模式、计划阶段）与工作区根；
+// `persona_prompt` 是 submitOnce 从租户 persona 注入的可选字段。
+func localSystemPrompt(llmConfig map[string]interface{}, root string) string {
+	mode := ""
+	persona := ""
+	toolsMode := ""
+	planPhase := ""
+	if llmConfig != nil {
+		mode, _ = llmConfig["mode"].(string)
+		persona, _ = llmConfig["persona_prompt"].(string)
+		toolsMode, _ = llmConfig["tools_mode"].(string)
+		planPhase, _ = llmConfig["plan_phase"].(string)
+	}
+	tools := agent.DefaultModeConfig(mode).AllTools()
+	return agent.BuildSystemPrompt(agent.SystemPromptInput{
+		Mode:       mode,
+		Persona:    persona,
+		WorkingDir: root,
+		Tools:      tools,
+		ToolsMode:  toolsMode,
+		PlanPhase:  planPhase,
+	})
 }
 
 // buildLoopMessages 拼起始消息：历史（截断）+ 本轮内容。
 func buildLoopMessages(history []map[string]string, content string) []map[string]any {
+	return buildLoopMessagesWithSystem(history, content, "")
+}
+
+// buildLoopMessagesWithSystem 在历史之前插入 system 消息。
+//
+// system 为空时行为与旧版一致（仅历史 + 本轮），便于裁剪构建与测试。
+func buildLoopMessagesWithSystem(history []map[string]string, content, system string) []map[string]any {
 	const maxHistory = 8
 	start := 0
 	if len(history) > maxHistory {
 		start = len(history) - maxHistory
 	}
-	messages := make([]map[string]any, 0, len(history)-start+1)
+	messages := make([]map[string]any, 0, len(history)-start+2)
+	if strings.TrimSpace(system) != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": system})
+	}
 	for _, item := range history[start:] {
 		role := strings.TrimSpace(item["role"])
 		text := item["content"]
@@ -290,6 +408,23 @@ func openAIToolDicts(load func() ([]tools.OpenAITool, error)) []map[string]any {
 	return out
 }
 
+// filterToolDictsByMode 只保留当前模式声明的工具。
+//
+// 工具目录是"能不能跑"，模式表是"这个模式该不该给"。两层都过，模型才
+// 不会在编码会话里看到电脑控制，也不会在通用会话里看到被砍掉的能力。
+func filterToolDictsByMode(dicts []map[string]any, mode string) []map[string]any {
+	allowed := agent.DefaultModeConfig(mode).ToolSet()
+	out := make([]map[string]any, 0, len(dicts))
+	for _, dict := range dicts {
+		function, _ := dict["function"].(map[string]any)
+		name, _ := function["name"].(string)
+		if _, ok := allowed[name]; ok {
+			out = append(out, dict)
+		}
+	}
+	return out
+}
+
 // TryLocalTurn 在开关打开时用 Go 循环跑完这一轮，并负责落库与事件。
 //
 // 返回 handled=true 表示"这一轮已经跑完，调用方不要再转发引擎"。
@@ -319,12 +454,16 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 	}
 
 	model := ""
+	mode := ""
 	if llmConfig != nil {
 		if value, ok := llmConfig["model"].(string); ok {
 			model = strings.TrimSpace(value)
 		}
+		mode, _ = llmConfig["mode"].(string)
 	}
-	declarations := openAIToolDicts(tools.ToOpenAITools)
+	// 声明必须同时满足两件事：执行器能跑（ToOpenAITools 已过滤）+ 当前模式允许。
+	// 少了第二层，code 模式也会看到桌面工具，normal 模式则没有理由不放行。
+	declarations := filterToolDictsByMode(openAIToolDicts(tools.ToOpenAITools), mode)
 	chat := llm.ChatTurnAdapter(caller, llm.ChatTurnOptions{
 		Model:     model,
 		TenantID:  int64(currentTenantID(ctx)),

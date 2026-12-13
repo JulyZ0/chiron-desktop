@@ -13,11 +13,14 @@ import (
 )
 
 func TestBuildInitdbArgs(t *testing.T) {
-	args := strings.Join(BuildInitdbArgs(`C:\data\pg`), " ")
-	for _, want := range []string{"-D C:\\data\\pg", "-U postgres", "-A trust", "-E UTF8", "--locale=C"} {
+	args := strings.Join(BuildInitdbArgs(`C:\data\pg`, `C:\data\pg-pw`), " ")
+	for _, want := range []string{"-D C:\\data\\pg", "-U postgres", "-A scram-sha-256", "--pwfile=C:\\data\\pg-pw", "-E UTF8", "--locale=C"} {
 		if !strings.Contains(args, want) {
 			t.Fatalf("initdb 参数缺少 %q：%s", want, args)
 		}
+	}
+	if strings.Contains(args, "-A trust") || strings.Contains(args, " trust ") {
+		t.Fatalf("initdb 不允许再使用 trust：%s", args)
 	}
 }
 
@@ -35,23 +38,30 @@ func TestBuildPostgresArgs(t *testing.T) {
 }
 
 func TestBuildPGDSN(t *testing.T) {
-	if got := BuildPGDSN(55432, "chiron"); got != "postgresql://postgres@127.0.0.1:55432/chiron?sslmode=disable" {
+	const password = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if got := BuildPGDSN(55432, "chiron", password); got != "postgresql://postgres:"+password+"@127.0.0.1:55432/chiron?sslmode=disable" {
 		t.Fatalf("DSN 形状不对：%s", got)
 	}
-	if got := BuildPGDSN(1, ""); !strings.Contains(got, "/"+LocalPGDatabase+"?sslmode=disable") {
-		t.Fatalf("空库名应当回落到 %s：%s", LocalPGDatabase, got)
+	// 空口令只用于旧 trust 目录迁移，形状必须仍然合法。
+	if got := BuildPGDSN(1, "", ""); got != "postgresql://postgres@127.0.0.1:1/chiron?sslmode=disable" {
+		t.Fatalf("空库名/空口令的回落不对：%s", got)
 	}
 }
 
 func TestRedisConf(t *testing.T) {
-	conf := RedisConf(16379)
+	const password = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+	conf := RedisConf(16379, password)
 	for _, want := range []string{
-		"port 16379", "bind 127.0.0.1", "appendonly no", `save ""`,
+		"port 16379", "bind 127.0.0.1", "requirepass " + password,
+		"appendonly no", `save ""`,
 		"dir ./", "logfile ./redis.log", "maxmemory-policy allkeys-lru",
 	} {
 		if !strings.Contains(conf, want) {
 			t.Fatalf("redis.conf 缺少 %q：\n%s", want, conf)
 		}
+	}
+	if strings.Contains(RedisConf(16379, ""), "requirepass") {
+		t.Fatal("空口令时不应写 requirepass")
 	}
 }
 
@@ -376,7 +386,7 @@ func TestStartLocalEnvironment(t *testing.T) {
 	_ = conn.Close(context.Background())
 
 	// Redis：PING。
-	client := redis.NewClient(&redis.Options{Addr: info.RedisAddr})
+	client := redis.NewClient(&redis.Options{Addr: info.RedisAddr, Password: info.RedisPassword})
 	if err := client.Ping(ctx).Err(); err != nil {
 		t.Fatalf("Redis PING 失败：%v", err)
 	}

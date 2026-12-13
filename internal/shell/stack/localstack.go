@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,7 +28,8 @@ import (
 //
 // 与 Python 版的**行为对齐点**（照抄而不是重新设计）：
 //
-//	initdb 用 `-A trust`，只监听 127.0.0.1（单机桌面，无口令）
+//	initdb 用 `-A scram-sha-256` + 随机口令（旧版是 `-A trust`，已淘汰），
+//	只监听 127.0.0.1；Redis 同样只监听 loopback 并加 requirepass
 //	超级用户固定 `postgres`
 //	Redis 只监听 127.0.0.1，`appendonly no` + `save ""`（本地缓存不落盘）
 //	端口动态分配，写回 LauncherInfo 供网关与前端使用
@@ -117,14 +119,18 @@ func LocalRedisDataDir(userDataDir string) string {
 
 // BuildInitdbArgs 构造 initdb 参数。
 //
-// **`-A trust` 只对 loopback 生效**：桌面单机场景下没有口令可守，
-// 而 PG 的 trust 认证依赖 `listen_addresses=127.0.0.1` 这一层限制。
-// 两者必须成对出现，改一个就是安全漏洞。
-func BuildInitdbArgs(dataDir string) []string {
+// **认证方式是 scram-sha-256，口令由 --pwfile 提供**：
+// 早期版本用 `-A trust`，等于「本机任意进程都能以超级用户连库」。
+// 只监听 127.0.0.1 挡不住同用户的其它进程，而桌面机器上同用户进程
+// 恰恰是最不可信的（任何下载的二进制都以该用户运行）。
+//
+// 口令文件由调用方创建并在 initdb 结束后删除；这里只接收路径。
+func BuildInitdbArgs(dataDir, passwordFile string) []string {
 	return []string{
 		"-D", dataDir,
 		"-U", LocalPGSuperuser,
-		"-A", "trust",
+		"-A", "scram-sha-256",
+		"--pwfile=" + passwordFile,
 		"-E", "UTF8",
 		"--locale=C",
 	}
@@ -149,16 +155,23 @@ func BuildPGStopArgs(dataDir string) []string {
 	return []string{"-D", dataDir, "-m", "fast", "stop"}
 }
 
-// BuildPGDSN 构造连接串（无口令，trust 认证）。
+// BuildPGDSN 构造连接串（scram-sha-256 口令认证）。
 //
-// 显式 sslmode=disable：本地栈只监听 127.0.0.1 且用 trust 认证，TLS 没有
-// 可信对象。不写时 pgx 默认 prefer，每次连接都会先做一次必然失败的 TLS
+// 口令为空时保留无口令形式，只用于**迁移旧 trust 数据目录**：
+// 连接成功后立刻 ALTER ROLE 设口令并改写 pg_hba。正常连接必须带口令。
+//
+// 显式 sslmode=disable：本地栈只监听 127.0.0.1，TLS 没有可信对象。
+// 不写时 pgx 默认 prefer，每次连接都会先做一次必然失败的 TLS
 // 握手，既慢又会把 "server refused TLS connection" 混进真正的错误里。
-func BuildPGDSN(port int, database string) string {
+func BuildPGDSN(port int, database, password string) string {
 	if strings.TrimSpace(database) == "" {
 		database = LocalPGDatabase
 	}
-	return "postgresql://" + LocalPGSuperuser + "@127.0.0.1:" + strconv.Itoa(port) + "/" + database + "?sslmode=disable"
+	userinfo := LocalPGSuperuser
+	if password != "" {
+		userinfo = url.UserPassword(LocalPGSuperuser, password).String()
+	}
+	return "postgresql://" + userinfo + "@127.0.0.1:" + strconv.Itoa(port) + "/" + database + "?sslmode=disable"
 }
 
 // PGDataInitialized 判断数据目录是否已经 initdb 过。
@@ -171,6 +184,10 @@ func PGDataInitialized(dataDir string) bool {
 
 // RedisConf 生成 Redis 服务端配置。
 //
+// **必须写 requirepass**：只监听 loopback 不等于安全，同用户的任意进程
+// 都能读本地缓存（会话、任务队列、OAuth state）。口令与 PG 口令一样
+// 由 stack 生成并 0600 落盘。
+//
 // **路径必须写相对路径**：随包的 redis-server 是 msys（Cygwin）构建，
 // 它按 POSIX 规则解析路径——传 `D:\...` 会被拼成 `/cygdrive/d/.../D:\...`
 // 然后报「找不到配置文件」。所以进程以数据目录为工作目录启动，
@@ -178,12 +195,15 @@ func PGDataInitialized(dataDir string) bool {
 //
 // 用配置文件而不是命令行开关：Windows 下参数过长容易被截断，
 // 且端口/目录/日志要找得到（出问题时用户能直接看）。
-func RedisConf(port int) string {
+func RedisConf(port int, password string) string {
 	var b strings.Builder
 	b.WriteString("# 由 Chiron Desktop 生成，随进程生命周期存在\n")
 	b.WriteString("bind 127.0.0.1\n")
 	b.WriteString("protected-mode yes\n")
 	b.WriteString("port " + strconv.Itoa(port) + "\n")
+	if password != "" {
+		b.WriteString("requirepass " + password + "\n")
+	}
 	b.WriteString("dir ./\n")
 	b.WriteString("appendonly no\n")
 	b.WriteString("save \"\"\n")
@@ -364,9 +384,27 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 
 	stack := &nativeStack{pgData: pgData, rdData: redisData, binaries: binaries}
 
+	// 本地服务口令：生成一次、0600 落盘、后续复用。
+	// 两个口令分开，避免「读到其中一个就等于拿到另一个」。
+	pgPassword, err := EnsureLocalPassword(LocalPGPasswordPath(opt.UserDataDir))
+	if err != nil {
+		return nil, stackError(CodeDataDirUnavailable, "ensure-pg-password", err)
+	}
+	redisPassword, err := EnsureLocalPassword(LocalRedisPasswordPath(opt.UserDataDir))
+	if err != nil {
+		return nil, stackError(CodeDataDirUnavailable, "ensure-redis-password", err)
+	}
+
 	if !PGDataInitialized(pgData) {
 		logf("初始化 PostgreSQL 数据目录：%s", pgData)
-		if out, initErr := runCapture(ctx, binaries.Initdb, BuildInitdbArgs(pgData), 5*time.Minute); initErr != nil {
+		// initdb 只从文件读口令；用完立刻删除，别把明文留在数据目录里。
+		pwFile, pwErr := WritePGPasswordFile(filepath.Join(opt.UserDataDir, "local"), pgPassword)
+		if pwErr != nil {
+			return nil, stackError(CodeInitDBFailed, "write-pg-pwfile", pwErr)
+		}
+		out, initErr := runCapture(ctx, binaries.Initdb, BuildInitdbArgs(pgData, pwFile), 5*time.Minute)
+		_ = os.Remove(pwFile)
+		if initErr != nil {
 			return nil, stackError(CodeInitDBFailed, "initdb",
 				fmt.Errorf("initdb 失败：%w\n%s", initErr, tailText(out, 2000)))
 		}
@@ -386,7 +424,13 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 		stack.Stop(5 * time.Second)
 		return nil, stackError(CodePGStartTimeout, "wait-postgres-tcp", err)
 	}
-	if err := ensurePGDatabase(ctx, pgPort, LocalPGDatabase); err != nil {
+	// 旧数据目录可能是 `-A trust`：这里补设口令并收紧 pg_hba，
+	// 新目录走的是校验路径（带口令连接成功即返回）。
+	if err := ensurePGAuth(ctx, pgPort, pgData, pgPassword); err != nil {
+		stack.Stop(5 * time.Second)
+		return nil, stackError(CodePGConnectFailed, "ensure-pg-auth", err)
+	}
+	if err := ensurePGDatabase(ctx, pgPort, LocalPGDatabase, pgPassword); err != nil {
 		stack.Stop(5 * time.Second)
 		return nil, stackError(CodePGConnectFailed, "ensure-database", err)
 	}
@@ -400,7 +444,7 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 			logf("迁移目录不可用（%s）：%v", dir, loadErr)
 			migration["skipped"] = loadErr.Error()
 		} else {
-			applied, applyErr := ApplyMigrations(ctx, BuildPGDSN(pgPort, LocalPGDatabase), files, head)
+			applied, applyErr := ApplyMigrations(ctx, BuildPGDSN(pgPort, LocalPGDatabase, pgPassword), files, head)
 			if applyErr != nil {
 				stack.Stop(5 * time.Second)
 				return nil, stackError(CodeMigrationFailed, "apply-migrations", applyErr)
@@ -425,7 +469,7 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 		return nil, stackError(CodePortUnavailable, "pick-redis-port", err)
 	}
 	confPath := filepath.Join(redisData, "redis.conf")
-	if err := os.WriteFile(confPath, []byte(RedisConf(redisPort)), 0o644); err != nil {
+	if err := os.WriteFile(confPath, []byte(RedisConf(redisPort, redisPassword)), 0o600); err != nil {
 		stack.Stop(5 * time.Second)
 		return nil, stackError(CodeRedisConfigFailed, "write-redis-conf", err)
 	}
@@ -436,21 +480,22 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 		return nil, stackError(CodeRedisSpawnFailed, "start-redis", err)
 	}
 	stack.redis = redisProc
-	if err := waitRedisReady(ctx, redisPort, LocalRedisReadyTimeout); err != nil {
+	if err := waitRedisReady(ctx, redisPort, redisPassword, LocalRedisReadyTimeout); err != nil {
 		stack.Stop(5 * time.Second)
 		return nil, stackError(CodeRedisStartTimeout, "wait-redis-ping", err)
 	}
 
 	stack.info = LauncherInfo{
-		PgDSN:        BuildPGDSN(pgPort, LocalPGDatabase),
-		RedisAddr:    RedisAddr(redisPort),
-		DataDir:      opt.UserDataDir,
-		PgBackend:    "bundled",
-		PgPort:       pgPort,
-		RedisBackend: "bundled",
-		RedisPort:    redisPort,
-		StartupMS:    int(time.Since(started).Milliseconds()),
-		Migration:    migration,
+		PgDSN:         BuildPGDSN(pgPort, LocalPGDatabase, pgPassword),
+		RedisAddr:     RedisAddr(redisPort),
+		RedisPassword: redisPassword,
+		DataDir:       opt.UserDataDir,
+		PgBackend:     "bundled",
+		PgPort:        pgPort,
+		RedisBackend:  "bundled",
+		RedisPort:     redisPort,
+		StartupMS:     int(time.Since(started).Milliseconds()),
+		Migration:     migration,
 	}
 	return stack, nil
 }

@@ -101,7 +101,9 @@ func Catalog() ([]ToolDef, error) {
 		return nil, catalogErr
 	}
 	out := make([]ToolDef, len(catalogList))
-	copy(out, catalogList)
+	for index, def := range catalogList {
+		out[index] = withSchemaOverride(def)
+	}
 	return out, nil
 }
 
@@ -112,6 +114,9 @@ func LookupTool(name string) (ToolDef, bool) {
 		return ToolDef{}, false
 	}
 	def, ok := catalogBy[name]
+	if ok {
+		def = withSchemaOverride(def)
+	}
 	return def, ok
 }
 
@@ -135,14 +140,18 @@ type OpenAIFunction struct {
 
 // ToOpenAITools 把内置目录转成 `/v1/tools` 的形状。
 //
-// **当前只含 builtin**：deployment（用户扩展）与 skill（技能池）在 Python 侧
-// 是运行时注册的，Go 侧要等对应能力落地后合并进来。在合并完成之前，
-// `/v1/tools` 不能切到本地实现——否则会静默少掉两类工具。
+// **只输出可路由的工具**：目录里仍有引擎退场后留下的声明（speech_to_text、
+// browser_*、skill_* …），把它们发给模型等于让它调用不存在的实现。
+// 完整目录仍可通过 `Catalog()` 读取（管理面展示用）。
+//
+// deployment（用户扩展）与 skill（技能池）在 Python 侧是运行时注册的，
+// Go 侧要等对应能力落地后合并进来。
 func ToOpenAITools() ([]OpenAITool, error) {
 	defs, err := Catalog()
 	if err != nil {
 		return nil, err
 	}
+	defs = RoutableToolDefs(defs)
 	out := make([]OpenAITool, 0, len(defs))
 	for _, def := range defs {
 		out = append(out, OpenAITool{

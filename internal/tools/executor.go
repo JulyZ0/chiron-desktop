@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 	"github.com/JulyZ0/chiron-desktop/internal/pathresolve"
 )
 
@@ -66,6 +68,21 @@ type Executor struct {
 	// cua 是桌面自动化驱动；懒创建，由 cuaMu 保护。
 	cua   *CuaDriver
 	cuaMu sync.Mutex
+	// SandboxLevel 是系统级隔离级别；空值按配置/默认值决策。
+	SandboxLevel isolation.Level
+	// NetworkPolicy 是给子进程的网络策略（default / offline）。
+	//
+	// **空串表示策略未绑定**：execute_command 会 fail-closed 到 offline，
+	// 而不是在配置读不到时把网络放开。api 层每轮从隔离设置写入。
+	NetworkPolicy string
+	// SandboxAllowWrite 是额外可写目录（AppContainer 下授权）。
+	SandboxAllowWrite []string
+	// Deps 是可选能力装配（会话、记忆、知识库、技能、媒体、能力）。
+	// nil 时扩展工具返回结构化错误，文件工具不受影响。
+	Deps *Deps
+	// shells 是 persistent_shell 的会话状态（cwd/env），由 shellMu 保护。
+	shellMu sync.Mutex
+	shells  map[string]*shellState
 }
 
 // RuntimeEnvProvider 由上层提供运行时注入。
@@ -92,10 +109,16 @@ func NewExecutor(root string) (*Executor, error) {
 	}
 	// requireObservation=false：与 Python 的默认策略一致——
 	// 新建文件不需要先读，但「读过又被别人改了」仍然会被拦住。
+	level, levelErr := isolation.ConfiguredLevel()
+	if levelErr != nil {
+		return nil, fmt.Errorf("解析沙箱级别失败：%w", levelErr)
+	}
 	return &Executor{
-		Root:       abs,
-		guard:      NewFSGuard("", "", false),
-		ripgrepExe: findRipgrep(),
+		Root:              abs,
+		guard:             NewFSGuard("", "", false),
+		ripgrepExe:        findRipgrep(),
+		SandboxLevel:      level,
+		SandboxAllowWrite: isolation.ConfiguredAllowWrite(),
 	}, nil
 }
 
@@ -104,6 +127,35 @@ func NewExecutor(root string) (*Executor, error) {
 // 未知工具返回 (nil, ErrUnknownTool)；参数缺失或类型不对返回 (nil, error)，
 // 由调用方决定是转成工具错误还是 HTTP 400。
 func (e *Executor) Execute(name string, args map[string]any) (map[string]any, error) {
+	return e.ExecuteContext(context.Background(), name, args)
+}
+
+// SetSession 设置会话/租户归属（快照、任务板、扩展工具的事件归属）。
+func (e *Executor) SetSession(sessionID, tenantID string) {
+	e.sessionID = sessionID
+	e.tenantID = tenantID
+}
+
+// ExecuteContext 与 Execute 相同，但把调用方 ctx 带进需要等待/取消的工具
+// （ask_user、子代理、模型调用）。agent loop 走这条路径。
+func (e *Executor) ExecuteContext(ctx context.Context, name string, args map[string]any) (map[string]any, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	// 兼容名归一化（shell_exec → execute_command、search_files → glob_files）。
+	// 入口处做一次，后面的 switch 只认规范名。
+	name = CanonicalToolName(name)
+	if result, handled := e.executeExtended(ctx, name, args); handled {
+		return result, nil
+	}
+	return e.executeCore(name, args)
+}
+
+// executeCore 是原有的工具分发（文件、命令、任务板、桌面、搜索、git）。
+func (e *Executor) executeCore(name string, args map[string]any) (map[string]any, error) {
 	switch name {
 	case "ls":
 		return e.listDir(stringArg(args, "path", "."))

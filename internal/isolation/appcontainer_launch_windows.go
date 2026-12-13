@@ -113,6 +113,10 @@ type AppContainerLaunchOptions struct {
 	JobLimits *ResourceLimits
 	// Suspended 先挂起启动，挂完 Job 再恢复，避免竞态。
 	Suspended bool
+	// MaxOutput 是 stdout/stderr 各自的上限字节数，<=0 时用 1MB。
+	MaxOutput int
+	// AllowWrite 是额外的可写目录；会先创建再授权给容器 SID。
+	AllowWrite []string
 }
 
 // containerEnvDefaults 是 AppContainer 启动所必需的环境变量。
@@ -190,6 +194,17 @@ func LaunchAppContainer(opts AppContainerLaunchOptions) LaunchResult {
 	}
 	if err := GrantAppContainerPath(sid, opts.Cwd, true); err != nil {
 		return LaunchResult{SpawnError: fmt.Sprintf("工作区授权给容器 SID 失败: %v", err)}
+	}
+	for _, dir := range opts.AllowWrite {
+		if strings.TrimSpace(dir) == "" {
+			continue
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return LaunchResult{SpawnError: fmt.Sprintf("创建写目录 %s 失败: %v", dir, err)}
+		}
+		if err := GrantAppContainerPath(sid, dir, true); err != nil {
+			return LaunchResult{SpawnError: fmt.Sprintf("写目录 %s 授权给容器 SID 失败: %v", dir, err)}
+		}
 	}
 
 	list, err := makeAttributeList(sid)
@@ -306,9 +321,13 @@ func launchInContainer(opts AppContainerLaunchOptions, list *attributeList) Laun
 
 	var wg sync.WaitGroup
 	var stdout, stderr string
+	maxOutput := opts.MaxOutput
+	if maxOutput <= 0 {
+		maxOutput = 1_000_000
+	}
 	wg.Add(2)
-	go func() { defer wg.Done(); stdout = drainPipe(outR, 1_000_000) }()
-	go func() { defer wg.Done(); stderr = drainPipe(errR, 1_000_000) }()
+	go func() { defer wg.Done(); stdout = drainPipe(outR, maxOutput) }()
+	go func() { defer wg.Done(); stderr = drainPipe(errR, maxOutput) }()
 
 	waitMillis := uint32(infinite)
 	if opts.TimeoutSeconds > 0 {

@@ -68,8 +68,8 @@ func TestBaseModes(t *testing.T) {
 	if !normal.IncludeContext || !normal.EnableCompaction {
 		t.Fatal("normal 应启用上下文与压缩")
 	}
-	if len(normal.IncludeTools) != 45 {
-		t.Fatalf("normal 应有 45 个工具，实际 %d", len(normal.IncludeTools))
+	if len(normal.IncludeTools) != 23 {
+		t.Fatalf("normal 应有 23 个工具，实际 %d", len(normal.IncludeTools))
 	}
 
 	// code 模式
@@ -80,8 +80,8 @@ func TestBaseModes(t *testing.T) {
 	if code.Persona == "" {
 		t.Fatal("code 应有 persona")
 	}
-	if len(code.IncludeTools) != 24 {
-		t.Fatalf("code 应有 24 个工具，实际 %d", len(code.IncludeTools))
+	if len(code.IncludeTools) != 21 {
+		t.Fatalf("code 应有 21 个工具，实际 %d", len(code.IncludeTools))
 	}
 }
 
@@ -106,14 +106,11 @@ func TestCodeToolNamesUnique(t *testing.T) {
 	}
 }
 
-// **code 模式去掉的是浏览器与桌面控制**：编码时用不到它们。
-func TestCodeModeExcludesBrowserAndComputer(t *testing.T) {
+// **code 模式去掉的是桌面控制**：编码时用不到它们。
+func TestCodeModeExcludesComputer(t *testing.T) {
 	code := DefaultModeConfig(ModeCode)
 
 	for _, name := range code.IncludeTools {
-		if strings.HasPrefix(name, "browser_") {
-			t.Errorf("code 模式不该含 %q", name)
-		}
 		if strings.HasPrefix(name, "computer_") {
 			t.Errorf("code 模式不该含 %q", name)
 		}
@@ -121,25 +118,20 @@ func TestCodeModeExcludesBrowserAndComputer(t *testing.T) {
 
 	// normal 模式应该含
 	normal := DefaultModeConfig(ModeNormal)
-	if !normal.HasTool("browser_navigate") {
-		t.Fatal("normal 应含浏览器工具")
+	if !normal.HasTool("computer_read") {
+		t.Fatal("normal 应含桌面读取工具")
 	}
-	if !normal.HasTool("computer_click") {
-		t.Fatal("normal 应含桌面工具")
+	if !normal.HasTool("computer_act") {
+		t.Fatal("normal 应含桌面操作工具")
 	}
 }
 
-// code 模式有 normal 没有的工具。
-func TestCodeModeAddsTools(t *testing.T) {
-	code := DefaultModeConfig(ModeCode)
-
-	// 这些是 code 独有（normal 里没有）
-	for _, name := range []string{"edit_file", "glob_files", "persistent_shell", "run_code", "git_diff"} {
-		if !code.HasTool(name) {
-			t.Errorf("code 应含 %q", name)
-		}
-		if DefaultModeConfig(ModeNormal).HasTool(name) {
-			t.Errorf("%q 不该在 normal 里", name)
+// code 模式是 normal 的子集：只是去掉了桌面控制。
+func TestCodeModeIsSubsetOfNormal(t *testing.T) {
+	normal := DefaultModeConfig(ModeNormal)
+	for _, name := range DefaultModeConfig(ModeCode).IncludeTools {
+		if !normal.HasTool(name) {
+			t.Errorf("code 的工具 %q 不在 normal 里", name)
 		}
 	}
 }
@@ -148,32 +140,18 @@ func TestCodeModeAddsTools(t *testing.T) {
 func TestToolNamesDiff(t *testing.T) {
 	removed, added := ToolNamesDiff(CoreToolNames, CodeToolNames)
 
-	// 去掉了浏览器与桌面
-	if len(removed) == 0 {
-		t.Fatal("应有被移除的工具")
+	// code 只去掉了桌面控制。
+	if len(removed) != 2 {
+		t.Fatalf("应恰好移除 2 个桌面工具：%v", removed)
 	}
-	foundBrowser := false
 	for _, name := range removed {
-		if strings.HasPrefix(name, "browser_") {
-			foundBrowser = true
+		if !strings.HasPrefix(name, "computer_") {
+			t.Fatalf("移除的应当是桌面工具：%v", removed)
 		}
 	}
-	if !foundBrowser {
-		t.Fatalf("移除列表应含浏览器工具：%v", removed)
-	}
-
-	// 新增了编辑类工具
-	if len(added) == 0 {
-		t.Fatal("应有新增的工具")
-	}
-	hasEdit := false
-	for _, name := range added {
-		if name == "edit_file" {
-			hasEdit = true
-		}
-	}
-	if !hasEdit {
-		t.Fatalf("新增列表应含 edit_file：%v", added)
+	// 没有 code 独有的工具（两者同源，只是删减）。
+	if len(added) != 0 {
+		t.Fatalf("code 不该新增工具：%v", added)
 	}
 }
 
@@ -239,7 +217,7 @@ func TestModeConfigDict(t *testing.T) {
 
 func TestDescribeMode(t *testing.T) {
 	normal := DescribeMode(DefaultModeConfig(ModeNormal))
-	if !strings.Contains(normal, "normal") || !strings.Contains(normal, "45 个工具") {
+	if !strings.Contains(normal, "normal") || !strings.Contains(normal, "23 个工具") {
 		t.Fatalf("描述不对：%q", normal)
 	}
 	if !strings.Contains(normal, "persona 无") {
@@ -247,7 +225,7 @@ func TestDescribeMode(t *testing.T) {
 	}
 
 	code := DescribeMode(DefaultModeConfig(ModeCode))
-	if !strings.Contains(code, "code") || !strings.Contains(code, "24 个工具") {
+	if !strings.Contains(code, "code") || !strings.Contains(code, "21 个工具") {
 		t.Fatalf("描述不对：%q", code)
 	}
 }
@@ -256,7 +234,7 @@ func TestDescribeMode(t *testing.T) {
 
 func TestGetModeConfigNoLoader(t *testing.T) {
 	config := GetModeConfig(ModeCode, nil)
-	if len(config.IncludeTools) != 24 {
+	if len(config.IncludeTools) != 21 {
 		t.Fatalf("应用基础配置，实际 %d", len(config.IncludeTools))
 	}
 }
@@ -264,7 +242,7 @@ func TestGetModeConfigNoLoader(t *testing.T) {
 // **加载失败时退回基础配置**：模式系统不该因为配置文件坏了就不可用。
 func TestGetModeConfigLoaderError(t *testing.T) {
 	config := GetModeConfig(ModeCode, stubLoader{err: errors.New("读取失败")})
-	if len(config.IncludeTools) != 24 {
+	if len(config.IncludeTools) != 21 {
 		t.Fatalf("应退回基础配置，实际 %d", len(config.IncludeTools))
 	}
 	if config.Persona != CodeModePersona {
@@ -284,7 +262,7 @@ func TestGetModeConfigWithOverrides(t *testing.T) {
 		t.Fatalf("persona 应被覆盖：%q", config.Persona)
 	}
 	// 未覆盖的字段保持
-	if len(config.IncludeTools) != 24 {
+	if len(config.IncludeTools) != 21 {
 		t.Fatalf("工具集不该变：%d", len(config.IncludeTools))
 	}
 }
@@ -302,7 +280,7 @@ func TestApplyOverridesIndependentFields(t *testing.T) {
 	if config.Persona != "新人格" {
 		t.Fatalf("persona 不对：%q", config.Persona)
 	}
-	if len(config.IncludeTools) != 24 {
+	if len(config.IncludeTools) != 21 {
 		t.Fatal("工具集不该变")
 	}
 	if !config.IncludeContext {
@@ -385,13 +363,13 @@ func TestApplyOverridesNoMatch(t *testing.T) {
 
 	// 空覆盖
 	config = ApplyOverrides(base, map[string]any{})
-	if len(config.IncludeTools) != 45 {
+	if len(config.IncludeTools) != 23 {
 		t.Fatal("空覆盖不该改配置")
 	}
 
 	// 覆盖项不是对象
 	config = ApplyOverrides(base, map[string]any{"normal": "not an object"})
-	if len(config.IncludeTools) != 45 {
+	if len(config.IncludeTools) != 23 {
 		t.Fatal("非对象覆盖应被忽略")
 	}
 }
@@ -506,8 +484,8 @@ func TestOverridesPreserveAllTools(t *testing.T) {
 	})
 
 	all := config.AllTools()
-	if len(all) != 26 {
-		t.Fatalf("应是 24+2=26，实际 %d", len(all))
+	if len(all) != 23 {
+		t.Fatalf("应是 21+2=23，实际 %d", len(all))
 	}
 	// 去重后仍能查到
 	if !config.HasTool("x") {

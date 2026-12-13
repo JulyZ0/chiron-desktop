@@ -622,10 +622,18 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 	// 返回 handled 表示这一轮已经结束，不能再转发（否则用户会看到两份回复）。
 	// 返回 non-nil 表示这一轮已由本地循环跑完；`turnResult` 里带着目标判定，
 	// 交给上层既有的 goal 机制决定是否续跑——本地路径与引擎路径在这一点上一致。
+	// 租户 persona 只服务本地循环：引擎侧从 context.persona 取。
+	// 本地不接管时立刻清理，避免这个本地专用键被转发给引擎。
+	if hasPersona {
+		if prompt, ok := persona["prompt"].(string); ok && strings.TrimSpace(prompt) != "" {
+			llmConfig["persona_prompt"] = prompt
+		}
+	}
 	if res := h.TryLocalTurn(ctx, userID, sessionID, content, turnID, root, histMsgs,
 		llmConfig, goalBefore); res != nil {
 		return res
 	}
+	delete(llmConfig, "persona_prompt")
 
 	events, err := h.python.RunSSE(ctx, "/v1/agent/submit", pythonReq,
 		map[string]string{"X-User-ID": userID})

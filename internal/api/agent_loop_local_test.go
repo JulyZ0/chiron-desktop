@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/JulyZ0/chiron-desktop/internal/agent"
@@ -27,17 +28,84 @@ func TestGoAgentLoopEnabled(t *testing.T) {
 	}
 }
 
-func TestLocalApprovalGate(t *testing.T) {
-	// 破坏性工具必须拦。
-	for _, name := range []string{"delete_file", "edit_file", "write_file", "execute_command"} {
-		if !localApprovalGate(name, nil) {
-			t.Fatalf("%s 应当需要审批", name)
+func TestLocalToolGuardModes(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct {
+		name string
+		mode string
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"ask 写文件要确认", ModeAsk, "write_file", map[string]any{"path": "a.go", "content": "x"}, agent.VerdictConfirm},
+		{"ask 删文件要确认", ModeAsk, "delete_file", map[string]any{"path": "a.go"}, agent.VerdictConfirm},
+		{"ask 读文件不问", ModeAsk, "read_file", map[string]any{"path": "a.go"}, agent.VerdictAllow},
+		{"auto 写文件不问", ModeAuto, "write_file", map[string]any{"path": "a.go", "content": "x"}, agent.VerdictAllow},
+		{"auto 删文件要确认", ModeAuto, "delete_file", map[string]any{"path": "a.go"}, agent.VerdictConfirm},
+		{"auto 外部调用要确认", ModeAuto, "web_search", map[string]any{"query": "x"}, agent.VerdictConfirm},
+		{"yolo 删文件不问", ModeYOLO, "delete_file", map[string]any{"path": "a.go"}, agent.VerdictAllow},
+		{"yolo 外部调用不问", ModeYOLO, "web_search", map[string]any{"query": "x"}, agent.VerdictAllow},
+		{"ask 未知工具按 write 问", ModeAsk, "brand_new_tool", nil, agent.VerdictConfirm},
+		{"auto 未知工具不问", ModeAuto, "brand_new_tool", nil, agent.VerdictAllow},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			verdict := localToolGuardFor(tc.mode, "", root)(tc.tool, tc.args)
+			if verdict.Action != tc.want {
+				t.Fatalf("%s 实际 %s（%s），应当 %s", tc.tool, verdict.Action, verdict.Reason, tc.want)
+			}
+		})
+	}
+}
+
+func TestLocalToolGuardBlocksDangerousCommand(t *testing.T) {
+	root := t.TempDir()
+	guard := localToolGuardFor(ModeYOLO, "", root)
+	// 命令文本检查先于模式判定：yolo 也不能放行逃逸命令。
+	for _, command := range []string{"rm -rf /", `cd C:\Windows && dir`} {
+		verdict := guard("execute_command", map[string]any{"command": command})
+		if verdict.Action != agent.VerdictBlock {
+			t.Fatalf("%q 应当被 block，实际 %s（%s）", command, verdict.Action, verdict.Reason)
 		}
 	}
-	// 只读工具不该拦（逐次确认会毁掉体验）。
-	for _, name := range []string{"read_file", "ls", "glob_files", "grep_files", "web_search"} {
-		if localApprovalGate(name, nil) {
-			t.Fatalf("%s 不该需要审批", name)
+	// 安全命令在 yolo 下直接放行（不再无条件确认）。
+	if verdict := guard("execute_command", map[string]any{"command": "ls"}); verdict.Action != agent.VerdictAllow {
+		t.Fatalf("yolo 下安全命令应当放行：%s（%s）", verdict.Action, verdict.Reason)
+	}
+	// ask 下安全命令仍按 write 等级确认。
+	if verdict := localToolGuardFor(ModeAsk, "", root)("execute_command",
+		map[string]any{"command": "ls"}); verdict.Action != agent.VerdictConfirm {
+		t.Fatalf("ask 下命令应当确认：%s（%s）", verdict.Action, verdict.Reason)
+	}
+}
+
+func TestBuildLoopMessagesWithSystem(t *testing.T) {
+	history := []map[string]string{
+		{"role": "user", "content": "第一问"},
+	}
+	messages := buildLoopMessagesWithSystem(history, "第二问", "你是助手")
+	if len(messages) != 3 {
+		t.Fatalf("应当 system + 历史 + 本轮：%+v", messages)
+	}
+	if messages[0]["role"] != "system" || messages[0]["content"] != "你是助手" {
+		t.Fatalf("system 必须在首位：%+v", messages[0])
+	}
+	// 空白 system 等价于不传（旧调用点行为不变）。
+	if got := buildLoopMessagesWithSystem(history, "第三问", "  "); len(got) != 2 {
+		t.Fatalf("空白 system 不该插入消息：%+v", got)
+	}
+}
+
+func TestLocalSystemPromptReadsConfig(t *testing.T) {
+	llmConfig := map[string]interface{}{
+		"mode":           agent.ModeCode,
+		"tools_mode":     "ask",
+		"persona_prompt": "说中文",
+	}
+	prompt := localSystemPrompt(llmConfig, `C:\repo`)
+	for _, want := range []string{"Approval mode is `ask`", "说中文", "Workspace root: `C:\\repo`"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("提示缺少 %q：\n%s", want, prompt)
 		}
 	}
 }

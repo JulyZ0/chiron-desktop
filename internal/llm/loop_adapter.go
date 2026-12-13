@@ -92,7 +92,12 @@ func (r *executorToolRunner) Run(ctx context.Context, name string,
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return r.executor.Execute(name, args)
+	// 把 loop 的工具调用 id 转成 tools 包认识的 ctx 值：
+	// ask_user 靠它把等待的回答与这次调用对上。
+	if id := agent.ToolCallIDFromContext(ctx); id != "" {
+		ctx = tools.WithToolCallID(ctx, id)
+	}
+	return r.executor.ExecuteContext(ctx, name, args)
 }
 
 // toAnyMessages 把 `[]map[string]any` 转成编排器要的 `[]any`。

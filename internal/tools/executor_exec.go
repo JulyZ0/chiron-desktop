@@ -1,17 +1,16 @@
 package tools
 
 import (
-	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 )
 
 // execute_command：在工作区里跑一条命令。
@@ -48,13 +47,7 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		timeout = ExecuteCommandMaxTimeout
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
-	defer cancel()
-
 	name, args := shellCommand(command)
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Dir = e.Root
-	cmd.WaitDelay = 5 * time.Second
 
 	sandboxTmp := filepath.Join(e.Root, ".tmp")
 	_ = os.MkdirAll(sandboxTmp, 0o755)
@@ -62,7 +55,7 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		BaseEnv:       environMap(),
 		Workspace:     e.Root,
 		TmpDir:        sandboxTmp,
-		NetworkPolicy: NetworkDefault,
+		NetworkPolicy: ResolveNetworkPolicy(e.NetworkPolicy != "", e.NetworkPolicy),
 	})
 	var runtimeSummary map[string]any
 	if e.RuntimeEnv != nil {
@@ -80,31 +73,36 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		}
 		runtimeSummary = summary
 	}
-	cmd.Env = envMapToSlice(finalEnv)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	runErr := cmd.Run()
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return map[string]any{"error": "timeout", "timeout": timeout}, nil
+	run := isolation.RunSandboxed(isolation.SandboxRunOptions{
+		Argv:       append([]string{name}, args...),
+		Cwd:        e.Root,
+		Env:        finalEnv,
+		Timeout:    time.Duration(timeout) * time.Second,
+		MaxOutput:  1 << 20,
+		Level:      e.SandboxLevel,
+		AllowWrite: e.SandboxAllowWrite,
+	})
+	sandboxInfo := map[string]any{
+		"level":   string(run.Level),
+		"pid":     run.PID,
+		"network": run.Network,
 	}
-
+	if len(run.Degraded) > 0 {
+		sandboxInfo["degraded"] = run.Degraded
+	}
+	if !run.Started() {
+		return map[string]any{"error": run.SpawnError, "sandbox": sandboxInfo}, nil
+	}
+	if run.ExitCode != nil && *run.ExitCode == 124 {
+		return map[string]any{"error": "timeout", "timeout": timeout, "sandbox": sandboxInfo}, nil
+	}
 	exitCode := 0
-	if runErr != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(runErr, &exitErr) {
-			return map[string]any{"error": "command unavailable: " + runErr.Error()}, nil
-		}
-		exitCode = cmd.ProcessState.ExitCode()
+	if run.ExitCode != nil {
+		exitCode = *run.ExitCode
 	}
 
 	stamp := FormatExecuteOffloadStamp(time.Now())
-	pid := 0
-	if cmd.Process != nil {
-		pid = cmd.Process.Pid
-	}
+	pid := run.PID
 	folder := filepath.Join(e.Root, filepath.FromSlash(ExecOffloadDir))
 	writeLog := func(kind string, payload []byte) (string, error) {
 		if mkErr := os.MkdirAll(folder, 0o755); mkErr != nil {
@@ -120,8 +118,8 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		return FormatExecuteOffloadRelativePath(fileName), nil
 	}
 
-	outOffload := OffloadExecuteOutput(stdout.String(), "stdout", stamp, pid, writeLog)
-	errOffload := OffloadExecuteOutput(stderr.String(), "stderr", stamp, pid, writeLog)
+	outOffload := OffloadExecuteOutput(run.Stdout, "stdout", stamp, pid, writeLog)
+	errOffload := OffloadExecuteOutput(run.Stderr, "stderr", stamp, pid, writeLog)
 
 	// 落盘目录按 mtime 保留最近 40 个，避免长会话堆满。
 	PruneExecuteLogs(folder, ExecOffloadKeep)
@@ -131,6 +129,7 @@ func (e *Executor) executeCommand(command string, timeoutSeconds int) (map[strin
 		"stdout":    outOffload.Text,
 		"stderr":    errOffload.Text,
 		"truncated": outOffload.Truncated || errOffload.Truncated,
+		"sandbox":   sandboxInfo,
 	}
 	AttachExecuteLogPaths(payload, outOffload.RelPath, errOffload.RelPath)
 	// R6：把「实际用了哪个解释器 / 哪个 profile」回灌给 agent。

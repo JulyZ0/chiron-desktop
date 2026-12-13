@@ -79,6 +79,7 @@ function cancelInFlightRequests(): void {
     try {
       mod?.requestManager.cancelAll()
     } catch {
+      // ignore
     }
   })
 }
@@ -100,10 +101,12 @@ export function bumpAuthGeneration(reason = 'auth-switch'): number {
       try {
         hook()
       } catch {
+        // ignore
       }
     }
     signedMediaCache.clear()
   } catch {
+    // ignore
   }
   lastAuthExpiredAt = 0
   if (reason) {
@@ -131,6 +134,7 @@ export function setAuthToken(token: string, scope: TokenScope = 'cloud') {
     else void desktopHost?.clearToken?.()
     localStorage.removeItem(DESKTOP_TOKEN_KEY)
   } catch {
+    // ignore
   }
 }
 
@@ -810,6 +814,7 @@ export function openEventStream(
     try {
       onMessage(JSON.parse(parsed.data), { id: parsed.id })
     } catch {
+      // ignore
     }
   }
 
@@ -928,6 +933,7 @@ function refreshMediaCacheScope(): void {
     if (typeof tenant === 'string') tenantId = tenant
     else if (typeof tenant === 'number') tenantId = String(tenant)
   } catch {
+    // ignore
   }
   signedMediaCache.setScope({
     userId,
@@ -1143,6 +1149,14 @@ export interface WorkspaceIsolationSettings {
   previous_shadow_root?: string
 }
 
+export interface SandboxInfo {
+  level: string
+  requested: string
+  network: string
+  allow_write: string[]
+  reasons?: string[]
+}
+
 export interface ShadowVolumeInfo {
   root?: string
   fs?: string
@@ -1337,6 +1351,11 @@ export async function getSystemPulse(): Promise<SystemPulse> {
 export async function getWorkspaceIsolation(): Promise<WorkspaceIsolationSettings> {
   const resp = await api.get('/v1/system/workspace-isolation')
   return unwrapData<WorkspaceIsolationSettings>(resp.data)
+}
+
+export async function getSandboxInfo(): Promise<SandboxInfo> {
+  const resp = await api.get('/v1/system/sandbox')
+  return unwrapData<SandboxInfo>(resp.data)
 }
 
 export async function setWorkspaceIsolation(

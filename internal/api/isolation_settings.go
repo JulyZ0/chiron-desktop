@@ -332,6 +332,7 @@ func (h *IsolationHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW route
 	mux.Handle("GET /v1/system/workspace-isolation", authMW(rlMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(h.GetGlobal)))))
 	mux.Handle("PUT /v1/system/workspace-isolation", authMW(rlMW(RequirePermission(auth.PermAdminWrite)(http.HandlerFunc(h.PutGlobal)))))
 	mux.Handle("GET /v1/system/pulse", authMW(rlMW(http.HandlerFunc(h.Pulse))))
+	mux.Handle("GET /v1/system/sandbox", authMW(rlMW(RequirePermission(auth.PermAdminRead)(http.HandlerFunc(h.SandboxInfo)))))
 
 	mux.Handle("GET /v1/session-map/projects/{id}/isolation", authMW(rlMW(http.HandlerFunc(h.GetProject))))
 	mux.Handle("PUT /v1/session-map/projects/{id}/isolation", authMW(rlMW(http.HandlerFunc(h.PutProject))))
@@ -361,6 +362,23 @@ func (h *IsolationHandler) Pulse(w http.ResponseWriter, r *http.Request) {
 		"credential_policy": cfg.CredentialPolicy,
 		"git_network":       cfg.GitNetwork,
 		"egress":            publicEgress(egress, cfg.NetworkPolicy),
+	})
+}
+
+// SandboxInfo 返回当前进程实际生效的隔离级别、网络边界与额外可写目录。
+// 这些值来自环境变量与能力探测，属于只读运行时状态。
+func (h *IsolationHandler) SandboxInfo(w http.ResponseWriter, r *http.Request) {
+	decision := isolation.ResolveLevel()
+	network := "not_enforced"
+	if decision.Effective == isolation.LevelContainer {
+		network = "denied"
+	}
+	OK(w, map[string]interface{}{
+		"level":       string(decision.Effective),
+		"requested":   string(decision.Requested),
+		"network":     network,
+		"allow_write": isolation.ConfiguredAllowWrite(),
+		"reasons":     decision.Reasons,
 	})
 }
 

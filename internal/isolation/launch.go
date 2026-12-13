@@ -34,4 +34,6 @@ type LaunchOptions struct {
 	// Suspended 先以 CREATE_SUSPENDED 启动，挂完 Job 再 ResumeThread，
 	// 消除「进程已经跑起来、还没进 Job」的竞态窗口。
 	Suspended bool
+	// AllowWrite 是 extra 可写目录；low-IL 下授权给受限令牌的用户 SID。
+	AllowWrite []string
 }

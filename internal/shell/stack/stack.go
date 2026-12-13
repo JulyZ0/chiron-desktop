@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -101,15 +102,16 @@ type LaunchSpec struct {
 
 // LauncherInfo 是 launcher-ready 事件里的连接信息。
 type LauncherInfo struct {
-	PgDSN        string         `json:"pgDsn"`
-	RedisAddr    string         `json:"redisAddr"`
-	DataDir      string         `json:"dataDir,omitempty"`
-	PgBackend    string         `json:"pgBackend,omitempty"`
-	PgPort       int            `json:"pgPort,omitempty"`
-	RedisBackend string         `json:"redisBackend,omitempty"`
-	RedisPort    int            `json:"redisPort,omitempty"`
-	Migration    map[string]any `json:"migration,omitempty"`
-	StartupMS    int            `json:"startupMs,omitempty"`
+	PgDSN         string         `json:"pgDsn"`
+	RedisAddr     string         `json:"redisAddr"`
+	RedisPassword string         `json:"redisPassword,omitempty"`
+	DataDir       string         `json:"dataDir,omitempty"`
+	PgBackend     string         `json:"pgBackend,omitempty"`
+	PgPort        int            `json:"pgPort,omitempty"`
+	RedisBackend  string         `json:"redisBackend,omitempty"`
+	RedisPort     int            `json:"redisPort,omitempty"`
+	Migration     map[string]any `json:"migration,omitempty"`
+	StartupMS     int            `json:"startupMs,omitempty"`
 }
 
 // LauncherEvent 是解析后的事件（error 事件只带 error 字段）。
@@ -566,15 +568,16 @@ func ParseLauncherLine(line string) (LauncherEvent, bool) {
 	}
 	migration, _ := parsed["migration"].(map[string]any)
 	info := LauncherInfo{
-		PgDSN:        strings.TrimSpace(stringField("pg_dsn")),
-		RedisAddr:    strings.TrimSpace(stringField("redis_addr")),
-		DataDir:      stringField("data_dir"),
-		PgBackend:    stringField("pg_backend"),
-		PgPort:       intField(parsed["pg_port"]),
-		RedisBackend: stringField("redis_backend"),
-		RedisPort:    intField(parsed["redis_port"]),
-		Migration:    migration,
-		StartupMS:    intField(parsed["startup_ms"]),
+		PgDSN:         strings.TrimSpace(stringField("pg_dsn")),
+		RedisAddr:     strings.TrimSpace(stringField("redis_addr")),
+		RedisPassword: strings.TrimSpace(stringField("redis_password")),
+		DataDir:       stringField("data_dir"),
+		PgBackend:     stringField("pg_backend"),
+		PgPort:        intField(parsed["pg_port"]),
+		RedisBackend:  stringField("redis_backend"),
+		RedisPort:     intField(parsed["redis_port"]),
+		Migration:     migration,
+		StartupMS:     intField(parsed["startup_ms"]),
 	}
 	return LauncherEvent{Event: LauncherReadyEvent, Info: info}, true
 }
@@ -637,6 +640,11 @@ func BuildGatewayEnv(info LauncherInfo, opt GatewayEnvOptions) (map[string]strin
 
 	if strings.TrimSpace(info.RedisAddr) != "" {
 		env["REDIS_ADDR"] = strings.TrimSpace(info.RedisAddr)
+	}
+	// 本地栈给 Redis 设了 requirepass；口令必须和地址一起交给网关，
+	// 否则所有 Redis 命令都会 NOAUTH。
+	if password := strings.TrimSpace(info.RedisPassword); password != "" {
+		env["REDIS_PASSWORD"] = password
 	}
 	if addr := strings.TrimSpace(opt.PythonEngineAddress); addr != "" {
 		env["PYTHON_ENGINE_ADDRESS"] = addr
@@ -778,9 +786,12 @@ func BuildEngineEnv(info LauncherInfo, opt EngineEnvOptions) (map[string]string,
 		env["KNOWLEDGE_SERVICE_URL"] = fmt.Sprintf("http://%s:%d", DefaultHost, opt.KnowledgeServicePort)
 	}
 	if redisAddr := strings.TrimSpace(info.RedisAddr); redisAddr != "" {
-		if strings.Contains(redisAddr, "://") {
+		switch {
+		case strings.Contains(redisAddr, "://"):
 			env["REDIS_URL"] = redisAddr
-		} else {
+		case strings.TrimSpace(info.RedisPassword) != "":
+			env["REDIS_URL"] = "redis://" + url.UserPassword("", strings.TrimSpace(info.RedisPassword)).String() + "@" + redisAddr
+		default:
 			env["REDIS_URL"] = "redis://" + redisAddr
 		}
 	}
@@ -808,10 +819,16 @@ func BuildKnowledgeServiceEnv(info LauncherInfo, opt KnowledgeEnvOptions) map[st
 	if strings.TrimSpace(info.PgDSN) != "" {
 		env["POSTGRES_DSN"] = strings.TrimSpace(info.PgDSN)
 	}
+	if password := strings.TrimSpace(info.RedisPassword); password != "" {
+		env["REDIS_PASSWORD"] = password
+	}
 	if redisAddr := strings.TrimSpace(info.RedisAddr); redisAddr != "" {
-		if strings.Contains(redisAddr, "://") {
+		switch {
+		case strings.Contains(redisAddr, "://"):
 			env["REDIS_URL"] = redisAddr
-		} else {
+		case strings.TrimSpace(info.RedisPassword) != "":
+			env["REDIS_URL"] = "redis://" + url.UserPassword("", strings.TrimSpace(info.RedisPassword)).String() + "@" + redisAddr
+		default:
 			env["REDIS_URL"] = "redis://" + redisAddr
 		}
 	}

@@ -31,7 +31,7 @@ type SubagentRunnerOptions struct {
 	MaxTurns int
 }
 
-// DelegatingToolRunner 返回一个会拦截 `task` 的执行器。
+// DelegatingToolRunner 返回一个会拦截 `subagent` / `task` 的执行器。
 func DelegatingToolRunner(opts SubagentRunnerOptions) agent.ToolRunner {
 	return &delegatingToolRunner{opts: opts}
 }
@@ -41,7 +41,10 @@ type delegatingToolRunner struct{ opts SubagentRunnerOptions }
 func (r *delegatingToolRunner) Run(ctx context.Context, name string,
 	args map[string]any) (map[string]any, error) {
 
-	if name != "task" {
+	// 目录里的名字是 `subagent`，模式表与旧调用点用的是 `task`。
+	// 两者是同一次委派，必须在入口处一起认，否则模型按目录调用会拿到
+	// "unknown tool"，按旧提示调用才成功。
+	if name != "subagent" && name != "task" {
 		if r.opts.Base == nil {
 			return map[string]any{"error": "tool runner unavailable"}, nil
 		}

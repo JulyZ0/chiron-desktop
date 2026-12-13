@@ -163,6 +163,27 @@ func ResetLevelForTest() {
 	runtimeAck = false
 }
 
+// AllowWriteEnv 是额外的可写目录列表（`;` 或 `,` 分隔）。
+const AllowWriteEnv = "SANDBOX_ALLOW_WRITE"
+
+// ConfiguredAllowWrite 返回允许额外写入的目录列表。
+//
+// 这些目录会交给 AppContainer 授权；空列表表示只允许工作区。
+func ConfiguredAllowWrite() []string {
+	raw := strings.TrimSpace(os.Getenv(AllowWriteEnv))
+	if raw == "" {
+		return nil
+	}
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ';' || r == ',' })
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 // DowngradeAllowed 表示是否允许低于安全底线继续跑。
 //
 // 对应 __init__.py:117。默认 false——安全底线只有在明确打开时才让步。

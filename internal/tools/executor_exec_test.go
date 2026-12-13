@@ -48,7 +48,8 @@ func TestExecuteCommandTimeout(t *testing.T) {
 	exec := newTestWorkspace(t)
 	command := "sleep 5"
 	if runtime.GOOS == "windows" {
-		command = "ping -n 6 127.0.0.1 > nul"
+		// AppContainer 下 ICMP 被禁，ping 会立即以 1 退出；用不依赖网络的忙循环。
+		command = "for /l %i in (1,1,1000000000) do @rem"
 	}
 	result, err := exec.Execute("execute_command", map[string]any{
 		"command": command, "timeout": float64(1),
@@ -158,6 +159,38 @@ func TestExecuteCommandHelpers(t *testing.T) {
 	}
 	if got := envMapToSlice(map[string]string{"A": "1"}); len(got) != 1 || got[0] != "A=1" {
 		t.Fatalf("env 转换不对：%v", got)
+	}
+}
+
+func TestExecuteCommandNetworkPolicyFailClosed(t *testing.T) {
+	exec := newTestWorkspace(t)
+	// 未绑定策略 → 子进程看到 offline（不是 default）。
+	command := `echo $isolation_network_policy`
+	if runtime.GOOS == "windows" {
+		command = `echo %isolation_network_policy%`
+	}
+	result, err := exec.Execute("execute_command", map[string]any{"command": command})
+	if err != nil {
+		t.Fatalf("失败：%v", err)
+	}
+	if got := strings.TrimSpace(result["stdout"].(string)); got != NetworkOffline {
+		t.Fatalf("策略未绑定时应当 offline，实际 %q", got)
+	}
+}
+
+func TestExecuteCommandNetworkPolicyConfigured(t *testing.T) {
+	exec := newTestWorkspace(t)
+	exec.NetworkPolicy = NetworkDefault
+	command := `echo $isolation_network_policy`
+	if runtime.GOOS == "windows" {
+		command = `echo %isolation_network_policy%`
+	}
+	result, err := exec.Execute("execute_command", map[string]any{"command": command})
+	if err != nil {
+		t.Fatalf("失败：%v", err)
+	}
+	if got := strings.TrimSpace(result["stdout"].(string)); got != NetworkDefault {
+		t.Fatalf("配置的策略没生效：%q", got)
 	}
 }
 

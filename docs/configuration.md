@@ -90,6 +90,10 @@ Python 运行时、uv 与 pip 相关变量（`CHIRON_PYTHON`、`CHIRON_PAGEINDEX
 | `SANDBOX_ROOT` | — | 沙箱根目录 |
 | `SANDBOX_ISOLATION_LEVEL` | — | 隔离等级 |
 | `SANDBOX_ISOLATION_ALLOW_DOWNGRADE` | — | 允许隔离降级（会打日志） |
+| `SANDBOX_ALLOW_WRITE` | — | 额外可写目录（`;` 分隔）；low-IL 授权给受限令牌 SID，AppContainer 授权给容器 SID；系统目录/盘根会被拒绝 |
+
+> 网络边界：`container` 的 AppContainer profile 不授予 `internetClient`，子进程默认禁网；
+> `low_il` / `job` 不对网络做隔离，执行结果里的 `sandbox.network` 会标记为 `not_enforced`。
 
 ## 9. 子代理
 

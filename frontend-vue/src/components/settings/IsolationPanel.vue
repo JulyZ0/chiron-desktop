@@ -4,6 +4,7 @@ import { message } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
 import {
   checkShadowRoot,
+  getSandboxInfo,
   getWorkspaceIsolation,
   listShadows,
   setWorkspaceIsolation,
@@ -11,6 +12,7 @@ import {
   type CredentialPolicy,
   type GitNetworkPolicy,
   type NetworkPolicy,
+  type SandboxInfo,
   type ShadowUsageList,
   type ShadowVolumeInfo,
   type WorkspaceMode,
@@ -32,6 +34,7 @@ const credentialPolicy = ref<CredentialPolicy>('standard')
 const shadowRoot = ref('')
 const checking = ref(false)
 const volume = ref<ShadowVolumeInfo | null>(null)
+const sandboxInfo = ref<SandboxInfo | null>(null)
 const configError = ref('')
 const usage = ref<ShadowUsageList | null>(null)
 const usageLoading = ref(false)
@@ -146,6 +149,7 @@ async function load() {
   loadError.value = ''
   try {
     apply(await withLocalAuth(() => getWorkspaceIsolation()))
+    sandboxInfo.value = await withLocalAuth(() => getSandboxInfo()).catch(() => null)
     await loadUsage()
   } catch (err) {
     loadError.value = serverErrorMessage(err, t('settings.workspace_load_failed'))
@@ -261,6 +265,31 @@ onMounted(load)
         <p v-if="credentialDisabled" class="hint warn">
           {{ t('settings.credential_requires_shadow') }}
         </p>
+      </section>
+
+      <section class="block">
+        <h3>{{ t('settings.sandbox_runtime_title') }}</h3>
+        <p class="hint">{{ t('settings.sandbox_runtime_hint') }}</p>
+        <a-descriptions
+          v-if="sandboxInfo"
+          :column="1"
+          size="small"
+          bordered
+        >
+          <a-descriptions-item :label="t('settings.sandbox_runtime_level')">
+            {{ sandboxInfo.level }}
+          </a-descriptions-item>
+          <a-descriptions-item :label="t('settings.sandbox_runtime_network')">
+            {{ sandboxInfo.network }}
+          </a-descriptions-item>
+          <a-descriptions-item :label="t('settings.sandbox_runtime_allow_write')">
+            {{
+              sandboxInfo.allow_write?.length
+                ? sandboxInfo.allow_write.join('; ')
+                : t('settings.sandbox_runtime_none')
+            }}
+          </a-descriptions-item>
+        </a-descriptions>
       </section>
 
       <section class="block">
