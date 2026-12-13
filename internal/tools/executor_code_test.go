@@ -95,9 +95,13 @@ func TestOutlineFileDefinitions(t *testing.T) {
 }
 
 func TestPersistentShellTracksCwd(t *testing.T) {
-	executor, root := newCodeTestExecutor(t)
+	executor, _ := newCodeTestExecutor(t)
+	// NewExecutor 会把工作区根解析成真实长路径；CI 上 t.TempDir() 可能
+	// 返回 8.3 短名，期望值必须基于 executor.Root，不能拿原始 root 拼。
+	root := executor.Root
 	sub := filepath.Join(root, "sub")
-	if err := os.MkdirAll(sub, 0o700); err != nil {
+	child := filepath.Join(sub, "child")
+	if err := os.MkdirAll(child, 0o700); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	result, err := executor.Execute("persistent_shell", map[string]any{"command": "cd sub"})
@@ -107,11 +111,19 @@ func TestPersistentShellTracksCwd(t *testing.T) {
 	if fmtString(result["cwd"]) != sub {
 		t.Fatalf("cd 后 cwd 不对：%+v", result)
 	}
+	// cd 必须相对当前 cwd，而不是每次都回到工作区根。
+	result, err = executor.Execute("persistent_shell", map[string]any{"command": "cd child"})
+	if err != nil {
+		t.Fatalf("cd child: %v", err)
+	}
+	if fmtString(result["cwd"]) != child {
+		t.Fatalf("嵌套 cd 后 cwd 不对：%+v", result)
+	}
 	result, err = executor.Execute("persistent_shell", map[string]any{"command": "pwd"})
 	if err != nil {
 		t.Fatalf("pwd: %v", err)
 	}
-	if fmtString(result["output"]) != sub {
+	if fmtString(result["output"]) != child {
 		t.Fatalf("pwd 应当返回子目录：%+v", result)
 	}
 	_, err = executor.Execute("persistent_shell", map[string]any{"command": "pwd", "reset": true})

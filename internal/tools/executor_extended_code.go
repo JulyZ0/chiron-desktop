@@ -540,7 +540,7 @@ func (e *Executor) execShellBuiltin(state *shellState, command string) (bool, ma
 		if target == "" {
 			target = "."
 		}
-		resolved, err := e.Resolve(target)
+		resolved, err := e.resolveFrom(state.cwd, target)
 		if err != nil {
 			return true, toolError("cd: path escapes sandbox: %s", target)
 		}

@@ -276,6 +276,14 @@ var ErrUnknownTool = errors.New("tool not implemented in Go")
 //  2. 用 `filepath.Clean` 后按分隔符比较，避免 `../x` 之类
 //  3. `EvalSymlinks`（存在时）再比一次，避免符号链接把边界绕过去
 func (e *Executor) Resolve(rel string) (string, error) {
+	return e.resolveFrom(e.Root, rel)
+}
+
+// resolveFrom 把 rel 解析到 base 之下，并保证结果仍在工作区根内。
+//
+// base 是当前 shell 的 cwd；cd 必须相对当前目录解析，而不是每次都
+// 回到 e.Root，否则 `cd sub` 后再 `cd child` 会解析成 root/child。
+func (e *Executor) resolveFrom(base, rel string) (string, error) {
 	cleaned := strings.TrimSpace(rel)
 	if cleaned == "" {
 		cleaned = "."
@@ -286,7 +294,10 @@ func (e *Executor) Resolve(rel string) (string, error) {
 		strings.HasPrefix(cleaned, "/") || strings.HasPrefix(cleaned, `\`) {
 		return "", ErrPathEscapes
 	}
-	joined := filepath.Join(e.Root, filepath.FromSlash(cleaned))
+	if strings.TrimSpace(base) == "" {
+		base = e.Root
+	}
+	joined := filepath.Join(base, filepath.FromSlash(cleaned))
 	resolved, err := filepath.Abs(joined)
 	if err != nil {
 		return "", err
