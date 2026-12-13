@@ -87,6 +87,12 @@ func (c Config) CacheDir() string { return filepath.Join(c.Root(), "cache") }
 // TempDir 是 scoop 子进程的 TEMP/TMP。
 func (c Config) TempDir() string { return filepath.Join(c.Root(), "tmp") }
 
+// ShimsDir 是 scoop 的全局 shim 目录；bucket add 等命令启动时会检查它。
+func (c Config) ShimsDir() string { return filepath.Join(c.Root(), "shims") }
+
+// PersistDir 是 scoop 的 persist 根；默认禁用，但目录必须存在，否则首次安装会报错。
+func (c Config) PersistDir() string { return filepath.Join(c.Root(), "persist") }
+
 // StatePath 是 bootstrap 状态文件。
 func (c Config) StatePath() string { return filepath.Join(c.Root(), ".bootstrap.json") }
 

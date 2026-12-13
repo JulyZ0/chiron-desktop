@@ -1,6 +1,8 @@
 package scoop
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -383,5 +385,92 @@ func TestAppsReportsPersistUsage(t *testing.T) {
 				t.Fatalf("clean persist=%d files/%d bytes, want 0", app.PersistFiles, app.PersistBytes)
 			}
 		}
+	}
+}
+
+func writeVendorZip(t *testing.T, path string, withLibexec bool) {
+	t.Helper()
+	var buf bytes.Buffer
+	writer := zip.NewWriter(&buf)
+	files := map[string]string{
+		"scoop.ps1":    "#Requires -Version 5\n",
+		"lib/core.ps1": "",
+	}
+	if withLibexec {
+		files["libexec/scoop-bucket.ps1"] = ""
+	}
+	for name, content := range files {
+		entry, err := writer.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEnsureBootstrapCreatesScoopDirs(t *testing.T) {
+	t.Setenv("CHIRON_SCOOP_VENDOR", "")
+	dataDir := t.TempDir()
+	vendor := filepath.Join(dataDir, "scoop-vendor.zip")
+	writeVendorZip(t, vendor, true)
+	cfg := Config{DataDir: dataDir, VendorPath: vendor}
+	service := &Service{Config: cfg.WithDefaults()}
+	// Runner 为 nil 时会在 bucket add 前返回；本测试只关心目录与 vendored 本体。
+	_, _ = service.EnsureBootstrap(context.Background())
+	for _, dir := range []string{cfg.ShimsDir(), cfg.PersistDir()} {
+		info, err := os.Stat(dir)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("%s 未创建：%v", dir, err)
+		}
+	}
+	if !fileExists(filepath.Join(cfg.ScoopDir(), "libexec", "scoop-bucket.ps1")) {
+		t.Fatal("vendor 的 libexec 未被解包")
+	}
+}
+
+func TestEnsureBootstrapReinstallsVendorWithoutLibexec(t *testing.T) {
+	t.Setenv("CHIRON_SCOOP_VENDOR", "")
+	dataDir := t.TempDir()
+	vendor := filepath.Join(dataDir, "scoop-vendor.zip")
+	writeVendorZip(t, vendor, true)
+	cfg := Config{DataDir: dataDir, VendorPath: vendor}
+	// 伪造旧版已解包本体：只有 scoop.ps1 + lib/core.ps1。
+	if err := os.MkdirAll(filepath.Join(cfg.ScoopDir(), "lib"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cfg.ScoopPS1(), []byte("# old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.ScoopDir(), "lib", "core.ps1"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{Config: cfg.WithDefaults()}
+	_, _ = service.EnsureBootstrap(context.Background())
+	if !fileExists(filepath.Join(cfg.ScoopDir(), "libexec", "scoop-bucket.ps1")) {
+		t.Fatal("缺 libexec 的旧本体未被重装")
+	}
+}
+
+func TestInstallVendoredScoopRejectsMissingLibexec(t *testing.T) {
+	t.Setenv("CHIRON_SCOOP_VENDOR", "")
+	dataDir := t.TempDir()
+	vendor := filepath.Join(dataDir, "old-vendor.zip")
+	writeVendorZip(t, vendor, false)
+	cfg := Config{DataDir: dataDir, VendorPath: vendor}
+	service := &Service{Config: cfg.WithDefaults()}
+	_, err := service.installVendoredScoop(context.Background())
+	if !errors.Is(err, ErrVendorMissing) {
+		t.Fatalf("err=%v, want ErrVendorMissing", err)
+	}
+	if !strings.Contains(err.Error(), "libexec") {
+		t.Fatalf("错误信息未指出 libexec：%v", err)
 	}
 }

@@ -42,13 +42,29 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	if err := os.MkdirAll(s.Config.Root(), 0o700); err != nil {
 		return BootstrapState{}, fmt.Errorf("创建 Scoop 根失败：%w", err)
 	}
-	for _, dir := range []string{s.Config.AppsDir(), s.Config.BucketsDir(), s.Config.CacheDir(), s.Config.TempDir()} {
+	for _, dir := range []string{
+		s.Config.AppsDir(),
+		s.Config.BucketsDir(),
+		s.Config.CacheDir(),
+		s.Config.TempDir(),
+		// scoop 新布局要求根目录下已有 shims 与 persist；
+		// 缺任何一个，`scoop bucket add` 都会直接报“找不到路径”退出。
+		s.Config.ShimsDir(),
+		s.Config.PersistDir(),
+	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return BootstrapState{}, fmt.Errorf("创建目录 %s 失败：%w", dir, err)
 		}
 	}
 	source := "existing"
-	if !fileExists(s.Config.ScoopPS1()) {
+	installed := fileExists(s.Config.ScoopPS1()) &&
+		fileExists(filepath.Join(s.Config.ScoopDir(), "libexec", "scoop-bucket.ps1"))
+	if !installed {
+		// 旧版 vendor 只有 scoop.ps1/lib，没有 libexec；直接复用会让
+		// `scoop bucket add` 在“找不到 libexec”处失败，所以强制重装。
+		if err := os.RemoveAll(s.Config.ScoopDir()); err != nil {
+			return BootstrapState{}, fmt.Errorf("清理旧 Scoop 本体失败：%w", err)
+		}
 		installedSource, err := s.installVendoredScoop(ctx)
 		if err != nil {
 			return BootstrapState{}, err
@@ -122,8 +138,8 @@ func (s *Service) installVendoredScoop(ctx context.Context) (string, error) {
 		if err := copyTree(source, s.Config.ScoopDir()); err != nil {
 			return "", fmt.Errorf("复制 scoop vendor 失败：%w", err)
 		}
-		if !fileExists(s.Config.ScoopPS1()) {
-			return "", fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, vendor)
+		if err := s.validateScoopInstall(vendor); err != nil {
+			return "", err
 		}
 		return "vendor-dir:" + vendor, nil
 	}
@@ -143,10 +159,21 @@ func (s *Service) installVendoredScoop(ctx context.Context) (string, error) {
 	if err := copyTree(source, s.Config.ScoopDir()); err != nil {
 		return "", fmt.Errorf("解包 scoop vendor 失败：%w", err)
 	}
-	if !fileExists(s.Config.ScoopPS1()) {
-		return "", fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, vendor)
+	if err := s.validateScoopInstall(vendor); err != nil {
+		return "", err
 	}
 	return "vendor-zip:" + vendor, nil
+}
+
+// validateScoopInstall 确认解包后的本体包含新布局运行 bucket 命令所需的入口。
+func (s *Service) validateScoopInstall(origin string) error {
+	if !fileExists(s.Config.ScoopPS1()) {
+		return fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, origin)
+	}
+	if !fileExists(filepath.Join(s.Config.ScoopDir(), "libexec", "scoop-bucket.ps1")) {
+		return fmt.Errorf("%w: %s 缺少 libexec/scoop-bucket.ps1；请重新运行 fetch-web-deps.ps1 生成新版 scoop-vendor.zip", ErrVendorMissing, origin)
+	}
+	return nil
 }
 
 func locateVendor(cfg Config) (string, error) {

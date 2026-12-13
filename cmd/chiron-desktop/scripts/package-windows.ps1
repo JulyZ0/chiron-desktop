@@ -125,7 +125,7 @@ function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
         $archive.Dispose()
     }
 }
-Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', 'lib/core.ps1') 'Scoop vendor'
+Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', 'lib/core.ps1', 'libexec/scoop-bucket.ps1') 'Scoop vendor'
 $mingitZip = Join-Path $ScoopDepsDir 'mingit.zip'
 $mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
 try {
