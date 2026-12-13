@@ -30,7 +30,6 @@ export default {
   conn_diagnostics: "Open diagnostics",
   component_postgres: "Database",
   component_redis: "Cache",
-  component_engine: "Python engine",
   component_gateway: "Gateway",
   component_up: "Available",
   component_down: "Unavailable",

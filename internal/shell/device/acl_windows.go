@@ -409,6 +409,8 @@ func maskToPerms(mask uint32) string {
 func runIcacls(file string, args []string) (string, error) {
 	// #nosec G204 —— file 恒为 "icacls"，args 已做过引号/换行检查。
 	cmd := exec.Command(file, args...)
+	// icacls 是控制台程序：桌面壳没有控制台，不隐藏就会闪一个终端窗口。
+	hideConsoleWindow(cmd)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

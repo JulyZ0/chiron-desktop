@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -13,6 +14,24 @@ import (
 // 4096：够覆盖绝大多数单轮对话，又不会把预算锁得太死。估多了会让并发请求
 // 互相挤占，估少了会让预算在结算时集中爆发。
 const PreflightTokens = 4096
+
+// DefaultPolicyDigest 是"请求没带策略摘要"时补上的占位值。
+//
+// 缓存域要求 policy_digest 非空（见 CacheDomain.Enabled）：空串意味着"这次请求
+// 没有可比较的策略"，而缓存跨策略复用回答是数据泄漏。问题是桌面版没有策略服务，
+// 所有请求都不带——于是缓存域恒不成立，缓存层一次都不会命中（配置改了也看不出来）。
+//
+// 用一个进程内恒定的占位值补上：它不会把"A 策略的答案"塞给"B 策略的请求"
+// （真带了策略的请求仍用自己那份摘要），只是让"都没策略"这种常见情形可以缓存。
+const DefaultPolicyDigest = "deployment-default"
+
+// policyDigestFor 返回本次请求进入缓存域时使用的策略摘要。
+func policyDigestFor(req ChatRequest) string {
+	if digest := strings.TrimSpace(req.PolicyDigest); digest != "" {
+		return digest
+	}
+	return DefaultPolicyDigest
+}
 
 // LatencySmoothing 是延迟估计的平滑系数。对应 router.py 的 `0.8*old + 0.2*new`。
 //
@@ -128,7 +147,7 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 			opts := CacheOptions{
 				UserID:         cacheUser,
 				Private:        cachePrivate,
-				PolicyDigest:   req.PolicyDigest,
+				PolicyDigest:   policyDigestFor(req),
 				ModelLineage:   provider.Name() + ":" + req.Model,
 				ResponseFormat: req.ResponseFormat,
 			}
@@ -254,7 +273,7 @@ func (o *Orchestrator) Chat(ctx context.Context, req ChatRequest) ChatResponse {
 		opts := CacheOptions{
 			UserID:         cacheUser,
 			Private:        cachePrivate,
-			PolicyDigest:   req.PolicyDigest,
+			PolicyDigest:   policyDigestFor(req),
 			ModelLineage:   used.Name() + ":" + model,
 			ResponseFormat: req.ResponseFormat,
 		}

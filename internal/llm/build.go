@@ -34,6 +34,20 @@ type BuildOptions struct {
 	Presets []providers.Preset
 	// EnvSeeds 是 provider → env 里的密钥（用于 KeyRing）。
 	EnvSeeds map[string][]string
+	// KeysetSeeds 是"管理端（后台-服务商管理）配的密钥"：provider → 已解密的明文 key。
+	//
+	// 为什么必须有这一路：桌面版的 key 全在后台配（写进 llm_provider_keys），
+	// 环境变量里一个都没有。只有 EnvSeeds 时编排器会认为"没有任何 provider"，
+	// 于是本地代理循环建不起来，对话只能退回已删除的 Python 引擎——
+	// 表现就是"一直思考中"或一句 "Service temporarily unavailable"。
+	KeysetSeeds map[string][]string
+	// KeysetAllowlists 是"这个 provider 实际提供了哪些模型"（来自模型发现的结果）。
+	//
+	// 为什么需要：`gateway.DefaultPlanAllowlist` 是 Python 时代写死的套餐前缀表
+	// （opencode-go 里没有 claude / gemini 某些型号），而发现出来的模型表才是
+	// 上游真实提供的列表。两者冲突时按真实列表走，否则用户明明在模型配置里看到
+	// 这个模型、选中后却被告知"该 provider 不支持"。
+	KeysetAllowlists map[string][]string
 	// BaseURLOverrides 覆盖 preset 的 base_url（自建端点、代理、测试）。
 	BaseURLOverrides map[string]string
 	// HTTPClient 供测试注入。
@@ -81,6 +95,23 @@ func BuildOrchestrator(opts BuildOptions) (BuiltOrchestrator, error) {
 			}
 		}
 	}
+	// 管理端配的密钥并进同一张表：环境变量优先（运维临时覆盖），后台配置作
+	// 第二路。两路都为空才是"这个 provider 没配"。
+	for name, seeds := range opts.KeysetSeeds {
+		provider := strings.ToLower(strings.TrimSpace(name))
+		if provider == "" || len(envSeeds[provider]) > 0 {
+			continue
+		}
+		copied := make([]string, 0, len(seeds))
+		for _, seed := range seeds {
+			if trimmed := strings.TrimSpace(seed); trimmed != "" {
+				copied = append(copied, trimmed)
+			}
+		}
+		if len(copied) > 0 {
+			envSeeds[provider] = copied
+		}
+	}
 
 	providerMap := map[string]gateway.LLMProvider{}
 	built := make([]string, 0, len(presets))
@@ -91,6 +122,10 @@ func BuildOrchestrator(opts BuildOptions) (BuiltOrchestrator, error) {
 			continue
 		}
 		catalog[id] = presetToCatalogEntry(preset)
+		if allow := opts.KeysetAllowlists[id]; len(allow) > 0 {
+			// 模型发现的结果比内置套餐前缀表更可信：它来自上游的 /models。
+			catalog[id]["model_allowlist"] = allow
+		}
 
 		apiKey := resolvePresetKey(preset, lookup, envSeeds)
 		baseURL := strings.TrimSpace(preset.BaseURL)
@@ -220,6 +255,13 @@ type EnvBuildOptions struct {
 	AppSecret  string
 	// GenericKeyEnv 是给 openai 兼容端点用的通用密钥变量名（默认 LLM_API_KEY）。
 	GenericKeyEnv string
+	// KeysetSeeds 是后台"服务商管理"里配的密钥（provider → 明文 key）。
+	// 桌面版没有 env 密钥，全部走这一路——见 BuildOptions.KeysetSeeds。
+	KeysetSeeds map[string][]string
+	// KeysetOverrides 是后台配的 base_url 覆盖（provider → base_url）。
+	KeysetOverrides map[string]string
+	// KeysetAllowlists 是模型发现得到的 provider → 模型名单（见 BuildOptions）。
+	KeysetAllowlists map[string][]string
 }
 
 // BaseURLEnvSuffix 是端点覆盖的环境变量后缀（`<PROVIDER>_BASE_URL`）。
@@ -276,9 +318,25 @@ func BuildFromEnv(opts EnvBuildOptions) (BuiltOrchestrator, error) {
 		}
 	}
 
+	// 后台配置的端点覆盖优先于 preset 默认值，但不覆盖运维显式给的环境变量：
+	// 环境变量属于"本机临时改一下"的排查手段。
+	for name, base := range opts.KeysetOverrides {
+		id := strings.ToLower(strings.TrimSpace(name))
+		value := strings.TrimSpace(base)
+		if id == "" || value == "" {
+			continue
+		}
+		if _, fromEnv := overrides[id]; fromEnv {
+			continue
+		}
+		overrides[id] = value
+	}
+
 	return BuildOrchestrator(BuildOptions{
 		Presets:          presets,
 		EnvSeeds:         envSeeds,
+		KeysetSeeds:      opts.KeysetSeeds,
+		KeysetAllowlists: opts.KeysetAllowlists,
 		BaseURLOverrides: overrides,
 		HTTPClient:       opts.HTTPClient,
 		AppSecret:        opts.AppSecret,

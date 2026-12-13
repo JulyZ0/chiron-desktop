@@ -19,6 +19,13 @@ const (
 	SkillMetaFileName = ".skill.json"
 	// SkillStorePathEnv 是覆盖存储根目录的环境变量。
 	SkillStorePathEnv = "SKILL_STORE_PATH"
+	// SkillDataDirName 是「用户安装技能」在数据目录下的子目录名。
+	//
+	// 与 `SkillDefaultRoot`（`./data/skills`，相对**当前工作目录**）不同：
+	// 这个根挂在应用数据目录下，桌面版重启、换工作目录都不会漂移。
+	SkillDataDirName = "skills"
+	// SkillDataDirEnv 是指定用户安装技能根目录的环境变量。
+	SkillDataDirEnv = "CHIRON_SKILLS_DIR"
 )
 
 // 技能的存储层。对应 skill/store.py:27-31。

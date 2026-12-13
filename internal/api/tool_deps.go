@@ -78,8 +78,9 @@ func buildToolDeps(ctx context.Context, root, sessionID, userID, tenant string, 
 	deps.Memory = &memoryToolStore{tenant: tenant, userID: userID}
 	deps.Knowledge = &knowledgeToolStore{tenant: tenant, userID: userID}
 
-	// 技能：项目层优先（`<workspace>/.chiron/skills`），安装只写项目层。
-	skills := &skillToolStore{root: root, tenant: tenant, userID: userID, runner: runner}
+	// 技能：安装写共享根（`<数据目录>/skills`，与技能页 `/v1/skills` 同源），
+	// 读的时候再叠上工作区的 `<workspace>/.chiron/skills`。
+	skills := &skillToolStore{root: root, shared: skillDataRoot(), tenant: tenant, userID: userID, runner: runner}
 	if chatTurn != nil {
 		skills.chat = func(ctx context.Context, system, user string) (string, error) {
 			turn, err := chatTurn(ctx, []map[string]any{

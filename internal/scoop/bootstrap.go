@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // BootstrapState 是 .bootstrap.json 的内容。
@@ -578,7 +580,7 @@ func gitCommit(ctx context.Context, gitPath, dir string) (string, error) {
 func gitRun(ctx context.Context, gitPath string, args ...string) ([]byte, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, gitPath, args...)
+	cmd := execwin.Hide(exec.CommandContext(runCtx, gitPath, args...))
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -45,6 +45,11 @@ func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMi
 	mux.Handle("POST /v1/system/runtimes/install", write(http.HandlerFunc(h.Install)))
 	mux.Handle("DELETE /v1/system/runtimes/{id}", write(http.HandlerFunc(h.Uninstall)))
 	mux.Handle("POST /v1/system/runtimes/{id}/verify", write(http.HandlerFunc(h.Verify)))
+	mux.Handle("POST /v1/system/runtimes/{id}/recheck", write(http.HandlerFunc(h.Recheck)))
+	mux.Handle("POST /v1/system/runtimes/recheck", write(http.HandlerFunc(h.RecheckAll)))
+	// 安装任务查询必须挂在独立前缀：`/v1/system/runtimes/jobs/{id}` 会和
+	// `/v1/system/runtimes/{id}/components` 形成歧义（ServeMux 直接 panic）。
+	mux.Handle("GET /v1/system/runtime-jobs/{id}", read(http.HandlerFunc(h.Job)))
 	mux.Handle("GET /v1/system/runtimes/{id}/components", read(http.HandlerFunc(h.Components)))
 	mux.Handle("PUT /v1/system/runtimes/bindings", write(http.HandlerFunc(h.Bind)))
 	mux.Handle("GET /v1/system/environments", read(http.HandlerFunc(h.Environments)))
@@ -74,9 +79,30 @@ type runtimeInstallRequest struct {
 }
 
 type runtimeInstallJob struct {
-	mu     sync.Mutex
-	Status string
-	Error  string
+	mu         sync.Mutex
+	Kind       string
+	Version    string
+	Status     string
+	Error      string
+	StartedAt  time.Time
+	FinishedAt *time.Time
+}
+
+func (j *runtimeInstallJob) snapshot(jobID string) map[string]any {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := map[string]any{
+		"job_id":     jobID,
+		"kind":       j.Kind,
+		"version":    j.Version,
+		"status":     j.Status,
+		"error":      j.Error,
+		"started_at": j.StartedAt,
+	}
+	if j.FinishedAt != nil {
+		out["finished_at"] = j.FinishedAt
+	}
+	return out
 }
 
 func (h *RuntimeHandler) Install(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +125,10 @@ func (h *RuntimeHandler) Install(w http.ResponseWriter, r *http.Request) {
 		writeRuntimeError(w, err)
 		return
 	}
-	job := &runtimeInstallJob{Status: "installing"}
+	job := &runtimeInstallJob{
+		Kind: body.Kind, Version: body.Version,
+		Status: "installing", StartedAt: time.Now(),
+	}
 	h.jobs.Store(jobID, job)
 
 	installCtx := context.WithoutCancel(r.Context())
@@ -107,6 +136,8 @@ func (h *RuntimeHandler) Install(w http.ResponseWriter, r *http.Request) {
 		_, installErr := service.Install(installCtx, body.Kind, body.Version)
 		job.mu.Lock()
 		defer job.mu.Unlock()
+		now := time.Now()
+		job.FinishedAt = &now
 		if installErr != nil {
 			job.Status = "failed"
 			job.Error = installErr.Error()
@@ -125,6 +156,26 @@ func (h *RuntimeHandler) Install(w http.ResponseWriter, r *http.Request) {
 		"kind":    body.Kind,
 		"version": body.Version,
 	})
+}
+
+// Job 返回安装任务的最终状态；失败时会带上完整原因，UI 不用再猜为什么
+// 装完还是 broken。
+func (h *RuntimeHandler) Job(w http.ResponseWriter, r *http.Request) {
+	jobID := r.PathValue("id")
+	value, ok := h.jobs.Load(jobID)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]any{
+			"error":   "runtime.job_not_found",
+			"message": "任务不存在或已过期",
+		})
+		return
+	}
+	job, ok := value.(*runtimeInstallJob)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "runtime.internal"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"job": job.snapshot(jobID)})
 }
 
 func (h *RuntimeHandler) Uninstall(w http.ResponseWriter, r *http.Request) {
@@ -155,6 +206,61 @@ func (h *RuntimeHandler) Verify(w http.ResponseWriter, r *http.Request) {
 	}
 	writeRuntimeAudit(r.Context(), "runtime.verify", install.ID, map[string]any{"status": install.Status})
 	writeJSON(w, http.StatusOK, map[string]any{"install": install})
+}
+
+// Recheck 是幂等的"重新校验/修复"：对齐路径后重新判定产物，能把 broken
+// 修回 verified。缺文件属于结论而不是错误，因此固定返回 200 + verdict，
+// 让 UI 直接展示缺的是哪个文件。
+func (h *RuntimeHandler) Recheck(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		runtimeUnavailable(w)
+		return
+	}
+	verdict, err := service.Recheck(r.Context(), r.PathValue("id"))
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	writeRuntimeAudit(r.Context(), "runtime.recheck", verdict.ID, map[string]any{
+		"status":   verdict.Status,
+		"reason":   verdict.Reason,
+		"repaired": verdict.Repaired,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"verdict": verdict,
+		"install": verdict.Install,
+	})
+}
+
+// RecheckAll 逐个重新校验现有安装，用于"一次性把所有 broken 拉回真实状态"。
+func (h *RuntimeHandler) RecheckAll(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		runtimeUnavailable(w)
+		return
+	}
+	verdicts, err := service.RecheckAll(r.Context())
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	ready, broken := 0, 0
+	for _, verdict := range verdicts {
+		if verdict.Status == runtime.VerdictReady {
+			ready++
+			continue
+		}
+		broken++
+	}
+	writeRuntimeAudit(r.Context(), "runtime.recheck_all", "", map[string]any{
+		"ready": ready, "broken": broken,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"items":  verdicts,
+		"ready":  ready,
+		"broken": broken,
+	})
 }
 
 func (h *RuntimeHandler) Components(w http.ResponseWriter, r *http.Request) {

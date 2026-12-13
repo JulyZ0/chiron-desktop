@@ -15,8 +15,47 @@ export interface RuntimeCatalogItem {
   size_bytes?: number
   size_on_disk_bytes?: number
   last_used_at?: string
+  verified_at?: string
   bound_scopes?: string[]
   component_count?: number
+  /** 最近一次校验失败的可读原因（缺哪个文件/哪条校验失败）。 */
+  error?: string
+}
+
+export interface RuntimeVerdict {
+  id: string
+  kind: string
+  version: string
+  platform: string
+  /** ready = 磁盘产物齐全；broken = 真的缺东西。 */
+  status: 'ready' | 'broken'
+  code?: 'entry_missing' | 'checksum_mismatch'
+  reason?: string
+  missing?: string[]
+  checked?: string[]
+  /** 这次校验顺带把 DB 里的陈旧路径按清单/磁盘对齐了。 */
+  repaired?: boolean
+}
+
+export interface RuntimeRecheckResponse {
+  verdict: RuntimeVerdict
+  install: RuntimeCatalogItem
+}
+
+export interface RuntimeRecheckAllResponse {
+  items: RuntimeVerdict[]
+  ready: number
+  broken: number
+}
+
+export interface RuntimeInstallJob {
+  job_id: string
+  kind: string
+  version: string
+  status: 'installing' | 'installed' | 'failed'
+  error?: string
+  started_at: string
+  finished_at?: string
 }
 
 export interface RuntimeInstallResponse {
@@ -86,6 +125,24 @@ export async function deleteRuntime(id: string): Promise<{ ok: boolean }> {
 export async function verifyRuntime(id: string): Promise<{ install: unknown }> {
   const resp = await api.post(`/v1/system/runtimes/${encodeURIComponent(id)}/verify`)
   return unwrap<{ install: unknown }>(resp.data)
+}
+
+/** 重新校验/修复单条安装：幂等，能把 broken 修回 verified。 */
+export async function recheckRuntime(id: string): Promise<RuntimeRecheckResponse> {
+  const resp = await api.post(`/v1/system/runtimes/${encodeURIComponent(id)}/recheck`)
+  return unwrap<RuntimeRecheckResponse>(resp.data)
+}
+
+/** 批量重新校验全部安装（一次把陈旧状态拉回真实结果）。 */
+export async function recheckAllRuntimes(): Promise<RuntimeRecheckAllResponse> {
+  const resp = await api.post('/v1/system/runtimes/recheck')
+  return unwrap<RuntimeRecheckAllResponse>(resp.data)
+}
+
+/** 安装任务状态：失败时带完整原因（为什么装完还是 broken）。 */
+export async function getRuntimeJob(id: string): Promise<RuntimeInstallJob> {
+  const resp = await api.get(`/v1/system/runtime-jobs/${encodeURIComponent(id)}`)
+  return unwrap<{ job: RuntimeInstallJob }>(resp.data).job
 }
 
 export async function listRuntimeComponents(id: string): Promise<{ items: RuntimeComponent[] }> {

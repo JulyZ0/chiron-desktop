@@ -137,8 +137,13 @@ func IterSkillDirs(root string) []string {
 type SkillSidecarOverrides struct {
 	AutoInject    bool
 	HasAutoInject bool
-	Origin        string
-	Version       string
+	// Enabled 是「是否启用」的覆盖值。**必须有 HasEnabled 陪跑**：
+	// `false` 是一个有意义的、必须被尊重的值（技能已安装但被停用），
+	// 用零值判空会让「停用」退化成「启用」。
+	Enabled    bool
+	HasEnabled bool
+	Origin     string
+	Version    string
 }
 
 // ReadSkillSidecar 读一个技能目录的 `.skill.json` 覆盖。
@@ -180,6 +185,12 @@ func ReadSkillSidecar(skillDir string) SkillSidecarOverrides {
 	if value, exists := meta["auto_inject"]; exists {
 		out.HasAutoInject = true
 		out.AutoInject = skillTruthy(value)
+	}
+	// `enabled` 与 `auto_inject` 同样用「有该键才覆盖」：停用的技能
+	// 仍是一个已安装的技能，列表必须能列出它（只是状态是「未启用」）。
+	if value, exists := meta["enabled"]; exists {
+		out.HasEnabled = true
+		out.Enabled = skillTruthy(value)
 	}
 	if origin, isString := meta["origin"].(string); isString {
 		out.Origin = origin
@@ -500,10 +511,15 @@ func LoadSkillDir(skillDir string) (*SkillDef, error) {
 
 	// **sidecar 覆盖**
 	autoInject := true
+	enabled := true
 	origin := ""
 	sidecar := ReadSkillSidecar(skillDir)
 	if sidecar.HasAutoInject {
 		autoInject = sidecar.AutoInject
+	}
+	// **停用的技能仍然加载**：它只是 enabled=false，而不是从列表里消失。
+	if sidecar.HasEnabled {
+		enabled = sidecar.Enabled
 	}
 	if sidecar.Origin != "" {
 		origin = sidecar.Origin
@@ -533,7 +549,7 @@ func LoadSkillDir(skillDir string) (*SkillDef, error) {
 		SourceDir:     skillDir,
 		AutoInject:    autoInject,
 		Origin:        origin,
-		Enabled:       true,
+		Enabled:       enabled,
 		Scope:         SkillStoreScopeUser,
 	}, nil
 }

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { desktopHost, type TitleBarMode, type WindowState } from '../../stores/device'
+import { onTitleBarDoubleClick } from '../../utils/windowControls'
 
 const { t } = useI18n()
 const titleBar = desktopHost()?.titleBar
@@ -42,6 +43,9 @@ function onClose() {
   invoke(titleBar?.close)
 }
 
+const strip = ref<HTMLElement | null>(null)
+let detachDoubleClick: (() => void) | undefined
+
 let unsubscribe: (() => void) | undefined
 
 onMounted(async () => {
@@ -51,6 +55,12 @@ onMounted(async () => {
     '--app-titlebar-controls-w',
     mode === 'custom' ? `${CONTROL_BTN_W * 3}px` : '0px',
   )
+  // 双击本条（窗口按钮以外的空白处）→ 最大化/还原。Wails 的 JS 拖拽链路
+  // （--wails-draggable → wails:drag）不带 Windows 的 HTCAPTION 双击语义，
+  // 所以这一下必须自己接（drag.ts 只在 macOS 上转发 wails:drag:doubleclick）。
+  detachDoubleClick = onTitleBarDoubleClick(strip.value, () => {
+    void onToggleMaximize()
+  })
   if (!titleBar) return
   try {
     applyState(await titleBar.getState())
@@ -62,6 +72,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unsubscribe?.()
   unsubscribe = undefined
+  detachDoubleClick?.()
+  detachDoubleClick = undefined
   if (visible) {
     document.documentElement.style.removeProperty('--app-titlebar-h')
     document.documentElement.style.removeProperty('--app-titlebar-controls-w')
@@ -76,6 +88,7 @@ const maximizeLabel = computed(() =>
 <template>
   <div
     v-if="visible"
+    :ref="(el) => { strip = (el as HTMLElement | null) }"
     :class="`titlebar titlebar--${mode}`"
     role="presentation"
   >
@@ -174,7 +187,9 @@ const maximizeLabel = computed(() =>
   align-items: stretch;
   justify-content: flex-end;
   background: var(--bg-page);
-  -webkit-app-region: drag;
+  /* Wails v3 实际认的是 --wails-draggable（见 runtime 的 drag.ts）：
+     -webkit-app-region 是 Electron 的词，WebView2 里不生效。 */
+  --wails-draggable: drag;
   user-select: none;
 }
 
@@ -186,7 +201,7 @@ const maximizeLabel = computed(() =>
 .titlebar-controls {
   display: flex;
   align-items: stretch;
-  -webkit-app-region: no-drag;
+  --wails-draggable: no-drag;
 }
 
 .titlebar-btn {

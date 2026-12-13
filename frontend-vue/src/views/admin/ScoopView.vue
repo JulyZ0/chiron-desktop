@@ -12,6 +12,7 @@ import {
   listScoopBuckets,
   previewScoopInstall,
   pruneScoopCache,
+  recheckScoopApp,
   rescanScoop,
   searchScoop,
   uninstallScoop,
@@ -30,14 +31,17 @@ const { t } = useI18n()
 
 const status = ref<ScoopStatus | null>(null)
 const apps = ref<ScoopApp[]>([])
+const appsNotes = ref<string[]>([])
 const buckets = ref<ScoopBucket[]>([])
 const loading = ref(false)
 const error = ref('')
 const bootstrapping = ref(false)
 const rescanning = ref(false)
+const recheckingID = ref('')
 
 const searchQuery = ref('')
 const searchResults = ref<ScoopApp[]>([])
+const searchNotes = ref<string[]>([])
 const searching = ref(false)
 
 const preview = ref<ScoopPreview | null>(null)
@@ -83,15 +87,45 @@ const cacheUsage = computed(() => {
   return `${formatBytes(status.value.cache_bytes)} / ${formatBytes(status.value.cache_limit_bytes)}`
 })
 
-const sandboxWarning = computed(
-  () =>
-    (status.value?.notes ?? []).find(
-      (note) => note.includes('low_il') || note.includes('sandbox=medium'),
-    ) ?? '',
-)
+/** 状态色：installed/verified/ready 绿；broken 红；只有磁盘目录（未登记）橙。 */
+function appStatusColor(value: string): string {
+  if (value === 'installed' || value === 'verified' || value === 'ready') return 'green'
+  if (value === 'broken') return 'red'
+  if (value === 'disk') return 'orange'
+  if (value === 'available') return 'default'
+  return 'default'
+}
 
-const otherNotes = computed(() =>
-  (status.value?.notes ?? []).filter((note) => note !== sandboxWarning.value),
+/** 执行档位是事实：low_il 表示真的隔离了，medium 表示降级（含原因）。 */
+const execution = computed(() => status.value?.execution ?? null)
+
+// 档位说明由前端按语言渲染，只读结构化字段（不做文案前缀匹配）。
+const executionNotice = computed(() => {
+  const tier = execution.value
+  if (!tier) return ''
+  if (tier.actual === 'low_il') return ''
+  const reason = (tier.degraded ?? []).join('；')
+  return t('admin.scoop.execution_medium', { reason: reason || t('admin.scoop.execution_unknown_reason') })
+})
+
+const otherNotes = computed(() => status.value?.notes ?? [])
+
+/** 后端明确"未实现"的能力：直接展示原因，避免出现点了没反应的按钮。 */
+const capabilityLabels: Record<string, string> = {
+  hold_version: t('admin.scoop.capability_hold_version'),
+  cleanup_old_versions: t('admin.scoop.capability_cleanup_old_versions'),
+  install_log_stream: t('admin.scoop.capability_install_log_stream'),
+  remote_search: t('admin.scoop.capability_remote_search'),
+}
+
+const unsupported = computed(() =>
+  Object.entries(status.value?.capabilities ?? {})
+    .filter(([, capability]) => !capability.supported)
+    .map(([key, capability]) => ({
+      key,
+      label: capabilityLabels[key] ?? key,
+      reason: capability.reason ?? '',
+    })),
 )
 
 async function load() {
@@ -105,6 +139,7 @@ async function load() {
     ])
     status.value = state
     apps.value = appList.items ?? []
+    appsNotes.value = appList.notes ?? []
     buckets.value = bucketList.items ?? []
   } catch (err) {
     error.value = serverErrorMessage(err, t('admin.scoop.load_failed'))
@@ -167,13 +202,41 @@ async function trackJob(jobID: string) {
 
 async function runSearch() {
   searching.value = true
+  searchNotes.value = []
   try {
     const result = await searchScoop(searchQuery.value.trim())
     searchResults.value = result.items ?? []
+    searchNotes.value = result.notes ?? []
   } catch (err) {
     message.error(serverErrorMessage(err, t('admin.scoop.action_failed')))
   } finally {
     searching.value = false
+  }
+}
+
+/**
+ * 重新校验一条应用的登记状态（走 runtime 的 recheck 端点）。
+ *
+ * 用于"装好了却显示 broken"或磁盘被外部改动之后的自愈。
+ */
+async function recheckApp(app: ScoopApp) {
+  if (!app.id) {
+    message.warning(t('admin.scoop.recheck_unregistered'))
+    return
+  }
+  recheckingID.value = app.id
+  try {
+    const result = await recheckScoopApp(app.id)
+    if (result.verdict.status === 'ready') {
+      message.success(t('admin.scoop.recheck_ready'))
+    } else {
+      message.error(t('admin.scoop.recheck_broken', { reason: result.verdict.reason || '—' }))
+    }
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('admin.scoop.action_failed')))
+  } finally {
+    recheckingID.value = ''
   }
 }
 
@@ -391,6 +454,14 @@ onBeforeUnmount(() => {
         <span class="meta">
           {{ t('admin.scoop.apps_count', { count: status?.apps ?? 0 }) }}
         </span>
+        <a-tooltip
+          v-if="execution"
+          :title="(execution.degraded ?? []).join('；') || t('admin.scoop.execution_ok_tip')"
+        >
+          <a-tag :color="execution.actual === 'low_il' ? 'green' : 'orange'">
+            {{ t('admin.scoop.execution_level', { level: execution.actual }) }}
+          </a-tag>
+        </a-tooltip>
         <a-button
           size="small"
           type="primary"
@@ -401,11 +472,12 @@ onBeforeUnmount(() => {
         </a-button>
       </a-space>
       <a-alert
-        v-if="sandboxWarning"
+        v-if="executionNotice"
         type="warning"
         show-icon
         class="block sandbox-warning"
-        :message="sandboxWarning"
+        :message="t('admin.scoop.execution_degraded')"
+        :description="executionNotice"
       />
       <ul
         v-if="otherNotes.length"
@@ -418,6 +490,24 @@ onBeforeUnmount(() => {
           {{ note }}
         </li>
       </ul>
+      <a-alert
+        v-if="unsupported.length"
+        type="info"
+        show-icon
+        class="block"
+        :message="t('admin.scoop.unsupported_title')"
+      >
+        <template #description>
+          <ul class="notes">
+            <li
+              v-for="item in unsupported"
+              :key="item.key"
+            >
+              <code>{{ item.label }}</code> — {{ item.reason }}
+            </li>
+          </ul>
+        </template>
+      </a-alert>
     </a-card>
 
     <a-spin :spinning="loading">
@@ -435,6 +525,24 @@ onBeforeUnmount(() => {
               {{ t('admin.scoop.scan_register') }}
             </a-button>
           </a-space>
+          <a-alert
+            v-if="appsNotes.length"
+            type="info"
+            show-icon
+            class="block"
+            :message="t('admin.scoop.list_notes_title')"
+          >
+            <template #description>
+              <ul class="notes">
+                <li
+                  v-for="note in appsNotes"
+                  :key="note"
+                >
+                  {{ note }}
+                </li>
+              </ul>
+            </template>
+          </a-alert>
           <a-table
             v-if="apps.length"
             size="small"
@@ -452,9 +560,11 @@ onBeforeUnmount(() => {
               </template>
               <template v-else-if="column.key === 'status'">
                 <a-space>
-                  <a-tag :color="record.status === 'installed' ? 'green' : 'default'">
-                    {{ record.status }}
-                  </a-tag>
+                  <a-tooltip :title="record.error || record.status">
+                    <a-tag :color="appStatusColor(record.status)">
+                      {{ record.status }}
+                    </a-tag>
+                  </a-tooltip>
                   <a-tag
                     v-if="record.bound_scopes"
                     color="blue"
@@ -476,6 +586,15 @@ onBeforeUnmount(() => {
               </template>
               <template v-else-if="column.key === 'actions'">
                 <a-space>
+                  <a-button
+                    size="small"
+                    :loading="recheckingID === record.id"
+                    :disabled="!record.id"
+                    :title="record.id ? '' : t('admin.scoop.recheck_unregistered')"
+                    @click="recheckApp(record as ScoopApp)"
+                  >
+                    {{ t('admin.scoop.recheck') }}
+                  </a-button>
                   <a-button
                     size="small"
                     @click="updateApp(record as ScoopApp)"
@@ -518,6 +637,24 @@ onBeforeUnmount(() => {
               {{ t('admin.scoop.search_button') }}
             </a-button>
           </a-space>
+          <a-alert
+            v-if="searchNotes.length"
+            type="info"
+            show-icon
+            class="block"
+            :message="t('admin.scoop.search_notes_title')"
+          >
+            <template #description>
+              <ul class="notes">
+                <li
+                  v-for="note in searchNotes"
+                  :key="note"
+                >
+                  {{ note }}
+                </li>
+              </ul>
+            </template>
+          </a-alert>
           <a-table
             v-if="searchResults.length"
             size="small"
@@ -601,7 +738,7 @@ onBeforeUnmount(() => {
                     danger
                     @click="removeBucket(record as ScoopBucket)"
                   >
-                    {{ t('admin.scoop.uninstall') }}
+                    {{ t('admin.scoop.bucket_remove') }}
                   </a-button>
                 </a-space>
               </template>

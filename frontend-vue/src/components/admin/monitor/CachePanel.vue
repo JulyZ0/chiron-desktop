@@ -6,7 +6,7 @@ import { Card, Descriptions, DescriptionsItem, Progress, Spin, Tag } from 'ant-d
 import Sparkline from '@/components/admin/Sparkline.vue'
 import SectionStatus from './SectionStatus.vue'
 import { useMonitorOverview } from '@/composables/useMonitorOverview'
-import { UNKNOWN, fmtMB, fmtNum, fmtPct, fmtTTL } from './format'
+import { UNKNOWN, fmtBytes, fmtDuration, fmtMB, fmtNum, fmtPct, fmtTTL } from './format'
 
 const { t } = useI18n()
 const { overview, loading, history } = useMonitorOverview()
@@ -174,28 +174,71 @@ const memoryPercent = computed(() => {
               </Tag>
               <span class="monitor-panel__hint">{{ t('admin.monitor_llm_cache_unknown') }}</span>
             </div>
-            <Descriptions
-              v-else
-              bordered
-              size="small"
-              :column="1"
-            >
-              <DescriptionsItem :label="t('admin.monitor_l1_hits')">
-                {{ fmtNum(llm.l1_hits) }}
-              </DescriptionsItem>
-              <DescriptionsItem :label="t('admin.monitor_l2_hits')">
-                {{ fmtNum(llm.l2_hits) }}
-              </DescriptionsItem>
-              <DescriptionsItem :label="t('admin.monitor_l3_hits')">
-                {{ fmtNum(llm.l3_hits) }}
-              </DescriptionsItem>
-              <DescriptionsItem :label="t('admin.monitor_misses')">
-                {{ fmtNum(llm.misses) }}
-              </DescriptionsItem>
-            </Descriptions>
-            <div class="monitor-panel__hint">
-              {{ llm?.source || UNKNOWN }}
-            </div>
+            <template v-else>
+              <Descriptions
+                bordered
+                size="small"
+                :column="1"
+              >
+                <DescriptionsItem :label="t('admin.monitor_l1_hits')">
+                  {{ fmtNum(llm.l1_hits) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_l2_hits')">
+                  {{ fmtNum(llm.l2_hits) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_l3_hits')">
+                  {{ fmtNum(llm.l3_hits) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_similar')">
+                  {{ fmtNum(llm.l3_similar_hits) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_misses')">
+                  {{ fmtNum(llm.misses) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_entries')">
+                  {{ fmtNum(llm.entries) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_bytes')">
+                  {{ fmtBytes(llm.bytes) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_evicted')">
+                  {{ fmtNum(llm.evictions) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_expired')">
+                  {{ fmtNum(llm.expirations) }}
+                </DescriptionsItem>
+                <DescriptionsItem :label="t('admin.monitor_llm_cache_stores')">
+                  {{ fmtNum(llm.stores) }}
+                </DescriptionsItem>
+              </Descriptions>
+              <div class="monitor-panel__hint">
+                {{ t('admin.monitor_llm_cache_config') }}:
+                {{
+                  t('admin.monitor_llm_cache_config_value', {
+                    capacity: fmtNum(llm.l1_capacity),
+                    l2: fmtDuration(llm.l2_ttl_seconds),
+                    threshold: fmtNum(llm.semantic_threshold, 2),
+                  })
+                }}
+              </div>
+              <div
+                v-if="!llm.enabled"
+                class="monitor-panel__hint"
+                data-test="llm-disabled"
+              >
+                {{ t('admin.monitor_llm_cache_disabled') }}
+              </div>
+              <div
+                v-if="!llm.semantic_active"
+                class="monitor-panel__hint"
+                data-test="llm-semantic-off"
+              >
+                {{ t('admin.monitor_llm_cache_semantic_off') }}
+              </div>
+              <div class="monitor-panel__hint">
+                {{ llm.source || UNKNOWN }}
+              </div>
+            </template>
           </Card>
         </div>
       </template>

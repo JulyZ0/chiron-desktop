@@ -133,7 +133,6 @@ export default {
   run_status_unknown: "Unknown status",
   run_status_last_checked: "Last checked {time}",
   run_status_component_gateway: "Gateway",
-  run_status_component_engine: "Engine",
   run_status_component_postgres: "PostgreSQL",
   run_status_component_redis: "Redis",
   browser_status_title: "Browser",

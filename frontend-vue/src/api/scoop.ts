@@ -18,6 +18,22 @@ export interface ScoopBootstrapState {
   seven_zip_path?: string
 }
 
+export interface ScoopExecution {
+  requested: 'low_il' | 'medium'
+  actual: 'low_il' | 'medium'
+  isolation?: string
+  degraded?: string[]
+  runs: number
+  updated_at?: string
+}
+
+/** 后端能力清单：supported=false 的操作要在 UI 里置灰并给出原因。 */
+export interface ScoopCapability {
+  supported: boolean
+  endpoint?: string
+  reason?: string
+}
+
 export interface ScoopStatus {
   bootstrapped: boolean
   root: string
@@ -30,6 +46,9 @@ export interface ScoopStatus {
   apps: number
   notes?: string[]
   state?: ScoopBootstrapState
+  /** 执行档位事实：实际生效的是 low_il 还是 medium，以及为什么。 */
+  execution?: ScoopExecution
+  capabilities?: Record<string, ScoopCapability>
   updated_at: string
 }
 
@@ -70,6 +89,8 @@ export interface ScoopApp {
   has_script_risk?: boolean
   persist_files?: number
   persist_bytes?: number
+  /** 登记行上的可读原因（例如校验失败缺哪个文件）。 */
+  error?: string
 }
 
 export interface ScoopJob {
@@ -109,9 +130,9 @@ export async function bootstrapScoop(): Promise<{ job_id: string; status: string
   return unwrap<{ job_id: string; status: string }>(resp.data)
 }
 
-export async function searchScoop(query: string): Promise<{ items: ScoopApp[] }> {
+export async function searchScoop(query: string): Promise<{ items: ScoopApp[]; notes?: string[] }> {
   const resp = await api.get('/v1/system/scoop/search', { params: { q: query } })
-  return unwrap<{ items: ScoopApp[] }>(resp.data)
+  return unwrap<{ items: ScoopApp[]; notes?: string[] }>(resp.data)
 }
 
 export async function previewScoopInstall(
@@ -125,9 +146,22 @@ export async function previewScoopInstall(
   return unwrap<{ preview: ScoopPreview }>(resp.data).preview
 }
 
-export async function listScoopApps(): Promise<{ items: ScoopApp[] }> {
+export async function listScoopApps(): Promise<{ items: ScoopApp[]; notes?: string[] }> {
   const resp = await api.get('/v1/system/scoop/apps')
-  return unwrap<{ items: ScoopApp[] }>(resp.data)
+  return unwrap<{ items: ScoopApp[]; notes?: string[] }>(resp.data)
+}
+
+/**
+ * 重新校验/修复一条 Scoop 应用的登记状态。
+ *
+ * 复用 runtime 的 recheck 端点：scoop 安装的登记行同样在 runtime_installs 里，
+ * 校验规则（entry/bin/manifest）也由 runtime 侧统一给出，避免两套判定。
+ */
+export async function recheckScoopApp(id: string): Promise<{
+  verdict: { status: 'ready' | 'broken'; reason?: string }
+}> {
+  const resp = await api.post(`/v1/system/runtimes/${encodeURIComponent(id)}/recheck`)
+  return unwrap<{ verdict: { status: 'ready' | 'broken'; reason?: string } }>(resp.data)
 }
 
 export async function installScoop(payload: {

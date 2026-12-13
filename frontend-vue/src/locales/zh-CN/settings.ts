@@ -133,7 +133,6 @@ export default {
   run_status_unknown: "未知状态",
   run_status_last_checked: "最近检测 {time}",
   run_status_component_gateway: "网关",
-  run_status_component_engine: "引擎",
   run_status_component_postgres: "PostgreSQL",
   run_status_component_redis: "Redis",
   browser_status_title: "浏览器",

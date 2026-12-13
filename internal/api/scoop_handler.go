@@ -171,12 +171,12 @@ func (h *ScoopHandler) Search(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	items, err := service.Search(r.Context(), r.URL.Query().Get("q"))
+	items, notes, err := service.SearchWithNotes(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		writeScoopError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "notes": notes})
 }
 
 // Preview 返回安装前的 manifest 摘要，供 UI 弹窗确认。
@@ -201,12 +201,12 @@ func (h *ScoopHandler) Apps(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	items, err := service.Summaries(r.Context())
+	items, notes, err := service.SummariesWithNotes(r.Context())
 	if err != nil {
 		writeScoopError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "notes": notes})
 }
 
 func (h *ScoopHandler) Install(w http.ResponseWriter, r *http.Request) {

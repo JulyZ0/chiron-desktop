@@ -8,6 +8,9 @@ vars:
   APP_NAME: chiron-desktop
   DESKTOP_DIR: cmd/chiron-desktop
   BIN_DIR: cmd/chiron-desktop/bin
+  # exe 的资源段（文件图标 + manifest）。后缀里的 _windows_amd64 让 go 只在
+  # windows/amd64 目标下链接它，别的平台构建不会因为多一个对象文件而失败。
+  SYSO: cmd/chiron-desktop/chiron-desktop_windows_amd64.syso
   # 必须与 cmd/chiron-desktop/build/config.yml 里 vite 的 --port 一致：
   # wails3 dev 用这个端口同时设置 FRONTEND_DEVSERVER_URL 与 WAILS_VITE_PORT。
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
@@ -20,6 +23,19 @@ tasks:
       - go run ./cmd/chiron-check encoding
       - go run ./cmd/chiron-check doclinks
       - go run ./cmd/chiron-check pyrefs
+
+  generate:syso:
+    desc: 生成 Windows 资源段（exe 文件图标 + manifest），供 go build 自动链接
+    # 为什么要单独一步：.syso 是**链接期**资源，go:embed 到不了。
+    # Runtime 图标（窗口/任务栏）走 application.Options.Icon（见 assets/appicon/appicon.go），
+    # 这条走的是资源管理器里 exe 的文件图标 + 应用清单。
+    cmds:
+      - wails3 generate syso -arch amd64 -icon assets/appicon/appicon.ico -manifest {{.DESKTOP_DIR}}/build/app.manifest -out {{.SYSO}}
+    sources:
+      - assets/appicon/appicon.ico
+      - '{{.DESKTOP_DIR}}/build/app.manifest'
+    generates:
+      - '{{.SYSO}}'
 
   sync-assets:
     desc: 把 frontend-vue/dist 同步到 cmd/chiron-desktop/dist（//go:embed 的源，产物不入库）
@@ -34,19 +50,19 @@ tasks:
 
   build:
     desc: 生产构建，产出 {{.BIN_DIR}}/{{.APP_NAME}}.exe（嵌入 dist）
-    deps: [sync-assets]
+    deps: [sync-assets, generate:syso]
     cmds:
       # -H windowsgui：桌面应用不分配控制台，双击启动不会弹终端窗口。
       - go build -trimpath -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   build:release:
     desc: 发布构建（-s -w 去符号表，省约 20 MB），产物路径同 build；打安装包用这个
-    deps: [sync-assets]
+    deps: [sync-assets, generate:syso]
     cmds:
       - go build -trimpath -ldflags="-H windowsgui -s -w" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   package:
     desc: 装配 Windows 安装包（内含 PG/Redis/静态 SQL）；需要 makensis 与 CHIRON_PG_PACK_DIR
-    deps: [sync-assets]
+    deps: [sync-assets, generate:syso]
     cmds:
       - powershell -NoProfile -ExecutionPolicy Bypass -File {{.DESKTOP_DIR}}/scripts/package-windows.ps1

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 )
 
@@ -91,6 +92,15 @@ func shadowLocalWorktree(shadowRoot, projectID string) string {
 	return ShadowWorktree(shadowRoot, projectID, nil)
 }
 
+// shadowGitCommand 造一条 git 子进程：Windows 上不弹控制台窗口。
+//
+// 桌面壳是 GUI 子系统进程、没有控制台，不隐藏的话每趟 git（状态扫描、
+// worktree add/remove…）都会在屏幕上闪一个终端窗口。
+// stdout/stderr 由各调用点用 .Output()/.CombinedOutput() 收走，不继承控制台。
+func shadowGitCommand(ctx context.Context, exe string, args ...string) *exec.Cmd {
+	return execwin.Hide(exec.CommandContext(ctx, exe, args...))
+}
+
 // shadowLocalChanges 用 git porcelain 扫描 worktree 的未提交改动。
 func shadowLocalChanges(ctx context.Context, worktree string) []isolation.ShadowChange {
 	if worktree == "" {
@@ -103,7 +113,7 @@ func shadowLocalChanges(ctx context.Context, worktree string) []isolation.Shadow
 	if err != nil {
 		return nil
 	}
-	raw, err := exec.CommandContext(ctx, git, "-C", worktree, "status",
+	raw, err := shadowGitCommand(ctx, git, "-C", worktree, "status",
 		"--porcelain=v1", "-z", "--untracked-files=all").Output()
 	if err != nil {
 		return nil
@@ -320,7 +330,7 @@ func shadowLocalDiff(ctx context.Context, worktree, relative string) map[string]
 	if relative != "" {
 		args = append(args, relative)
 	}
-	raw, err := exec.CommandContext(ctx, git, args...).Output()
+	raw, err := shadowGitCommand(ctx, git, args...).Output()
 	if err != nil {
 		return empty
 	}
@@ -370,16 +380,16 @@ func shadowLocalRebuild(ctx context.Context, loc projectLocator, shadowRoot stri
 
 	// **先摘掉旧 worktree 再删目录**：git 的 worktree 记录留在真实仓库里，
 	// 不摘掉的话后续 `worktree add` 会报“already registered”。
-	_ = exec.CommandContext(ctx, git, "-C", loc.RootPath,
+	_ = shadowGitCommand(ctx, git, "-C", loc.RootPath,
 		"worktree", "remove", "--force", worktree).Run()
-	_ = exec.CommandContext(ctx, git, "-C", loc.RootPath, "worktree", "prune").Run()
+	_ = shadowGitCommand(ctx, git, "-C", loc.RootPath, "worktree", "prune").Run()
 	if err := os.RemoveAll(projectDir); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(worktree), 0o755); err != nil {
 		return nil, err
 	}
-	if output, err := exec.CommandContext(ctx, git, "-C", loc.RootPath,
+	if output, err := shadowGitCommand(ctx, git, "-C", loc.RootPath,
 		"worktree", "add", "--detach", worktree, "HEAD").CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("git worktree add: %v: %s", err, strings.TrimSpace(string(output)))
 	}
@@ -424,7 +434,7 @@ func shadowGitOutput(ctx context.Context, dir string, args ...string) string {
 	if err != nil {
 		return ""
 	}
-	raw, err := exec.CommandContext(ctx, git, append([]string{"-C", dir}, args...)...).Output()
+	raw, err := shadowGitCommand(ctx, git, append([]string{"-C", dir}, args...)...).Output()
 	if err != nil {
 		return ""
 	}
@@ -566,5 +576,5 @@ func shadowGitBytes(ctx context.Context, dir string, args ...string) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	return exec.CommandContext(ctx, git, append([]string{"-C", dir}, args...)...).Output()
+	return shadowGitCommand(ctx, git, append([]string{"-C", dir}, args...)...).Output()
 }

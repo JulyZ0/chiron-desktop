@@ -4,6 +4,7 @@ import {
   Alert, Button, Empty, Input, Modal, Popconfirm, Select, Space, Tag, message,
 } from 'ant-design-vue'
 import { useI18n } from 'vue-i18n'
+import { useRouter } from 'vue-router'
 import {
   createAdminUser,
   createAdminUserInvite,
@@ -22,6 +23,7 @@ import AdminErrorState from '@/components/admin/AdminErrorState.vue'
 import { useAuthStore } from '../../stores/auth'
 
 const { t } = useI18n()
+const router = useRouter()
 const auth = useAuthStore()
 
 const loading = ref(false)
@@ -52,7 +54,7 @@ const credentialsOpen = ref(false)
 const credentials = reactive({ title: '', account: '', password: '' })
 
 const inviteOpen = ref(false)
-const invite = reactive({ url: '', token: '', expiresAt: '' })
+const invite = reactive({ url: '', path: '', token: '', expiresAt: '' })
 
 const columns = computed(() => [
   { title: t('admin.userAdmin.col_account'), key: 'account' },
@@ -172,9 +174,33 @@ async function resetPassword(row: AdminManagedUser | Record<string, any>) {
   const user = row as AdminManagedUser
   try {
     const result = await resetAdminUserPassword(user.id)
-    showCredentials(t('admin.userAdmin.credentials_reset'), user.email, result.temporary_password)
+    const password = result?.temporary_password
+    // 没有临时密码就是没重置成功：别打开一个空白的凭据弹窗，那会把真实原因吞掉。
+    if (!password) {
+      message.error(t('admin.userAdmin.reset_no_password'))
+      return
+    }
+    showCredentials(t('admin.userAdmin.credentials_reset'), accountOf(row), password)
+    if (result?.self) {
+      message.warning(t('admin.userAdmin.credentials_self_reset'))
+    }
   } catch (err) {
     message.error(serverErrorMessage(err, t('admin.userAdmin.reset_failed')))
+  }
+}
+
+function inviteNoteMessage(note?: string): string {
+  switch (note) {
+    case 'invalid_recipient':
+      return t('admin.userAdmin.invite_email_invalid_recipient')
+    case 'mail_not_configured':
+      return t('admin.userAdmin.invite_email_not_configured')
+    case 'public_base_url_missing':
+      return t('admin.userAdmin.invite_no_base_url')
+    case 'mail_send_failed':
+      return t('admin.userAdmin.invite_email_failed')
+    default:
+      return ''
   }
 }
 
@@ -182,14 +208,20 @@ async function inviteUser(row: AdminManagedUser | Record<string, any>) {
   const user = row as AdminManagedUser
   try {
     const result = await createAdminUserInvite(user.id)
+    if (!result?.token) {
+      message.error(t('admin.userAdmin.invite_no_token'))
+      return
+    }
     invite.url = result.invite_url || ''
-    invite.token = result.token || ''
+    invite.path = result.invite_path || `/invite/${result.token}`
+    invite.token = result.token
     invite.expiresAt = result.expires_at || ''
     inviteOpen.value = true
     if (result.email_sent) {
       message.success(t('admin.userAdmin.invite_email_sent', { email: user.email || user.username }))
-    } else if (result.email_note && result.email_note !== 'mail_not_configured') {
-      message.warning(t('admin.userAdmin.invite_email_failed'))
+    } else {
+      const note = inviteNoteMessage(result.email_note)
+      if (note) message.warning(note)
     }
   } catch (err) {
     message.error(serverErrorMessage(err, t('admin.userAdmin.invite_failed')))
@@ -197,7 +229,7 @@ async function inviteUser(row: AdminManagedUser | Record<string, any>) {
 }
 
 async function copyInvite() {
-  const text = invite.url || invite.token
+  const text = invite.url || invite.path || invite.token
   if (!text) return
   try {
     await navigator.clipboard.writeText(text)
@@ -205,6 +237,15 @@ async function copyInvite() {
   } catch {
     message.warning(t('admin.userAdmin.invite_copy_failed'))
   }
+}
+
+// 桌面版本地模式没有对外地址时，站内路径也只能在本应用里打开：
+// 用路由跳转（hash / history 两种模式下都能落到 InviteAccept）。
+function openInviteInApp() {
+  const token = invite.token
+  if (!token) return
+  inviteOpen.value = false
+  router.push({ name: 'InviteAccept', params: { token } })
 }
 
 async function toggleDisabled(row: AdminManagedUser | Record<string, any>) {
@@ -506,13 +547,21 @@ onMounted(load)
       <div class="credential-box">
         <div class="credential-row">
           <span class="credential-label">{{ $t('admin.userAdmin.invite_url') }}</span>
-          <code class="invite-text">{{ invite.url || invite.token }}</code>
+          <code class="invite-text">{{ invite.url || invite.path || invite.token }}</code>
           <Button
             type="link"
             size="small"
             @click="copyInvite"
           >
             {{ $t('common.copy') }}
+          </Button>
+          <Button
+            v-if="!invite.url"
+            type="link"
+            size="small"
+            @click="openInviteInApp"
+          >
+            {{ $t('admin.userAdmin.invite_open_in_app') }}
           </Button>
         </div>
         <div v-if="invite.expiresAt" class="credential-row">

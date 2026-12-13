@@ -20,6 +20,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/assets/appicon"
 	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	agentapi "github.com/JulyZ0/chiron-desktop/internal/api"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/api"
@@ -92,6 +93,12 @@ func desktopOptions(services []application.Service, assets http.Handler) applica
 		Services:       services,
 		Assets:         application.AssetOptions{Handler: assets},
 		SingleInstance: window.SingleInstance(),
+		// Icon 是运行时图标：Windows 上落到每个窗口的 WM_SETICON(ICON_BIG)
+		// （pkg/application/webview_window_windows.go:661-672，options.Icon 优先于
+		// exe 里的 RT_ICON 资源），macOS/Linux 由 app.SetIcon 走同一份字节。
+		// 只管窗口与任务栏；资源管理器里 exe 的文件图标来自 build 期的 .syso，
+		// 见 Taskfile.yml 的 generate:syso 与 cmd/chiron-desktop/build/app.manifest。
+		Icon: appicon.PNG,
 		Windows: application.WindowsOptions{
 			// 2a 组接管了「关闭收托盘」，关掉最后一个窗口不再直接退出。
 			DisableQuitOnLastWindowClosed: true,
@@ -243,9 +250,25 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 			gw.Handler().ServeHTTP(w, r)
 		})
 
-		b.gateway.SetBridge(gatewaybridge.New(gatewayHandler))
+		// 分享页必须能在浏览器里打开：`/s/<token>` 是前端路由，网关本身没有这条路径。
+		// 桌面版没有 web_root 目录，所以把壳里内嵌的 dist 挂到同一个真 HTTP 口上，
+		// API 前缀照旧交给网关（见 api.SPAOnFS 的注释）。
+		//
+		// 挂不上只降级、不退出：分享链接会退化成「只有窗口内能看」，
+		// 而整个本地栈不该因为一个可选功能起不来。
+		var serveHTTP http.Handler = gatewayHandler
+		if dist, distErr := embeddedSPAFS(); distErr != nil {
+			slog.Warn("share page unavailable: embedded dist not usable", "err", distErr)
+		} else if withSPA, wrapErr := agentapi.SPAOnFS(serveHTTP, dist); wrapErr != nil {
+			slog.Warn("share page unavailable: SPA fallback not mounted", "err", wrapErr)
+		} else {
+			serveHTTP = withSPA
+			slog.Info("share page mounted on loopback gateway", "path_prefix", "/s/")
+		}
+
+		b.gateway.SetBridge(gatewaybridge.New(serveHTTP))
 		b.stream.SetHub(gw.Hub())
-		placeholder.SetHandler(gatewayHandler)
+		placeholder.SetHandler(serveHTTP)
 		slog.Info("gateway ready (in-process)", "port", port)
 	}()
 	return nil

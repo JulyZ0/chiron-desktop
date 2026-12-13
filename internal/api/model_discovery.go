@@ -179,20 +179,55 @@ func parseModelWindow(raw map[string]json.RawMessage) int {
 	return 0
 }
 
+// modelsAuthAttempt 是一次 /models 探测带的鉴权头。
+//
+// 绝大多数 OpenAI 兼容网关只认 Authorization: Bearer，但 OpenCode Zen/Go 这类
+// 网关的 /models 只认 x-api-key：拿 Bearer 去问稳定回 401 "Invalid credential"，
+// 两个头都带同样 401。表现就是"key 明明有效，却一个模型都发现不了"。
+// 所以探测必须两种头各试一次，且**不能**同时带。
+type modelsAuthAttempt struct {
+	Header string
+	Value  string
+}
+
+func modelsAuthAttempts(apiKey string) [2]modelsAuthAttempt {
+	return [2]modelsAuthAttempt{
+		{Header: "Authorization", Value: "Bearer " + apiKey},
+		{Header: "x-api-key", Value: apiKey},
+	}
+}
+
 func fetchProviderModels(ctx context.Context, base, apiKey string) ([]discoveredModel, error) {
+	attempts := modelsAuthAttempts(apiKey)
+	models, status, err := requestProviderModels(ctx, base, attempts[0])
+	if err == nil {
+		return models, nil
+	}
+	// 只有鉴权失败才值得换头重试：404/500 换头也没用，还多打一次上游。
+	if status != http.StatusUnauthorized && status != http.StatusForbidden {
+		return nil, err
+	}
+	if models, _, altErr := requestProviderModels(ctx, base, attempts[1]); altErr == nil {
+		return models, nil
+	}
+	// 两种头都失败时保留首个错误：它更贴近"这把 key 无效"。
+	return nil, err
+}
+
+func requestProviderModels(ctx context.Context, base string, auth modelsAuthAttempt) ([]discoveredModel, int, error) {
 	base = strings.TrimRight(strings.TrimSpace(base), "/")
 	lowerBase := strings.ToLower(base)
 	if !strings.HasPrefix(lowerBase, "http://") && !strings.HasPrefix(lowerBase, "https://") {
-		return nil, fmt.Errorf("provider base URL must use http/https")
+		return nil, 0, fmt.Errorf("provider base URL must use http/https")
 	}
 	url := base + "/models"
 	reqCtx, cancel := context.WithTimeout(ctx, modelFetchTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set(auth.Header, auth.Value)
 	req.Header.Set("Accept", "application/json")
 
 	req.Header.Set("User-Agent", llmHTTPUserAgent)
@@ -200,18 +235,18 @@ func fetchProviderModels(ctx context.Context, base, apiKey string) ([]discovered
 	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return nil, fmt.Errorf("models api %s: HTTP %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, resp.StatusCode, fmt.Errorf("models api %s: HTTP %d: %s", url, resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	var payload struct {
 		Data []map[string]json.RawMessage `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&payload); err != nil {
-		return nil, fmt.Errorf("models api decode: %w", err)
+		return nil, resp.StatusCode, fmt.Errorf("models api decode: %w", err)
 	}
 	out := make([]discoveredModel, 0, len(payload.Data))
 	seen := make(map[string]bool, len(payload.Data))
@@ -231,7 +266,7 @@ func fetchProviderModels(ctx context.Context, base, apiKey string) ([]discovered
 		seen[id] = true
 		out = append(out, discoveredModel{ID: id, Window: parseModelWindow(m)})
 	}
-	return out, nil
+	return out, resp.StatusCode, nil
 }
 
 type existingModel struct {

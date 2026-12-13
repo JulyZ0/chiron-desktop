@@ -10,12 +10,14 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/knowledge"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
@@ -36,6 +38,11 @@ type AdminHandler struct {
 	appSecret      string
 	settingsStore  *settings.Store
 	shares         shareQueryStore
+
+	// 本地知识库服务（pageindex-service）子进程管理器：懒加载单例。
+	// 见 admin_knowledge_local.go —— 必须单例，否则没人知道上一个子进程的 pid。
+	localKnowledgeOnce sync.Once
+	localKnowledge     *knowledge.LocalService
 }
 
 func NewAdminHandler(cfg *config.Config, a *auth.Authenticator, store *storage.AtomicStore, redis *db.AtomicRedis, upstreamClient *engine.UpstreamClient) *AdminHandler {
@@ -114,6 +121,11 @@ func (h *AdminHandler) RegisterRoutes(r *http.ServeMux) {
 	r.HandleFunc("GET /knowledge", h.GetKnowledgeInfo)
 	r.HandleFunc("PUT /knowledge", h.SaveKnowledgeInfo)
 	r.HandleFunc("POST /knowledge/test", h.TestKnowledgeService)
+
+	// 本地知识库服务（pageindex-service）的启停与状态：后台「一键启动」用。
+	r.HandleFunc("GET /knowledge/local/status", h.GetLocalKnowledgeStatus)
+	r.HandleFunc("POST /knowledge/local/start", h.StartLocalKnowledge)
+	r.HandleFunc("POST /knowledge/local/stop", h.StopLocalKnowledge)
 
 }
 

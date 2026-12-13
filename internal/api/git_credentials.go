@@ -15,6 +15,7 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 	"golang.org/x/crypto/ssh"
@@ -701,7 +702,7 @@ var scanGitHostKey = func(ctx context.Context, host string) (knownHosts, fingerp
 		host = h
 	}
 	args = append(args, host)
-	cmd := exec.CommandContext(ctx, "ssh-keyscan", args...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, "ssh-keyscan", args...))
 	out, err := cmd.Output()
 	if err != nil {
 		return "", "", err

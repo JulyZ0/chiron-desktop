@@ -101,6 +101,8 @@ func CreateDatabaseBackup(ctx context.Context, opt BackupRunOptions) (BackupResu
 	result := BackupResult{Path: filepath.Join(outputDir, BackupFileName(now)), CreatedAt: now}
 	args := BuildPgDumpArgs(opt.Port, opt.Database, result.Path)
 	command := exec.CommandContext(ctx, binaries.PgDump, args...)
+	// pg_dump 是控制台程序：GUI 宿主下不隐藏就会弹一个终端窗口。
+	hideWindow(command)
 	command.Env = append(os.Environ(),
 		"PGPASSWORD="+strings.TrimSpace(string(password)),
 		"PGSSLMODE=disable",

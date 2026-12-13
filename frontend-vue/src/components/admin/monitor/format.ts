@@ -25,6 +25,13 @@ export function fmtMB(v: number | null | undefined): string {
   return v >= 1024 ? `${fmtNum(v / 1024, 2)} GB` : `${fmtNum(v, 1)} MB`
 }
 
+export function fmtBytes(v: number | null | undefined): string {
+  if (!isNum(v)) return UNKNOWN
+  if (v >= 1024 * 1024) return `${fmtNum(v / (1024 * 1024), 2)} MB`
+  if (v >= 1024) return `${fmtNum(v / 1024, 1)} KB`
+  return `${fmtNum(v)} B`
+}
+
 export function fmtDuration(seconds: number | null | undefined): string {
   if (!isNum(seconds)) return UNKNOWN
   const s = Math.max(0, Math.round(seconds))

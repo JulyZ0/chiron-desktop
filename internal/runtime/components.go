@@ -45,7 +45,7 @@ func (s *Service) InstallComponent(ctx context.Context, kind, name, version stri
 		}
 	}
 
-	archive, actualSHA, size, err := s.download(ctx, record)
+	archive, actualSHA, size, _, err := s.download(ctx, record)
 	if err != nil {
 		return Component{}, err
 	}

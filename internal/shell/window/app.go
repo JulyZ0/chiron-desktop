@@ -33,6 +33,15 @@ const (
 	titleBarArgPrefix = "--chiron-titlebar="
 	// titleBarEnv 是本实现额外提供的等价入口：wails3 dev 下传 argv 不方便。
 	titleBarEnv = "CHIRON_TITLEBAR"
+	// nativeTitleBarEnv 是「回退到系统标题栏」的单向逃生阀。
+	//
+	// 为什么要它：自绘标题栏只在主窗口的 Windows/Linux 上默认开启，一旦某个环境里
+	// frameless 表现异常（显卡驱动/远程桌面下 WM_NCCALCSIZE 被吞、WebView2 运行时
+	// 老到画不出自绘顶栏），用户没有任何窗口内的入口把系统标题栏叫回来 —— 窗口既
+	// 拖不动也关不掉。设 CHIRON_NATIVE_TITLEBAR=1 起进程即可拿回原生标题栏。
+	// 它是单向的：只用来「退回 native」，不参与开启自绘（开启用 --chiron-titlebar=custom
+	// 或 CHIRON_TITLEBAR=custom）。
+	nativeTitleBarEnv = "CHIRON_NATIVE_TITLEBAR"
 
 	// 尺寸常量抄自 main.cjs:1631-1641（fallback 1440×900 / min 960×640），
 	// 与 window-state.cjs placement() 的钳制上下界一致。
@@ -94,7 +103,12 @@ func titleBarModeFromArgs(argv []string) (TitleBarMode, bool) {
 }
 
 // resolveTitleBarMode 复刻 main.cjs:1613-1622 + preload.cjs:31-33：
-// 显式参数 > 环境变量 > 平台推导（非 darwin 的主窗口自绘，其余窗口用系统标题栏）。
+// 显式参数 > 环境变量 > 逃生阀 > 平台推导（非 darwin 的主窗口自绘，其余窗口用系统标题栏）。
+//
+// 优先级的理由：argv 与 CHIRON_TITLEBAR 是「明确表态」，可以被 Wails 的
+// frameless 拖拽链路完全接住；CHIRON_NATIVE_TITLEBAR 是「出事了，退回原生」的单向
+// 开关，排在明确表态之后、平台默认之前 —— 这样它既能救场，又不会悄悄覆盖
+// --chiron-titlebar=custom。
 func resolveTitleBarMode(argv []string, isMainWindow bool) TitleBarMode {
 	if mode, ok := titleBarModeFromArgs(argv); ok {
 		return mode
@@ -102,13 +116,32 @@ func resolveTitleBarMode(argv []string, isMainWindow bool) TitleBarMode {
 	if raw := strings.TrimSpace(os.Getenv(titleBarEnv)); raw != "" {
 		return parseTitleBarMode(raw)
 	}
-	if isMainWindow && runtime.GOOS != "darwin" {
-		// P2 阶段过渡：Electron 的默认是 custom（frame:false 自绘标题栏），但自绘可拖区
-		// 依赖 P3 的 shim。用 custom 会让窗口没有关闭按钮、不能拖动，P2 的验收无法真跑。
-		// 产品已确认先 native，P3 shim 落地后把这里翻回 TitleBarCustom。
+	if titleBarFallbackToNative() {
 		return TitleBarNative
 	}
+	if isMainWindow && runtime.GOOS != "darwin" {
+		// P3 落地后翻回 custom：Wails v3 的 frameless 窗口自带「JS 侧 --wails-draggable
+		// 触发原生 HTCAPTION 拖动」与 WS_THICKFRAME 边缘缩放（见
+		// pkg/application/webview_window_windows.go 的 resizeBorderHitTest），
+		// 自绘顶栏才真正可拖、可缩放。darwin 上仍用系统标题栏：那里的窗口按钮与
+		// 交通灯布局由 AppKit 管，自绘会丢掉 fullscreen/绿色按钮的语义。
+		return TitleBarCustom
+	}
 	return TitleBarNative
+}
+
+// titleBarFallbackToNative 读 CHIRON_NATIVE_TITLEBAR 逃生阀。
+//
+// 取值宽松（1/true/yes/on，大小写与空白不敏感），因为它要能在批处理、快捷方式
+// 参数、cmd 里手敲都生效；别的值一律视为「没设」，避免 CHIRON_NATIVE_TITLEBAR=0
+// 这种写法意外把自绘打开。
+func titleBarFallbackToNative() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(nativeTitleBarEnv))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
 }
 
 // EffectiveTitleBarMode 返回主窗口实际使用的标题栏模式（字符串形式）。
@@ -246,6 +279,15 @@ func MainWindowOptions() application.WebviewWindowOptions {
 		InitialPosition:  application.WindowCentered,
 		BackgroundColour: application.NewRGB(windowBackgroundRed, windowBackgroundGreen, windowBackgroundBlue),
 		Frameless:        mode == TitleBarCustom,
+	}
+	if options.Frameless {
+		// 自绘标题栏时不要系统菜单栏：Wails 在 Frameless 下本来就不挂原生菜单
+		// （webview_window_windows.go:562 的 `!options.Frameless && !DisableMenu`），
+		// 这里显式写出来，让「菜单只由前端画」这件事在选项里可读。
+		//
+		// 反过来保留默认的 DisableFramelessWindowDecorations=false：留下 Aero 阴影
+		// 与 Win11 圆角，frameless 才不会变成一块贴着屏幕的直角色块。
+		options.Windows.DisableMenu = true
 	}
 	if place.Width <= 0 {
 		options.Width = defaultWindowWidth

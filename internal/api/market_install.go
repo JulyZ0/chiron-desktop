@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
@@ -20,6 +22,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 	"github.com/JulyZ0/chiron-desktop/internal/market"
+	"github.com/JulyZ0/chiron-desktop/internal/skill"
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1001,11 +1004,15 @@ func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ m
 	if claims == nil || claims.UserID == "" {
 		return nil, fmt.Errorf("%w: missing identity", market.ErrBadRequest)
 	}
-	if s.py == nil {
-		return nil, fmt.Errorf("%w: python engine unavailable for skill install", errInstallNotImplemented)
-	}
 	if len(item.Payload) == 0 {
 		return nil, fmt.Errorf("%w: skill payload is empty", market.ErrBadRequest)
+	}
+	origin := "market:" + item.Source + "/" + item.ID
+	// 桌面版没有 python 引擎（s.py 恒为 nil）：技能直接落到本地技能根，
+	// 与技能页/agent 工具用同一个入口，装完立刻能在列表里看到。
+	// 历史上这里直接回 501，于是"市场里装技能"永远是未实现。
+	if s.py == nil {
+		return installMarketSkillLocally(ctx, item, origin)
 	}
 
 	target := withQuery("/v1/skills/install", "scope=private&"+identityQuery(claims))
@@ -1013,7 +1020,6 @@ func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ m
 		Skill map[string]any `json:"skill"`
 		Scope string         `json:"scope"`
 	}
-	origin := "market:" + item.Source + "/" + item.ID
 	body := map[string]any{"inline": string(item.Payload), "origin": origin}
 	if src := strings.TrimSpace(item.ManifestURL); src != "" {
 		body["source_url"] = src
@@ -1036,6 +1042,51 @@ func (s skillMarketInstaller) Install(ctx context.Context, item market.Item, _ m
 		"market_id": item.ID,
 		"origin":    origin,
 	}, nil
+}
+
+// installMarketSkillLocally 把市场里的技能包写进本地技能根（无引擎路径）。
+//
+// 与 SkillHandler.localInstall 共用 skillToolStore.Install + sidecar 语义：
+// 写 origin 让页面能分组，写 enabled=true 让它装完就能用；已经装过时返回
+// already_installed 而不是报错（市场按钮会显示"已安装"）。
+func installMarketSkillLocally(_ context.Context, item market.Item, origin string) (map[string]any, error) {
+	store := localSkillStore()
+	if store == nil {
+		return nil, fmt.Errorf("%w: skill store unavailable", market.ErrInstallerUnavailable)
+	}
+	result, err := store.Install(context.Background(), "", string(item.Payload), "")
+	if err != nil {
+		return nil, err
+	}
+	name, _ := result["name"].(string)
+	if name == "" {
+		name = item.Name
+	}
+	already, _ := result["already_installed"].(bool)
+	if result["ok"] != true && !already {
+		detail, _ := result["error"].(string)
+		return nil, fmt.Errorf("%w: %s", market.ErrBadRequest, firstNonEmpty(detail, "skill install failed"))
+	}
+	if name != "" {
+		if _, sidecarErr := skill.UpdateSkillSidecar(filepath.Join(store.installRoot(), name),
+			map[string]any{"enabled": true, "origin": origin, "installed_at": float64(time.Now().Unix())}); sidecarErr != nil {
+			slog.Warn("market skill sidecar write failed", "skill", name, "error", sidecarErr)
+		}
+	}
+	ref := map[string]any{
+		"name":      name,
+		"scope":     skill.SkillStoreScopeUser,
+		"market_id": item.ID,
+		"origin":    origin,
+		"enabled":   true,
+	}
+	if path, ok := result["path"].(string); ok && path != "" {
+		ref["path"] = path
+	}
+	if already {
+		ref["already_installed"] = true
+	}
+	return ref, nil
 }
 
 func (s skillMarketInstaller) Update(ctx context.Context, item market.Item, ref map[string]any) (map[string]any, error) {

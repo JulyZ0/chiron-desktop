@@ -15,6 +15,7 @@ import notifications from './notifications'
 import market from './market'
 import welcome from './welcome'
 import health from './health'
+import menubar from './menubar'
 
 export default {
   common: {
@@ -346,6 +347,7 @@ export default {
     share: "مشاركة",
     share_link: "رابط المشاركة",
     share_link_copied: "تم نسخ رابط المشاركة",
+    share_link_local_only_copied: "تم نسخ رابط المشاركة، لكنه يشير إلى هذا الجهاز (127.0.0.1): لا يُفتح إلا على الجهاز الذي يعمل عليه Chiron. لمشاركته مع الآخرين، اضبط العنوان العام من «لوحة الإدارة ← الخدمة ← العنوان العام» ثم أعد توليد الرابط.",
     branch: "فرع",
     provider_catalog: "كتالوج المزوّدين",
     service_provider: "مزوّد الخدمة",
@@ -792,5 +794,6 @@ export default {
   market,
   welcome,
   health,
+  menubar,
   ...legacy,
 }

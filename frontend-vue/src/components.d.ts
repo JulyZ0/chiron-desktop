@@ -13,8 +13,10 @@ export {}
 declare module 'vue' {
   export interface GlobalComponents {
     AAlert: typeof import('ant-design-vue/es')['Alert']
+    ABadge: typeof import('ant-design-vue/es')['Badge']
     AboutPanel: typeof import('./components/settings/AboutPanel.vue')['default']
     AButton: typeof import('ant-design-vue/es')['Button']
+    ACard: typeof import('ant-design-vue/es')['Card']
     ACheckbox: typeof import('ant-design-vue/es')['Checkbox']
     ADescriptions: typeof import('ant-design-vue/es')['Descriptions']
     ADescriptionsItem: typeof import('ant-design-vue/es')['DescriptionsItem']
@@ -47,6 +49,7 @@ declare module 'vue' {
     ATabPane: typeof import('ant-design-vue/es')['TabPane']
     ATabs: typeof import('ant-design-vue/es')['Tabs']
     ATag: typeof import('ant-design-vue/es')['Tag']
+    ATooltip: typeof import('ant-design-vue/es')['Tooltip']
     AttachToAgentDialog: typeof import('./components/common/AttachToAgentDialog.vue')['default']
     BackgroundJobsPanel: typeof import('./components/chat/BackgroundJobsPanel.vue')['default']
     BrandMark: typeof import('./components/shell/BrandMark.vue')['default']
@@ -92,6 +95,7 @@ declare module 'vue' {
     MailPanel: typeof import('./components/settings/admin/MailPanel.vue')['default']
     MarqueeText: typeof import('./components/common/MarqueeText.vue')['default']
     MediaPickerDialog: typeof import('./components/chat/MediaPickerDialog.vue')['default']
+    MenuBar: typeof import('./components/shell/MenuBar.vue')['default']
     MessageItem: typeof import('./components/chat/MessageItem.vue')['default']
     MessageList: typeof import('./components/chat/MessageList.vue')['default']
     ModelQuotaPanel: typeof import('./components/settings/admin/ModelQuotaPanel.vue')['default']
@@ -155,8 +159,10 @@ declare module 'vue' {
 // For TSX support
 declare global {
   const AAlert: typeof import('ant-design-vue/es')['Alert']
+  const ABadge: typeof import('ant-design-vue/es')['Badge']
   const AboutPanel: typeof import('./components/settings/AboutPanel.vue')['default']
   const AButton: typeof import('ant-design-vue/es')['Button']
+  const ACard: typeof import('ant-design-vue/es')['Card']
   const ACheckbox: typeof import('ant-design-vue/es')['Checkbox']
   const ADescriptions: typeof import('ant-design-vue/es')['Descriptions']
   const ADescriptionsItem: typeof import('ant-design-vue/es')['DescriptionsItem']
@@ -189,6 +195,7 @@ declare global {
   const ATabPane: typeof import('ant-design-vue/es')['TabPane']
   const ATabs: typeof import('ant-design-vue/es')['Tabs']
   const ATag: typeof import('ant-design-vue/es')['Tag']
+  const ATooltip: typeof import('ant-design-vue/es')['Tooltip']
   const AttachToAgentDialog: typeof import('./components/common/AttachToAgentDialog.vue')['default']
   const BackgroundJobsPanel: typeof import('./components/chat/BackgroundJobsPanel.vue')['default']
   const BrandMark: typeof import('./components/shell/BrandMark.vue')['default']
@@ -234,6 +241,7 @@ declare global {
   const MailPanel: typeof import('./components/settings/admin/MailPanel.vue')['default']
   const MarqueeText: typeof import('./components/common/MarqueeText.vue')['default']
   const MediaPickerDialog: typeof import('./components/chat/MediaPickerDialog.vue')['default']
+  const MenuBar: typeof import('./components/shell/MenuBar.vue')['default']
   const MessageItem: typeof import('./components/chat/MessageItem.vue')['default']
   const MessageList: typeof import('./components/chat/MessageList.vue')['default']
   const ModelQuotaPanel: typeof import('./components/settings/admin/ModelQuotaPanel.vue')['default']

@@ -30,7 +30,6 @@ export default {
   conn_diagnostics: "打开自诊断",
   component_postgres: "数据库",
   component_redis: "缓存",
-  component_engine: "Python 引擎",
   component_gateway: "网关",
   component_up: "可用",
   component_down: "不可用",

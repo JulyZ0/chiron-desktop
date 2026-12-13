@@ -170,6 +170,14 @@ function normalizeResolved(url: string, item: MediaItem): string {
 
 const urlGuard = createKeyedGuard(() => 'media')
 
+// 媒体地址有两个来源：签名直链（浏览器/远程模式）与 blob: URL
+// （桌面进程内桥，见 api/index.ts 的 fetchMediaBlobUrl）。
+function isRenderableMediaUrl(url: string): boolean {
+  if (!url) return false
+  if (url.startsWith('blob:') || url.startsWith('data:')) return true
+  return url.includes('/media/s/')
+}
+
 async function resolveItemUrl(item: MediaItem, force = false) {
   if (resolvingIds.has(item.id)) return
   resolvingIds.add(item.id)
@@ -178,7 +186,7 @@ async function resolveItemUrl(item: MediaItem, force = false) {
     const url = await resolveMediaUrl({ id: item.id, file_url: item.file_url }, force)
     if (!urlGuard.isValid(ticket)) return
     const needsSignature = (item.file_url || '').startsWith('/media/')
-    if (url && (!needsSignature || url.includes('/media/s/'))) {
+    if (url && (!needsSignature || isRenderableMediaUrl(url))) {
       resolvedUrls.value[item.id] = normalizeResolved(url, item)
     }
   } catch {
@@ -408,7 +416,7 @@ async function openPreview(item: MediaItem) {
   const url = await resolveMediaUrl({ id: item.id, file_url: item.file_url })
   const resolved = normalizeResolved(url, item)
   const needsSignature = (item.file_url || '').startsWith('/media/')
-  if (!resolved || (needsSignature && !resolved.includes('/media/s/'))) {
+  if (!resolved || (needsSignature && !isRenderableMediaUrl(url))) {
     previewFailed.value = true
     return
   }
@@ -439,7 +447,7 @@ async function shareItem() {
   try {
     const res = await api.post(`/v1/media/${detailItem.value.id}/share`, { expires_in_seconds: 900 })
     const data = res.data?.data || {}
-    shareUrl.value = data.url || ''
+    shareUrl.value = data.url ? normalizeResolved(String(data.url), detailItem.value) : ''
     shareExpires.value = data.expires_at || ''
     showShare.value = true
     if (!shareUrl.value) message.error(tr('common.the_current_storage_backend_does_not_support_sharing'))
@@ -894,7 +902,10 @@ async function pasteSelection() {
         ids: payload.ids,
         parent_id: currentParentId.value,
       })
-      ok = Number((res as { count?: number })?.count ?? payload.ids.length)
+      // 响应统一在 envelope.data 里（{success, data:{count, ids, failed}}）。
+      const data = res.data?.data || {}
+      ok = Number(data.count ?? payload.ids.length) || 0
+      fail = Number(data.failed ?? 0) || 0
     } catch {
       fail = payload.ids.length
     }

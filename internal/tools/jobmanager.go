@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // 后台任务（`run_in_background` / `job_output` / `job_kill` / `job_list`）。
@@ -77,7 +79,7 @@ func (m *JobManager) Start(command, sessionID string) string {
 	})
 
 	name, args := shellCommand(command)
-	cmd := exec.Command(name, args...)
+	cmd := execwin.Hide(exec.Command(name, args...))
 	cmd.Dir = m.workdir
 	cmd.WaitDelay = 5 * time.Second
 
@@ -272,7 +274,7 @@ func killProcessTree(cmd *exec.Cmd) {
 		return
 	}
 	if runtime.GOOS == "windows" {
-		killCmd := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid))
+		killCmd := execwin.Hide(exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)))
 		_ = killCmd.Run()
 		return
 	}

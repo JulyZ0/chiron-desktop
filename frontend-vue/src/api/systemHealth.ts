@@ -13,7 +13,6 @@ export interface ComponentHealth {
 export interface ComponentsHealth {
   postgres?: ComponentHealth
   redis?: ComponentHealth
-  engine?: ComponentHealth
   gateway?: ComponentHealth
   memory?: Record<string, Record<string, unknown>>
 }

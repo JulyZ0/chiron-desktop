@@ -16,7 +16,7 @@ import AdminErrorState from '@/components/admin/AdminErrorState.vue'
 import { serverErrorMessage } from '../../utils/apiError'
 import { copyTextOrThrow } from '../../utils/clipboard'
 import { formatDateTime } from '../../utils/datetime'
-import { resolveShareUrl, ShareLinkUnavailableError } from '../../utils/shareLink'
+import { resolveShareUrl, isLoopbackUrl, ShareLinkUnavailableError } from '../../utils/shareLink'
 
 const { t } = useI18n()
 
@@ -114,8 +114,10 @@ function asShare(record: Record<string, unknown>): AdminShareItem {
 async function copyLink(record: Record<string, unknown>) {
   const item = asShare(record)
   try {
-    await copyTextOrThrow(shareUrl(item))
-    message.success(t('common.share_link_copied'))
+    const url = shareUrl(item)
+    await copyTextOrThrow(url)
+    if (isLoopbackUrl(url)) message.warning(t('common.share_link_local_only_copied'))
+    else message.success(t('common.share_link_copied'))
   } catch (e) {
     if (e instanceof ShareLinkUnavailableError) {
       message.error(t('errors.share_link_unavailable_please_configure_public_base_url'))

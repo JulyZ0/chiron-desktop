@@ -88,21 +88,29 @@ func (c desktopConfig) jsonBytes() []byte {
 	return data
 }
 
+// embeddedSPAFS 返回嵌入的前端产物（与 newAssetHandler 用的是同一份）。
+//
+// 单独暴露是因为分享页还要走另一条路：网关在 127.0.0.1:<PORT> 上起真 HTTP 口，
+// 分享链接 /s/<token> 是该口上的前端路由（见 api.SPAOnFS）。
+func embeddedSPAFS() (fs.FS, error) {
+	dist, err := fs.Sub(embeddedDist, assetDir)
+	if err != nil {
+		return nil, distError(err)
+	}
+	if _, err := fs.Stat(dist, indexHTML); err != nil {
+		return nil, distError(err)
+	}
+	return dist, nil
+}
+
 // newAssetHandler 返回带 1d 注入的 assets handler。
 //
 // dist 不存在或缺 index.html 时直接返回错误（main.go 打进 stderr 并以非 0 退出），
 // 不允许起一个必然白屏的窗口。
 func newAssetHandler() (http.Handler, error) {
-	dist, err := fs.Sub(embeddedDist, assetDir)
+	dist, err := embeddedSPAFS()
 	if err != nil {
-		return nil, distError(err)
-	}
-	index, err := dist.Open(indexHTML)
-	if err != nil {
-		return nil, distError(err)
-	}
-	if err := index.Close(); err != nil {
-		return nil, distError(err)
+		return nil, err
 	}
 	registry, err := bridge.New(nil)
 	if err != nil {

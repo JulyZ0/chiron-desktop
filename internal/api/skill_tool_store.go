@@ -20,11 +20,16 @@ import (
 
 // skillToolStore 是 skill_discover/list/install/run/generate 的数据面。
 //
-// 技能目录按项目层优先（`<workspace>/.chiron/skills`），其后是用户/租户/
-// 共享/内置层（复用 internal/skill 的 ResolveSkillRoots）。安装只写项目层，
-// 避免模型意外改到全局技能。
+// 目录优先级：**安装根 → 项目层（`<workspace>/.chiron/skills`）→ 用户/租户/
+// 共享/内置层**（后者复用 internal/skill 的 ResolveSkillRoots）。
+//
+// 安装根（`shared`）是「这台机器上的技能」那一层，桌面版固定为
+// `<数据目录>/skills`，与技能页 `/v1/skills` 扫的是同一个目录。**这一条
+// 是这类 bug 的根**：安装写 A 目录、列表扫 B 目录时，装成功的技能在页面
+// 上永远看不见。所以写入只用 installRoot() 一处，读取用它 + 其余层。
 type skillToolStore struct {
 	root   string
+	shared string
 	tenant string
 	userID string
 	chat   func(ctx context.Context, system, user string) (string, error)
@@ -50,6 +55,17 @@ func (s *skillToolStore) projectRoot() string {
 	return filepath.Join(home, ".chiron", "skills")
 }
 
+// installRoot 返回技能**安装写入**的唯一目录。
+//
+// 未注入 `shared` 时退回项目层（工具在无共享根的场合仍按项目装），
+// 但只要调用方给了共享根，写入就与技能页 `/v1/skills` 的扫描根一致。
+func (s *skillToolStore) installRoot() string {
+	if trimmed := strings.TrimSpace(s.shared); trimmed != "" {
+		return trimmed
+	}
+	return s.projectRoot()
+}
+
 func (s *skillToolStore) httpClient() *http.Client {
 	if s.client != nil {
 		return s.client
@@ -57,25 +73,32 @@ func (s *skillToolStore) httpClient() *http.Client {
 	return &http.Client{Timeout: 15 * time.Second}
 }
 
-// searchRoots 返回按优先级排序的技能目录（项目层在最前）。
+// searchRoots 返回按优先级排序的技能目录（安装根在最前）。
 func (s *skillToolStore) searchRoots() [][2]string {
-	project := s.projectRoot()
-	search := [][2]string{{project, skill.SkillStoreScopeRoot}}
+	install := s.installRoot()
+	// 没有共享根时安装根就是工作区的项目层，作用域按「显式 root」报，
+	// 否则工具侧的清单会把项目技能说成用户级技能。
+	installScope := skill.SkillStoreScopeUser
+	if strings.TrimSpace(s.shared) == "" {
+		installScope = skill.SkillStoreScopeRoot
+	}
+	search := [][2]string{{install, installScope}}
+	add := func(dir, scope string) {
+		for _, existing := range search {
+			if existing[0] == dir {
+				return
+			}
+		}
+		search = append(search, [2]string{dir, scope})
+	}
+	// **项目层**：工作区里跟着仓库走的技能（只读层，安装不写这里）。
+	add(s.projectRoot(), skill.SkillStoreScopeRoot)
 	resolved, err := skill.ResolveSkillRoots("", s.tenantID(), s.userID, "")
 	if err != nil {
 		return search
 	}
 	for _, entry := range resolved.Search {
-		duplicate := false
-		for _, existing := range search {
-			if existing[0] == entry[0] {
-				duplicate = true
-				break
-			}
-		}
-		if !duplicate {
-			search = append(search, entry)
-		}
+		add(entry[0], entry[1])
 	}
 	return search
 }
@@ -85,9 +108,13 @@ func (s *skillToolStore) List(ctx context.Context) (map[string]any, error) {
 	seen := map[string]bool{}
 	warnings := make([]string, 0)
 	roots := make([]string, 0)
+	var localRoot string
 	for _, entry := range s.searchRoots() {
 		root, scope := entry[0], entry[1]
 		roots = append(roots, root)
+		if len(roots) == 1 {
+			localRoot = root
+		}
 		for _, dir := range skill.IterSkillDirs(root) {
 			def, err := skill.LoadSkillDir(dir)
 			if err != nil {
@@ -98,12 +125,23 @@ func (s *skillToolStore) List(ctx context.Context) (map[string]any, error) {
 				continue
 			}
 			seen[def.Name] = true
+			skill.ApplySkillScopeOrigin(def, scope)
 			item := skill.SkillDict(*def)
 			item["scope"] = scope
+			// `source` 是 `scope` 的别名（与 SkillPayload 一致）：前端按
+			// `source` 分组，只给 scope 会让所有条目都落进「自定义」。
+			item["source"] = scope
 			skills = append(skills, item)
 		}
 	}
-	payload := map[string]any{"skills": skills, "count": len(skills), "roots": roots}
+	payload := map[string]any{
+		"skills": skills,
+		"count":  len(skills),
+		"roots":  roots,
+	}
+	if localRoot != "" {
+		payload["root"] = localRoot
+	}
 	if len(warnings) > 0 {
 		payload["warnings"] = warnings
 	}
@@ -177,11 +215,12 @@ func (s *skillToolStore) Install(ctx context.Context, rawURL, inline, file strin
 	if err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}, nil
 	}
-	dir := filepath.Join(s.projectRoot(), name)
+	dir := filepath.Join(s.installRoot(), name)
 	target := filepath.Join(dir, skill.SkillMdFileName)
 	if existing, readErr := os.ReadFile(target); readErr == nil {
 		if string(existing) == markdown {
-			return map[string]any{"ok": true, "name": name, "path": target, "scope": "root", "already_installed": true}, nil
+			return map[string]any{"ok": true, "name": name, "path": target,
+				"scope": skill.SkillStoreScopeUser, "root": s.installRoot(), "already_installed": true}, nil
 		}
 		return map[string]any{"ok": false, "error": fmt.Sprintf("skill %q is already installed with different content", name)}, nil
 	}
@@ -191,7 +230,9 @@ func (s *skillToolStore) Install(ctx context.Context, rawURL, inline, file strin
 	if err := os.WriteFile(target, []byte(markdown), 0o644); err != nil {
 		return map[string]any{"ok": false, "error": err.Error()}, nil
 	}
-	return map[string]any{"ok": true, "name": name, "path": target, "scope": "root", "source": source, "bytes": len([]byte(markdown))}, nil
+	return map[string]any{"ok": true, "name": name, "path": target,
+		"scope": skill.SkillStoreScopeUser, "root": s.installRoot(),
+		"source": source, "bytes": len([]byte(markdown))}, nil
 }
 
 func (s *skillToolStore) Run(ctx context.Context, name string, params map[string]any) (map[string]any, error) {
@@ -275,7 +316,7 @@ func (s *skillToolStore) Generate(ctx context.Context, description, name string,
 		Text: markdown,
 	}
 	if install {
-		dir := filepath.Join(s.projectRoot(), validName)
+		dir := filepath.Join(s.installRoot(), validName)
 		target := filepath.Join(dir, skill.SkillMdFileName)
 		if _, statErr := os.Stat(target); statErr == nil {
 			return map[string]any{"ok": false, "error": fmt.Sprintf("skill %q is already installed", validName)}, nil

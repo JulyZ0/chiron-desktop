@@ -18,6 +18,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/gateway"
 	"github.com/JulyZ0/chiron-desktop/internal/im"
 	imfactory "github.com/JulyZ0/chiron-desktop/internal/im/factory"
 	"github.com/JulyZ0/chiron-desktop/internal/llm"
@@ -250,15 +251,32 @@ func NewGatewayRouter(
 
 	submitHandler := NewSubmitHandler(upstreamClient, sessionMgr, eventHub, cfg)
 
-	// 标题生成：优先 Go 本地（P7-3），没配 provider 时保持走引擎。
-	// 失败只记一行日志——标题是增强功能，不该拦住启动。
-	if built, buildErr := llm.BuildFromEnv(llm.EnvBuildOptions{AppSecret: cfg.AppSecret}); buildErr != nil {
-		slog.Info("session title: 本地生成未启用（保持走引擎）", "reason", buildErr.Error())
+	// 标题生成 / 上下文压缩都用"当前配置下"的编排器。
+	//
+	// 这里必须走 localOrchestrator 而不是 llm.BuildFromEnv：桌面版的 key 全在
+	// 后台「服务商管理」里，环境变量里没有；只读 env 的构建结果永远是"无 provider"，
+	// 标题与压缩就会一直停留在"未启用"。编排器按配置指纹缓存，管理员换 key 后
+	// 下一次调用就换成新的（标题回调里每次重新取，不缓存指针）。
+	if orchestrator, orchErr := localOrchestrator(context.Background(), cfg.AppSecret); orchErr != nil {
+		slog.Info("session title: 本地生成未启用", "reason", orchErr.Error())
 	} else {
-		if chat, modelFn, ok := llm.TitleRuntime(built.Orchestrator, nil); ok {
-			submitHandler.titleChat = chat
-			submitHandler.titleModel = modelFn
-			slog.Info("session title: 已切到 Go 本地生成", "detail", llm.DescribeBuild(built))
+		if chat, envModelFn, ok := llm.TitleRuntime(orchestrator, nil); ok {
+			submitHandler.titleChat = func(callCtx context.Context, req gateway.ChatRequest) gateway.ChatResponse {
+				// 每轮取一次：管理员换 key / 改端点后不必重启。
+				current, err := localOrchestrator(callCtx, cfg.AppSecret)
+				if err != nil || current == nil {
+					// 拿不到当前配置就退回启动时那一份，别让标题生成整段消失。
+					return chat(callCtx, req)
+				}
+				return current.Chat(callCtx, req)
+			}
+			submitHandler.titleModel = func() string {
+				if value := envModelFn(); value != "" {
+					return value
+				}
+				return firstEnabledModelName(context.Background())
+			}
+			slog.Info("session title: 已切到 Go 本地生成")
 			// **P7-5 第 0 步：只报告就绪度，不自动切默认。**
 			//
 			// 为什么不自动切：自检能验证"结构齐备"（编排器对象、工具目录、工作区、
@@ -270,14 +288,8 @@ func NewGatewayRouter(
 			submitHandler.LogAgentLoopReadiness("")
 		}
 		// 上下文压缩：同源（一个模型调用 + 字符串处理）。模型名缺失时
-		// CondenseSummarizer 返回 nil，压缩自动保持走引擎。
-		if summarizer := llm.CondenseSummarizer(built.Orchestrator, func() string {
-			_, modelFn, ok := llm.TitleRuntime(built.Orchestrator, nil)
-			if !ok {
-				return ""
-			}
-			return modelFn()
-		}); summarizer != nil {
+		// CondenseSummarizer 返回 nil，压缩保持走抽取式实现。
+		if summarizer := llm.CondenseSummarizer(orchestrator, submitHandler.titleModel); summarizer != nil {
 			SetLocalCondense(summarizer)
 			slog.Info("context condense: 已切到 Go 本地压缩")
 		}
@@ -340,6 +352,9 @@ func NewGatewayRouter(
 	adminHandler.rateLimiter = distLimiter
 	adminHandler.appSecret = cfg.AppSecret
 	adminHandler.settingsStore = settingsStore
+	// 本地知识库服务是**本进程拉起的子进程**：挂到 lifecycleCtx 上，
+	// 应用退出（或网关收到 SIGTERM）时一起杀掉，不留孤儿占端口。
+	adminHandler.WatchKnowledgeLocalService(lifecycleCtx)
 
 	registerPublicEndpoints(mux, authMW, rlMW, publicMW, searchHandler, shareHandler, systemHandler, mediaHandler, cfg, fileStore)
 	registerAgentRoutes(mux, authMW, rlMW, publicMW, sanitizeMW, submitHandler, agentSem, userSem, eventHub, sessionMgr, authenticator, cfg.AgentSubmitTimeout, upstreamClient, atomicRedis)

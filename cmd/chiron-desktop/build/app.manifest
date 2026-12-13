@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Windows 应用清单（manifest）。
+
+  它是 `wails3 generate syso` 的必需输入（internal/commands/syso.go 里 manifest 为空
+  直接报错），最终和 assets/appicon/appicon.ico 一起打进
+  cmd/chiron-desktop/chiron-desktop_windows_amd64.syso，由 go build 自动链接进 exe。
+  也就是说：exe 的文件图标 + 资源管理器里的清单都来自这个文件那一对勾当。
+
+  为什么需要 manifest 本身：
+  - dpiAware/dpiAwareness：不声明的话 WebView2 会被系统按 96 DPI 位图拉伸，
+    自绘标题栏的 1px 分隔线在 150% 缩放下会糊成 2px。
+  - longPathAware：本地栈的数据目录深度足够长，>260 字符路径要它才不报错。
+  - supportedOS：Win7 兼容层会让 GetSystemMetrics 返回旧值（窗口圆角/阴影失效）。
+-->
+<assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1">
+  <assemblyIdentity version="1.0.0.0" name="Chiron.Desktop"/>
+  <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
+    <security>
+      <requestedPrivileges>
+        <requestedExecutionLevel level="asInvoker" uiAccess="false"/>
+      </requestedPrivileges>
+    </security>
+  </trustInfo>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">permonitorv2,permonitor</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </windowsSettings>
+  </application>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <!-- Windows 10 / 11 -->
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+</assembly>

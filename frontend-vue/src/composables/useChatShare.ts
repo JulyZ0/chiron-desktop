@@ -9,7 +9,7 @@ import type { ShareInfo } from '../api'
 import { useAuthStore } from '../stores/auth'
 import type { ChatItem, ChatSession } from '../components/chat/chat-types'
 import { serverErrorMessage } from '../utils/apiError'
-import { resolveShareUrl, safeShareUrl, ShareLinkUnavailableError } from '../utils/shareLink'
+import { resolveShareUrl, safeShareUrl, isLoopbackUrl, ShareLinkUnavailableError } from '../utils/shareLink'
 
 export interface ChatShareDeps {
   items: Ref<ChatItem[]>
@@ -98,6 +98,10 @@ export function useChatShare(deps: ChatShareDeps) {
 
   const shareLinkUnavailable = computed(() => Boolean(shareInfo.value) && !shareUrl())
 
+  // 桌面版默认没有对外地址，服务端回落到 http://127.0.0.1:<端口>。
+  // 这种链接在本机能打开，但发出去谁都打不开 —— 复制后必须说清楚。
+  const shareLinkLocalOnly = computed(() => isLoopbackUrl(shareUrl()))
+
   async function copyShareLink() {
     try {
       const url = resolveShareUrl(
@@ -106,7 +110,8 @@ export function useChatShare(deps: ChatShareDeps) {
         shareInfo.value?.share_id || '',
       )
       await copyTextOrThrow(url)
-      message.success(t('common.link_copied'))
+      if (isLoopbackUrl(url)) message.warning(t('common.share_link_local_only_copied'))
+      else message.success(t('common.link_copied'))
     } catch (e) {
       if (e instanceof ShareLinkUnavailableError) {
         message.error(t('errors.share_link_unavailable_please_configure_public_base_url'))
@@ -118,7 +123,7 @@ export function useChatShare(deps: ChatShareDeps) {
 
   return {
     shareOpen, shareTarget, shareInfo, shareLoading, shareRevoking, shareError,
-    shareMessageIds, isGuest, shareCandidates, shareLinkUnavailable,
+    shareMessageIds, isGuest, shareCandidates, shareLinkUnavailable, shareLinkLocalOnly,
     openShare, toggleShareMessage, generateShare, revokeCurrentShare, shareUrl, copyShareLink,
   }
 }

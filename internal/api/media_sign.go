@@ -32,7 +32,13 @@ func mediaSignSecret() string {
 	return ""
 }
 
-func signMediaURL(ctx context.Context, assetID, secret string, tenantID int16, userID string) (string, error) {
+func signMediaURL(
+	ctx context.Context,
+	assetID, secret string,
+	tenantID int16,
+	userID string,
+	ttl time.Duration,
+) (string, error) {
 	var filePath string
 	if err := db.GlobalDBManager.QueryRow(ctx,
 		`SELECT COALESCE(file_path, '') FROM media_assets WHERE id = $1 AND tenant_id = $2 AND user_id = $3`,
@@ -42,7 +48,10 @@ func signMediaURL(ctx context.Context, assetID, secret string, tenantID int16, u
 
 	ext := filepath.Ext(filePath)
 
-	exp := time.Now().Add(mediaSignTTL).Unix()
+	if ttl <= 0 {
+		ttl = mediaSignTTL
+	}
+	exp := time.Now().Add(ttl).Unix()
 	sig := mediaHMAC(secret, assetID, tenantStr(tenantID), userID, exp)
 
 	signedURL := "/media/s/" + assetID
@@ -79,7 +88,7 @@ func (h *MediaHandler) SignMedia(w http.ResponseWriter, r *http.Request) {
 		InternalError(w, "media signing key unavailable")
 		return
 	}
-	signedURL, err := signMediaURL(r.Context(), assetID, secret, claims.TenantID, claims.UserID)
+	signedURL, err := signMediaURL(r.Context(), assetID, secret, claims.TenantID, claims.UserID, mediaSignTTL)
 	if err != nil {
 		NotFound(w, "media asset not found")
 		return

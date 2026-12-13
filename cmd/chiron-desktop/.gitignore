@@ -2,3 +2,7 @@
 # 规则写在这里而不是根 .gitignore，是为了让 P1 骨架的边界只动 cmd/chiron-desktop/**。
 dist/
 bin/
+# .syso 是 `wails3 task generate:syso` 从 assets/appicon/appicon.ico +
+# build/app.manifest 生成的链接期资源（exe 文件图标与清单）。它是产物不是源：
+# 入库会让"改图标忘了重新生成"变成静默不一致。CI/本地构建走 Taskfile 的依赖。
+*.syso

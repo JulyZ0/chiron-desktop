@@ -2004,7 +2004,7 @@ const HEALTH_SLOW_INTERVAL_MS = 30000
 const componentsUp = computed(() => {
   const c = componentsHealth.value
   if (!c) return true
-  return isComponentUp(c.postgres) && isComponentUp(c.redis) && isComponentUp(c.engine)
+  return isComponentUp(c.postgres) && isComponentUp(c.redis)
 })
 
 async function loadComponentsHealth() {

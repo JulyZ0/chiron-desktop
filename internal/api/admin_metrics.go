@@ -287,13 +287,9 @@ type pyEngineInfo struct {
 			EmbedCircuitState string  `json:"embed_circuit_state"`
 			AvgLatencyMs      float64 `json:"avg_latency_ms"`
 		} `json:"providers"`
-		Cache *struct {
-			L1Hits  int64   `json:"l1_hits"`
-			L2Hits  int64   `json:"l2_hits"`
-			L3Hits  int64   `json:"l3_hits"`
-			Misses  int64   `json:"misses"`
-			HitRate float64 `json:"hit_rate"`
-		} `json:"cache"`
+		// 原来这里还有一个 cache 子对象（引擎侧 L1/L2/L3 命中率）。桌面版没有
+		// 引擎之后它永远是 nil，面板只能显示"数据不可用"——缓存统计已改由
+		// Go 侧 gateway.SemanticCache 提供（见 llmCacheStats），这里整段删掉。
 		TenantRoutes int `json:"tenant_routes"`
 	} `json:"gateway"`
 }
@@ -313,12 +309,16 @@ func queueBacklog(ctx context.Context) int64 {
 	return streamLen(ctx, db.RedisKey(webhookStreamName))
 }
 
+// cacheHitRate 返回 Go 侧语义缓存的命中率百分比。
+//
+// 原来这条路径问的是 Python 引擎的 `/info`（已删除，必然拿不到），
+// 于是后台概览里的"缓存命中率"恒为 0。
 func (h *AdminHandler) cacheHitRate(ctx context.Context) float64 {
-	info := h.fetchPyEngineInfo(ctx)
-	if info == nil || info.Gateway.Cache == nil {
+	llm := llmCacheStats()
+	if llm == nil {
 		return 0
 	}
-	return round2(info.Gateway.Cache.HitRate * 100)
+	return round2(llm.HitRatePercent)
 }
 
 func requestLatencyP99Ms() int64 {

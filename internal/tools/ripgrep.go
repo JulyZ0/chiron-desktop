@@ -14,6 +14,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // ripgrep 适配层：把 grep_files 的「扫描」一段外包给 rg，失败时由调用方
@@ -111,7 +113,7 @@ func runRipgrep(ctx context.Context, exe, query, base, root, glob string, maxHit
 	// `--` 之后一律当位置参数：pattern 以 `-` 开头也不会被当成选项。
 	args = append(args, "--", query, ".")
 
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, exe, args...))
 	cmd.Dir = base
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

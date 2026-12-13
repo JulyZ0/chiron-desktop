@@ -1,13 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { Alert, Button, Card, Input, Radio, Spin, Tag, message } from 'ant-design-vue'
-import { ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
+import { PlayCircleOutlined, PoweroffOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons-vue'
 import { useI18n } from 'vue-i18n'
 import {
   getKnowledgeInfo,
+  getLocalKnowledgeStatus,
   saveKnowledgeInfo,
+  startLocalKnowledge,
+  stopLocalKnowledge,
   testKnowledgeService,
   type AdminKnowledgeInfo,
+  type AdminLocalKnowledgeStatus,
 } from '@/api/admin'
 import AdminPage from '@/components/admin/AdminPage.vue'
 import { serverErrorMessage } from '../../utils/apiError'
@@ -40,6 +44,114 @@ const dirty = computed(() => {
 })
 
 const diverged = computed(() => info.value?.pending_restart === true)
+
+// --- 本地知识库服务（pageindex-service）------------------------------------
+// 桌面版不再内置 Python 引擎，本地知识库要由后端以子进程方式拉起。
+// 这一块只负责「显示状态 + 启动/停止 + 把 base_url 回填到服务地址」。
+const localStatus = ref<AdminLocalKnowledgeStatus | null>(null)
+const localLoading = ref(false)
+const localBusy = ref<'' | 'start' | 'stop'>('')
+
+const localState = computed(() => localStatus.value?.state ?? 'stopped')
+const localRunning = computed(() => localStatus.value?.running === true)
+const localStarting = computed(() => localState.value === 'starting')
+
+const localStateLabel = computed(() => {
+  switch (localState.value) {
+    case 'running':
+      return t('admin.knowledge.local_state_running')
+    case 'starting':
+      return t('admin.knowledge.local_state_starting')
+    case 'not_installed':
+      return t('admin.knowledge.local_state_not_installed')
+    case 'failed':
+      return t('admin.knowledge.local_state_failed')
+    default:
+      return t('admin.knowledge.local_state_stopped')
+  }
+})
+
+const localStateColor = computed(() => {
+  switch (localState.value) {
+    case 'running':
+      return 'green'
+    case 'starting':
+      return 'blue'
+    case 'not_installed':
+      return 'orange'
+    case 'failed':
+      return 'red'
+    default:
+      return undefined
+  }
+})
+
+// 失败原因优先用后端给的 reason（缺 Python / 缺源码 / 缺依赖各不相同），
+// 没有 reason 时退回子进程 stderr 尾巴。
+const localError = computed(() => {
+  const status = localStatus.value
+  if (!status || status.ok) return ''
+  return status.reason || status.detail || ''
+})
+
+function sourceLabel(source: string | undefined): string {
+  switch (source) {
+    case 'configured':
+      return t('admin.knowledge.local_source_configured')
+    case 'managed-venv':
+      return t('admin.knowledge.local_source_managed_venv')
+    case 'repo':
+      return t('admin.knowledge.local_source_repo')
+    default:
+      return source ? t('admin.knowledge.local_source_path') : ''
+  }
+}
+
+async function refreshLocalStatus(silent = false) {
+  localLoading.value = true
+  try {
+    localStatus.value = await getLocalKnowledgeStatus()
+  } catch (err) {
+    if (!silent) message.error(serverErrorMessage(err, t('admin.knowledge.local_load_failed')))
+  } finally {
+    localLoading.value = false
+  }
+}
+
+async function startLocal() {
+  localBusy.value = 'start'
+  try {
+    const status = await startLocalKnowledge()
+    localStatus.value = status
+    if (status.ok && status.base_url) {
+      // 启动成功后把地址填进「服务地址」，并把模式切到外部服务：
+      // 本地模式的地址由启动注入决定，只有 remote 模式才会采纳手填地址。
+      draft.value.service_url = status.base_url
+      if (draft.value.mode === 'local') draft.value.mode = 'remote'
+      message.success(t('admin.knowledge.local_started'))
+    } else {
+      message.error(status.reason || t('admin.knowledge.local_start_failed'))
+    }
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('admin.knowledge.local_start_failed')))
+  } finally {
+    localBusy.value = ''
+  }
+}
+
+async function stopLocal() {
+  localBusy.value = 'stop'
+  try {
+    const status = await stopLocalKnowledge()
+    localStatus.value = status
+    if (status.ok) message.success(t('admin.knowledge.local_stopped'))
+    else message.error(status.reason || t('admin.knowledge.local_stop_failed'))
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('admin.knowledge.local_stop_failed')))
+  } finally {
+    localBusy.value = ''
+  }
+}
 
 function adopt(next: AdminKnowledgeInfo) {
   info.value = next
@@ -100,7 +212,11 @@ async function test() {
   }
 }
 
-onMounted(load)
+onMounted(() => {
+  void load()
+  // 状态是「本进程内存里的运行态」：静默刷一次，失败不打扰用户。
+  void refreshLocalStatus(true)
+})
 </script>
 
 <template>
@@ -228,6 +344,108 @@ onMounted(load)
 
         <section class="knowledge-section">
           <h3 class="section-title">
+            {{ $t('admin.knowledge.local_title') }}
+          </h3>
+
+          <div class="local-head">
+            <Tag
+              data-test="local-knowledge-state"
+              :color="localStateColor"
+            >
+              {{ localStateLabel }}
+            </Tag>
+            <span class="local-desc">{{ $t('admin.knowledge.local_desc') }}</span>
+          </div>
+
+          <div class="local-actions">
+            <Button
+              type="primary"
+              data-test="local-knowledge-start"
+              :loading="localBusy === 'start' || localStarting"
+              :disabled="localRunning || localBusy !== ''"
+              @click="startLocal"
+            >
+              <template #icon>
+                <PlayCircleOutlined />
+              </template>
+              {{ $t('admin.knowledge.local_start') }}
+            </Button>
+            <Button
+              data-test="local-knowledge-stop"
+              :loading="localBusy === 'stop'"
+              :disabled="!localRunning || localBusy !== ''"
+              @click="stopLocal"
+            >
+              <template #icon>
+                <PoweroffOutlined />
+              </template>
+              {{ $t('admin.knowledge.local_stop') }}
+            </Button>
+            <Button
+              data-test="local-knowledge-refresh"
+              :loading="localLoading"
+              @click="refreshLocalStatus()"
+            >
+              <template #icon>
+                <ReloadOutlined />
+              </template>
+              {{ $t('admin.knowledge.local_refresh') }}
+            </Button>
+          </div>
+
+          <Alert
+            v-if="localError"
+            class="local-alert"
+            data-test="local-knowledge-error"
+            type="error"
+            show-icon
+            :message="$t('admin.knowledge.local_error_title')"
+            :description="localError"
+          />
+
+          <div
+            v-if="localRunning"
+            class="field"
+          >
+            <label class="field-label">{{ $t('admin.knowledge.local_base_url') }}</label>
+            <code
+              class="mono"
+              data-test="local-knowledge-base-url"
+            >{{ localStatus?.base_url }}</code>
+            <p class="field-hint">
+              {{ $t('admin.knowledge.local_running_hint') }}
+            </p>
+          </div>
+
+          <div
+            v-if="localStatus?.interpreter"
+            class="field"
+          >
+            <label class="field-label">{{ $t('admin.knowledge.local_interpreter') }}</label>
+            <code class="mono">{{ localStatus.interpreter }}</code>
+            <Tag class="local-source">
+              {{ sourceLabel(localStatus.interpreter_source) }}
+            </Tag>
+          </div>
+
+          <div
+            v-if="localStatus?.service_dir"
+            class="field"
+          >
+            <label class="field-label">{{ $t('admin.knowledge.local_service_dir') }}</label>
+            <code class="mono">{{ localStatus.service_dir }}</code>
+            <Tag class="local-source">
+              {{ sourceLabel(localStatus.service_source) }}
+            </Tag>
+          </div>
+
+          <p class="field-hint">
+            {{ $t('admin.knowledge.local_prerequisite_hint') }}
+          </p>
+        </section>
+
+        <section class="knowledge-section">
+          <h3 class="section-title">
             {{ $t('admin.knowledge.runtime_title') }}
           </h3>
 
@@ -328,5 +546,22 @@ onMounted(load)
 }
 .field-input { max-width: 420px; }
 .field-hint { margin: 6px 0 0; color: var(--text-tertiary); font-size: var(--fs-xs); }
-.mono { font-family: var(--font-mono, monospace); color: var(--text-primary); }
+.mono { font-family: var(--font-mono, monospace); color: var(--text-primary); word-break: break-all; }
+.local-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.local-desc { color: var(--text-secondary); font-size: var(--fs-sm); }
+.local-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.local-alert { margin-bottom: 12px; }
+/* 用逻辑属性：ar（RTL）下标签自然落到代码右侧 */
+.local-source { margin-inline-start: 8px; }
 </style>

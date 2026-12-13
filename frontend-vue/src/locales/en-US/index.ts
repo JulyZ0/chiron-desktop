@@ -15,6 +15,7 @@ import notifications from './notifications'
 import market from './market'
 import welcome from './welcome'
 import health from './health'
+import menubar from './menubar'
 
 export default {
   common: {
@@ -346,6 +347,7 @@ export default {
     share: "Share",
     share_link: "Share link",
     share_link_copied: "Share link copied",
+    share_link_local_only_copied: "Share link copied, but it points at this machine (127.0.0.1): it only opens on the host running Chiron. To share it with others, set the public URL under Admin → Service → Public URL and regenerate the link.",
     branch: "Branch",
     provider_catalog: "Provider catalog",
     service_provider: "Service provider",
@@ -792,5 +794,6 @@ export default {
   market,
   welcome,
   health,
+  menubar,
   ...legacy,
 }

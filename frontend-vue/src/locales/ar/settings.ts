@@ -133,7 +133,6 @@ export default {
   run_status_unknown: "حالة غير معروفة",
   run_status_last_checked: "آخر فحص {time}",
   run_status_component_gateway: "البوابة",
-  run_status_component_engine: "المحرك",
   run_status_component_postgres: "PostgreSQL",
   run_status_component_redis: "Redis",
   browser_status_title: "المتصفح",

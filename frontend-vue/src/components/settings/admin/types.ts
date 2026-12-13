@@ -9,6 +9,7 @@ export interface RateLimitConfig {
 }
 
 export interface CacheConfig {
+  enabled: boolean
   l1Capacity: number
   l2Ttl: number
   semanticThreshold: number

@@ -292,23 +292,20 @@ func systemScore(m map[string]interface{}) int {
 	return 80
 }
 
+// ComponentsHealth 上报**实际存在**的组件。
+//
+// 桌面版已不含 python-engine（见 internal/shell/stack/packaging_contract_test.go
+// 的禁止目录清单），探测它只会永远返回"未配置"，在面板上渲染成一条红色异常。
+// 因此这里既不上报 engine 组件，也不再拉上游 /metrics —— 保留字段等前端改齐是
+// 半截活，不如两端一起删干净。
 func (h *SystemHandler) ComponentsHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-
-	engineResult := map[string]interface{}{
-		"healthy": false,
-		"error":   "python engine not configured",
-	}
-	if h.upstreamClient != nil {
-		engineResult = h.upstreamClient.HealthCheck(ctx)
-	}
 
 	snap := monitor.Snapshot()
 	OK(w, map[string]interface{}{
 		"postgres": db.GlobalDBManager.HealthCheck(ctx),
 		"redis":    db.GlobalRedisManager.HealthCheck(ctx),
-		"engine":   engineResult,
 		"gateway": map[string]interface{}{
 			"healthy":            true,
 			"uptime_seconds":     snap["uptime_seconds"],
@@ -321,6 +318,9 @@ func (h *SystemHandler) ComponentsHealth(w http.ResponseWriter, r *http.Request)
 	})
 }
 
+// componentMemory 按组件上报内存。分组只有**真实存在**的 postgres / redis / gateway；
+// 原来还有 engine 一组（拉上游 /metrics 的 process_memory_rss_bytes），随 python-engine
+// 一起删除 —— 否则前端会渲染出一张永远空的 RSS 卡片。
 func (h *SystemHandler) componentMemory(ctx context.Context) map[string]interface{} {
 	out := map[string]interface{}{}
 
@@ -356,14 +356,6 @@ func (h *SystemHandler) componentMemory(ctx context.Context) map[string]interfac
 		}
 	}
 
-	if h.upstreamClient != nil {
-		if text, err := h.upstreamClient.GetText(ctx, "/metrics"); err == nil {
-			if v, ok := parsePromGauge(text, "process_memory_rss_bytes"); ok {
-				out["engine"] = map[string]interface{}{"rss_bytes": v}
-			}
-		}
-	}
-
 	snap := monitor.Snapshot()
 	out["gateway"] = map[string]interface{}{
 		"heap_bytes": snap["go_memory_alloc_bytes"],
@@ -387,28 +379,6 @@ func parseRedisUsedMemory(info string) (int64, bool) {
 	return 0, false
 }
 
-func parsePromGauge(text, name string) (float64, bool) {
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if !strings.HasPrefix(line, name) {
-			continue
-		}
-		rest := line[len(name):]
-		if rest == "" || (rest[0] != ' ' && rest[0] != '{') {
-			continue
-		}
-		if i := strings.LastIndex(rest, " "); i >= 0 {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(rest[i+1:]), 64); err == nil {
-				return v, true
-			}
-		}
-	}
-	return 0, false
-}
-
 func (h *SystemHandler) PriceSync(w http.ResponseWriter, r *http.Request) {
 	OK(w, runModelPriceSync(r.Context()))
 }
@@ -416,20 +386,6 @@ func (h *SystemHandler) PriceSync(w http.ResponseWriter, r *http.Request) {
 func (h *SystemHandler) DatabaseHealth(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	result := db.GlobalDBManager.HealthCheck(ctx)
-	OK(w, result)
-}
-
-func (h *SystemHandler) PythonEngineHealth(w http.ResponseWriter, r *http.Request) {
-	if h.upstreamClient == nil {
-		OK(w, map[string]interface{}{
-			"healthy": false,
-			"error":   "python engine not configured",
-		})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-	defer cancel()
-	result := h.upstreamClient.HealthCheck(ctx)
 	OK(w, result)
 }
 

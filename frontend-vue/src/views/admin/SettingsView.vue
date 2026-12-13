@@ -59,6 +59,7 @@ const tabs = computed<Array<{ key: SettingsTabKey; label: string }>>(() => [
 
 const createRateLimit = (): RateLimitConfig => ({ global: 1000, tenant: 500, user: 100 })
 const createCache = (): CacheConfig => ({
+  enabled: true,
   l1Capacity: 2048,
   l2Ttl: 3600,
   semanticThreshold: 0.95,

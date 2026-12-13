@@ -14,6 +14,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // Transport 是一次 MCP 连接的消息通道。
@@ -59,7 +61,7 @@ func StartStdioTransport(ctx context.Context, server ServerDef) (*StdioTransport
 		return nil, fmt.Errorf("MCP server %q has no command", server.Name)
 	}
 
-	cmd := exec.CommandContext(ctx, server.Command, server.Args...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, server.Command, server.Args...))
 	cmd.Env = stdioEnv(server)
 
 	stdin, err := cmd.StdinPipe()

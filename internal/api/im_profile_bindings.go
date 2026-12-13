@@ -111,7 +111,11 @@ func (h *IMHandler) loadIMProfileCatalog(ctx context.Context, claims *auth.Claim
 		//
 		// **不再要求 Python 可用**：这是相对原实现的可用性提升。Python 挂掉
 		// 时工具校验仍会失败（工具定义来自 Python），但技能校验能过。
-		extraRoots := plugins.AllEnabledZcodeSkillRoots()
+		//
+		// 共享技能根（`<数据目录>/skills`）排在最前：`/v1/skills/install` 与
+		// 技能页都按这个根读写，枚举不带上它会让「页面里能看见的技能」在
+		// IM 绑定校验时被判成 unknown。
+		extraRoots := append([]string{skillDataRoot()}, plugins.AllEnabledZcodeSkillRoots()...)
 		roots, err := skill.ResolveSkillRootsWith(
 			"", int64(claims.TenantID), claims.UserID, "", extraRoots)
 		if err != nil {

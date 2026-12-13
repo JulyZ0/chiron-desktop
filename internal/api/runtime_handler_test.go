@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/runtime"
 )
@@ -53,6 +55,8 @@ func TestRuntimeRoutesRequireAuth(t *testing.T) {
 		{http.MethodPost, "/v1/system/runtimes/install"},
 		{http.MethodDelete, "/v1/system/runtimes/abc"},
 		{http.MethodPost, "/v1/system/runtimes/abc/verify"},
+		{http.MethodPost, "/v1/system/runtimes/abc/recheck"},
+		{http.MethodPost, "/v1/system/runtimes/recheck"},
 		{http.MethodGet, "/v1/system/runtimes/abc/components"},
 		{http.MethodPut, "/v1/system/runtimes/bindings"},
 		{http.MethodGet, "/v1/system/environments"},
@@ -65,5 +69,36 @@ func TestRuntimeRoutesRequireAuth(t *testing.T) {
 		if recorder.Code == http.StatusOK || recorder.Code == http.StatusNotFound {
 			t.Fatalf("%s %s: status=%d（路由未注册或未要求认证）", route.method, route.path, recorder.Code)
 		}
+	}
+}
+
+// 安装任务失败必须能从 jobs 端点读回原因，否则 UI 只能看到一个 broken 状态。
+func TestRuntimeInstallJobExposesFailure(t *testing.T) {
+	handler := NewRuntimeHandler()
+	job := &runtimeInstallJob{Kind: "python", Version: "3.15.3", Status: "installing", StartedAt: time.Now()}
+	handler.jobs.Store("job-1", job)
+	job.mu.Lock()
+	job.Status = "failed"
+	job.Error = "下载运行时失败：HTTP 404"
+	job.mu.Unlock()
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/system/runtime-jobs/job-1", nil)
+	request.SetPathValue("id", "job-1")
+	recorder := httptest.NewRecorder()
+	handler.Job(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+	var payload struct {
+		Job map[string]any `json:"job"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Job["status"] != "failed" {
+		t.Fatalf("job=%+v", payload.Job)
+	}
+	if reason, _ := payload.Job["error"].(string); !strings.Contains(reason, "HTTP 404") {
+		t.Fatalf("失败原因丢失：%q", reason)
 	}
 }

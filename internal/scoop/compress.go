@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // Compact 在 Windows 上对目录做 NTFS 压缩（compact /c /s:<dir>）。
@@ -23,7 +25,7 @@ func Compact(ctx context.Context, dir string) error {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, binary, "/c", "/q", "/s:"+dir)
+	cmd := execwin.Hide(exec.CommandContext(runCtx, binary, "/c", "/q", "/s:"+dir))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("compact %s 失败：%w：%s", dir, err, tail(string(output), 1024))

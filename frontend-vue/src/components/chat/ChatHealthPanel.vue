@@ -17,7 +17,7 @@ const restarting = ref('')
 function canRestart(key: string): boolean {
   if (!device.isDesktop) return false
   if (restarting.value) return false
-  return key === 'engine' || key === 'gateway'
+  return key === 'gateway'
 }
 
 async function restart(key: string): Promise<void> {
@@ -88,9 +88,6 @@ const rows = computed<Row[]>(() => {
   const rd = mk('redis', 'redis')
   rd.details.push(`used: ${bytesOf('redis', 'used_memory_bytes')}`)
 
-  const en = mk('engine', 'python-engine')
-  en.details.push(`RSS: ${bytesOf('engine', 'rss_bytes')}`)
-
   const gw = mk('gateway', 'gateway')
   const gwh = c.gateway as Record<string, unknown> | undefined
   gw.up = true
@@ -99,7 +96,8 @@ const rows = computed<Row[]>(() => {
   if (typeof gwh?.goroutines === 'number') gw.details.push(`goroutines: ${gwh.goroutines}`)
   if (typeof gwh?.uptime_seconds === 'number') gw.details.push(`uptime: ${Math.round(gwh.uptime_seconds)}s`)
 
-  return [pg, rd, en, gw]
+  // 桌面版没有 python-engine：面板只列真实存在的三个组件 + 网关自身。
+  return [pg, rd, gw]
 })
 </script>
 

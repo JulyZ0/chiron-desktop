@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 const (
@@ -79,13 +81,23 @@ var gitRun = func(ctx context.Context, dir string, args ...string) (string, erro
 	return gitRunTimeout(ctx, dir, gitTimeout, args...)
 }
 
+// gitCmd 造一个 git 子进程（不启动）。
+//
+// 所有 git spawn 都必须经过这里：桌面壳是 GUI 子系统进程，没有控制台，
+// 不隐藏窗口的话每跑一趟 git 就在屏幕上闪一个终端窗口。
+// stdout/stderr 由调用方用 cappedBuffer 收走，不继承控制台。
+func gitCmd(ctx context.Context, dir string, env []string, args ...string) *exec.Cmd {
+	cmd := execwin.Hide(exec.CommandContext(ctx, "git", args...))
+	cmd.Dir = dir
+	cmd.Env = env
+	return cmd
+}
+
 func gitRunTimeout(ctx context.Context, dir string, timeout time.Duration, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd := gitCmd(ctx, dir, gitEnv(), args...)
 
 	var out, errOut cappedBuffer
 	cmd.Stdout = &out
@@ -113,9 +125,7 @@ func gitRunTimeoutEnv(
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = gitEnvWith(extraEnv)
+	cmd := gitCmd(ctx, dir, gitEnvWith(extraEnv), args...)
 
 	var out, errOut cappedBuffer
 	cmd.Stdout = &out
@@ -603,6 +613,58 @@ func collectProjectLog(ctx context.Context, root string, limit int) (ProjectLog,
 	}
 	result.Commits = parseGitLog(logOut)
 	return result, nil
+}
+
+// gitLogFormat 是「一次取完提交」用的字段格式：字段之间用 NUL 隔开，
+// 提交信息里出现空格/换行都不会把解析搞坏。
+const gitLogFormat = "%H%x00%h%x00%an%x00%aI%x00%s"
+
+// notARepoMarker 是 git 对「不是仓库」的判定串。gitEnv() 固定了 LC_ALL=C，
+// 所以这句英文是稳定的。
+const notARepoMarker = "not a git repository"
+
+// collectProjectCommits 只取「时间线要用的那部分」：仓库标志 + 提交列表。
+//
+// 与 collectProjectLog 的差别：后者为了 changes/history 还要 branch、upstream、
+// ahead/behind，一趟下来是 5～6 条 git 命令（filter 覆盖 + rev-parse ×3 +
+// rev-list + log）。时间线（`ProjectTimeline`）的响应体只用到
+// repo / git_missing / commits，所以在 GUI 宿主里这 5～6 个控制台进程完全是浪费：
+// 这里压成**一次** `git log`，与时间线条目数无关（100 条提交也只跑一次）。
+//
+// 失败时的判定（保持和旧行为一致，不把仓库当空气）：
+//   - git 不存在        → git_missing=true，repo=false；
+//   - 不是 git 仓库     → repo=false；
+//   - 空仓库/其它失败   → repo=true，提交为空（空仓库 git log 会 fatal，但它确实是仓库）。
+//
+// 不跑 repoFilterOverrides：`git log` 只读对象库，不触发 clean/smudge 过滤器，
+// 也没有 pager/diff.external（staticGitFlags 已清）。
+func collectProjectCommits(ctx context.Context, root string, limit int) (ProjectLog, error) {
+	result := ProjectLog{Commits: []ProjectCommit{}}
+	if limit <= 0 || limit > maxProjectCommits {
+		limit = 30
+	}
+	args := append(staticGitFlags(), "log", "--no-show-signature",
+		fmt.Sprintf("-n%d", limit), "--format="+gitLogFormat)
+	out, err := gitRun(ctx, root, args...)
+	if err != nil {
+		switch {
+		case errors.Is(err, errGitMissing):
+			result.GitMissing = true
+		case isNotARepo(err):
+			result.Repo = false
+		default:
+			result.Repo = true
+		}
+		return result, nil
+	}
+	result.Repo = true
+	result.Commits = parseGitLog(out)
+	return result, nil
+}
+
+// isNotARepo 判断 git 的失败是不是「这个目录不是仓库」。
+func isNotARepo(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), notARepoMarker)
 }
 
 func parseGitLog(out string) []ProjectCommit {

@@ -6,13 +6,15 @@ import AdminPage from '@/components/admin/AdminPage.vue'
 import {
   bindRuntimes,
   deleteRuntime,
+  getRuntimeJob,
   installRuntime,
   listEnvironments,
   listRuntimeComponents,
   listRuntimes,
   pruneRuntimes,
+  recheckAllRuntimes,
+  recheckRuntime,
   snapshotEnvironment,
-  verifyRuntime,
   type RuntimeBinding,
   type RuntimeCatalogItem,
   type RuntimeComponent,
@@ -31,6 +33,8 @@ const error = ref('')
 const installing = ref(false)
 const installKind = ref('python')
 const installVersion = ref('')
+const installJobError = ref('')
+const recheckingAll = ref(false)
 
 const scopeKind = ref('workspace')
 const scopeID = ref('')
@@ -73,7 +77,8 @@ const installedColumns = computed(() => [
   { title: t('admin.runtime.col_version'), dataIndex: 'version', key: 'version' },
   { title: t('admin.runtime.col_backend'), key: 'backend', width: 100 },
   { title: t('admin.runtime.col_platform'), dataIndex: 'platform', key: 'platform' },
-  { title: t('admin.runtime.col_status'), key: 'status', width: 120 },
+  { title: t('admin.runtime.col_status'), key: 'status', width: 140 },
+  { title: t('admin.runtime.col_reason'), key: 'reason' },
   { title: t('admin.runtime.col_size'), key: 'size', width: 110 },
   { title: t('admin.runtime.col_last_used'), key: 'last_used', width: 150 },
   { title: t('admin.runtime.col_actions'), key: 'actions', width: 280 },
@@ -101,7 +106,8 @@ watch(bindingKind, () => {
 })
 
 function statusColor(status: string): string {
-  if (status === 'verified') return 'green'
+  if (status === 'verified' || status === 'ready') return 'green'
+  if (status === 'installed') return 'cyan'
   if (status === 'broken') return 'red'
   if (status === 'installing') return 'blue'
   if (status === 'available') return 'default'
@@ -134,17 +140,41 @@ async function load() {
 async function install() {
   if (!installKind.value || !installVersion.value) return
   installing.value = true
+  installJobError.value = ''
   try {
-    await installRuntime(installKind.value, installVersion.value)
+    const result = await installRuntime(installKind.value, installVersion.value)
     message.success(t('admin.runtime.install_started'))
-    window.setTimeout(() => {
-      void load()
-    }, 1500)
+    await trackInstallJob(result.job_id)
   } catch (err) {
     message.error(serverErrorMessage(err, t('admin.runtime.action_failed')))
   } finally {
     installing.value = false
   }
+}
+
+/** 安装是异步任务：必须把最终状态与失败原因带回来，否则用户只看到 broken。 */
+async function trackInstallJob(jobID: string) {
+  const tick = async () => {
+    try {
+      const job = await getRuntimeJob(jobID)
+      if (job.status === 'installing') {
+        window.setTimeout(() => {
+          void tick()
+        }, 1200)
+        return
+      }
+      await load()
+      if (job.status === 'failed') {
+        installJobError.value = job.error || t('admin.runtime.install_failed')
+        message.error(installJobError.value)
+        return
+      }
+      message.success(t('admin.runtime.install_done'))
+    } catch (err) {
+      message.error(serverErrorMessage(err, t('admin.runtime.action_failed')))
+    }
+  }
+  await tick()
 }
 
 async function remove(item: RuntimeCatalogItem) {
@@ -158,14 +188,32 @@ async function remove(item: RuntimeCatalogItem) {
   }
 }
 
-async function verify(item: RuntimeCatalogItem) {
+/** 重新校验/修复：幂等，broken 能修回 verified，原因逐条回显。 */
+async function recheck(item: RuntimeCatalogItem) {
   if (!item.id) return
   try {
-    await verifyRuntime(item.id)
-    message.success(t('admin.runtime.action_done'))
+    const result = await recheckRuntime(item.id)
+    if (result.verdict.status === 'ready') {
+      message.success(t('admin.runtime.recheck_ready'))
+    } else {
+      message.error(t('admin.runtime.recheck_broken', { reason: result.verdict.reason || '—' }))
+    }
     await load()
   } catch (err) {
     message.error(serverErrorMessage(err, t('admin.runtime.action_failed')))
+  }
+}
+
+async function recheckAll() {
+  recheckingAll.value = true
+  try {
+    const result = await recheckAllRuntimes()
+    message.info(t('admin.runtime.recheck_all_done', { ready: result.ready, broken: result.broken }))
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('admin.runtime.action_failed')))
+  } finally {
+    recheckingAll.value = false
   }
 }
 
@@ -259,6 +307,12 @@ onMounted(load)
       >
         {{ t('admin.runtime.refresh') }}
       </a-button>
+      <a-button
+        :loading="recheckingAll"
+        @click="recheckAll"
+      >
+        {{ t('admin.runtime.recheck_all') }}
+      </a-button>
       <a-button @click="prune">
         {{ t('admin.runtime.prune') }}
       </a-button>
@@ -270,6 +324,17 @@ onMounted(load)
       show-icon
       :message="error"
       class="block"
+    />
+
+    <a-alert
+      v-if="installJobError"
+      type="error"
+      show-icon
+      class="block"
+      :message="t('admin.runtime.install_failed')"
+      :description="installJobError"
+      closable
+      @close="installJobError = ''"
     />
 
     <p class="usage">
@@ -297,9 +362,27 @@ onMounted(load)
                 </a-tag>
               </template>
               <template v-else-if="column.key === 'status'">
-                <a-tag :color="statusColor(record.status)">
-                  {{ record.status }}
-                </a-tag>
+                <a-space>
+                  <a-tag :color="statusColor(record.status)">
+                    {{ record.status }}
+                  </a-tag>
+                  <a-tooltip
+                    v-if="record.verified_at"
+                    :title="t('admin.runtime.verified_at_tip', { time: record.verified_at })"
+                  >
+                    <span class="meta">✓</span>
+                  </a-tooltip>
+                </a-space>
+              </template>
+              <template v-else-if="column.key === 'reason'">
+                <span
+                  v-if="record.error"
+                  class="reason"
+                >{{ record.error }}</span>
+                <span
+                  v-else
+                  class="meta"
+                >—</span>
               </template>
               <template v-else-if="column.key === 'size'">
                 {{ formatBytes(record.size_on_disk_bytes ?? 0) }}
@@ -311,9 +394,9 @@ onMounted(load)
                 <a-space>
                   <a-button
                     size="small"
-                    @click="verify(record as RuntimeCatalogItem)"
+                    @click="recheck(record as RuntimeCatalogItem)"
                   >
-                    {{ t('admin.runtime.verify') }}
+                    {{ t('admin.runtime.recheck') }}
                   </a-button>
                   <a-button
                     size="small"
@@ -545,5 +628,14 @@ onMounted(load)
   color: var(--text-muted);
   font-size: var(--fs-xs);
   margin: 0 0 12px;
+}
+.reason {
+  color: var(--danger-6, #cf1322);
+  font-size: var(--fs-xs);
+  word-break: break-all;
+}
+.meta {
+  color: var(--text-muted);
+  font-size: var(--fs-xs);
 }
 </style>

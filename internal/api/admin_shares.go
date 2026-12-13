@@ -24,6 +24,8 @@ type AdminShareItem struct {
 	CreatedAt    time.Time       `json:"created_at"`
 	ExpiresAt    time.Time       `json:"expires_at"`
 	URL          string          `json:"url"`
+	URLLocalOnly bool            `json:"url_local_only"`
+	URLSource    string          `json:"url_source"`
 	Views24h     int64           `json:"views_24h"`
 	ViewsTotal   int64           `json:"views_total"`
 	LastViewedAt *time.Time      `json:"last_viewed_at"`
@@ -90,7 +92,10 @@ func (h *AdminHandler) ListShares(w http.ResponseWriter, r *http.Request) {
 			logAndRespond(w, err, http.StatusInternalServerError, "scan admin share failed")
 			return
 		}
-		it.URL = sharePublicURL(h.cfg, r, it.ShareID)
+		link := shareLinkFor(h.cfg, r, it.ShareID)
+		it.URL = link.URL
+		it.URLLocalOnly = link.LocalOnly
+		it.URLSource = link.Source
 		items = append(items, it)
 		ids = append(ids, it.ShareID)
 	}

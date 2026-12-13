@@ -140,6 +140,36 @@ func mediaOwnedObjectKey(tenantID int16, assetID, userID, filePath, fileURL stri
 	return "", errMediaKeyNotTenant
 }
 
+// mediaStoreKey 把库里 `file_path` 的两种历史写法归一成 store 的对象键。
+//
+// 为什么需要它：media_assets.file_path 里同时存在两种格式——
+//
+//	media/<tenant>/<asset>/<name>   上传/内部创建写的（相对存储根）
+//	<tenant>/<asset>/<name>         chunk 上传（uploads.go finalizeMedia）与
+//	                                Python 引擎时代的行（相对媒体根）
+//
+// FileStore 的根是**存储根**（媒体根是它的 `media` 子目录），所以后一种必须
+// 补上 `media/` 前缀。少这一步的后果不是报错而是静默失败：复制会 open 一个
+// 不存在的路径（留下一条读不到字节的幽灵资产），删除会 os.Remove 失败并把
+// 文件永久留在磁盘上。
+func mediaStoreKey(filePath, fileURL string, store storage.FileStore) (string, error) {
+	key := strings.TrimPrefix(strings.TrimSpace(filePath), "/")
+	if key == "" {
+		if strings.TrimSpace(fileURL) == "" {
+			return "", errMediaKeyMalformed
+		}
+		derived, err := objectKeyFromFileURL(fileURL, store)
+		if err != nil {
+			return "", err
+		}
+		return derived, nil
+	}
+	if strings.HasPrefix(key, "media/") {
+		return cleanObjectKey(key)
+	}
+	return cleanObjectKey("media/" + key)
+}
+
 func sniffStoredObject(ctx context.Context, store storage.FileStore, objectKey string) (string, error) {
 	if store == nil {
 		return "", errMediaKeyMalformed

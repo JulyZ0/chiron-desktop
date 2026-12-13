@@ -208,20 +208,67 @@ func (i Index) Find(kind, version string) (Record, bool) {
 // DownloadURL 拼出下载地址。优先 base_url + file（发布方自托管），
 // base_url 为空时回落到清单里的 source（上游地址）。
 func (i Index) DownloadURL(record Record) (string, error) {
-	if strings.TrimSpace(i.BaseURL) != "" {
-		raw := strings.TrimRight(i.BaseURL, "/") + "/" + strings.TrimLeft(filepath.ToSlash(record.File), "/")
-		if _, err := parseHTTPURL(raw); err != nil {
-			return "", err
-		}
-		return raw, nil
-	}
-	if strings.TrimSpace(record.Source) == "" {
-		return "", errors.New("清单缺少 base_url，且该条记录没有 source")
-	}
-	if _, err := parseHTTPURL(record.Source); err != nil {
+	candidates, err := i.DownloadCandidates(record)
+	if err != nil {
 		return "", err
 	}
-	return record.Source, nil
+	if len(candidates) == 0 {
+		return "", errors.New("清单缺少可用的下载地址")
+	}
+	return candidates[0], nil
+}
+
+// DownloadCandidates 按优先级返回可用的下载地址。
+//
+// 顺序：
+//  1. base_url + file：保留清单里的相对目录结构（自托管/CDN 场景）。
+//  2. base_url + 文件名：GitHub Release 的附件是**扁平**的——上传
+//     `runtimes/python/x.zip` 之后资产名就是 `x.zip`，再拼相对路径必然 404。
+//     清单由 cmd/runtime-index 生成、发布流程用 glob 上传，两种布局都存在过，
+//     所以下载必须能回落，否则整条安装链会因为 404 变成"装不上"。
+//  3. source：上游地址，仅当它是 zip（本实现的解包只吃 zip）。
+func (i Index) DownloadCandidates(record Record) ([]string, error) {
+	source := strings.TrimSpace(record.Source)
+	sourceIsZip := source != "" && strings.EqualFold(filepath.Ext(source), ".zip")
+	base := strings.TrimRight(strings.TrimSpace(i.BaseURL), "/")
+	if base == "" {
+		if source == "" {
+			return nil, errors.New("清单缺少 base_url，且该条记录没有 source")
+		}
+		if _, err := parseHTTPURL(source); err != nil {
+			return nil, err
+		}
+		return []string{source}, nil
+	}
+
+	slashed := strings.TrimLeft(filepath.ToSlash(record.File), "/")
+	out := make([]string, 0, 3)
+	seen := map[string]bool{}
+	add := func(raw string) error {
+		if raw == "" || seen[raw] {
+			return nil
+		}
+		if _, err := parseHTTPURL(raw); err != nil {
+			return err
+		}
+		seen[raw] = true
+		out = append(out, raw)
+		return nil
+	}
+	if err := add(base + "/" + slashed); err != nil {
+		return nil, err
+	}
+	if name := filepath.Base(filepath.FromSlash(record.File)); name != "" && name != slashed {
+		if err := add(base + "/" + name); err != nil {
+			return nil, err
+		}
+	}
+	if sourceIsZip {
+		if err := add(source); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func parseHTTPURL(raw string) (*url.URL, error) {

@@ -945,6 +945,7 @@ function refreshMediaCacheScope(): void {
 
 registerAuthScopedReset(() => {
   signedMediaCache.clear()
+  revokeAllBridgedMedia()
 })
 
 function signedUrlExpiry(url: string): number {
@@ -958,6 +959,62 @@ function signedUrlExpiry(url: string): number {
 
 export function invalidateMediaUrl(id: string): void {
   signedMediaCache.invalidate(id)
+  revokeBridgedMedia(id)
+}
+
+// 桌面模式没有可达的 HTTP origin：网关 handler 树跑在进程内，只经 Wails 桥可达，
+// 没有 TCP 监听（`/media/s/...` 这类相对路径因此打不开）。凡是给 <img src>、
+// <video>、window.open() 用的媒体地址，在这里改走桥下载字节 + blob: URL，
+// 浏览器（vite 代理 /media）与远程模式不受影响，仍用签名直链。
+const bridgedMediaBlobs = new Map<string, string>()
+
+function bridgedMediaKey(id: string): string {
+  let scope = ''
+  try {
+    const stored = JSON.parse(localStorage.getItem('user') || '{}') as {
+      id?: unknown
+      tenant_id?: unknown
+      tenantId?: unknown
+    }
+    scope = `${String(stored.id ?? '')}|${String(stored.tenant_id ?? stored.tenantId ?? '')}`
+  } catch {
+    scope = ''
+  }
+  return `${API_URL}|${scope}|${id}`
+}
+
+function revokeBridgedMedia(id: string): void {
+  for (const [key, url] of bridgedMediaBlobs) {
+    if (!key.endsWith(`|${id}`)) continue
+    bridgedMediaBlobs.delete(key)
+    URL.revokeObjectURL(url)
+  }
+}
+
+function revokeAllBridgedMedia(): void {
+  for (const url of bridgedMediaBlobs.values()) URL.revokeObjectURL(url)
+  bridgedMediaBlobs.clear()
+}
+
+/** 经进程内桥下载一个媒体资产，返回可直接放进 src 的 blob: URL。 */
+export async function fetchMediaBlobUrl(id: string, force = false): Promise<string> {
+  const key = bridgedMediaKey(id)
+  if (!force) {
+    const cached = bridgedMediaBlobs.get(key)
+    if (cached) return cached
+  }
+  const resp = await api.get(`/v1/media/${encodeURIComponent(id)}/download`, {
+    responseType: 'blob',
+  })
+  const blob = resp.data as Blob | undefined
+  if (!blob || typeof blob.size !== 'number' || blob.size === 0) {
+    throw new Error('empty media body')
+  }
+  const url = URL.createObjectURL(blob)
+  const previous = bridgedMediaBlobs.get(key)
+  if (previous) URL.revokeObjectURL(previous)
+  bridgedMediaBlobs.set(key, url)
+  return url
 }
 
 export function isMediaUrlExpired(url: string): boolean {
@@ -988,6 +1045,19 @@ export async function resolveMediaUrl(
   if (renderDirectly && !f.startsWith('/media/')) return f
   if (!id) {
     return ''
+  }
+
+  // 桌面进程内桥：签名直链只有相对路径，而桌面壳没有可访问的 HTTP origin
+  // （见 fetchMediaBlobUrl 的注释）。此时必须改用桥下载字节，否则 <img>/
+  // window.open() 全部指向一个打不开的地址。
+  if (f.startsWith('/media/') && shouldBridge()) {
+    try {
+      return await fetchMediaBlobUrl(id, force)
+    } catch (error) {
+      revokeBridgedMedia(id)
+      if (force) throw error
+      return ''
+    }
   }
 
   signedMediaCache.prune()
