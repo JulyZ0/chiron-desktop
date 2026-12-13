@@ -45,6 +45,31 @@ type Install struct {
 	InstalledAt     time.Time  `json:"installed_at"`
 	LastUsedAt      *time.Time `json:"last_used_at,omitempty"`
 	VerifiedAt      *time.Time `json:"verified_at,omitempty"`
+
+	// Backend 区分受管运行时（managed）与 Scoop 应用（scoop）。
+	// 旧数据（列默认值）一律视为 managed。
+	Backend string `json:"backend,omitempty"`
+	// Bucket / ManifestRef 只对 scoop 安装有意义；ManifestRef 形如
+	// <bucket>@<commit>:<app>，用于审计与复现。
+	Bucket      string `json:"bucket,omitempty"`
+	ManifestRef string `json:"manifest_ref,omitempty"`
+	// BinDirs 是 manifest 的 bin 解析出来的、相对 RootPath 的目录。
+	// 为空时回落到 Index 里的 path_dirs（managed）或 "."（scoop）。
+	BinDirs []string `json:"bin_dirs,omitempty"`
+}
+
+// IsScoop 判断一个安装是否由 Scoop 后端管理。
+func (i Install) IsScoop() bool { return i.Backend == "scoop" }
+
+// Venv 对应 runtime_venvs 一行：某个作用域当前使用的 Python venv。
+type Venv struct {
+	ID          string    `json:"id"`
+	ScopeKind   string    `json:"scope_kind"`
+	ScopeID     string    `json:"scope_id"`
+	BaseKind    string    `json:"base_kind"`
+	BaseVersion string    `json:"base_version"`
+	VenvPath    string    `json:"venv_path"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // Binding 对应 runtime_bindings 一行。
@@ -97,6 +122,8 @@ type Store interface {
 	Bindings(ctx context.Context, scope Scope) ([]Binding, error)
 	ReplaceBindings(ctx context.Context, scope Scope, bindings []Binding) error
 	BindingCount(ctx context.Context, kind, version string) (int, error)
+	// BindingScopes 返回引用某个 kind@version 的作用域，卸载时给影响列表。
+	BindingScopes(ctx context.Context, kind, version string) ([]Scope, error)
 
 	PolicyState(ctx context.Context, tenantID, kind, version string) (string, error)
 
@@ -106,4 +133,10 @@ type Store interface {
 
 	Snapshots(ctx context.Context) ([]Snapshot, error)
 	SaveSnapshot(ctx context.Context, snap Snapshot) error
+
+	// venv 索引：Python 依赖按作用域隔离，卸载 base 前用它判断引用。
+	VenvByScope(ctx context.Context, scope Scope) (Venv, bool, error)
+	VenvsByBase(ctx context.Context, kind, version string) ([]Venv, error)
+	UpsertVenv(ctx context.Context, venv Venv) error
+	DeleteVenv(ctx context.Context, scope Scope) error
 }

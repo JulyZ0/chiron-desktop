@@ -130,6 +130,8 @@ func entries() []Entry {
 		{Channel: channelVoiceListen, Path: "voiceListen", Dir: Invoke, Args: ArgsForward},
 
 		// ── #23-#32 2b 本地栈编排 ───────────────────────────────────────────
+		// Electron 迁移期兼容通道：受管运行时安装器见 internal/runtime，
+		// Go 侧不再触发/消费这两个通道；保留仅为旧 preload 契约。
 		{Channel: channelRuntimeCancel, Path: "cancelRuntimeInstall", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "CancelRuntimeInstall"},
 		{Channel: channelRuntimeStage, Path: "onRuntimeInstallStage", Dir: Event, Data: EventPayload},
 		{Channel: channelRestartLocalBackend, Path: "restartLocalBackend", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "RestartLocalBackend"},

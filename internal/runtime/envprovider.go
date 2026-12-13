@@ -15,7 +15,7 @@ func (s *Service) EnvProvider(base map[string]string, workspace string) (map[str
 	if err != nil {
 		return nil, nil, err
 	}
-	if len(resolved.Sources) == 0 && len(resolved.Missing) == 0 {
+	if len(resolved.Sources) == 0 && len(resolved.Missing) == 0 && len(resolved.Env) == 0 {
 		return base, nil, nil
 	}
 	out := make(map[string]string, len(base)+len(resolved.Env))

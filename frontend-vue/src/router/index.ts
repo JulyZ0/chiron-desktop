@@ -216,6 +216,12 @@ const routes = [
         component: () => import('../views/admin/RuntimesView.vue'),
         meta: { title: t('admin.runtime.page_title') },
       },
+      {
+        path: 'scoop',
+        name: 'AdminScoop',
+        component: () => import('../views/admin/ScoopView.vue'),
+        meta: { title: t('admin.scoop.page_title') },
+      },
       { path: 'engine-env', redirect: { path: '/admin/settings' } },
       {
         path: 'shares',

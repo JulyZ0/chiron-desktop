@@ -1,0 +1,181 @@
+import api from './index'
+
+export interface ScoopBucket {
+  id?: string
+  name: string
+  url: string
+  commit_sha: string
+  pinned: boolean
+  enabled: boolean
+  updated_at: string
+}
+
+export interface ScoopBootstrapState {
+  scoop_version: string
+  bootstrapped_at: string
+  source: string
+  git_path?: string
+  seven_zip_path?: string
+}
+
+export interface ScoopStatus {
+  bootstrapped: boolean
+  root: string
+  scoop_version?: string
+  git_path?: string
+  seven_zip_path?: string
+  cache_bytes: number
+  cache_limit_bytes: number
+  buckets: ScoopBucket[]
+  apps: number
+  notes?: string[]
+  state?: ScoopBootstrapState
+  updated_at: string
+}
+
+export interface ScoopBinEntry {
+  path: string
+  alias?: string
+}
+
+export interface ScoopPreview {
+  app: string
+  version: string
+  bucket: string
+  pinned: boolean
+  manifest_ref: string
+  manifest_path: string
+  manifest_hash: string
+  description?: string
+  urls?: string[]
+  hashes?: string[]
+  bin?: ScoopBinEntry[]
+  bin_dirs?: string[]
+  has_script: boolean
+  notes?: string[]
+}
+
+export interface ScoopApp {
+  name: string
+  version: string
+  root_path: string
+  size_bytes: number
+  bin_dirs: string[]
+  bin_paths?: string[]
+  bucket?: string
+  manifest_ref?: string
+  id?: string
+  status: string
+  bound_scopes: number
+  has_script_risk?: boolean
+}
+
+export interface ScoopJob {
+  id: string
+  action: string
+  app: string
+  version: string
+  status: 'running' | 'succeeded' | 'failed'
+  error?: string
+  preview?: ScoopPreview
+  started_at: string
+  finished_at?: string
+}
+
+export interface ScoopCacheCandidate {
+  path: string
+  size: number
+  mod_time: string
+}
+
+function unwrap<T>(payload: unknown): T {
+  if (payload && typeof payload === 'object' && 'data' in (payload as Record<string, unknown>)) {
+    return (payload as { data: T }).data
+  }
+  return payload as T
+}
+
+export async function getScoopStatus(): Promise<ScoopStatus> {
+  const resp = await api.get('/v1/system/scoop/status')
+  return unwrap<{ status: ScoopStatus }>(resp.data).status
+}
+
+export async function bootstrapScoop(): Promise<{ job_id: string; status: string }> {
+  const resp = await api.post('/v1/system/scoop/bootstrap')
+  return unwrap<{ job_id: string; status: string }>(resp.data)
+}
+
+export async function searchScoop(query: string): Promise<{ items: ScoopApp[] }> {
+  const resp = await api.get('/v1/system/scoop/search', { params: { q: query } })
+  return unwrap<{ items: ScoopApp[] }>(resp.data)
+}
+
+export async function previewScoopInstall(
+  app: string,
+  version?: string,
+  bucket?: string,
+): Promise<ScoopPreview> {
+  const resp = await api.get('/v1/system/scoop/preview', {
+    params: { app, version: version || undefined, bucket: bucket || undefined },
+  })
+  return unwrap<{ preview: ScoopPreview }>(resp.data).preview
+}
+
+export async function listScoopApps(): Promise<{ items: ScoopApp[] }> {
+  const resp = await api.get('/v1/system/scoop/apps')
+  return unwrap<{ items: ScoopApp[] }>(resp.data)
+}
+
+export async function installScoop(payload: {
+  app: string
+  version?: string
+  bucket?: string
+  confirm_script?: boolean
+}): Promise<{ job_id: string; status: string; preview: ScoopPreview }> {
+  const resp = await api.post('/v1/system/scoop/install', payload)
+  return unwrap<{ job_id: string; status: string; preview: ScoopPreview }>(resp.data)
+}
+
+export async function uninstallScoop(app: string, version?: string): Promise<{ ok: boolean }> {
+  const resp = await api.delete(`/v1/system/scoop/apps/${encodeURIComponent(app)}`, {
+    params: version ? { version } : undefined,
+  })
+  return unwrap<{ ok: boolean }>(resp.data)
+}
+
+export async function updateScoopApp(app: string): Promise<{ job_id: string; status: string }> {
+  const resp = await api.post(`/v1/system/scoop/apps/${encodeURIComponent(app)}/update`)
+  return unwrap<{ job_id: string; status: string }>(resp.data)
+}
+
+export async function listScoopBuckets(): Promise<{ items: ScoopBucket[] }> {
+  const resp = await api.get('/v1/system/scoop/buckets')
+  return unwrap<{ items: ScoopBucket[] }>(resp.data)
+}
+
+export async function updateScoopBucket(payload: {
+  action: 'add' | 'remove' | 'pin' | 'unpin' | 'update'
+  name: string
+  url?: string
+  force?: boolean
+}): Promise<{ items: ScoopBucket[] }> {
+  const resp = await api.put('/v1/system/scoop/buckets', payload)
+  return unwrap<{ items: ScoopBucket[] }>(resp.data)
+}
+
+export async function pruneScoopCache(
+  apply = false,
+): Promise<{ dry_run: boolean; count: number; cache_bytes: number; candidates: ScoopCacheCandidate[] }> {
+  const resp = await api.post('/v1/system/scoop/prune', { apply })
+  return unwrap<{
+    dry_run: boolean
+    count: number
+    cache_bytes: number
+    candidates: ScoopCacheCandidate[]
+  }>(resp.data)
+}
+
+export async function getScoopJob(id: string): Promise<ScoopJob> {
+  const resp = await api.get(`/v1/system/scoop/jobs/${encodeURIComponent(id)}`)
+  return unwrap<{ job: ScoopJob }>(resp.data).job
+}

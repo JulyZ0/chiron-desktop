@@ -71,6 +71,7 @@ func (s *Service) Catalog(ctx context.Context) ([]CatalogEntry, error) {
 			Version:         install.Version,
 			Platform:        install.Platform,
 			Status:          install.Status,
+			Backend:         install.Backend,
 			SizeOnDiskBytes: install.SizeOnDiskBytes,
 		}
 		if install.LastUsedAt != nil {

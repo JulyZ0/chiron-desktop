@@ -71,6 +71,7 @@ const scopeKindOptions = computed(() => [
 const installedColumns = computed(() => [
   { title: t('admin.runtime.col_kind'), dataIndex: 'kind', key: 'kind' },
   { title: t('admin.runtime.col_version'), dataIndex: 'version', key: 'version' },
+  { title: t('admin.runtime.col_backend'), key: 'backend', width: 100 },
   { title: t('admin.runtime.col_platform'), dataIndex: 'platform', key: 'platform' },
   { title: t('admin.runtime.col_status'), key: 'status', width: 120 },
   { title: t('admin.runtime.col_size'), key: 'size', width: 110 },
@@ -81,6 +82,7 @@ const installedColumns = computed(() => [
 const bindingColumns = computed(() => [
   { title: t('admin.runtime.binding_kind'), dataIndex: 'kind', key: 'kind' },
   { title: t('admin.runtime.binding_version'), dataIndex: 'version', key: 'version' },
+  { title: t('admin.runtime.col_backend'), key: 'backend', width: 100 },
   { title: t('admin.runtime.col_actions'), key: 'actions', width: 100 },
 ])
 
@@ -108,6 +110,11 @@ function statusColor(status: string): string {
 
 function rowKey(row: RuntimeCatalogItem): string {
   return row.id ?? `${row.kind}@${row.version}`
+}
+
+function bindingBackend(row: RuntimeBinding): string {
+  const item = installed.value.find(entry => entry.kind === row.kind && entry.version === row.version)
+  return item?.backend || 'managed'
 }
 
 async function load() {
@@ -284,7 +291,12 @@ onMounted(load)
             :data-source="installed"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'status'">
+              <template v-if="column.key === 'backend'">
+                <a-tag :color="record.backend === 'scoop' ? 'purple' : 'default'">
+                  {{ record.backend === 'scoop' ? t('admin.runtime.backend_scoop') : t('admin.runtime.backend_managed') }}
+                </a-tag>
+              </template>
+              <template v-else-if="column.key === 'status'">
                 <a-tag :color="statusColor(record.status)">
                   {{ record.status }}
                 </a-tag>
@@ -420,7 +432,12 @@ onMounted(load)
             row-key="kind"
           >
             <template #bodyCell="{ column, record }">
-              <template v-if="column.key === 'actions'">
+              <template v-if="column.key === 'backend'">
+                <a-tag :color="bindingBackend(record as RuntimeBinding) === 'scoop' ? 'purple' : 'default'">
+                  {{ bindingBackend(record as RuntimeBinding) === 'scoop' ? t('admin.runtime.backend_scoop') : t('admin.runtime.backend_managed') }}
+                </a-tag>
+              </template>
+              <template v-else-if="column.key === 'actions'">
                 <a-button
                   size="small"
                   danger

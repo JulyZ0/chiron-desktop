@@ -9,6 +9,7 @@ export interface RuntimeCatalogItem {
   name?: string
   lts?: boolean
   status: RuntimeStatus
+  backend?: string
   policy?: string
   id?: string
   size_bytes?: number

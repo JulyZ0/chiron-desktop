@@ -118,6 +118,7 @@ const menuGroups = computed(() => [
       { key: '/admin/settings', label: t('settings.system_settings'), icon: () => h(SettingOutlined) },
       { key: '/admin/shadows', label: t('admin.shadow_runtime.page_title'), icon: () => h(DeploymentUnitOutlined) },
       { key: '/admin/runtimes', label: t('admin.runtime.page_title'), icon: () => h(CodeOutlined) },
+      { key: '/admin/scoop', label: t('admin.scoop.page_title'), icon: () => h(ShopOutlined) },
       { key: '/admin/datastores', platformOwnerOnly: true, label: t('common.data_storage'), icon: () => h(DatabaseOutlined) },
       { key: '/admin/diagnostics', platformOwnerOnly: true, label: t('admin.diagnostics'), icon: () => h(MedicineBoxOutlined) },
       { key: '/admin/service', label: t('admin.service.page_title'), icon: () => h(CloudServerOutlined) },

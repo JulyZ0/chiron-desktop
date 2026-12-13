@@ -39,6 +39,7 @@ func registerSystemRoutes(
 	if runtimeHandler != nil {
 		runtimeHandler.RegisterRoutes(mux, authMW, rlMW)
 	}
+	NewScoopHandler().RegisterRoutes(mux, authMW, rlMW)
 }
 
 func registerSubagentRoutes(

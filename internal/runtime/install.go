@@ -324,6 +324,9 @@ func (s *Service) Uninstall(ctx context.Context, installID string) error {
 	if count > 0 {
 		return fmt.Errorf("%w: %s@%s 仍被 %d 个作用域使用", ErrInUse, install.Kind, install.Version, count)
 	}
+	if err := s.checkVenvReferences(ctx, install.Kind, install.Version); err != nil {
+		return err
+	}
 	platform := install.Platform
 	if platform == "" {
 		platform = s.Platform

@@ -19,6 +19,7 @@ type memStore struct {
 	policy     map[string]string
 	components []Component
 	snapshots  []Snapshot
+	venvs      []Venv
 }
 
 func newMemStore() *memStore {
@@ -101,6 +102,20 @@ func (m *memStore) BindingCount(_ context.Context, kind, version string) (int, e
 	return count, nil
 }
 
+func (m *memStore) BindingScopes(_ context.Context, kind, version string) ([]Scope, error) {
+	var out []Scope
+	for key, list := range m.bindings {
+		for _, binding := range list {
+			if binding.Kind != kind || binding.Version != version {
+				continue
+			}
+			scopeKind, scopeID, _ := strings.Cut(key, ":")
+			out = append(out, Scope{Kind: scopeKind, ID: scopeID})
+		}
+	}
+	return out, nil
+}
+
 func (m *memStore) PolicyState(_ context.Context, _, kind, version string) (string, error) {
 	return m.policy[kind+"@"+version], nil
 }
@@ -135,6 +150,48 @@ func (m *memStore) SaveSnapshot(_ context.Context, snapshot Snapshot) error {
 		}
 	}
 	m.snapshots = append(m.snapshots, snapshot)
+	return nil
+}
+
+func (m *memStore) VenvByScope(_ context.Context, scope Scope) (Venv, bool, error) {
+	for _, venv := range m.venvs {
+		if venv.ScopeKind == scope.Kind && venv.ScopeID == scope.ID {
+			return venv, true, nil
+		}
+	}
+	return Venv{}, false, nil
+}
+
+func (m *memStore) VenvsByBase(_ context.Context, kind, version string) ([]Venv, error) {
+	var out []Venv
+	for _, venv := range m.venvs {
+		if venv.BaseKind == kind && venv.BaseVersion == version {
+			out = append(out, venv)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) UpsertVenv(_ context.Context, venv Venv) error {
+	for index, existing := range m.venvs {
+		if existing.ScopeKind == venv.ScopeKind && existing.ScopeID == venv.ScopeID {
+			m.venvs[index] = venv
+			return nil
+		}
+	}
+	m.venvs = append(m.venvs, venv)
+	return nil
+}
+
+func (m *memStore) DeleteVenv(_ context.Context, scope Scope) error {
+	kept := m.venvs[:0]
+	for _, venv := range m.venvs {
+		if venv.ScopeKind == scope.Kind && venv.ScopeID == scope.ID {
+			continue
+		}
+		kept = append(kept, venv)
+	}
+	m.venvs = kept
 	return nil
 }
 

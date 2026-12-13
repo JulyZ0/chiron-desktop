@@ -50,6 +50,8 @@ func (h *RuntimeHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMi
 	mux.Handle("GET /v1/system/environments", read(http.HandlerFunc(h.Environments)))
 	mux.Handle("POST /v1/system/environments", write(http.HandlerFunc(h.Snapshot)))
 	mux.Handle("POST /v1/system/runtimes/prune", write(http.HandlerFunc(h.Prune)))
+	mux.Handle("GET /v1/system/venvs", read(http.HandlerFunc(h.Venvs)))
+	mux.Handle("POST /v1/system/venvs/{scope_id}/rebuild", write(http.HandlerFunc(h.RebuildVenv)))
 }
 
 func (h *RuntimeHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -293,8 +295,69 @@ func (h *RuntimeHandler) Prune(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Venvs 列出引用某个 base（kind/version）的 venv 及健康状态。
+func (h *RuntimeHandler) Venvs(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		runtimeUnavailable(w)
+		return
+	}
+	kind := r.URL.Query().Get("kind")
+	if kind == "" {
+		kind = "python"
+	}
+	version := r.URL.Query().Get("version")
+	if version == "" {
+		BadRequest(w, ErrInvalidReq)
+		return
+	}
+	items, err := service.VenvStatuses(r.Context(), kind, version)
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// RebuildVenv 重建一个作用域的 venv；scope_kind 默认 workspace。
+func (h *RuntimeHandler) RebuildVenv(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		runtimeUnavailable(w)
+		return
+	}
+	var body struct {
+		ScopeKind string `json:"scope_kind"`
+	}
+	if r.ContentLength > 0 {
+		if err := DecodeJSON(w, r, &body); err != nil {
+			BadRequest(w, ErrInvalidReq)
+			return
+		}
+	}
+	if body.ScopeKind == "" {
+		body.ScopeKind = runtime.ScopeWorkspace
+	}
+	scope := runtime.Scope{Kind: body.ScopeKind, ID: r.PathValue("scope_id")}
+	venv, err := service.RebuildVenv(r.Context(), scope)
+	if err != nil {
+		writeRuntimeError(w, err)
+		return
+	}
+	writeRuntimeAudit(r.Context(), "runtime.venv.rebuild", scope.Kind+":"+scope.ID, map[string]any{
+		"base_kind":    venv.BaseKind,
+		"base_version": venv.BaseVersion,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"venv": venv})
+}
+
 // writeRuntimeAudit 把管理操作写到 audit_logs；Redis 不可用时 db.AuditLog 自行丢弃。
 func writeRuntimeAudit(ctx context.Context, action, resourceID string, details map[string]any) {
+	writeAuditEvent(ctx, "runtime", action, resourceID, details)
+}
+
+// writeAuditEvent 是所有管理域共用的审计入口，resource 区分 runtime/scoop。
+func writeAuditEvent(ctx context.Context, resource, action, resourceID string, details map[string]any) {
 	claims := auth.GetClaims(ctx)
 	tenantID := int16(0)
 	userID := ""
@@ -309,13 +372,14 @@ func writeRuntimeAudit(ctx context.Context, action, resourceID string, details m
 			meta[key] = value
 		}
 	}
-	db.AuditLog(ctx, userID, tenantID, action, "runtime", resourceID, "", meta)
+	db.AuditLog(ctx, userID, tenantID, action, resource, resourceID, "", meta)
 }
 
 func runtimeUnavailable(w http.ResponseWriter) {
 	writeJSON(w, http.StatusServiceUnavailable, map[string]any{
-		"error":   "runtime.store_unavailable",
-		"message": "运行时不可用：数据库未连接或 runtimes/index.json 缺失",
+		"error":   "runtime.index_unavailable",
+		"message": runtimeServiceUnavailableReason(),
+		"fix":     "把 runtimes/index.json 放到 resources/runtimes/，或设置 CHIRON_RUNTIME_INDEX 指向它",
 	})
 }
 
@@ -339,6 +403,12 @@ func writeRuntimeError(w http.ResponseWriter, err error) {
 		status, code = http.StatusNotFound, "runtime.not_found"
 	case errors.Is(err, runtime.ErrNoStore):
 		status, code = http.StatusServiceUnavailable, "runtime.store_unavailable"
+	case errors.Is(err, runtime.ErrVenvUnsupported):
+		status, code = http.StatusBadRequest, "venv.unsupported_base"
+	case errors.Is(err, runtime.ErrVenvBroken):
+		status, code = http.StatusConflict, "venv.broken"
+	case errors.Is(err, runtime.ErrVenvBaseInUse):
+		status, code = http.StatusConflict, "venv.base_in_use"
 	}
 	writeJSON(w, status, map[string]any{"error": code, "message": err.Error()})
 }

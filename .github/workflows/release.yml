@@ -147,17 +147,36 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $nsis
           & (Join-Path $nsis 'makensis.exe') /VERSION
 
+      - name: 准备安装包内置运行时清单
+        if: vars.PUBLISH_RUNTIMES != 'false'
+        shell: pwsh
+        # 安装包必须带 runtimes/index.json：缺失时管理 API 会明确报
+        # runtime.index_unavailable，execute_python 只能回落系统解释器。
+        # runtime-assets job 另生成一份用于 Release 附件；两者同源同上游。
+        run: |
+          $base = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
+          go run ./cmd/runtime-index `
+            -manifest scripts/runtimes/manifest.yaml `
+            -fetch `
+            -vendor-dir dist/runtime-assets `
+            -out dist/runtimes/index.json `
+            -base-url $base
+
       - name: 装配安装包（NSIS）
         shell: pwsh
         # 载荷始终是纯 Go：不含 Python 运行时、组件安装器与本地知识库服务。
         # agent loop 与网关都在 Go 进程内；知识库检索改为可选外部服务。
         run: |
           $version = "${{ github.ref_name }}".TrimStart('v', 'V')
+          # PUBLISH_RUNTIMES=false 时准备步骤会跳过；此时不硬传 -RuntimeIndex，
+          # 否则 package-windows.ps1 会因文件不存在而 Fail。
+          $runtimeIndex = if (Test-Path 'dist/runtimes/index.json') { 'dist/runtimes/index.json' } else { '' }
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1 `
             -PGDir tmp/web-deps/pg `
             -RedisDir tmp/web-deps/redis `
             -RgDir tmp/web-deps/rg `
             -GoOnly `
+            -RuntimeIndex $runtimeIndex `
             -Version $version
           # 前面失败时 dist/ 根本不存在，直接 Get-ChildItem 会抛一句"路径不存在"
           # 盖住真正的原因（比如 NSIS 缺失 / PG 目录不全）。先判目录再判文件。

@@ -21,6 +21,7 @@ param(
     [string]$PGDir = $env:CHIRON_PG_PACK_DIR,
     [string]$RedisDir = "",
     [string]$RgDir = $env:CHIRON_RG_PACK_DIR,
+    [string]$RuntimeIndex = $env:CHIRON_RUNTIME_INDEX,
     [switch]$SkipFrontendCheck,
     # 纯 Go 验证包：不带 python-engine / python-runtime / uv（P7-5 第 3 步）
     [switch]$GoOnly
@@ -173,6 +174,28 @@ $lockJson = $lock | ConvertTo-Json -Depth 4
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText((Join-Path $res 'binaries.lock.json'), $lockJson, $utf8NoBom)
 Write-Host "[package] 二进制契约：记录 $($lockFiles.Count) 个文件" -ForegroundColor Green
+
+# 运行时清单：管理页与 execute_python 的受管运行时依赖它。
+# 来源优先级：-RuntimeIndex > dist/runtimes/index.json。
+# 缺失不阻断打包，但明确告警——客户端会返回 runtime.index_unavailable，
+# 而不是悄悄回落到系统解释器。
+$runtimeIndexPath = $RuntimeIndex
+if (-not $runtimeIndexPath) {
+    $candidate = Join-Path $repoRoot 'dist\runtimes\index.json'
+    if (Test-Path $candidate) { $runtimeIndexPath = $candidate }
+}
+if ($runtimeIndexPath) {
+    if (-not (Test-Path $runtimeIndexPath)) {
+        Fail "运行时清单不存在：$runtimeIndexPath"
+    }
+    $runtimeRes = Join-Path $res 'runtimes'
+    New-Item -ItemType Directory -Force -Path $runtimeRes | Out-Null
+    Copy-Item $runtimeIndexPath (Join-Path $runtimeRes 'index.json') -Force
+    Write-Host '[package] 已内置运行时清单：resources\runtimes\index.json' -ForegroundColor Green
+} else {
+    Write-Warning ('未提供 runtimes/index.json：管理页会显示 runtime.index_unavailable，' +
+                   'execute_python 回落系统解释器。用 -RuntimeIndex 或 CHIRON_RUNTIME_INDEX 指定。')
+}
 
 # ---------- 3. 编译安装包 ----------
 

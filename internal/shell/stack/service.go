@@ -19,6 +19,9 @@ import (
 
 // 两条 M→R 通道的 Wails 事件名，与 inventory-ipc.md 的通道名一致：
 // desktop:runtime-stage、desktop:engine-crash。
+//
+// **RuntimeStageEvent 是 Electron 迁移期的兼容常量**：Go 侧运行时装在
+// internal/runtime，不再发安装阶段事件；保留它只为 bridge 契约校验不漂移。
 const (
 	RuntimeStageEvent = "desktop:runtime-stage"
 	EngineCrashEvent  = "desktop:engine-crash"
@@ -62,11 +65,6 @@ type StartOptions struct {
 	// LocalStackMode 见 Options.LocalStackMode（""/"native"/"launcher"）。
 	LocalStackMode string
 
-	// EnsureRuntimes 额外要求先跑 ensureRuntime 的目标（core / engine / pageindex）。
-	// 默认按 Electron 的路径自动做：core 缺就装，engine / knowledge 缺失就装。
-	EnsureRuntimes []string
-	// SkipRuntimeInstall 跳过运行时准备（只给排障与测试用）。
-	SkipRuntimeInstall bool
 	// IndexURL 覆盖依赖源（对应 runtimeInstallControl.indexUrl）。
 	IndexURL string
 	// Force 强制重建环境（对应 reinstallRuntime）。
@@ -205,7 +203,6 @@ func (s *Service) StartLocalBackend(opts StartOptions) map[string]any {
 	effective.GatewayExe = gatewayExe
 	effective.Engine = nil
 	effective.Knowledge = nil
-	effective.EnsureRuntimes = nil
 	// APP_SECRET 是引擎的启动前置条件（< 32 字符直接拒绝启动），stack 自己不生成，
 	// 对应 main.cjs:807 的 ensureAppSecret。调用方没给就现读/现生成一个。
 	if strings.TrimSpace(effective.AppSecret) == "" {
@@ -427,6 +424,9 @@ func (s *Service) dataDirOrLocal() string {
 }
 
 // CancelRuntimeInstall 对应 desktop:runtime-cancel。
+//
+// **兼容通道**：Go 侧没有运行时安装器（见 internal/runtime），这里只取消
+// 历史 installControl；不要把它当成受管运行时的取消入口。
 func (s *Service) CancelRuntimeInstall() map[string]any {
 	ok := s.control.Cancel("用户取消了这次安装")
 	if ok {

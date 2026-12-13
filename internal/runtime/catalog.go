@@ -9,6 +9,7 @@ type InstalledSummary struct {
 	Version         string   `json:"version"`
 	Platform        string   `json:"platform"`
 	Status          string   `json:"status"`
+	Backend         string   `json:"backend,omitempty"`
 	SizeOnDiskBytes int64    `json:"size_on_disk_bytes"`
 	LastUsedAt      string   `json:"last_used_at,omitempty"`
 	BoundScopes     []string `json:"bound_scopes,omitempty"`
@@ -23,6 +24,7 @@ type CatalogEntry struct {
 	Name            string   `json:"name,omitempty"`
 	LTS             bool     `json:"lts,omitempty"`
 	Status          string   `json:"status"`
+	Backend         string   `json:"backend,omitempty"`
 	Policy          string   `json:"policy,omitempty"`
 	ID              string   `json:"id,omitempty"`
 	SizeBytes       int64    `json:"size_bytes,omitempty"`
@@ -71,6 +73,7 @@ func BuildCatalog(index Index, installed []InstalledSummary, policy map[string]s
 			entry.LastUsedAt = item.LastUsedAt
 			entry.BoundScopes = item.BoundScopes
 			entry.ComponentCount = item.ComponentCount
+			entry.Backend = item.Backend
 		}
 		entries = append(entries, entry)
 	}
@@ -95,6 +98,7 @@ func BuildCatalog(index Index, installed []InstalledSummary, policy map[string]s
 			LastUsedAt:      item.LastUsedAt,
 			BoundScopes:     item.BoundScopes,
 			ComponentCount:  item.ComponentCount,
+			Backend:         item.Backend,
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {

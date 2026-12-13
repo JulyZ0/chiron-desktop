@@ -23,19 +23,25 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 }
 
 const installSelectColumns = `id::text, kind, version, platform, root_path, entry_path, sha256,
-	source_url, size_bytes, size_on_disk_bytes, status, error, installed_at, last_used_at, verified_at`
+	source_url, size_bytes, size_on_disk_bytes, status, error, installed_at, last_used_at, verified_at,
+	backend, bucket, manifest_ref, bin_dirs`
 
 func scanInstall(row pgx.Row) (Install, error) {
 	var install Install
 	var lastUsed, verified pgtype.Timestamptz
+	var binDirs []byte
 	err := row.Scan(
 		&install.ID, &install.Kind, &install.Version, &install.Platform,
 		&install.RootPath, &install.EntryPath, &install.SHA256, &install.SourceURL,
 		&install.SizeBytes, &install.SizeOnDiskBytes, &install.Status, &install.Error,
 		&install.InstalledAt, &lastUsed, &verified,
+		&install.Backend, &install.Bucket, &install.ManifestRef, &binDirs,
 	)
 	if err != nil {
 		return Install{}, err
+	}
+	if len(binDirs) > 0 {
+		_ = json.Unmarshal(binDirs, &install.BinDirs)
 	}
 	if lastUsed.Valid {
 		value := lastUsed.Time
@@ -44,6 +50,9 @@ func scanInstall(row pgx.Row) (Install, error) {
 	if verified.Valid {
 		value := verified.Time
 		install.VerifiedAt = &value
+	}
+	if install.Backend == "" {
+		install.Backend = "managed"
 	}
 	return install, nil
 }
@@ -80,11 +89,24 @@ func (s *PGStore) InstallByKey(ctx context.Context, kind, version, platform stri
 }
 
 func (s *PGStore) InsertInstall(ctx context.Context, in Install) error {
-	_, err := s.Pool.Exec(ctx, `
+	binDirs := in.BinDirs
+	if binDirs == nil {
+		binDirs = []string{}
+	}
+	binDirsJSON, err := json.Marshal(binDirs)
+	if err != nil {
+		return err
+	}
+	backend := in.Backend
+	if backend == "" {
+		backend = "managed"
+	}
+	_, err = s.Pool.Exec(ctx, `
 		INSERT INTO runtime_installs
 			(id, kind, version, platform, root_path, entry_path, sha256, source_url,
-			 size_bytes, size_on_disk_bytes, status, error, installed_at, last_used_at, verified_at)
-		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+			 size_bytes, size_on_disk_bytes, status, error, installed_at, last_used_at, verified_at,
+			 backend, bucket, manifest_ref, bin_dirs)
+		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19::jsonb)
 		ON CONFLICT (kind, version, platform) DO UPDATE SET
 			root_path=EXCLUDED.root_path,
 			entry_path=EXCLUDED.entry_path,
@@ -96,10 +118,15 @@ func (s *PGStore) InsertInstall(ctx context.Context, in Install) error {
 			error=EXCLUDED.error,
 			installed_at=EXCLUDED.installed_at,
 			last_used_at=COALESCE(EXCLUDED.last_used_at, runtime_installs.last_used_at),
-			verified_at=COALESCE(EXCLUDED.verified_at, runtime_installs.verified_at)`,
+			verified_at=COALESCE(EXCLUDED.verified_at, runtime_installs.verified_at),
+			backend=EXCLUDED.backend,
+			bucket=EXCLUDED.bucket,
+			manifest_ref=EXCLUDED.manifest_ref,
+			bin_dirs=EXCLUDED.bin_dirs`,
 		in.ID, in.Kind, in.Version, in.Platform, in.RootPath, in.EntryPath, in.SHA256,
 		in.SourceURL, in.SizeBytes, in.SizeOnDiskBytes, in.Status, in.Error,
-		in.InstalledAt, in.LastUsedAt, in.VerifiedAt)
+		in.InstalledAt, in.LastUsedAt, in.VerifiedAt,
+		backend, in.Bucket, in.ManifestRef, binDirsJSON)
 	return err
 }
 
@@ -194,6 +221,26 @@ func (s *PGStore) BindingCount(ctx context.Context, kind, version string) (int, 
 		`SELECT COUNT(*) FROM runtime_bindings WHERE kind=$1 AND version=$2`,
 		kind, version).Scan(&count)
 	return count, err
+}
+
+func (s *PGStore) BindingScopes(ctx context.Context, kind, version string) ([]Scope, error) {
+	rows, err := s.Pool.Query(ctx, `
+		SELECT scope_kind, scope_id FROM runtime_bindings
+		WHERE kind=$1 AND version=$2
+		ORDER BY scope_kind, scope_id`, kind, version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Scope
+	for rows.Next() {
+		var scope Scope
+		if err := rows.Scan(&scope.Kind, &scope.ID); err != nil {
+			return nil, err
+		}
+		out = append(out, scope)
+	}
+	return out, rows.Err()
 }
 
 func (s *PGStore) PolicyState(ctx context.Context, tenantID, kind, version string) (string, error) {
@@ -320,5 +367,76 @@ func (s *PGStore) SaveSnapshot(ctx context.Context, snapshot Snapshot) error {
 			manifest_hash=EXCLUDED.manifest_hash,
 			created_at=EXCLUDED.created_at`,
 		snapshot.ID, snapshot.ScopeKind, snapshot.ScopeID, payload, snapshot.Hash, snapshot.CreatedAt)
+	return err
+}
+
+const venvSelectColumns = `id::text, scope_kind, scope_id, base_kind, base_version, venv_path, created_at`
+
+func scanVenv(row pgx.Row) (Venv, error) {
+	var venv Venv
+	err := row.Scan(&venv.ID, &venv.ScopeKind, &venv.ScopeID, &venv.BaseKind,
+		&venv.BaseVersion, &venv.VenvPath, &venv.CreatedAt)
+	return venv, err
+}
+
+func (s *PGStore) VenvByScope(ctx context.Context, scope Scope) (Venv, bool, error) {
+	venv, err := scanVenv(s.Pool.QueryRow(ctx,
+		`SELECT `+venvSelectColumns+` FROM runtime_venvs WHERE scope_kind=$1 AND scope_id=$2`,
+		scope.Kind, scope.ID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Venv{}, false, nil
+	}
+	if err != nil {
+		return Venv{}, false, err
+	}
+	return venv, true, nil
+}
+
+func (s *PGStore) VenvsByBase(ctx context.Context, kind, version string) ([]Venv, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT `+venvSelectColumns+` FROM runtime_venvs
+		 WHERE base_kind=$1 AND base_version=$2
+		 ORDER BY created_at DESC`, kind, version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Venv
+	for rows.Next() {
+		venv, err := scanVenv(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, venv)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) UpsertVenv(ctx context.Context, venv Venv) error {
+	if venv.ID == "" {
+		rowID, err := id.UUID()
+		if err != nil {
+			return err
+		}
+		venv.ID = rowID
+	}
+	_, err := s.Pool.Exec(ctx, `
+		INSERT INTO runtime_venvs
+			(id, scope_kind, scope_id, base_kind, base_version, venv_path, created_at)
+		VALUES ($1::uuid,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (scope_kind, scope_id) DO UPDATE SET
+			base_kind=EXCLUDED.base_kind,
+			base_version=EXCLUDED.base_version,
+			venv_path=EXCLUDED.venv_path,
+			created_at=EXCLUDED.created_at`,
+		venv.ID, venv.ScopeKind, venv.ScopeID, venv.BaseKind, venv.BaseVersion,
+		venv.VenvPath, venv.CreatedAt)
+	return err
+}
+
+func (s *PGStore) DeleteVenv(ctx context.Context, scope Scope) error {
+	_, err := s.Pool.Exec(ctx,
+		`DELETE FROM runtime_venvs WHERE scope_kind=$1 AND scope_id=$2`,
+		scope.Kind, scope.ID)
 	return err
 }
