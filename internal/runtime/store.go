@@ -56,6 +56,9 @@ type Install struct {
 	// BinDirs 是 manifest 的 bin 解析出来的、相对 RootPath 的目录。
 	// 为空时回落到 Index 里的 path_dirs（managed）或 "."（scoop）。
 	BinDirs []string `json:"bin_dirs,omitempty"`
+	// Notes 是本次安装/更新完成后的一次性提示（例如 scoop app 写入了
+	// 所有 workspace 共享的 persist 目录）。不落库，仅随响应返回。
+	Notes []string `json:"notes,omitempty"`
 }
 
 // IsScoop 判断一个安装是否由 Scoop 后端管理。

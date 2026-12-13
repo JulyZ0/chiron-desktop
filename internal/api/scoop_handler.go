@@ -50,6 +50,7 @@ func (h *ScoopHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMidd
 	mux.Handle("GET /v1/system/scoop/buckets", read(http.HandlerFunc(h.Buckets)))
 	mux.Handle("PUT /v1/system/scoop/buckets", write(http.HandlerFunc(h.UpdateBuckets)))
 	mux.Handle("POST /v1/system/scoop/prune", write(http.HandlerFunc(h.Prune)))
+	mux.Handle("POST /v1/system/scoop/rescan", write(http.HandlerFunc(h.Rescan)))
 	mux.Handle("GET /v1/system/scoop/jobs/{id}", read(http.HandlerFunc(h.Job)))
 }
 
@@ -61,6 +62,8 @@ type scoopJob struct {
 	Version    string
 	Status     string
 	Error      string
+	Partial    bool
+	Notes      []string
 	Preview    *scoop.Preview
 	StartedAt  time.Time
 	FinishedAt *time.Time
@@ -84,6 +87,12 @@ func (j *scoopJob) snapshot() map[string]any {
 	if j.FinishedAt != nil {
 		out["finished_at"] = j.FinishedAt
 	}
+	if j.Partial {
+		out["partial"] = true
+	}
+	if len(j.Notes) > 0 {
+		out["notes"] = j.Notes
+	}
 	return out
 }
 
@@ -91,7 +100,7 @@ func (h *ScoopHandler) startJob(
 	ctx context.Context,
 	action, app, version string,
 	preview *scoop.Preview,
-	run func(context.Context) error,
+	run func(context.Context) ([]string, error),
 ) (string, error) {
 	jobID, err := id.UUID()
 	if err != nil {
@@ -104,7 +113,7 @@ func (h *ScoopHandler) startJob(
 	h.jobs.Store(jobID, job)
 	runCtx := context.WithoutCancel(ctx)
 	go func() {
-		runErr := run(runCtx)
+		notes, runErr := run(runCtx)
 		job.mu.Lock()
 		defer job.mu.Unlock()
 		now := time.Now()
@@ -112,9 +121,14 @@ func (h *ScoopHandler) startJob(
 		if runErr != nil {
 			job.Status = "failed"
 			job.Error = runErr.Error()
+			var partial *scoop.PartialInstallError
+			if errors.As(runErr, &partial) {
+				job.Partial = true
+			}
 			return
 		}
 		job.Status = "succeeded"
+		job.Notes = notes
 	}()
 	return jobID, nil
 }
@@ -139,9 +153,9 @@ func (h *ScoopHandler) Bootstrap(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	jobID, err := h.startJob(r.Context(), "bootstrap", "", "", nil, func(ctx context.Context) error {
+	jobID, err := h.startJob(r.Context(), "bootstrap", "", "", nil, func(ctx context.Context) ([]string, error) {
 		_, err := service.EnsureBootstrap(ctx)
-		return err
+		return nil, err
 	})
 	if err != nil {
 		writeScoopError(w, err)
@@ -230,9 +244,9 @@ func (h *ScoopHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Bucket:        body.Bucket,
 		ConfirmScript: true,
 	}
-	jobID, err := h.startJob(r.Context(), "install", body.App, body.Version, &preview, func(ctx context.Context) error {
-		_, err := service.Install(ctx, request)
-		return err
+	jobID, err := h.startJob(r.Context(), "install", body.App, body.Version, &preview, func(ctx context.Context) ([]string, error) {
+		install, err := service.Install(ctx, request)
+		return install.Notes, err
 	})
 	if err != nil {
 		writeScoopError(w, err)
@@ -275,9 +289,9 @@ func (h *ScoopHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := r.PathValue("app")
-	jobID, err := h.startJob(r.Context(), "update", app, "", nil, func(ctx context.Context) error {
-		_, err := service.Update(ctx, app)
-		return err
+	jobID, err := h.startJob(r.Context(), "update", app, "", nil, func(ctx context.Context) ([]string, error) {
+		install, err := service.Update(ctx, app)
+		return install.Notes, err
 	})
 	if err != nil {
 		writeScoopError(w, err)
@@ -381,6 +395,22 @@ func (h *ScoopHandler) Prune(w http.ResponseWriter, r *http.Request) {
 		"cache_bytes": total,
 		"candidates":  candidates,
 	})
+}
+
+// Rescan 以磁盘为准重建 runtime_installs，用于安装后登记失败的自愈。
+func (h *ScoopHandler) Rescan(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		scoopUnavailable(w)
+		return
+	}
+	results, err := service.SyncAll(r.Context())
+	if err != nil {
+		writeScoopError(w, err)
+		return
+	}
+	writeAuditEvent(r.Context(), "scoop", "scoop.rescan", "", map[string]any{"count": len(results)})
+	writeJSON(w, http.StatusOK, map[string]any{"items": results})
 }
 
 func (h *ScoopHandler) Job(w http.ResponseWriter, r *http.Request) {

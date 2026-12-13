@@ -2,7 +2,9 @@ package scoop
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -143,8 +145,9 @@ func (s *Service) Install(ctx context.Context, req InstallRequest) (runtimepkg.I
 	}
 	install, err := s.syncInstalled(ctx, preview, req.Version)
 	if err != nil {
-		return runtimepkg.Install{}, err
+		return runtimepkg.Install{}, &PartialInstallError{App: preview.App, Version: req.Version, Err: err}
 	}
+	install.Notes = append(install.Notes, s.persistNotes(preview.App)...)
 	if !s.Config.DisableCompact {
 		s.compactAsync(install.RootPath)
 	}
@@ -328,10 +331,82 @@ func (s *Service) Update(ctx context.Context, app string) (runtimepkg.Install, e
 	}
 	install, err := s.syncInstalled(ctx, preview, "")
 	if err != nil {
-		return runtimepkg.Install{}, err
+		return runtimepkg.Install{}, &PartialInstallError{App: preview.App, Version: preview.Version, Err: err}
 	}
+	install.Notes = append(install.Notes, s.persistNotes(preview.App)...)
 	s.compactAsync(install.RootPath)
 	return install, nil
+}
+
+// SyncResult 是 SyncAll 对单个磁盘应用的重建结果。
+type SyncResult struct {
+	App     string `json:"app"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Error   string `json:"error,omitempty"`
+}
+
+// SyncAll 以磁盘为准，把 apps\<app>\<version> 重新写回 runtime_installs。
+// 用于安装后登记失败（PartialInstallError）或数据库丢行后的自愈；
+// 只重建登记，不安装、不删除任何文件。
+func (s *Service) SyncAll(ctx context.Context) ([]SyncResult, error) {
+	if s.Runtime == nil {
+		return nil, ErrNoStore
+	}
+	release, ok := s.Locks.TryLock(globalLockKey)
+	if !ok {
+		return nil, fmt.Errorf("%w: 另一个 scoop 操作正在进行", ErrLocked)
+	}
+	defer release()
+
+	apps, err := s.Apps(ctx)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	results := make([]SyncResult, 0, len(apps))
+	for _, app := range apps {
+		result := SyncResult{App: app.Name, Version: app.Version, Status: "synced"}
+		preview, previewErr := s.Preview(ctx, app.Name, app.Version, "")
+		if previewErr != nil {
+			// bucket 可能已升级或移除；仍按磁盘 manifest 重建最小登记，
+			// 至少让绑定/策略能看到这个安装。
+			preview = Preview{App: app.Name, Version: app.Version}
+		}
+		if _, syncErr := s.syncInstalled(ctx, preview, app.Version); syncErr != nil {
+			result.Status = "failed"
+			result.Error = syncErr.Error()
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
+
+// persistNotes 检查 app 的共享 persist 目录，非空时返回安装后的显式告警。
+// persist 不属于任何 workspace，多个项目会互相覆盖配置，因此不能静默通过。
+func (s *Service) persistNotes(app string) []string {
+	files, bytes := dirStats(filepath.Join(s.Config.Root(), "persist", app))
+	if files == 0 {
+		return nil
+	}
+	return []string{fmt.Sprintf(
+		"persist 目录非空（%d 个文件 / %s）：该 app 的配置与全部 workspace 共享，需要按 workspace 隔离时请改用项目内配置或环境变量注入。",
+		files, formatSize(bytes))}
+}
+
+func formatSize(bytes int64) string {
+	const unit = int64(1024)
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := unit, 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
 }
 
 // appVersions 返回 app 需要检查的版本集合；version 为空时合并 DB 记录与磁盘目录。

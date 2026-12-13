@@ -12,6 +12,7 @@ import {
   listScoopBuckets,
   previewScoopInstall,
   pruneScoopCache,
+  rescanScoop,
   searchScoop,
   uninstallScoop,
   updateScoopApp,
@@ -33,6 +34,7 @@ const buckets = ref<ScoopBucket[]>([])
 const loading = ref(false)
 const error = ref('')
 const bootstrapping = ref(false)
+const rescanning = ref(false)
 
 const searchQuery = ref('')
 const searchResults = ref<ScoopApp[]>([])
@@ -81,6 +83,17 @@ const cacheUsage = computed(() => {
   return `${formatBytes(status.value.cache_bytes)} / ${formatBytes(status.value.cache_limit_bytes)}`
 })
 
+const sandboxWarning = computed(
+  () =>
+    (status.value?.notes ?? []).find(
+      (note) => note.includes('low_il') || note.includes('sandbox=medium'),
+    ) ?? '',
+)
+
+const otherNotes = computed(() =>
+  (status.value?.notes ?? []).filter((note) => note !== sandboxWarning.value),
+)
+
 async function load() {
   loading.value = true
   error.value = ''
@@ -110,6 +123,21 @@ async function bootstrap() {
     message.error(serverErrorMessage(err, t('admin.scoop.action_failed')))
   } finally {
     bootstrapping.value = false
+  }
+}
+
+async function rescanApps() {
+  rescanning.value = true
+  try {
+    const result = await rescanScoop()
+    const synced = (result.items ?? []).filter((item) => item.status === 'synced').length
+    message.success(t('admin.scoop.scan_register_done', { count: synced }))
+    jobOpen.value = false
+    await load()
+  } catch (err) {
+    message.error(serverErrorMessage(err, t('admin.scoop.action_failed')))
+  } finally {
+    rescanning.value = false
   }
 }
 
@@ -372,12 +400,19 @@ onBeforeUnmount(() => {
           {{ status?.bootstrapped ? t('admin.scoop.rebootstrap') : t('admin.scoop.bootstrap') }}
         </a-button>
       </a-space>
+      <a-alert
+        v-if="sandboxWarning"
+        type="warning"
+        show-icon
+        class="block sandbox-warning"
+        :message="sandboxWarning"
+      />
       <ul
-        v-if="status?.notes?.length"
+        v-if="otherNotes.length"
         class="notes"
       >
         <li
-          v-for="note in status.notes"
+          v-for="note in otherNotes"
           :key="note"
         >
           {{ note }}
@@ -391,6 +426,15 @@ onBeforeUnmount(() => {
           key="installed"
           :tab="t('admin.scoop.tab_installed')"
         >
+          <a-space class="block">
+            <a-button
+              size="small"
+              :loading="rescanning"
+              @click="rescanApps"
+            >
+              {{ t('admin.scoop.scan_register') }}
+            </a-button>
+          </a-space>
           <a-table
             v-if="apps.length"
             size="small"
@@ -657,6 +701,37 @@ onBeforeUnmount(() => {
           {{ job.error }}
         </a-descriptions-item>
       </a-descriptions>
+      <a-alert
+        v-if="job?.partial"
+        type="error"
+        show-icon
+        class="block"
+        :message="t('admin.scoop.job_partial')"
+      />
+      <a-button
+        v-if="job?.partial"
+        size="small"
+        :loading="rescanning"
+        class="block"
+        @click="rescanApps"
+      >
+        {{ t('admin.scoop.scan_register') }}
+      </a-button>
+      <a-alert
+        v-if="job?.notes?.length"
+        type="warning"
+        show-icon
+        class="block"
+      >
+        <template #message>
+          <div
+            v-for="note in job.notes"
+            :key="note"
+          >
+            {{ note }}
+          </div>
+        </template>
+      </a-alert>
     </a-modal>
   </AdminPage>
 </template>

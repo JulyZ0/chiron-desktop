@@ -73,6 +73,18 @@ go run ./cmd/chiron-check doclinks
 | `CHIRON_ALLOW_PY_LAUNCHER=0` | 禁止回退 Python 引导器（缺省允许，回退会打 WARN） |
 | `CHIRON_ALLOW_SCHEMA_DRIFT` | 诊断用：schema 不匹配时仍启动 |
 
+## Scoop 应用的已知限制
+
+内置 Scoop 把应用装在 `<dataDir>\scoop`：运行时只读共享、包按 workspace 隔离，但以下边界无法消除：
+
+1. 安装脚本（`installer.script`）在本机以当前用户权限执行，来源限于白名单 bucket 的固定 commit。
+   我们提供 manifest 预览、显式确认与审计，但 `low_il` 沙箱尚未启用：`/v1/system/scoop/status`
+   会持续报告 `sandbox=medium`，管理页状态条也会显示黄色警告。
+2. 写注册表或注册 Windows 服务的应用不支持“仅影子模式可见”。
+3. GUI 应用不受 PATH 隔离影响，按用户全局安装对待。
+4. `persist\<app>` 是所有 workspace 共享的目录；安装后发现已有数据会显式告警，需要隔离的应用应改用项目内配置或环境变量注入。
+5. 离线安装需预置 `SCOOP_CACHE` 或配置内网 bucket 镜像；版本可复现依赖 bucket commit pin。
+
 ## 架构一览
 
 ```

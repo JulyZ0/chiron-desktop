@@ -289,6 +289,42 @@ func TestUninstallRejectsVenvReference(t *testing.T) {
 	}
 }
 
+func TestPartialInstallError(t *testing.T) {
+	base := errors.New("db down")
+	err := &PartialInstallError{App: "demo", Version: "1.2.3", Err: base}
+	text := err.Error()
+	for _, want := range []string{"demo@1.2.3", "已安装到磁盘", "扫描磁盘重建登记", "db down"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("PartialInstallError 缺少 %q：%s", want, text)
+		}
+	}
+	if !errors.Is(err, base) {
+		t.Fatal("PartialInstallError 应保留底层错误")
+	}
+}
+
+func TestPersistNotes(t *testing.T) {
+	cfg := Config{DataDir: t.TempDir()}
+	service := NewService(cfg, nil, nil, nil)
+	if notes := service.persistNotes("demo"); len(notes) != 0 {
+		t.Fatalf("空 persist 不应告警：%v", notes)
+	}
+	persistDir := filepath.Join(cfg.Root(), "persist", "demo")
+	if err := os.MkdirAll(persistDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(persistDir, "config.json"), []byte("12345"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	notes := service.persistNotes("demo")
+	if len(notes) != 1 {
+		t.Fatalf("notes=%v, want 1", notes)
+	}
+	if !strings.Contains(notes[0], "persist 目录非空") || !strings.Contains(notes[0], "1 个文件") {
+		t.Fatalf("告警文案缺少文件统计：%s", notes[0])
+	}
+}
+
 func TestStatusReportsMissingVendor(t *testing.T) {
 	t.Setenv("CHIRON_SCOOP_VENDOR", "")
 	service := NewService(Config{DataDir: t.TempDir()}, nil, nil, nil)

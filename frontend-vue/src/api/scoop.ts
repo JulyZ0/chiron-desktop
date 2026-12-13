@@ -79,6 +79,8 @@ export interface ScoopJob {
   version: string
   status: 'running' | 'succeeded' | 'failed'
   error?: string
+  partial?: boolean
+  notes?: string[]
   preview?: ScoopPreview
   started_at: string
   finished_at?: string
@@ -180,4 +182,16 @@ export async function pruneScoopCache(
 export async function getScoopJob(id: string): Promise<ScoopJob> {
   const resp = await api.get(`/v1/system/scoop/jobs/${encodeURIComponent(id)}`)
   return unwrap<{ job: ScoopJob }>(resp.data).job
+}
+
+export interface ScoopRescanItem {
+  app: string
+  version: string
+  status: string
+  error?: string
+}
+
+export async function rescanScoop(): Promise<{ items: ScoopRescanItem[] }> {
+  const resp = await api.post('/v1/system/scoop/rescan')
+  return unwrap<{ items: ScoopRescanItem[] }>(resp.data)
 }

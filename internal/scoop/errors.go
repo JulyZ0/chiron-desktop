@@ -71,3 +71,23 @@ func (e *InUseError) Error() string {
 }
 
 func (e *InUseError) Unwrap() error { return ErrInUse }
+
+// PartialInstallError 表示 scoop 已把应用装到磁盘，但登记 runtime_installs
+// 失败（例如数据库暂时不可用）。磁盘状态仍能被 Apps() 扫描到，可通过
+// Service.SyncAll 重建登记，因此不能把它当成普通安装失败丢掉上下文。
+type PartialInstallError struct {
+	App     string
+	Version string
+	Err     error
+}
+
+func (e *PartialInstallError) Error() string {
+	target := e.App
+	if e.Version != "" {
+		target += "@" + e.Version
+	}
+	return fmt.Sprintf("%s: %s 已安装到磁盘，但未登记到运行时表：%v；请在 Scoop 管理页点「扫描磁盘重建登记」修复",
+		ErrInstallFailed, target, e.Err)
+}
+
+func (e *PartialInstallError) Unwrap() error { return e.Err }
