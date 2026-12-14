@@ -15,11 +15,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 )
 
 const (
 	// USER_DATA_DIR_NAME 对应 shared.cjs:3。
-	userDataDirName = "gh_JulyZ0_chiron"
+	userDataDirName = brand.PlatformUserDataDirName
 
 	envUserData       = "CHIRON_DESKTOP_USER_DATA"
 	envUserDataDirNam = "CHIRON_DESKTOP_USER_DATA_DIR_NAME"

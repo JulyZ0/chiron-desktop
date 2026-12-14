@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"golang.org/x/net/html"
 )
 
@@ -36,7 +37,7 @@ const (
 )
 
 // DuckDuckGoHTMLURL 是搜索入口（测试可覆盖）。
-var DuckDuckGoHTMLURL = "https://html.duckduckgo.com/html/"
+var DuckDuckGoHTMLURL = endpoints.DuckDuckGoHTML
 
 // webSearch 执行搜索：优先管理员配置的 SearXNG，失败回退 DuckDuckGo HTML。
 func (e *Executor) webSearch(query string, maxResults int) (map[string]any, error) {

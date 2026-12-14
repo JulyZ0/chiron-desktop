@@ -37,6 +37,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/secure"
 	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
@@ -51,7 +52,7 @@ const (
 
 	// userDataDirName 对应 shared.cjs:3；与 2c 的 secure/datadir.go 同源。
 	// 这里按 config.cjs 的口径独立解析，避免跨组 import。
-	userDataDirName = "gh_JulyZ0_chiron"
+	userDataDirName = brand.PlatformUserDataDirName
 
 	envUserData        = "CHIRON_DESKTOP_USER_DATA"
 	envUserDataDirName = "CHIRON_DESKTOP_USER_DATA_DIR_NAME"

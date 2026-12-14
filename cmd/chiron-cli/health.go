@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/spf13/cobra"
 )
 
@@ -19,7 +20,7 @@ var healthAddr string
 var healthServices []string
 
 func init() {
-	healthCmd.Flags().StringVarP(&healthAddr, "addr", "a", "http://localhost:8080", "Service address")
+	healthCmd.Flags().StringVarP(&healthAddr, "addr", "a", netcfg.LocalhostURL(netcfg.StandaloneGatewayPort), "Service address")
 	healthCmd.Flags().StringSliceVarP(&healthServices, "services", "s", []string{}, "Specific services to check (comma-separated)")
 }
 

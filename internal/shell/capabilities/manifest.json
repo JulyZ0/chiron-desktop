@@ -9,20 +9,32 @@
     },
     {
       "name": "cua-driver",
-      "version": "0.34.1",
+      "version": "latest",
       "bundled": true,
       "binary": "bin/cua-driver.exe",
-      "hint": "桌面自动化驱动（resources/bin/cua-driver.exe）。未随包分发时相关工具会返回结构化失败，而不是静默不可用。"
+      "release": {
+        "repo": "JulyZ0/chiron-desktop",
+        "asset": "cua-driver-{os}-{arch}.zip"
+      },
+      "hint": "桌面自动化驱动。优先使用随包内置的 resources/bin/cua-driver.exe；也可以在「能力与依赖」里从最新稳定版安装。"
     },
     {
       "name": "chromium",
-      "version": "playwright-1.49.0",
-      "hint": "浏览器工具需要内置 Chromium：它同时是隔离与禁网的执行体，外部浏览器不受本应用控制，因此不支持。可在「能力与依赖」里导入离线包，或把离线包放到数据目录后导入。"
+      "version": "latest",
+      "release": {
+        "repo": "JulyZ0/chiron-desktop",
+        "asset": "chromium-{os}-{arch}.zip"
+      },
+      "hint": "浏览器工具需要内置 Chromium（隔离与禁网依赖它）。从最新稳定版 release 附件安装，或导入离线包。"
     },
     {
       "name": "pageindex-service",
-      "version": "0.1.0",
-      "hint": "知识库检索服务不随安装包分发（打包契约禁止，见 packaging_contract_test）。两条受支持的路：① 配置外部 pageindex 服务地址；② 自备 pageindex-service 源码目录，设置 CHIRON_PAGEINDEX_SERVICE_DIR 后由「知识库」页一键启动本地服务。"
+      "version": "latest",
+      "release": {
+        "repo": "JulyZ0/chiron-desktop",
+        "asset": "pageindex-service-{os}-{arch}.zip"
+      },
+      "hint": "本地知识库检索服务（含 Python runtime）。官方同时提供云 API（pageindex.ai，PAGEINDEX_API_KEY）：配置云端地址即可跳过本地安装。"
     }
   ]
 }

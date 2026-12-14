@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"io"
 	"net/http"
 	"net/url"
@@ -33,7 +34,7 @@ type RemoteIndexConfig struct {
 
 func (c RemoteIndexConfig) withDefaults() RemoteIndexConfig {
 	if strings.TrimSpace(c.BaseURL) == "" {
-		c.BaseURL = "https://api.github.com"
+		c.BaseURL = endpoints.GitHubAPI
 	}
 	c.BaseURL = strings.TrimRight(c.BaseURL, "/")
 	if c.TTL <= 0 {

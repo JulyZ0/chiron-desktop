@@ -31,9 +31,9 @@ func TestServiceListReportsEveryCapability(t *testing.T) {
 	if !byName["ripgrep"].Bundled {
 		t.Fatal("ripgrep 应标记为内置")
 	}
-	// 未给下载源的项应如实报告为不可安装。
-	if byName["chromium"].Installable {
-		t.Fatal("没有下载源时不该报告为可安装")
+	// 未给下载源但配了 release 源的项应当是"可安装"——地址在安装时才解析。
+	if !byName["chromium"].Installable {
+		t.Fatal("配了 release 源时应报告为可安装")
 	}
 }
 

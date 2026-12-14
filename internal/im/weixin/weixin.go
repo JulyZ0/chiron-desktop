@@ -19,18 +19,21 @@ import (
 	"sync"
 	"time"
 
+	imconfig "github.com/JulyZ0/chiron-desktop/internal/config/im"
 	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 	"github.com/JulyZ0/chiron-desktop/internal/im/config"
 )
 
+// 基址来自 internal/config/im（可用 CHIRON_IM_WEIXIN_API 覆盖），路径留在这里。
+var defaultWeixinAPI = imconfig.Current.WeixinAPI
+
 const (
-	defaultWeixinAPI = "https://ilinkai.weixin.qq.com"
-	getUpdatesPath   = "/ilink/bot/getupdates"
-	sendMessagePath  = "/ilink/bot/sendmessage"
-	sendTypingPath   = "/ilink/bot/sendtyping"
-	uploadMediaPath  = "/ilink/bot/getuploadurl"
-	getBotQRPath     = "/ilink/bot/get_bot_qrcode"
-	getQRStatusPath  = "/ilink/bot/get_qrcode_status"
+	getUpdatesPath  = "/ilink/bot/getupdates"
+	sendMessagePath = "/ilink/bot/sendmessage"
+	sendTypingPath  = "/ilink/bot/sendtyping"
+	uploadMediaPath = "/ilink/bot/getuploadurl"
+	getBotQRPath    = "/ilink/bot/get_bot_qrcode"
+	getQRStatusPath = "/ilink/bot/get_qrcode_status"
 
 	ilinkAppID          = "bot"
 	ilinkClientVersion  = (2 << 16) | (2 << 8)

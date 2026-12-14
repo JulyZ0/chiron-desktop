@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"github.com/JulyZ0/chiron-desktop/internal/gateway"
 )
 
@@ -52,7 +53,7 @@ func NewResponsesProvider(config ResponsesConfig) *ResponsesProvider {
 	}
 	base := trimEndpoint(config.BaseURL)
 	if base == "" {
-		base = "https://api.openai.com/v1"
+		base = endpoints.OpenAIAPI
 	}
 	// 调用方可能把完整端点传进来，去掉尾部路径，后面统一拼 /responses。
 	base = strings.TrimSuffix(base, "/responses")

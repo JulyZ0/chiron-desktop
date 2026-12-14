@@ -3,7 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watchEffect } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ConfigProvider, theme } from 'ant-design-vue'
-import { fetchComponentsHealth, isComponentUp } from './api/systemHealth'
+import { api } from './api'
 import AppLayout from './components/AppLayout.vue'
 import TitleBar from './components/shell/TitleBar.vue'
 import RouteProgressBar from './components/common/RouteProgressBar.vue'
@@ -16,6 +16,7 @@ import { useThemeStore } from './stores/theme'
 import { useTypographyStore } from './stores/typography'
 import { languageMeta } from './i18n/languages'
 import { desktopHost } from './stores/device'
+import { useAuthStore } from './stores/auth'
 import { requestQuickAsk, submitQuickAskText } from './utils/quickAsk'
 
 const route = useRoute()
@@ -73,12 +74,37 @@ function markBackendReady(): void {
   window.dispatchEvent(new CustomEvent('chiron:backend-ready'))
 }
 
+// AUTH_SETTLE_MS 是等本地会话建立的上限。
+const AUTH_SETTLE_MS = 8000
+
+// settleLocalAuth 在放行首屏前先把本地会话建好。
+//
+// 为什么必要（实测日志）：首屏各面板会并发拉数据，如果它们在鉴权引导完成前发出，
+// 拿到的是 401 且不会自己重发——表现为会话/项目列表与健康面板一直为空。
+// 把顺序钉死：token 就绪后才让视图挂载。
+async function settleLocalAuth(): Promise<void> {
+  if (!desktopHost()) return
+  try {
+    await Promise.race([
+      useAuthStore().ensureLocalSession(),
+      new Promise(resolve => setTimeout(resolve, AUTH_SETTLE_MS)),
+    ])
+  } catch {
+    // 建不起来也要放行：让用户看到真实的登录/错误提示，而不是卡在启动页。
+  }
+}
+
 async function pollBackend(): Promise<void> {
-  // fetchComponentsHealth 现在只在拿到**真实组件数据**时返回非 null
-  // （错误体会被拒掉），所以这里的判据是可信的；仍然要求 postgres 真的可用，
-  // 否则进去也是空列表。12 秒上限兜底，不会无限挡着。
-  const health = await fetchComponentsHealth().catch(() => null)
-  if (health && isComponentUp(health.postgres)) {
+  // 用**公开**的 /health 判就绪，不要用 /v1/*：后者需要 Bearer，
+  // 而这个闸门跑在页面挂载最早时刻——那时本地会话 token 可能还没建立。
+  // 早先这里探测 /v1/system/components，会在鉴权就绪前打一批 401，
+  // 结果把后续所有请求带进失败态（会话/项目列表与健康面板一起变空）。
+  const ready = await api
+    .get('/health', { timeout: 4000 })
+    .then(response => response.status === 200)
+    .catch(() => false)
+  if (ready) {
+    await settleLocalAuth()
     markBackendReady()
     return
   }

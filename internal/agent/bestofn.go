@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"strings"
 )
 
@@ -22,7 +23,6 @@ const (
 	// JudgeMaxTokens 是判分的输出上限。
 	//
 	// 1200：比默认 800 多——判分要给理由，比单纯分类话多。
-	JudgeMaxTokens = 1200
 	// JudgeRationaleChars 是判分理由的截断长度。
 	JudgeRationaleChars = 600
 	// JudgeTaskChars 是任务描述的截断长度。
@@ -30,6 +30,9 @@ const (
 	// JudgeCriteriaChars 是评判标准的截断长度。
 	JudgeCriteriaChars = 1500
 )
+
+// JudgeMaxTokens 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var JudgeMaxTokens = limits.Current.JudgeMaxTokens
 
 // DefaultJudgeCriteria 是默认的评判标准。
 //

@@ -1,0 +1,51 @@
+# Chiron OAuth / OIDC provider profile（数据文件）
+#
+# 每个第三方登录方一段 [profiles.<id>]。增删改只需编辑本文件，不需要改 Go 代码。
+# 字段含义见 internal/config/oauth/oauth.go。
+#
+# protocol 只能是 oidc 或 oauth2。
+# oidc 至少要给 issuer（端点由发现文档给出）；oauth2 至少要给 auth_url 与 token_url。
+
+[profiles.google]
+protocol = "oidc"
+issuer = "https://accounts.google.com"
+scopes = ["openid", "email", "profile"]
+
+[profiles.github]
+protocol = "oauth2"
+auth_url = "https://github.com/login/oauth/authorize"
+token_url = "https://github.com/login/oauth/access_token"
+userinfo_url = "https://api.github.com/user"
+scopes = ["read:user", "user:email"]
+
+[profiles.wechat]
+protocol = "oauth2"
+auth_url = "https://open.weixin.qq.com/connect/qrconnect"
+token_url = "https://api.weixin.qq.com/sns/oauth2/access_token"
+userinfo_url = "https://api.weixin.qq.com/sns/userinfo"
+scopes = ["snsapi_login"]
+
+[profiles.dingtalk]
+protocol = "oauth2"
+auth_url = "https://login.dingtalk.com/oauth2/auth"
+token_url = "https://api.dingtalk.com/v1.0/oauth2/userAccessToken"
+userinfo_url = "https://api.dingtalk.com/contact/users/me"
+scopes = ["openid"]
+
+[profiles.feishu]
+protocol = "oauth2"
+auth_url = "https://passport.feishu.cn/suite/passport/oauth/v2/authorize"
+token_url = "https://passport.feishu.cn/suite/passport/oauth/v2/token"
+userinfo_url = "https://passport.feishu.cn/suite/passport/oauth/v2/userinfo"
+scopes = ["user_info"]
+
+[profiles.qq]
+protocol = "oauth2"
+auth_url = "https://graph.qq.com/oauth2.0/authorize"
+token_url = "https://graph.qq.com/oauth2.0/token"
+userinfo_url = "https://graph.qq.com/user/get_user_info"
+scopes = ["get_user_info"]
+
+[profiles.custom]
+protocol = "oidc"
+scopes = ["openid", "email", "profile"]

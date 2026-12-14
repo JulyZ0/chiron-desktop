@@ -1,0 +1,124 @@
+# Chiron 配置文件（可选）
+#
+# 查找顺序（先找到先用）：
+#   1. 环境变量 CHIRON_CONFIG 指定的路径
+#   2. <用户数据目录>/config.toml   （Windows 默认 %APPDATA%\Chiron\config.toml）
+#   3. <应用安装目录>/config.toml
+#
+# 优先级：内置默认 < 本文件 < 环境变量 < 调用方显式传参
+#
+# 说明：本文件只是覆盖面最大的可选入口。**不改这里也能正常使用**，
+# 所有项都有合理默认值。解析器是仓库内的 TOML 子集实现（见 internal/config/toml），
+# 支持：注释、[表]、key = 字符串/整数/浮点/布尔/数组。
+# 不支持多行字符串、日期、内联表、数组表——遇到会明确报错，不会静默忽略。
+
+[paths]
+# 用户数据根目录。改它会重算下面所有派生路径（local / logs / workspaces / uploads / capabilities）。
+# user_data_dir = "D:/ChironData"
+
+# 日志目录（默认 <用户数据目录>/logs）
+# log_dir = "D:/ChironLogs"
+
+# 可选能力安装根（默认 <用户数据目录>/local/capabilities）
+# capabilities_dir = "D:/ChironCaps"
+
+# 工作区根（默认 <用户数据目录>/workspaces）
+# workspaces_dir = "D:/ChironWork"
+
+# 上传落盘目录（默认 <用户数据目录>/uploads）
+# uploads_dir = "D:/ChironUploads"
+
+[net]
+# 网关监听地址。默认回环 127.0.0.1：只对本机可见。
+# gateway = "127.0.0.1"
+
+# 网关首选端口。固定端口让远程连接地址保持稳定；
+# 被占用时会顺序顺延（跨度见 port_span），顺延事实会写进 startup.log。
+preferred_port = 18600
+
+# 首选端口被占用时的顺延跨度。
+port_span = 20
+
+# 等 PostgreSQL 可连接的上限（秒）。超过即失败，不会无限等待。
+pg_ready_timeout_seconds = 60
+
+# 等 Redis 就绪的上限（秒）。
+redis_ready_timeout_seconds = 30
+
+# 单次探测/健康检查超时（秒）。
+probe_timeout_seconds = 3
+
+# ── 运行限额 ────────────────────────────────────────────────────────────────
+# 这些是**策略参数**（可以按机器/用途调整），不是算法内部约束。
+# 未写的项一律使用内置默认值，默认值与治理前完全一致。
+# 环境变量优先于本文件：CHIRON_LIMIT_* 见 internal/config/limits。
+
+# ── 外部服务基址与环境（说明） ───────────────────────────────────────────────
+# 下面这些项**只通过环境变量配置**，没有对应的 TOML 分组。
+# 理由：它们是"部署环境"的属性（镜像、代理、内网网关），通常由 CI/容器编排统一注入，
+# 而不是某一台机器的偏好设置。
+#
+# GitHub / 下载源（internal/config/endpoints）：
+#   CHIRON_GITHUB_API              默认 https://api.github.com
+#   CHIRON_RELEASE_DOWNLOAD_BASE   默认 https://github.com/<owner>/<name>/releases/download
+#
+# 企业 IM 基址（internal/config/im）：
+#   CHIRON_IM_DINGTALK_API         默认 https://api.dingtalk.com
+#   CHIRON_IM_DINGTALK_OAPI        默认 https://oapi.dingtalk.com
+#   CHIRON_IM_QQ_API               默认 https://api.sgroup.qq.com
+#   CHIRON_IM_QQ_SANDBOX           默认 https://sandbox.api.sgroup.qq.com
+#   CHIRON_IM_QQ_TOKEN             默认 https://bots.qq.com
+#   CHIRON_IM_WEIXIN_API           默认 https://ilinkai.weixin.qq.com
+#
+# 运行限额的额外覆盖（internal/config/limits，优先级高于 [limits]/[checkpoint]）：
+#   CHIRON_LIMIT_MAX_CONTEXT_TOKENS      CHIRON_LIMIT_OUTPUT_RESERVE_TOKENS
+#   CHIRON_LIMIT_MAX_MESSAGES            CHIRON_LIMIT_TOOL_RESULT_MAX_CHARS
+#   CHIRON_LIMIT_RESULT_BUDGET_CHARS     CHIRON_LIMIT_JUDGE_MAX_TOKENS
+#   CHIRON_LIMIT_BOUNDED_MAX_TOKENS      CHIRON_CHECKPOINT_RETENTION_DAYS
+#   CHIRON_CHECKPOINT_GC_PLANNED_MAX     CHIRON_CHECKPOINT_INGEST_UNTRACKED_MAX
+#
+# 桌面壳与配置文件位置（cmd/chiron-desktop / internal/config）：
+#   CHIRON_DESKTOP_API_URL   覆盖注入给前端的网关地址（默认取实际监听端口）
+#   CHIRON_DESKTOP_MODE      覆盖运行模式（默认 local）
+#   CHIRON_CONFIG            指定本文件的绝对路径
+#   CHIRON_USER_DATA_DIR     覆盖用户数据根目录
+#   CHIRON_LOCAL_PORT        覆盖网关首选端口
+#   CHIRON_GATEWAY_HOST      覆盖网关监听地址
+
+[limits]
+# 上下文预算（token）。
+max_context_tokens = 8192
+
+# 为输出预留的最小 token 数。
+output_reserve_min_tokens = 1024
+
+# 单次请求携带的最大消息条数。
+max_messages = 200
+
+# 单条工具结果的字符上限。
+tool_result_max_chars = 16000
+
+# 结果摘要的默认预算字符数。
+result_default_budget_chars = 3000
+
+# 评审模型的输出上限（token）。
+judge_max_tokens = 1200
+
+# 受限模型的默认输出上限（token）。
+bounded_default_max_tokens = 800
+
+# ── 检查点保留策略 ──────────────────────────────────────────────────────────
+# 环境变量：CHIRON_CHECKPOINT_RETENTION_DAYS / _GC_PLANNED_MAX / _INGEST_UNTRACKED_MAX
+
+[checkpoint]
+# 检查点保留天数。
+max_retention_days = 3650
+
+# 无引用多久才可回收（秒）。
+min_unreferenced_age_seconds = 3600
+
+# 单轮 GC 计划删除的上限。
+gc_planned_max = 200
+
+# 单次纳入未跟踪文件的上限。
+ingest_untracked_max = 5000

@@ -3,6 +3,8 @@ package stack
 import (
 	"fmt"
 	"net"
+
+	"github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 )
 
 // DefaultPreferredBasePort 是本地栈的首选基端口。
@@ -10,7 +12,7 @@ import (
 // 固定端口的目的是让「远程服务地址」长期有效：早先每次都从系统临时端口取号
 // （PickFreePort 甚至先绑后关再交号），于是每次启动端口都变，远程连接必须
 // 反复改地址（实测反馈 #2）。
-const DefaultPreferredBasePort = 18600
+const DefaultPreferredBasePort = netcfg.DefaultPreferredPort
 
 // ReserveListener 在首选端口上**真正绑定并持有**监听器。
 //

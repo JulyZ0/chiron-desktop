@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"io"
 	"log"
 	"net/http"
@@ -590,7 +591,7 @@ func (c *conn) dispatch(ctx context.Context, raw []byte) {
 func main() {
 	gateway := os.Getenv("CHIRON_GATEWAY_URL")
 	if gateway == "" {
-		gateway = "http://127.0.0.1:8080"
+		gateway = netcfg.LocalURL(netcfg.StandaloneGatewayPort)
 	}
 	token := strings.TrimSpace(os.Getenv("CHIRON_ACP_TOKEN"))
 

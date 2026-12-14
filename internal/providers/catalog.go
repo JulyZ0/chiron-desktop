@@ -3,6 +3,8 @@ package providers
 import (
 	"os"
 	"strings"
+
+	configproviders "github.com/JulyZ0/chiron-desktop/internal/config/providers"
 )
 
 // Preset 是一个 provider 的预设配置。
@@ -31,123 +33,35 @@ type Preset struct {
 //
 // 远端配置（settings.llm_provider_catalog）优先，这份是兜底：
 // 远端没下发某个 provider 时仍能工作。
-var FallbackCatalog = []Preset{
-	{ID: "openai", Label: "OpenAI", Kind: "openai", BaseURL: "https://api.openai.com/v1",
-		APIKeyEnv: "OPENAI_API_KEY", ModelPrefixes: []string{"gpt", "o1", "o3", "o4", "davinci", "text-embedding"},
-		Cost: 5.0, Quality: 0.90, RequiresKey: true, ModelDiscovery: true},
+// FallbackCatalog 是内置的 provider 预置目录，来自**唯一数据源**
+// internal/config/providers/providers.toml（与 internal/api 共用同一份）。
+//
+// 迁移说明：此前这里是约 280 行 Go 字面量，与 internal/api 的同名目录各写一遍；
+// 改一处不改另一处就会分叉。现在两边都读数据文件，新增/修改 provider 不再改 Go。
+var FallbackCatalog = mustLoadCatalog()
 
-	{ID: "anthropic", Label: "Anthropic Claude", Kind: "anthropic", BaseURL: "https://api.anthropic.com",
-		APIKeyEnv: "ANTHROPIC_API_KEY", ModelPrefixes: []string{"claude"},
-		Cost: 3.0, Quality: 0.95, RequiresKey: true, ModelDiscovery: false},
-
-	{ID: "google", Label: "Google Gemini", Kind: "openai",
-		BaseURL:   "https://generativelanguage.googleapis.com/v1beta/openai",
-		APIKeyEnv: "GEMINI_API_KEY", ModelPrefixes: []string{"gemini", "gemma"},
-		Cost: 1.5, Quality: 0.90, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "xai", Label: "xAI Grok", Kind: "openai", BaseURL: "https://api.x.ai/v1",
-		APIKeyEnv: "XAI_API_KEY", ModelPrefixes: []string{"grok"},
-		Cost: 3.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "groq", Label: "Groq", Kind: "openai", BaseURL: "https://api.groq.com/openai/v1",
-		APIKeyEnv: "GROQ_API_KEY", ModelPrefixes: []string{"llama", "mixtral", "gemma", "whisper"},
-		Cost: 0.6, Quality: 0.82, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "mistral", Label: "Mistral AI", Kind: "openai", BaseURL: "https://api.mistral.ai/v1",
-		APIKeyEnv: "MISTRAL_API_KEY", ModelPrefixes: []string{"mistral", "codestral", "ministral", "pixtral"},
-		Cost: 1.0, Quality: 0.84, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "together", Label: "Together AI", Kind: "openai", BaseURL: "https://api.together.xyz/v1",
-		APIKeyEnv: "TOGETHER_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.9, Quality: 0.82, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "deepseek", Label: "DeepSeek", Kind: "openai", BaseURL: "https://api.deepseek.com",
-		APIKeyEnv: "DEEPSEEK_API_KEY", ModelPrefixes: []string{"deepseek"},
-		Cost: 0.2, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "moonshot", Label: "月之暗面 Kimi", Kind: "openai", BaseURL: "https://api.moonshot.cn/v1",
-		APIKeyEnv: "MOONSHOT_API_KEY", ModelPrefixes: []string{"moonshot", "kimi"},
-		Cost: 1.2, Quality: 0.85, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "zhipu", Label: "智谱 GLM", Kind: "openai", BaseURL: "https://open.bigmodel.cn/api/paas/v4",
-		APIKeyEnv: "ZHIPU_API_KEY", ModelPrefixes: []string{"glm", "chatglm"},
-		Cost: 0.6, Quality: 0.82, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "dashscope", Label: "阿里云通义千问", Kind: "openai",
-		BaseURL:   "https://dashscope.aliyuncs.com/compatible-mode/v1",
-		APIKeyEnv: "DASHSCOPE_API_KEY", ModelPrefixes: []string{"qwen", "qwq", "tongyi"},
-		Cost: 0.8, Quality: 0.84, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "minimax", Label: "MiniMax", Kind: "openai", BaseURL: "https://api.minimax.chat/v1",
-		APIKeyEnv: "MINIMAX_API_KEY", ModelPrefixes: []string{"minimax", "abab"},
-		Cost: 1.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "baichuan", Label: "百川智能", Kind: "openai", BaseURL: "https://api.baichuan-ai.com/v1",
-		APIKeyEnv: "BAICHUAN_API_KEY", ModelPrefixes: []string{"baichuan"},
-		Cost: 0.6, Quality: 0.78, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "hunyuan", Label: "腾讯混元", Kind: "openai",
-		BaseURL:   "https://api.hunyuan.cloud.tencent.com/v1",
-		APIKeyEnv: "HUNYUAN_API_KEY", ModelPrefixes: []string{"hunyuan"},
-		Cost: 0.7, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "stepfun", Label: "阶跃星辰 Step", Kind: "openai", BaseURL: "https://api.stepfun.com/v1",
-		APIKeyEnv: "STEPFUN_API_KEY", ModelPrefixes: []string{"step"},
-		Cost: 0.8, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "openrouter", Label: "OpenRouter", Kind: "openai", BaseURL: "https://openrouter.ai/api/v1",
-		APIKeyEnv: "OPENROUTER_API_KEY", ModelPrefixes: []string{"openrouter/"},
-		Cost: 5.0, Quality: 0.85, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "siliconflow", Label: "硅基流动 SiliconFlow", Kind: "openai",
-		BaseURL:       "https://api.siliconflow.cn/v1",
-		APIKeyEnv:     "SILICONFLOW_API_KEY",
-		ModelPrefixes: []string{"Qwen/", "deepseek-ai/", "THUDM/", "Pro/"},
-		Cost:          0.5, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "oneapi", Label: "One API / New API 自建网关", Kind: "openai", BaseURL: "",
-		APIKeyEnv: "ONEAPI_API_KEY", ModelPrefixes: []string{},
-		Cost: 5.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "opencode", Label: "OpenCode Zen", Kind: "openai",
-		BaseURL:   "https://opencode.ai/zen/v1",
-		APIKeyEnv: "OPENCODE_API_KEY", ModelPrefixes: []string{},
-		Cost: 2.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "opencode-anthropic", Label: "OpenCode Zen（Anthropic 协议）", Kind: "anthropic",
-		BaseURL:   "https://opencode.ai/zen",
-		APIKeyEnv: "OPENCODE_API_KEY", ModelPrefixes: []string{},
-		Cost: 2.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: false},
-
-	{ID: "opencode-go", Label: "OpenCode Go（订阅）", Kind: "openai",
-		BaseURL:   "https://opencode.ai/zen/go/v1",
-		APIKeyEnv: "OPENCODE_GO_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.4, Quality: 0.85, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "opencode-go-anthropic", Label: "OpenCode Go（Anthropic 协议）", Kind: "anthropic",
-		BaseURL:   "https://opencode.ai/zen/go",
-		APIKeyEnv: "OPENCODE_GO_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.4, Quality: 0.85, RequiresKey: true, ModelDiscovery: false},
-
-	{ID: "ollama", Label: "Ollama（本地）", Kind: "openai", BaseURL: "http://localhost:11434/v1",
-		APIKeyEnv: "OLLAMA_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.0, Quality: 0.60, RequiresKey: false, ModelDiscovery: true},
-
-	{ID: "vllm", Label: "vLLM（自托管）", Kind: "openai", BaseURL: "http://localhost:8000/v1",
-		APIKeyEnv: "VLLM_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.0, Quality: 0.62, RequiresKey: false, ModelDiscovery: true},
-
-	{ID: "lmstudio", Label: "LM Studio（本地）", Kind: "openai", BaseURL: "http://localhost:1234/v1",
-		APIKeyEnv: "LMSTUDIO_API_KEY", ModelPrefixes: []string{},
-		Cost: 0.0, Quality: 0.58, RequiresKey: false, ModelDiscovery: true},
-
-	{ID: "custom", Label: "自定义（OpenAI 兼容）", Kind: "openai", BaseURL: "",
-		APIKeyEnv: "CUSTOM_API_KEY", ModelPrefixes: []string{},
-		Cost: 5.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true},
-
-	{ID: "custom-anthropic", Label: "自定义（Anthropic 协议）", Kind: "anthropic", BaseURL: "",
-		APIKeyEnv: "CUSTOM_ANTHROPIC_API_KEY", ModelPrefixes: []string{},
-		Cost: 3.0, Quality: 0.85, RequiresKey: true, ModelDiscovery: false},
+// mustLoadCatalog 把数据文件映射成本包的 Preset（字段是数据文件的子集）。
+func mustLoadCatalog() []Preset {
+	presets, err := configproviders.Load()
+	if err != nil {
+		panic("providers: 加载 provider 目录失败（internal/config/providers/providers.toml）：" + err.Error())
+	}
+	catalog := make([]Preset, 0, len(presets))
+	for _, preset := range presets {
+		catalog = append(catalog, Preset{
+			ID:             preset.ID,
+			Label:          preset.Label,
+			Kind:           preset.Kind,
+			BaseURL:        preset.BaseURL,
+			APIKeyEnv:      preset.APIKeyEnv,
+			ModelPrefixes:  preset.ModelPrefixes,
+			Cost:           preset.Cost,
+			Quality:        preset.Quality,
+			RequiresKey:    preset.RequiresKey,
+			ModelDiscovery: preset.ModelDiscovery,
+		})
+	}
+	return catalog
 }
 
 // CatalogSettings 是 provider 配置的读取来源。

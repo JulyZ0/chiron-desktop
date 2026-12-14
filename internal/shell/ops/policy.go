@@ -12,6 +12,8 @@ package ops
 
 import (
 	"net/url"
+
+	configpolicy "github.com/JulyZ0/chiron-desktop/internal/config/policy"
 	"os"
 	"strings"
 )
@@ -148,27 +150,29 @@ type CaptchaProviderSpec struct {
 }
 
 // CaptchaProviders 对应 CAPTCHA_PROVIDERS。
-var CaptchaProviders = map[string]CaptchaProviderSpec{
-	"turnstile": {
-		Script:  []string{"https://challenges.cloudflare.com"},
-		Frame:   []string{"https://challenges.cloudflare.com"},
-		Connect: []string{"https://challenges.cloudflare.com"},
-	},
-	"recaptcha": {
-		Script:  []string{"https://www.google.com", "https://www.gstatic.com"},
-		Frame:   []string{"https://www.google.com", "https://www.gstatic.com"},
-		Connect: []string{"https://www.google.com", "https://www.gstatic.com"},
-	},
-	"hcaptcha": {
-		Script:  []string{"https://js.hcaptcha.com"},
-		Frame:   []string{"https://js.hcaptcha.com", "https://newassets.hcaptcha.com"},
-		Connect: []string{"https://js.hcaptcha.com", "https://newassets.hcaptcha.com"},
-	},
-	"tencent": {
-		Script:  []string{"https://ssl.captcha.qq.com"},
-		Frame:   []string{"https://ssl.captcha.qq.com", "https://turing.captcha.qcloud.com"},
-		Connect: []string{"https://ssl.captcha.qq.com", "https://turing.captcha.qcloud.com"},
-	},
+// CaptchaProviders 来自**唯一数据源** internal/config/policy/captcha.toml。
+//
+// 迁移说明：此前这里是 map 字面量，4 个厂商的 12 条来源写死在 Go 里。
+// 厂商调整 CDN 主机时不必再发版，改数据文件即可。
+var CaptchaProviders = mustLoadCaptchaProviders()
+
+// mustLoadCaptchaProviders 把数据文件映射成本包的类型。
+//
+// 数据文件损坏属于构建事故：启动即 panic，避免"某个验证码厂商静默失效"。
+func mustLoadCaptchaProviders() map[string]CaptchaProviderSpec {
+	specs, err := configpolicy.LoadCaptcha()
+	if err != nil {
+		panic("ops: 加载验证码白名单失败（internal/config/policy/captcha.toml）：" + err.Error())
+	}
+	out := make(map[string]CaptchaProviderSpec, len(specs))
+	for id, spec := range specs {
+		out[id] = CaptchaProviderSpec{
+			Script:  spec.Script,
+			Frame:   spec.Frame,
+			Connect: spec.Connect,
+		}
+	}
+	return out
 }
 
 // DefaultEnabledProviders 对应 DEFAULT_ENABLED_PROVIDERS。

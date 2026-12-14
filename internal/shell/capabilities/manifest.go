@@ -27,6 +27,9 @@ type Capability struct {
 	Binary string `json:"binary,omitempty"`
 	// Hint 在没有下载源时告诉用户该怎么办（而不是给一句"不可用"）。
 	Hint string `json:"hint,omitempty"`
+	// Release 指向"从 GitHub 最新稳定版 release 附件取包"。
+	// 地址里带 tag，写死就会过期；交给安装时解析，清单才能长期有效。
+	Release *ReleaseSource `json:"release,omitempty"`
 }
 
 // Manifest 是能力清单。
@@ -71,6 +74,11 @@ func (c Capability) Validate() error {
 		if !strings.HasPrefix(trimmed, "https://") && !strings.HasPrefix(trimmed, "http://") &&
 			!strings.HasPrefix(trimmed, "file://") {
 			return fmt.Errorf("capabilities: %s 的下载源不受支持：%s", name, trimmed)
+		}
+	}
+	if c.Release != nil {
+		if strings.TrimSpace(c.Release.Repo) == "" {
+			return fmt.Errorf("capabilities: %s 的 release 源缺少 repo", name)
 		}
 	}
 	return nil

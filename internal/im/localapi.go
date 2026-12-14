@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 )
 
 type LocalAPI struct {
@@ -143,7 +144,7 @@ func (a *LocalAPI) do(ctx context.Context, method, path string, body any, out an
 		}
 		reader = bytes.NewReader(raw)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, "http://chiron.local"+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+netcfg.SyntheticHost+path, reader)
 	if err != nil {
 		return err
 	}

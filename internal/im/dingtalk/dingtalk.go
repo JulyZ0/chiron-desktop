@@ -20,12 +20,17 @@ import (
 	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 	"github.com/JulyZ0/chiron-desktop/internal/im/config"
 
+	imconfig "github.com/JulyZ0/chiron-desktop/internal/config/im"
 	"github.com/gorilla/websocket"
 )
 
+// 基址来自 internal/config/im（可用 CHIRON_IM_DINGTALK_* 覆盖），路径留在这里。
+var (
+	getTokenURL = imconfig.Current.DingTalkOAPI + "/gettoken"
+	gatewayURL  = imconfig.Current.DingTalkAPI + "/v1.0/gateway/connections/open"
+)
+
 const (
-	getTokenURL        = "https://oapi.dingtalk.com/gettoken"
-	gatewayURL         = "https://api.dingtalk.com/v1.0/gateway/connections/open"
 	robotMessagesTopic = "/v1.0/im/bot/messages/get"
 
 	tokenTTL              = 7200 * time.Second
@@ -37,9 +42,9 @@ const (
 	mediaDownloadTimeout  = 30 * time.Second
 )
 
-var emotionURL = "https://api.dingtalk.com/v1.0/robot/emotion"
+var emotionURL = imconfig.Current.DingTalkAPI + "/v1.0/robot/emotion"
 
-var robotFileDownloadURL = "https://api.dingtalk.com/v1.0/robot/messageFiles/download"
+var robotFileDownloadURL = imconfig.Current.DingTalkAPI + "/v1.0/robot/messageFiles/download"
 
 type adapter struct {
 	cfg    config.DingtalkBotConfig

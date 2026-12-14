@@ -83,6 +83,7 @@ jobs:
           go run ./cmd/chiron-check gofmt
           go run ./cmd/chiron-check encoding
           go run ./cmd/chiron-check doclinks
+          go run ./cmd/chiron-check hardcoded
 
       - name: 构建前端
         working-directory: frontend-vue
@@ -278,6 +279,21 @@ jobs:
           Write-Host "产物：$exe（$size MB）"
           "EXE_SIZE_MB=$size" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: 缓存能力载荷（chromium / cua-driver / pageindex）
+        uses: actions/cache@v5
+        with:
+          path: dist/capability-assets
+          # key 精确匹配取件脚本内容：脚本里的上游版本/URL 变了就重新拉，
+          # 与 runtime 资产的缓存策略保持一致。
+          key: capability-assets-${{ runner.os }}-${{ hashFiles('cmd/chiron-desktop/scripts/fetch-capability-assets.ps1') }}
+
+      - name: 收取能力载荷
+        shell: pwsh
+        # 这些载荷不随安装包分发（打包契约禁止），改为作为 release 附件发布，
+        # 由 App 在安装时查询"最新稳定版"自动获取（见 releaseasset.go）。
+        # 缺失的上游产物只跳过、不阻断发布：每个能力都有离线导入兜底。
+        run: ./cmd/chiron-desktop/scripts/fetch-capability-assets.ps1
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
@@ -302,6 +318,8 @@ jobs:
             cmd/chiron-desktop/bin/chiron-desktop.exe
             dist/runtimes/index.json
             dist/runtime-assets/runtimes/**/*
+            dist/capability-assets/*.zip
+            dist/capability-assets/index.json
           body: |
             ## 构建信息
 

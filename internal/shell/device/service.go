@@ -31,6 +31,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/secure"
 )
 
@@ -49,7 +50,7 @@ const (
 const (
 	deviceIDFileName = "device-id"
 	// userDataDirName 对应 shared.cjs:3（与 2c 的 secure 包同值，改一处必须改两处）。
-	userDataDirName = "gh_JulyZ0_chiron"
+	userDataDirName = brand.PlatformUserDataDirName
 	envUserData     = "CHIRON_DESKTOP_USER_DATA"
 	// wsProtocolVersion 对应网关 hello 帧里的 protocol（internal/api/device_fs.go:26）。
 	wsProtocolVersion = 1

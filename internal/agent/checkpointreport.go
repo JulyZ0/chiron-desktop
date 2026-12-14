@@ -2,17 +2,20 @@ package agent
 
 import (
 	"encoding/json"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"strings"
 )
 
 // 检查点上报的常量。对应 checkpoint_hooks.py:76。
 const (
-	// IngestUntrackedMax 是上报时未跟踪文件的数量上限。
-	//
-	// 5000：一次提交后新增几千个文件是可能的（比如解压了依赖），
-	// 全量上报会把请求体撑到几十 MB。超出部分截断并计数。
-	IngestUntrackedMax = 5000
+// IngestUntrackedMax 是上报时未跟踪文件的数量上限。
+//
+// 5000：一次提交后新增几千个文件是可能的（比如解压了依赖），
+// 全量上报会把请求体撑到几十 MB。超出部分截断并计数。
 )
+
+// IngestUntrackedMax 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var IngestUntrackedMax = limits.Current.IngestUntrackedMax
 
 // ArtifactDigest 是一个产物的摘要。
 type ArtifactDigest struct {

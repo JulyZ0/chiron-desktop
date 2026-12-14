@@ -13,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"net"
 )
 
 type PluginOAuth struct {
@@ -143,7 +145,7 @@ func (h *PluginHandler) oauthRedirectURI(p MCPPlugin) string {
 		if port == "" {
 			port = "8080"
 		}
-		base = "http://127.0.0.1:" + port
+		base = "http://" + net.JoinHostPort(netcfg.Loopback, port)
 	}
 	return strings.TrimRight(base, "/") + "/v1/plugins/oauth/callback"
 }

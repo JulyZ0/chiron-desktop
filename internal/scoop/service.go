@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	configscoop "github.com/JulyZ0/chiron-desktop/internal/config/scoop"
 	runtimepkg "github.com/JulyZ0/chiron-desktop/internal/runtime"
 )
 
@@ -21,12 +22,18 @@ type BucketSpec struct {
 
 // DefaultBuckets 是默认白名单：只接受这四个官方 bucket。
 func DefaultBuckets() []BucketSpec {
-	return []BucketSpec{
-		{Name: "main", URL: "https://github.com/ScoopInstaller/Main"},
-		{Name: "versions", URL: "https://github.com/ScoopInstaller/Versions"},
-		{Name: "java", URL: "https://github.com/ScoopInstaller/Java"},
-		{Name: "extras", URL: "https://github.com/ScoopInstaller/Extras"},
+	// 白名单来自**唯一数据源** internal/config/scoop/buckets.toml。
+	// 这既是"默认装哪些 bucket"，也是一条安全约束（只接受白名单里的地址），
+	// 所以不能写死在函数体里。
+	buckets, err := configscoop.Load()
+	if err != nil {
+		panic("scoop: 加载 bucket 白名单失败（internal/config/scoop/buckets.toml）：" + err.Error())
 	}
+	specs := make([]BucketSpec, 0, len(buckets))
+	for _, bucket := range buckets {
+		specs = append(specs, BucketSpec{Name: bucket.Name, URL: bucket.URL})
+	}
+	return specs
 }
 
 // Config 是私有 Scoop 根的布局与策略。

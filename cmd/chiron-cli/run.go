@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/cli"
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/spf13/cobra"
 )
 
@@ -49,7 +50,7 @@ var (
 )
 
 func init() {
-	runCmd.Flags().StringVar(&runAddr, "addr", "http://localhost:8080", "Gateway base URL")
+	runCmd.Flags().StringVar(&runAddr, "addr", netcfg.LocalhostURL(netcfg.StandaloneGatewayPort), "Gateway base URL")
 	runCmd.Flags().StringVar(&runAPIKey, "api-key", "",
 		"Gateway API Key sent as X-API-Key (falls back to $CHIRON_API_KEY)")
 	runCmd.Flags().StringVar(&runSession, "session", "", "Session ID to run the turn in (required)")

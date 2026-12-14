@@ -140,3 +140,8 @@ jobs:
 
       - name: Python 运行时残留
         run: go run ./cmd/chiron-check pyrefs
+
+      - name: 硬编码地址与路径
+        # 棘轮门禁：外部地址/绝对路径只许减少。清理后请用
+        # CHIRON_HARDCODED_DUMP=1 go run ./cmd/chiron-check hardcoded 重新生成基线。
+        run: go run ./cmd/chiron-check hardcoded

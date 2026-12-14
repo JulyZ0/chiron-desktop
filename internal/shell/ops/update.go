@@ -63,12 +63,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
+	"github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
 
 const (
 	// defaultUpdateRepo 对应 main.cjs:1867（CHIRON_UPDATE_REPO 可覆盖）。
-	defaultUpdateRepo = "JulyZ0/chiron-desktop"
+	defaultUpdateRepo = brand.RepoSlug
 
 	envUpdateRepo      = "CHIRON_UPDATE_REPO"
 	envUpdateChannel   = "CHIRON_UPDATE_CHANNEL"
@@ -482,7 +484,7 @@ func PickLatestRelease(releases []GitHubRelease, options PickLatestReleaseOption
 
 // ManifestURLForTag 对应 manifestUrlForTag。
 func ManifestURLForTag(repo, tag string) string {
-	return "https://github.com/" + repo + "/releases/download/" + escapePathSegment(tag) + "/latest.yml"
+	return endpoints.GitHubWeb + "/" + repo + "/releases/download/" + escapePathSegment(tag) + "/latest.yml"
 }
 
 // InstallerURLForTag 对应 installerUrlForTag。
@@ -491,7 +493,7 @@ func InstallerURLForTag(repo, tag, file string) string {
 	if tag != "" {
 		dir = "releases/download/" + escapePathSegment(tag)
 	}
-	return "https://github.com/" + repo + "/" + dir + "/" + escapePathSegment(file)
+	return endpoints.GitHubWeb + "/" + repo + "/" + dir + "/" + escapePathSegment(file)
 }
 
 // escapePathSegment 对应 encodeURIComponent：（保留 A-Za-z0-9 - _ . ! ~ * ' ( )）。
@@ -587,8 +589,8 @@ type UpdateService struct {
 func NewUpdateService(env *opsEnv) *UpdateService {
 	return &UpdateService{
 		env:     env,
-		webBase: "https://github.com",
-		apiBase: "https://api.github.com",
+		webBase: endpoints.GitHubWeb,
+		apiBase: endpoints.GitHubAPI,
 	}
 }
 

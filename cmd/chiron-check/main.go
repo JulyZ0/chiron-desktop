@@ -36,6 +36,9 @@ func main() {
 		err = checkDocLinks()
 	case "pyrefs":
 		err = checkPythonRefs()
+	case "hardcoded":
+		// 棘轮门禁：硬编码 URL / 绝对路径只许减少，不许增长。
+		err = checkHardcoded()
 	case "version":
 		// 供 Taskfile 注入 -X：打印可读版本号（tag 优先，退化为提交号，
 		// 脏工作区带 -dirty）。跨平台一致，不依赖 shell 的 git 可用性。

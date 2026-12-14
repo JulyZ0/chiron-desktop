@@ -5,6 +5,26 @@ import { clearPrivateStorage } from '../utils/privateStorage'
 import { useDeviceStore, isDevAuthBypassEnabled, devAuthCredentials } from './device'
 import type { LockVerifyResult } from './device'
 import { applyServerLocale } from '../utils/localeSync'
+import { shouldBridge } from '../api/gatewayAdapter'
+
+// BRIDGE_WAIT_MS 是等 Wails 运行时（window.wails）加载的上限。
+// 实测 1.5 秒内就绪；给到 4 秒留余量。超时也照常发请求——失败时还有一次重试。
+const BRIDGE_WAIT_MS = 4000
+
+// waitForDesktopBridge 只在桌面运行时里等待桥接就绪；浏览器模式立即返回。
+//
+// 为什么必须等：运行时不在了，请求会退化成对资源服务器源的 HTTP 调用
+// （http://wails.localhost/v1/...），那是静态资源服务器，只会返回 404。
+async function waitForDesktopBridge(timeoutMs: number): Promise<void> {
+  const host = (globalThis as { chironDesktop?: { isDesktop?: boolean } }).chironDesktop
+  if (host?.isDesktop !== true) return
+  if (shouldBridge()) return
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+    if (shouldBridge()) return
+  }
+}
 
 export interface User {
   id: string
@@ -190,10 +210,27 @@ export const useAuthStore = defineStore('auth', () => {
   async function ensureLocalSession(force = false): Promise<boolean> {
     if (!force && user.value && token.value) return true
     const gen = generation.value
+    // 鉴权引导必须等桥接就绪再发。
+    //
+    // 原因（实测）：Wails 运行时是异步加载的，首帧时 window.wails 一定还不存在，
+    // 于是 shouldBridge() 为 false，这次 POST 会走真实 HTTP 打到资源服务器的源上
+    // （http://wails.localhost/v1/auth/session → 404）。它**不会自动重试**，
+    // 结果是全程没有 token，所有数据请求都失败——表现为会话/项目列表与健康面板全空。
+    // 诊断日志里能看到 1.5 秒后 hasWails 已为 true，说明当时只差"再等一下"。
+    await waitForDesktopBridge(BRIDGE_WAIT_MS)
     try {
-      const response = await api.post('/v1/auth/session', undefined, {
-        __retainAcrossNavigation: true,
-      })
+      let response
+      try {
+        response = await api.post('/v1/auth/session', undefined, {
+          __retainAcrossNavigation: true,
+        })
+      } catch (error) {
+        // 桥接晚到时（或恰好越过等待窗口）再给一次机会，而不是直接放弃。
+        if (!shouldBridge()) throw error
+        response = await api.post('/v1/auth/session', undefined, {
+          __retainAcrossNavigation: true,
+        })
+      }
       const d = response.data?.data
       if (!d?.user) return false
       const localToken = desktopDeviceToken() || d.token || ''

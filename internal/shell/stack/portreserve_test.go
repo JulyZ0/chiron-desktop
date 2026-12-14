@@ -65,8 +65,13 @@ func TestReserveListenerFallsBackWhenPortBusy(t *testing.T) {
 	if secondPort == firstPort {
 		t.Fatalf("两次拿到同一个端口 %d", firstPort)
 	}
-	if secondPort != firstPort+1 {
-		t.Fatalf("应顺延到 %d，实际 %d", firstPort+1, secondPort)
+	// 顺延是"在跨度内向后找第一个可用"，不是"恰好 +1"：
+	// +1 可能被别的进程占用（本机真出现过 52847 被占、直接落到 52848）。
+	if secondPort <= firstPort {
+		t.Fatalf("应向后顺延，实际 first=%d second=%d", firstPort, secondPort)
+	}
+	if secondPort > firstPort+20 {
+		t.Fatalf("顺延超出跨度：first=%d second=%d", firstPort, secondPort)
 	}
 }
 

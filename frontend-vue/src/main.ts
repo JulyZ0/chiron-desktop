@@ -10,6 +10,7 @@ import './styles/zcode-skin.css'
 import { usePerformanceMonitor } from './composables/usePerformanceMonitor'
 import { setupRequestInterceptors } from './utils/requestOptimizer'
 import { api } from './api'
+import './utils/frontendDiagnostics'
 import { useAuthStore } from './stores/auth'
 import { i18n, applyDocumentLocale } from './i18n'
 import { installLocaleSync } from './utils/localeSync'
@@ -70,7 +71,11 @@ installLocaleSync(() => {
 
 message.config({ duration: 2.5 })
 
-const BOOT_TOKEN_WAIT_MS = 5000
+// BOOT_TOKEN_WAIT_MS 是"建会话后再挂载"的上限。
+// 本地模式首次启动没有 token，initToken 会立刻返回；此时必须先把本地会话建起来，
+// 否则首屏各面板会并发请求并全部拿到 401（实测 8 个，且不会自己重发），
+// 表现就是会话/项目列表与健康面板一直为空。
+const BOOT_TOKEN_WAIT_MS = 9000
 let mounted = false
 function mountApp() {
   if (mounted) return
@@ -90,9 +95,17 @@ const bootWait = new Promise<void>((resolve) => {
   setTimeout(resolve, BOOT_TOKEN_WAIT_MS)
 })
 void Promise.race([
-  auth.initToken().catch((err: unknown) => {
-    console.warn('[boot] token init failed:', err)
-  }),
+  (async () => {
+    await auth.initToken().catch((err: unknown) => {
+      console.warn('[boot] token init failed:', err)
+    })
+    if (!auth.token || !auth.user) {
+      await auth.ensureLocalSession().catch((err: unknown) => {
+        console.warn('[boot] local session failed:', err)
+        return false
+      })
+    }
+  })(),
   bootWait,
 ]).then(mountApp, mountApp)
 

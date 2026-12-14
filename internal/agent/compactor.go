@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"regexp"
 	"sort"
 	"strings"
@@ -54,7 +55,8 @@ const (
 )
 
 // ResultDefaultBudgetChars 是摘要的默认字符预算。
-const ResultDefaultBudgetChars = 3000
+// ResultDefaultBudgetChars 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var ResultDefaultBudgetChars = limits.Current.ResultDefaultBudgetChars
 
 // importantLinePattern 匹配重要行（错误/失败等）。
 //

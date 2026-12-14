@@ -107,7 +107,7 @@ func (i *Installer) State(manifest *Manifest, name string) State {
 		Bundled:     capability.Bundled,
 		Binary:      capability.Binary,
 		Hint:        capability.Hint,
-		Installable: len(capability.URLs) > 0,
+		Installable: len(capability.URLs) > 0 || capability.Release != nil,
 	}
 	dir := InstallDir(i.Root, capability.Name, capability.Version)
 	if _, err := os.Stat(filepath.Join(dir, installedMarker)); err == nil {
@@ -165,6 +165,21 @@ func (i *Installer) Install(ctx context.Context, manifest *Manifest, name string
 	}
 
 	emit(PhaseResolve, 0, capability.SizeBytes)
+
+	// 下载源优先级：显式 URLs > release 附件。
+	// 后者在安装时查"最新稳定版"，所以清单里不需要写死 tag。
+	if len(capability.URLs) == 0 && capability.Release != nil {
+		url, tag, resolveErr := ResolveReleaseAsset(ctx, i.client(), *capability.Release)
+		if resolveErr != nil {
+			return fail(resolveErr)
+		}
+		emit(PhaseResolve, 0, capability.SizeBytes)
+		if report != nil {
+			report(Progress{Name: name, Phase: PhaseResolve, Bytes: 0, Total: 0})
+		}
+		capability.URLs = []string{url}
+		_ = tag
+	}
 
 	tempDir, err := os.MkdirTemp(i.Root, ".install-"+capability.Name+"-*")
 	if err != nil {

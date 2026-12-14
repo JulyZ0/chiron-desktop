@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosAdapter } from 'axios'
 import { gatewayAdapter, shouldBridge } from './gatewayAdapter'
+import { reportApiFailure, reportApiSuccess } from '../utils/frontendDiagnostics'
 import { openEventStreamViaBridge } from './sseBridge'
 import { describeApiError, serverErrorDetail } from '../utils/apiError'
 import { toToolList, type ToolInfo } from '../utils/toolList'
@@ -466,14 +467,42 @@ const AUTH_EXPIRED_NOTICE_MS = 10_000
 let lastAuthExpiredAt = 0
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // 诊断：记录前几条成功的 /v1 请求，用来正向证明"数据确实拉到了"。
+    reportApiSuccess(response.status, String(response.config?.url ?? ''))
+    return response
+  },
   async (error) => {
     if (error.config?.__silent === true) return Promise.reject(error)
     if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
       return Promise.reject(error)
     }
     const status: number | undefined = error.response?.status
+    // 把失败请求也写进诊断日志（上限 8 条）：能直接看出前端在跟谁说话、拿到什么状态码。
+    reportApiFailure(
+      typeof status === 'number' ? status : 0,
+      String(error.config?.url ?? ''),
+      String(error.message ?? ''),
+    )
     const retryable = readRetryable(error.response?.data?.retryable)
+
+    // 进程内网关尚未构建完成时，桥接会抛 "gateway not ready"（没有 HTTP 状态码）。
+    // 这不是错误，而是启动时序：实测首屏 8 个请求全部撞在这里，而日志显示
+    // gateway:ready 只晚了几十毫秒。不重试就会以"空列表 + 空健康面板"呈现且不会自愈。
+    // 复用与 503 相同的退避表，避免再造一套节奏。
+    const gatewayStarting =
+      (typeof status !== 'number' || status === 0) &&
+      String(error?.message ?? '').toLowerCase().includes('gateway not ready')
+    if (gatewayStarting && getDeviceMode() === 'local') {
+      const startConfig = error.config as (typeof error.config & { __localReadyRetry?: number }) | undefined
+      const startAttempt = (startConfig?.__localReadyRetry ?? 0) + 1
+      const startDelayMs = LOCAL_NOT_READY_RETRY_DELAYS_MS[startAttempt - 1]
+      if (startConfig && startDelayMs !== undefined && requestReplayVerdict(error.config).safe) {
+        startConfig.__localReadyRetry = startAttempt
+        await new Promise(resolve => setTimeout(resolve, startDelayMs))
+        return api.request(startConfig)
+      }
+    }
 
     if (status === 503 && getDeviceMode() === 'local' && retryable !== true) {
       const localConfig = error.config as (typeof error.config & { __localReadyRetry?: number }) | undefined

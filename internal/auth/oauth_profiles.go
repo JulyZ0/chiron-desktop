@@ -3,6 +3,9 @@ package auth
 import (
 	"net/url"
 	"strings"
+
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
+	configoauth "github.com/JulyZ0/chiron-desktop/internal/config/oauth"
 )
 
 type ProviderProfile struct {
@@ -30,58 +33,33 @@ const (
 	ProviderCustom   = "custom"
 )
 
-var providerProfiles = map[string]ProviderProfile{
-	ProviderGoogle: {
-		Type:     ProviderGoogle,
-		Protocol: ProtocolOIDC,
-		Issuer:   "https://accounts.google.com",
-		Scopes:   []string{"openid", "email", "profile"},
-	},
-	ProviderGitHub: {
-		Type:        ProviderGitHub,
-		Protocol:    ProtocolOAuth2,
-		AuthURL:     "https://github.com/login/oauth/authorize",
-		TokenURL:    "https://github.com/login/oauth/access_token",
-		UserinfoURL: "https://api.github.com/user",
-		Scopes:      []string{"read:user", "user:email"},
-	},
-	ProviderWeChat: {
-		Type:        ProviderWeChat,
-		Protocol:    ProtocolOAuth2,
-		AuthURL:     "https://open.weixin.qq.com/connect/qrconnect",
-		TokenURL:    "https://api.weixin.qq.com/sns/oauth2/access_token",
-		UserinfoURL: "https://api.weixin.qq.com/sns/userinfo",
-		Scopes:      []string{"snsapi_login"},
-	},
-	ProviderDingTalk: {
-		Type:        ProviderDingTalk,
-		Protocol:    ProtocolOAuth2,
-		AuthURL:     "https://login.dingtalk.com/oauth2/auth",
-		TokenURL:    "https://api.dingtalk.com/v1.0/oauth2/userAccessToken",
-		UserinfoURL: "https://api.dingtalk.com/contact/users/me",
-		Scopes:      []string{"openid"},
-	},
-	ProviderFeishu: {
-		Type:        ProviderFeishu,
-		Protocol:    ProtocolOAuth2,
-		AuthURL:     "https://passport.feishu.cn/suite/passport/oauth/v2/authorize",
-		TokenURL:    "https://passport.feishu.cn/suite/passport/oauth/v2/token",
-		UserinfoURL: "https://passport.feishu.cn/suite/passport/oauth/v2/userinfo",
-		Scopes:      []string{"user_info"},
-	},
-	ProviderQQ: {
-		Type:        ProviderQQ,
-		Protocol:    ProtocolOAuth2,
-		AuthURL:     "https://graph.qq.com/oauth2.0/authorize",
-		TokenURL:    "https://graph.qq.com/oauth2.0/token",
-		UserinfoURL: "https://graph.qq.com/user/get_user_info",
-		Scopes:      []string{"get_user_info"},
-	},
-	ProviderCustom: {
-		Type:     ProviderCustom,
-		Protocol: ProtocolOIDC,
-		Scopes:   []string{"openid", "email", "profile"},
-	},
+// providerProfiles 来自**唯一数据源** internal/config/oauth/oauth.toml。
+//
+// 迁移说明：此前这里是 map 字面量，7 个登录方的 16 个端点硬编码在本文件里，
+// 加一个登录方要改代码。现在增删改只需编辑数据文件。
+var providerProfiles = mustLoadProfiles()
+
+// mustLoadProfiles 把数据文件映射成本包的类型。
+//
+// 数据文件损坏属于构建事故：启动即 panic，避免"某些登录方忽然消失"且无迹可循。
+func mustLoadProfiles() map[string]ProviderProfile {
+	profiles, err := configoauth.Load()
+	if err != nil {
+		panic("auth: 加载 OAuth provider profile 失败（internal/config/oauth/oauth.toml）：" + err.Error())
+	}
+	out := make(map[string]ProviderProfile, len(profiles))
+	for id, profile := range profiles {
+		out[id] = ProviderProfile{
+			Type:        profile.Type,
+			Protocol:    profile.Protocol,
+			Issuer:      profile.Issuer,
+			AuthURL:     profile.AuthURL,
+			TokenURL:    profile.TokenURL,
+			UserinfoURL: profile.UserinfoURL,
+			Scopes:      profile.Scopes,
+		}
+	}
+	return out
 }
 
 func GetProviderProfile(providerType string) (ProviderProfile, bool) {
@@ -129,7 +107,7 @@ func DefaultScopes(providerType string) []string {
 	return []string{"openid", "email", "profile"}
 }
 
-const wechatMPAuthURL = "https://open.weixin.qq.com/connect/oauth2/authorize"
+const wechatMPAuthURL = endpoints.WeixinOpenAuth + "/connect/oauth2/authorize"
 
 func wechatEffectiveAuthURL(authURL string, extra map[string]string) string {
 	if extra["mode"] == "mp" {

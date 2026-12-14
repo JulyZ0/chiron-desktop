@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"io"
 	"net/http"
 	"net/url"
@@ -13,7 +14,7 @@ import (
 	"time"
 )
 
-const qqOpenIDURL = "https://graph.qq.com/oauth2.0/me"
+const qqOpenIDURL = endpoints.QQGraph + "/oauth2.0/me"
 
 type OAuth2Exchanger struct {
 	client *http.Client

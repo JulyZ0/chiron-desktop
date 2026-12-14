@@ -20,6 +20,7 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
 
@@ -58,7 +59,7 @@ const (
 	windowBackgroundBlue  = 0x16
 
 	// userDataDirName 抄自 shared.cjs:3 USER_DATA_DIR_NAME：Electron 的 userData 目录。
-	userDataDirName = "gh_JulyZ0_chiron"
+	userDataDirName = brand.PlatformUserDataDirName
 
 	// relaunchEnv 标记「本进程是被重启拉起来的」，用于单实例锁的让位等待。
 	relaunchEnv = "CHIRON_RELAUNCH"

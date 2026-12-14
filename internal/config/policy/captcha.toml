@@ -1,0 +1,32 @@
+# Chiron 浏览器策略与验证码校验端点（数据文件）
+#
+# 每个厂商一段 [providers.<id>]：
+#   - script / frame / connect：浏览器内允许加载/连接的来源（CSP 白名单）
+#   - verify_url：服务端校验票据的端点
+# 增删厂商或调整来源/端点只需编辑本文件，不需要改 Go 代码。
+#
+# 放行范围越大，页面能触达的外部域越多，所以只列厂商真正必需的主机。
+
+[providers.turnstile]
+script = ["https://challenges.cloudflare.com"]
+frame = ["https://challenges.cloudflare.com"]
+connect = ["https://challenges.cloudflare.com"]
+verify_url = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+[providers.recaptcha]
+script = ["https://www.google.com", "https://www.gstatic.com"]
+frame = ["https://www.google.com", "https://www.gstatic.com"]
+connect = ["https://www.google.com", "https://www.gstatic.com"]
+verify_url = "https://www.google.com/recaptcha/api/siteverify"
+
+[providers.hcaptcha]
+script = ["https://js.hcaptcha.com"]
+frame = ["https://js.hcaptcha.com", "https://newassets.hcaptcha.com"]
+connect = ["https://js.hcaptcha.com", "https://newassets.hcaptcha.com"]
+verify_url = "https://api.hcaptcha.com/siteverify"
+
+[providers.tencent]
+script = ["https://ssl.captcha.qq.com"]
+frame = ["https://ssl.captcha.qq.com", "https://turing.captcha.qcloud.com"]
+connect = ["https://ssl.captcha.qq.com", "https://turing.captcha.qcloud.com"]
+verify_url = "https://ssl.captcha.qq.com/ticket/verify"

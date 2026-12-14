@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
@@ -35,9 +36,6 @@ const (
 	// configPlaceholder 是 1d 约定的占位符。前端产物里没有它时走等价的
 	// 「在 </head> 前插入」分支——两条路径注入的脚本逐字节相同。
 	configPlaceholder = "__CHIRON_DESKTOP_CONFIG__"
-	// defaultAPIURL 是本地网关的既定默认地址：cmd/chiron/main.go:598 的
-	// gateway 默认值与 cmd/chiron-cli 的 --addr 默认值都是 127.0.0.1:8080。
-	defaultAPIURL = "http://127.0.0.1:8080"
 
 	scriptOpen  = "<script>window.chironDesktop = "
 	scriptClose = ";</script>\n"
@@ -60,12 +58,39 @@ type desktopConfig struct {
 	Version   string `json:"version"`
 }
 
-// loadDesktopConfig 组装注入配置。环境变量优先，方便 P2 本地栈起来后把真实
-// 端口透进来，而不用改二进制。
+// 实时监听地址由 main.go 在预留监听器之后写入（见 setLiveAPIURL）。
+//
+// 这里**不放任何写死的默认端口**：网关端口是"首选端口 + 顺延"确定的，
+// 只有监听器知道真实值。历史上这里写死 http://127.0.0.1:8080，而网关实际在
+// 18600 —— 前端 axios 的 baseURL 就取这个值，桥接不可用时所有请求都打到
+// 没人监听的端口，表现就是会话/项目列表与健康面板全空。
+var (
+	liveAPIURLMu sync.RWMutex
+	liveAPIURL   string
+)
+
+// setLiveAPIURL 记录真实的本地网关地址。必须在窗口加载前调用。
+func setLiveAPIURL(url string) {
+	liveAPIURLMu.Lock()
+	liveAPIURL = strings.TrimSpace(url)
+	liveAPIURLMu.Unlock()
+}
+
+// currentLiveAPIURL 返回已记录的监听地址；未就绪时返回空串。
+func currentLiveAPIURL() string {
+	liveAPIURLMu.RLock()
+	defer liveAPIURLMu.RUnlock()
+	return liveAPIURL
+}
+
+// loadDesktopConfig 组装注入配置。
+//
+// apiUrl 的来源优先级：环境变量 > 实时监听地址 > 空串。
+// 空串是**有意**的：前端据此走进程内桥接或相对路径，而不是回落到某个写死的端口。
 func loadDesktopConfig() desktopConfig {
 	apiURL := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_API_URL"))
 	if apiURL == "" {
-		apiURL = defaultAPIURL
+		apiURL = currentLiveAPIURL()
 	}
 	mode := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_MODE"))
 	if mode == "" {
@@ -83,7 +108,7 @@ func loadDesktopConfig() desktopConfig {
 func (c desktopConfig) jsonBytes() []byte {
 	data, err := json.Marshal(c)
 	if err != nil {
-		return []byte(`{"apiUrl":"` + defaultAPIURL + `","mode":"local","isDesktop":true,"version":"dev"}`)
+		return []byte(`{"apiUrl":"` + currentLiveAPIURL() + `","mode":"local","isDesktop":true,"version":"dev"}`)
 	}
 	return data
 }

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,6 +50,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// 同一来源上开一条只写诊断通道：前端把自身状态写进 startup.log。
+	// 桥接与 apiUrl 都失效时，同源请求仍然能到，这是唯一可靠的观测点。
+	assets = withFrontendDiagnostics(assets)
 
 	cfg := loadDesktopConfig()
 	slog.Info("starting", "version", cfg.Version, "mode", cfg.Mode, "apiUrl", cfg.APIURL)
@@ -232,6 +236,11 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 			b.recordFailure("port", err.Error())
 			return
 		}
+		// 真实端口一确定就告诉资产注入层：前端 baseURL 必须指向**实际在监听**的地址，
+		// 不能依赖任何写死的默认端口（历史故障：写死 8080 → 全部请求打空）。
+		setLiveAPIURL(fmt.Sprintf("http://%s", net.JoinHostPort(stack.DefaultHost, strconv.Itoa(port))))
+		// 前端诊断的落点：复用启动日志（打包后唯一可读的日志）。
+		setDiagnosticLogPath(filepath.Join(b.stack.UserDataDir(), "logs", "startup.log"))
 		placeholder := startPlaceholder(listener)
 		// 首选端口被占用时静默顺延会让"远程服务地址"悄悄变化，用户无从得知。
 		// 记一行启动事实，排障时能直接看出来。
