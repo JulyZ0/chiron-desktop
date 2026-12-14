@@ -502,18 +502,3 @@ func writeLocalSkillError(w http.ResponseWriter, err error) {
 		InternalError(w, message)
 	}
 }
-
-// skillDebugSnapshot 是 `GET /v1/skills` 的排障副产物（测试与诊断用）。
-//
-// 只有需要回答「装到哪、扫哪里」这两个问题时才需要它，所以不塞进列表
-// 响应，避免把内部路径灌进页面。
-func (s *skillToolStore) skillDebugSnapshot() map[string]any {
-	roots := make([]string, 0, 4)
-	for _, entry := range s.searchRoots() {
-		roots = append(roots, entry[0])
-	}
-	return map[string]any{
-		"install_root": s.installRoot(),
-		"search_roots": roots,
-	}
-}
