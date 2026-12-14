@@ -104,7 +104,57 @@ func SanitizeReason(raw string, limit int) string {
 // 最后一条是关键：`gpt-4-0613` 与 `gpt-4` 要能配上，但 `gpt-4-turbo` 与
 // `gpt-4o` 不能因为去掉数字就混成同一个。
 func NormalizeModel(name string) string {
-	lowered := strings.ToLower(strings.TrimSpace(name))
+	trimmed := strings.TrimSpace(name)
+	// 非 ASCII（含 Unicode 空白）走原实现：ToLower 是 Unicode 语义，
+	// 这里的快路径只按字节折叠 ASCII，不能擅自替它做决定。
+	if !isPureASCII(trimmed) {
+		return normalizeModelUnicode(trimmed)
+	}
+
+	// 单趟：小写 + 分隔符归一 + 折叠连续分隔符。
+	// 原来 4 次 ReplaceAll + Split + Join + 中间切片，5 次分配。
+	var builder strings.Builder
+	builder.Grow(len(trimmed))
+	lastWasSeparator := true // 开头视作分隔符，前导分隔符自然被吞掉
+	for index := 0; index < len(trimmed); index++ {
+		ch := trimmed[index]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		switch ch {
+		case '_', ' ', '.', '/', '-':
+			if lastWasSeparator {
+				continue
+			}
+			lastWasSeparator = true
+			builder.WriteByte('-')
+			continue
+		}
+		lastWasSeparator = false
+		builder.WriteByte(ch)
+	}
+	out := strings.TrimSuffix(builder.String(), "-")
+
+	// 去掉**末尾**的数字段（版本号），中间的保留。
+	for {
+		separator := strings.LastIndexByte(out, '-')
+		if separator < 0 {
+			// 整串就是一个数字段：「0613」归一成空。
+			if isAllDigits(out) {
+				return ""
+			}
+			return out
+		}
+		if !isAllDigits(out[separator+1:]) {
+			return out
+		}
+		out = out[:separator]
+	}
+}
+
+// normalizeModelUnicode 是含非 ASCII 字符时的实现，语义与旧版逐条一致。
+func normalizeModelUnicode(trimmed string) string {
+	lowered := strings.ToLower(trimmed)
 	for _, sep := range []string{"_", " ", ".", "/"} {
 		lowered = strings.ReplaceAll(lowered, sep, "-")
 	}
@@ -119,6 +169,16 @@ func NormalizeModel(name string) string {
 		parts = parts[:len(parts)-1]
 	}
 	return strings.Join(parts, "-")
+}
+
+// isPureASCII 判断是否纯 ASCII。
+func isPureASCII(text string) bool {
+	for index := 0; index < len(text); index++ {
+		if text[index] >= 0x80 {
+			return false
+		}
+	}
+	return true
 }
 
 func isAllDigits(text string) bool {

@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"io"
 	"net/http"
 	"os"
@@ -376,7 +377,7 @@ func (m *MountDeps) downloadVerified(ctx context.Context, dep MountDep, dest str
 		return "", err
 	}
 	if _, err := os.Stat(dest); err == nil {
-		digest, err := sha256File(dest)
+		digest, err := filehash.SHA256File(dest)
 		if err == nil && digest == dep.SHA256 {
 			return dest, nil
 		}
@@ -605,19 +606,6 @@ func copyFile(from, to string) error {
 		return err
 	}
 	return dst.Close()
-}
-
-func sha256File(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func runRawCommand(ctx context.Context, name string, args []string, timeout time.Duration) (string, string, bool) {

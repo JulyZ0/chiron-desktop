@@ -3,6 +3,7 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,7 +140,7 @@ func (s *Service) checkInstall(install Install) checkResult {
 	if record, found := s.Index.Find(install.Kind, install.Version); found && !install.IsScoop() {
 		cached := filepath.Join(s.downloadDir(), record.ArchiveName())
 		if _, err := os.Stat(cached); err == nil {
-			digest, hashErr := hashFile(cached)
+			digest, hashErr := filehash.SHA256File(cached)
 			if hashErr != nil {
 				result.code = CodeChecksumMismatch
 				result.reason = fmt.Sprintf("读取校验缓存失败：%s（%v）", cached, hashErr)

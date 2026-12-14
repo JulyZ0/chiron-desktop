@@ -1,11 +1,6 @@
 # Chiron Desktop
 
-
-
-<p align="center">
-  <img src="assets/appicon/appicon-256.png" alt="Chiron 应用图标" width="128" height="128">
-</p>
-
+<p align="center"><img src="assets/appicon/appicon-256.png" alt="Chiron 应用图标" width="128" height="128"></p>
 
 [![Windows: 11](https://img.shields.io/badge/Windows-11-blue.svg?style=flat-square)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
@@ -17,26 +12,17 @@
 
 ## 特性
 
-- **纯 Go 运行时**：不再依赖 Python 引擎；安装包只带 `migrations / pg / redis / zcode-plugins`。
-- **本地优先**：会话、记忆、知识库、媒体都落在本机 PostgreSQL，Redis 负责队列与事件。
-- **Go 代理循环**：运行注册表、审批、上下文压缩、检查点、目标续跑、子代理委派。
-- **安全边界**：SSRF 校验、沙箱环境白名单、破坏性工具审批、检查点受保护路径、
-  本地 PG 仅监听 loopback。
-- **可观测**：`/metrics`（请求、LLM、工具、SSE、进程指标）与 `/v1/admin/metrics/catalogue`。
-- **Windows 安装包**：NSIS 打包，内置 PG/Redis，无需预装数据库。
-- **自绘桌面壳**：Wails v3 无边框窗口 + 应用内菜单栏（文件/编辑/视图/帮助、窗口控制、
-  键盘可达、RTL 镜像）；`CHIRON_NATIVE_TITLEBAR=1` 可退回系统标题栏。
+纯 Go 运行时、本地优先（数据存本机 PostgreSQL，Redis 管队列与事件）、Go 代理循环（注册表、审批、压缩、检查点、目标续跑、子代理）、安全边界（SSRF、沙箱白名单、审批、受保护路径、PG 仅 loopback）、可观测（`/metrics`、`/v1/admin/metrics/catalogue`）、NSIS 安装包内置 PG/Redis、Wails v3 自绘壳（`CHIRON_NATIVE_TITLEBAR=1` 退回系统标题栏）。详见 [docs/architecture.md](docs/architecture.md)。
 
 ## 快速开始
 
 ### 使用安装包
 
-从 [Releases](https://github.com/JulyZ0/chiron-desktop/releases) 下载最新的
-Windows 安装包，运行后按向导完成初始化。
+从 [Releases](https://github.com/JulyZ0/chiron-desktop/releases) 下载安装包，按向导初始化。
 
 ### 从源码构建
 
-需要 **Go 1.26.12**（见 `go.mod`）、**Node 26**、**pnpm 12** 与 `wails3`：
+需要 **Go 1.26.12**（见 `go.mod`）、**Node 26**、**pnpm 12**、`wails3`：
 
 ```powershell
 # 前端
@@ -49,14 +35,12 @@ cd ..
 wails3 task build:release
 ```
 
-安装包需要 PG/Redis 的 Windows 二进制（不进仓库）：
+安装包要 PG/Redis 的 Windows 二进制（不进仓库）；`-GoOnly` 只影响打包自检：
 
 ```powershell
 $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
 powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
 ```
-
-安装包始终是纯 Go 载荷；`-GoOnly` 保留为兼容开关，只影响打包自检。
 
 ## 验证
 
@@ -68,32 +52,26 @@ go run ./cmd/chiron-check encoding
 go run ./cmd/chiron-check doclinks
 ```
 
-> 不要直接用 `gofmt -l internal cmd`：Windows 工作区是 CRLF，会全部误报。
+> 别用 `gofmt -l internal cmd`：Windows 工作区是 CRLF，会全部误报。
 
 ## 关键开关
 
 | 环境变量 | 作用 |
 |---|---|
-| `CHIRON_ALLOW_NO_ENGINE=1` | 允许无引擎启动（纯 Go 模式）；引擎代理路径回 `503 engine_not_configured` |
-| `CHIRON_GO_AGENT_LOOP=1/0` | 显式覆盖代理循环开关（缺省已开启） |
-| `CHIRON_NATIVE_TITLEBAR=1` | 退回系统标题栏（自绘无边框窗口出问题时的逃生阀） |
+| `CHIRON_ALLOW_NO_ENGINE=1` | 无引擎启动（纯 Go 模式）；引擎代理路径回 `503 engine_not_configured` |
+| `CHIRON_GO_AGENT_LOOP=1/0` | 覆盖代理循环开关（缺省开启） |
+| `CHIRON_NATIVE_TITLEBAR=1` | 退回系统标题栏（自绘窗口异常时的逃生阀） |
 | `CHIRON_SQL_BOOTSTRAP=0` | 关闭 Go 侧自动建库（缺省开启） |
-| `CHIRON_ALLOW_PY_LAUNCHER=0` | 禁止回退 Python 引导器（缺省允许，回退会打 WARN） |
+| `CHIRON_ALLOW_PY_LAUNCHER=0` | 禁止回退 Python 引导器（缺省允许，回退打 WARN） |
 | `CHIRON_ALLOW_SCHEMA_DRIFT` | 诊断用：schema 不匹配时仍启动 |
 
 ## Scoop 应用的已知限制
 
-内置 Scoop 把应用装在 `<dataDir>\scoop`：运行时只读共享、包按 workspace 隔离，但以下边界无法消除：
+内置 Scoop 装在 `<dataDir>\scoop`（运行时只读共享、包按 workspace 隔离）：
 
-1. 安装脚本（`installer.script`）在本机以当前用户权限执行，来源限于白名单 bucket 的固定 commit。
-   我们提供 manifest 预览、显式确认与审计；执行档位按事实上报：低完整性可用时是
-   `low_il（已隔离）`，不可用时降级并给出原因（`/v1/system/scoop/status` 的 `execution`
-   字段与管理页状态条）。要拿到 `low_il` 需要进程具备 `SeIncreaseQuotaPrivilege`
-   （以管理员身份启动）且 Scoop 目录可写。
-2. 写注册表或注册 Windows 服务的应用不支持“仅影子模式可见”。
-3. GUI 应用不受 PATH 隔离影响，按用户全局安装对待。
-4. `persist\<app>` 是所有 workspace 共享的目录；安装后发现已有数据会显式告警，需要隔离的应用应改用项目内配置或环境变量注入。
-5. 离线安装需预置 `SCOOP_CACHE` 或配置内网 bucket 镜像；版本可复现依赖 bucket commit pin。
+1. 安装脚本（`installer.script`）以当前用户权限执行，来源限于白名单 bucket 的固定 commit，配 manifest 预览、确认与审计。执行档位按事实上报：可用则 `low_il（已隔离）`，否则降级给原因（`/v1/system/scoop/status` 的 `execution` 字段与管理页状态条）；拿 `low_il` 需 `SeIncreaseQuotaPrivilege`（管理员启动）且 Scoop 目录可写。
+2. 写注册表或注册服务的应用不支持"仅影子模式可见"；GUI 应用不受 PATH 隔离影响。
+3. `persist\<app>` 是 workspace 共享目录，安装后发现已有数据会告警，需隔离的应用改用项目内配置或环境变量；离线安装需 `SCOOP_CACHE` 或内网 bucket 镜像，版本复现依赖 bucket commit pin。
 
 ## 架构一览
 
@@ -104,10 +82,8 @@ chiron-desktop.exe（Wails v3 单进程）
 └── HTTP 网关（进程内，同时提供 SPA 深链回退）
     ├── Go 代理循环 → LLM（provider/key 来自「后台-服务商管理」） → 工具执行 / 审批 / 检查点
     ├── 建库：migrations/sql/*.sql（Go 执行）
-    └── 已删除的 Python 引擎路径统一回结构化错误，不再静默转圈
+    └── 已删除的 Python 引擎路径统一回结构化错误
 ```
-
-包依赖方向与一次对话的完整路径见 [docs/architecture.md](docs/architecture.md)。
 
 ## 文档
 
@@ -127,12 +103,11 @@ chiron-desktop.exe（Wails v3 单进程）
 | [CHANGELOG.md](CHANGELOG.md) | 变更日志 |
 | [SECURITY.md](SECURITY.md) | 漏洞上报与安全边界 |
 
-文档站本地预览：`cd docs && pnpm install && pnpm docs:dev`（构建用 `pnpm docs:build`）。
+文档站预览：`cd docs && pnpm install && pnpm docs:dev`（构建用 `pnpm docs:build`）。
 
 ## 贡献
 
-欢迎 Issue 与 PR。动手前请读 [docs/contributing.md](docs/contributing.md)；
-安全漏洞请按 [SECURITY.md](SECURITY.md) 私下上报。
+欢迎 Issue 与 PR。动手前读 [docs/contributing.md](docs/contributing.md)；安全漏洞按 [SECURITY.md](SECURITY.md) 私下上报。
 
 ## 许可证
 

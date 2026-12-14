@@ -3,7 +3,7 @@ package core
 import (
 	"fmt"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -339,19 +339,31 @@ const (
 func ScoreCapability(capability Capability, query string,
 	queryWords []string) int {
 
-	score := 0
-
-	// **1. ID 整体命中**
-	if strings.Contains(strings.ToLower(capability.CapabilityID),
-		strings.ToLower(query)) {
-		score += CapabilityScoreIDMatch
-	}
-
-	// **2. 标签命中**
+	lowerQuery := strings.ToLower(query)
 	wordSet := make(map[string]struct{}, len(queryWords))
 	for _, word := range queryWords {
 		wordSet[word] = struct{}{}
 	}
+	return scoreCapabilityWith(capability, lowerQuery, queryWords, wordSet)
+}
+
+// scoreCapabilityWith 是单条打分的批量形态：词集由调用方建一次。
+//
+// 分开的理由很实际：一次检索要对上千条能力打分，每条都建一次词集
+// 就是上千次 map 分配（千条能力 1000 allocs/op 的主因）。单条打分
+// 留 ScoreCapability 入口，批量检索走这里。
+func scoreCapabilityWith(capability Capability, lowerQuery string,
+	queryWords []string, wordSet map[string]struct{}) int {
+
+	score := 0
+
+	// **1. ID 整体命中**
+	capabilityID := foldText(capability.CapabilityID)
+	if capabilityID.contains(lowerQuery) {
+		score += CapabilityScoreIDMatch
+	}
+
+	// **2. 标签命中**
 	for _, tag := range capability.Tags {
 		if _, exists := wordSet[tag]; exists {
 			score += CapabilityScoreTagMatch
@@ -359,17 +371,97 @@ func ScoreCapability(capability Capability, query string,
 	}
 
 	// **3/4. 描述与名称命中**
-	lowerDescription := strings.ToLower(capability.Description)
-	lowerName := strings.ToLower(capability.Name)
+	description := foldText(capability.Description)
+	name := foldText(capability.Name)
 	for _, word := range queryWords {
-		if strings.Contains(lowerDescription, word) {
+		if description.contains(word) {
 			score += CapabilityScoreDescriptionMatch
 		}
-		if strings.Contains(lowerName, word) {
+		if name.contains(word) {
 			score += CapabilityScoreNameMatch
 		}
 	}
 	return score
+}
+
+// isASCIIString 判断是否纯 ASCII。
+func isASCIIString(text string) bool {
+	for index := 0; index < len(text); index++ {
+		if text[index] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// foldedText 是「按需小写」的文本，用来零分配地做大小写不敏感查找。
+//
+// 原来每条能力对三个字段各做一次 `strings.ToLower`：千条能力就是
+// 三千次分配、300 KB/op。而这些字段绝大多数本来就是小写，
+// 小写副本纯属白造——这里只在真的含大写时才复制。
+type foldedText struct {
+	original string
+	// lower 是纯 ASCII 小写形态；ascii=false 时为空。
+	lower string
+	ascii bool
+	// unicode 是含非 ASCII 时按 Unicode 语义小写的结果，惰性算一次。
+	// 描述是中文时每个查询词都重新 ToLower 一遍会白白多分配。
+	unicode string
+	folded  bool
+}
+
+func foldText(text string) foldedText {
+	if lower, ok := asciiLowerOrOriginal(text); ok {
+		return foldedText{original: text, lower: lower, ascii: true}
+	}
+	return foldedText{original: text}
+}
+
+// contains 判断是否含 needle，等价于
+// `strings.Contains(strings.ToLower(original), needle)`。
+func (f *foldedText) contains(needle string) bool {
+	if needle == "" {
+		return true
+	}
+	// 两边都是 ASCII 时，ASCII 折叠与 Unicode 折叠等价；
+	// 否则（中文查询词、含非 ASCII 的文本）退回 Unicode 语义。
+	if f.ascii && isASCIIString(needle) {
+		return strings.Contains(f.lower, needle)
+	}
+	if !f.folded {
+		f.unicode = strings.ToLower(f.original)
+		f.folded = true
+	}
+	return strings.Contains(f.unicode, needle)
+}
+
+// asciiLowerOrOriginal 返回纯 ASCII 文本的小写形态。
+//
+// 全小写时直接返回原串（零分配）——检索字段通常已经小写。
+// 含非 ASCII 字节时返回 ok=false。
+func asciiLowerOrOriginal(text string) (string, bool) {
+	hasUpper := false
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if ch >= 0x80 {
+			return "", false
+		}
+		if ch >= 'A' && ch <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return text, true
+	}
+	buffer := make([]byte, len(text))
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		buffer[index] = ch
+	}
+	return string(buffer), true
 }
 
 // ---------- 检索 ----------
@@ -402,11 +494,18 @@ func SearchCapabilities(capabilities []Capability,
 
 	queryWords := TokenizeCapabilityText(request.Query)
 	lowerQuery := strings.ToLower(request.Query)
+	// 词集建一次：每条能力重建一份是上千次无谓分配。
+	wordSet := make(map[string]struct{}, len(queryWords))
+	for _, word := range queryWords {
+		wordSet[word] = struct{}{}
+	}
 
 	type scored struct {
-		capability Capability
-		score      int
-		order      int
+		// index 是原切片下标——**不复制 Capability 本体**。
+		// 千条能力各约 300 字节，复制进候选表就是 300 KB/op，
+		// 排序时还要搬着这些大结构体走。
+		index int
+		score int
 	}
 	candidates := make([]scored, 0, len(capabilities))
 
@@ -426,33 +525,34 @@ func SearchCapabilities(capabilities []Capability,
 		}
 
 		// **2. 打分**
-		score := ScoreCapability(capability, lowerQuery, queryWords)
+		score := scoreCapabilityWith(capability, lowerQuery, queryWords, wordSet)
 		if score > 0 {
-			candidates = append(candidates, scored{
-				capability: capability, score: score, order: index,
-			})
+			candidates = append(candidates, scored{index: index, score: score})
 		}
 	}
 
 	// **3. 按分数降序，同分按插入顺序**
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if candidates[i].score != candidates[j].score {
-			return candidates[i].score > candidates[j].score
+	//
+	// 用 SortFunc 而不是 SortStableFunc：index 唯一，(score, index) 构成
+	// 全序，稳定性用不上；省掉稳定排序的临时缓冲。
+	slices.SortFunc(candidates, func(left, right scored) int {
+		if left.score != right.score {
+			return right.score - left.score
 		}
-		return candidates[i].order < candidates[j].order
+		return left.index - right.index
 	})
 
 	limit := request.Limit
 	if limit <= 0 {
 		return []Capability{}
 	}
-	if len(candidates) > limit {
-		candidates = candidates[:limit]
-	}
 
-	out := make([]Capability, 0, len(candidates))
+	out := make([]Capability, 0, min(len(candidates), limit))
 	for _, candidate := range candidates {
-		out = append(out, candidate.capability)
+		if len(out) >= limit {
+			break
+		}
+		out = append(out, capabilities[candidate.index])
 	}
 	return out
 }

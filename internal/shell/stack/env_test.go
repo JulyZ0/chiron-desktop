@@ -4,6 +4,7 @@ package stack
 
 import (
 	"context"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"os"
 	"path/filepath"
 	"strings"
@@ -206,14 +207,14 @@ func TestSHA256File(t *testing.T) {
 	if err := os.WriteFile(path, []byte("chiron"), 0o644); err != nil {
 		t.Fatalf("写文件失败：%v", err)
 	}
-	digest, err := sha256File(path)
+	digest, err := filehash.SHA256File(path)
 	if err != nil {
 		t.Fatalf("算哈希失败：%v", err)
 	}
 	if len(digest) != 64 {
 		t.Fatalf("sha256 长度不对：%s", digest)
 	}
-	if _, err := sha256File(filepath.Join(t.TempDir(), "absent")); err == nil {
+	if _, err := filehash.SHA256File(filepath.Join(t.TempDir(), "absent")); err == nil {
 		t.Fatal("不存在的文件应当报错")
 	}
 }

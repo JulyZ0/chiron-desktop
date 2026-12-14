@@ -11,12 +11,12 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/settings"
 )
 
-// applyDBSettingsAfterConnect 逐字搬运 cmd/chiron/main.go:295-400。
+// ApplyDBSettingsAfterConnect 按 DB 里的系统设置改写 cfg。
 //
 // 为什么不调原函数：它是 main 包私有的，没有导出点，gatewayboot 只能自己有一份。
 // 行为（含只告警不失败的容错）与原实现保持一致；唯一不搬的是 slog 文案之外的
 // agent.context_limit 弃用告警，也搬了。
-func applyDBSettingsAfterConnect(ctx context.Context, cfg *config.Config) {
+func ApplyDBSettingsAfterConnect(ctx context.Context, cfg *config.Config) {
 	if db.Pool == nil {
 		return
 	}

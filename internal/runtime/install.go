@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
@@ -264,7 +265,7 @@ func (s *Service) download(ctx context.Context, record Record) (local, digest st
 	local = filepath.Join(s.downloadDir(), record.ArchiveName())
 	if info, statErr := os.Stat(local); statErr == nil && info.Mode().IsRegular() {
 		if record.SizeBytes == 0 || info.Size() == record.SizeBytes {
-			if cachedDigest, hashErr := hashFile(local); hashErr == nil {
+			if cachedDigest, hashErr := filehash.SHA256File(local); hashErr == nil {
 				return local, cachedDigest, info.Size(), "", nil
 			}
 		}
@@ -417,19 +418,6 @@ func findInstall(installs []Install, installID string) (Install, bool) {
 		}
 	}
 	return Install{}, false
-}
-
-func hashFile(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 func dirSize(root string) int64 {

@@ -19,7 +19,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/monitor"
 	"github.com/JulyZ0/chiron-desktop/internal/session"
-	"github.com/JulyZ0/chiron-desktop/internal/settings"
+	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewayboot"
 	"github.com/JulyZ0/chiron-desktop/internal/storage"
 )
 
@@ -124,7 +124,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	applyDBSettingsAfterConnect(ctx, cfg)
+	// 与桌面端共用同一份实现：DB 里的系统设置改写 cfg（两个入口不该有两套逻辑）。
+	gatewayboot.ApplyDBSettingsAfterConnect(ctx, cfg)
 
 	var atomicRedis *db.AtomicRedis
 	redisCfg := db.RedisConfig{
@@ -289,113 +290,6 @@ func main() {
 	canvasCancel()
 
 	slog.Info("server stopped")
-}
-
-func applyDBSettingsAfterConnect(ctx context.Context, cfg *config.Config) {
-	if db.Pool == nil {
-		return
-	}
-	store := settings.New(db.Pool, cfg.AppSecret)
-
-	apply := func(category string, fn func(map[string]interface{})) {
-		m, err := store.LoadConfig(ctx, category)
-		if err != nil || len(m) == 0 {
-			return
-		}
-		fn(m)
-		slog.Info("applied settings from DB", "category", category)
-	}
-
-	apply("redis", func(m map[string]interface{}) {
-		if v, ok := m["addr"].(string); ok && v != "" {
-			cfg.RedisAddr = v
-		}
-		if v, ok := m["password"].(string); ok {
-			cfg.RedisPassword = v
-		}
-		if v, ok := m["db"].(float64); ok {
-			cfg.RedisDB = int(v)
-		}
-		if v, ok := m["mode"].(string); ok && v != "" {
-			cfg.RedisMode = v
-		}
-	})
-
-	apply("cors", func(m map[string]interface{}) {
-		if v, ok := m["origins"].(string); ok && v != "" {
-			cfg.CORSOrigins = v
-		}
-	})
-
-	apply("storage", func(m map[string]interface{}) {
-		if v, ok := m["backend"].(string); ok && v != "" {
-			cfg.StorageBackend = v
-		}
-		if v, ok := m["root"].(string); ok && v != "" {
-			cfg.StorageRoot = v
-		}
-	})
-
-	apply("s3", func(m map[string]interface{}) {
-		if v, ok := m["endpoint"].(string); ok && v != "" {
-			cfg.S3Endpoint = v
-		}
-		if v, ok := m["bucket"].(string); ok && v != "" {
-			cfg.S3Bucket = v
-		}
-		if v, ok := m["access_key"].(string); ok {
-			cfg.S3AccessKey = v
-		}
-		if v, ok := m["secret_key"].(string); ok {
-			cfg.S3SecretKey = v
-		}
-		if v, ok := m["use_ssl"].(bool); ok {
-			cfg.S3UseSSL = v
-		}
-	})
-
-	apply("agent", func(m map[string]interface{}) {
-		if v, ok := m["max_turns"].(float64); ok && v > 0 {
-			cfg.AgentDefaultMaxTurns = int(v)
-		}
-		if v, ok := m["max_tokens"].(float64); ok && v > 0 {
-			cfg.AgentMaxOutputTokens = int(v)
-		}
-		if _, ok := m["context_limit"]; ok {
-			slog.Warn("system setting agent.context_limit is deprecated and ignored (M20): " +
-				"engine compacts by token budget, not by message count")
-		}
-	})
-
-	apply("rate_limit", func(m map[string]interface{}) {
-		if v, ok := m["global"].(float64); ok && v > 0 {
-			cfg.RateLimitGlobal = int(v)
-		}
-	})
-
-	apply("payment", func(m map[string]interface{}) {
-		if v, ok := m["public_base_url"].(string); ok && v != "" {
-			cfg.PublicBaseURL = v
-		}
-		if v, ok := m["alipay_gateway"].(string); ok && v != "" {
-			cfg.AlipayGateway = v
-		}
-	})
-
-	apply("service", func(m map[string]interface{}) {
-		if v, ok := m["service_mode"].(bool); ok {
-			cfg.ServiceMode = v
-		}
-		if v, ok := m["bind_host"].(string); ok {
-			cfg.BindHost = v
-		}
-		if v, ok := m["public_base_url"].(string); ok && v != "" {
-			cfg.PublicBaseURL = v
-			if strings.TrimSpace(os.Getenv("COOKIE_SECURE")) == "" {
-				cfg.CookieSecure = strings.HasPrefix(strings.ToLower(v), "https://")
-			}
-		}
-	})
 }
 
 func logResourceLayout() {

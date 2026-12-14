@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 )
 
 const (
@@ -86,19 +86,6 @@ func saveMirrorMeta(path string, m map[string]mirrorMeta) error {
 		return err
 	}
 	return os.Rename(tmp, path)
-}
-
-func fileSHA256(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = f.Close() }()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func loadMirrorManifest(path string) (map[string]string, error) {
@@ -320,7 +307,7 @@ func syncProjectMirrorBack(ctx context.Context, tenant, user string, loc project
 			return nil
 		}
 		curMeta[rel] = mirrorMeta{MtimeNS: st.ModTime().UnixNano(), Mode: int(st.Mode().Perm())}
-		sum, err := fileSHA256(path)
+		sum, err := filehash.SHA256File(path)
 		if err != nil {
 			return nil
 		}

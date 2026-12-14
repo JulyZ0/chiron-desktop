@@ -13,11 +13,10 @@
 package device
 
 import (
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"io"
 	"os"
 	"os/exec"
@@ -240,23 +239,9 @@ func ensureInside(root, target string) string { return resolveInsideRoot(root, t
 
 // ── 摘要 ────────────────────────────────────────────────────────────────────
 
-// sha256File 对应 device-fs.cjs sha256File：流式读，避免大文件占内存。
-func sha256File(abs string) (string, error) {
-	file, err := os.Open(abs)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
 // sha256FileOrEmpty 对应 device-fs.cjs sha256FileOrEmpty：不存在视为空摘要。
 func sha256FileOrEmpty(abs string) (string, error) {
-	hash, err := sha256File(abs)
+	hash, err := filehash.SHA256File(abs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
@@ -826,7 +811,7 @@ func handleDeviceOp(msg Op, deps opDeps) (Result, error) {
 		}, nil
 
 	case "mkdir":
-		if err := os.MkdirAll(abs, 0o777); err != nil {
+		if err := os.MkdirAll(abs, 0o755); err != nil {
 			return Result{}, err
 		}
 		return Result{}, nil
@@ -841,7 +826,7 @@ func handleDeviceOp(msg Op, deps opDeps) (Result, error) {
 		}
 		expected := strings.ToLower(strings.TrimSpace(msg.ExpectedHash))
 		if expected != "" && !info.IsDir() {
-			current, hashErr := sha256File(abs)
+			current, hashErr := filehash.SHA256File(abs)
 			if hashErr != nil {
 				return Result{}, hashErr
 			}
@@ -891,7 +876,7 @@ func handleDeviceOp(msg Op, deps opDeps) (Result, error) {
 		}, nil
 
 	case "hash":
-		hash, err := sha256File(abs)
+		hash, err := filehash.SHA256File(abs)
 		if err != nil {
 			return Result{}, err
 		}
@@ -913,7 +898,7 @@ func handleDeviceOp(msg Op, deps opDeps) (Result, error) {
 		if expected != "" && existing != expected {
 			return Result{}, errors.New("conflict")
 		}
-		if err := os.MkdirAll(filepath.Dir(abs), 0o777); err != nil {
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 			return Result{}, err
 		}
 		tmp := abs + ".chiron-tmp-" + fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -924,7 +909,7 @@ func handleDeviceOp(msg Op, deps opDeps) (Result, error) {
 			_ = os.Remove(tmp)
 			return Result{}, err
 		}
-		hash, err := sha256File(abs)
+		hash, err := filehash.SHA256File(abs)
 		if err != nil {
 			return Result{}, err
 		}
