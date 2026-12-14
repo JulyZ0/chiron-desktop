@@ -56,10 +56,19 @@ func main() {
 
 // buildVersion 用 git describe 推导构建版本号。
 //
-// 优先级：最近的 tag（含提交数与短哈希）→ 短哈希 → dev。
+// 优先级：`CHIRON_VERSION` 环境变量 → 最近的 tag（含提交数与短哈希）→ 短哈希 → dev。
+//
+// `CHIRON_VERSION` 排第一是为了发布流水线：release 构建会先把 tag 版本写进
+// `frontend-vue/package.json`（见 scripts/set-package-version.mjs），工作区因此
+// 不再干净，`git describe` 会追加 `-dirty`。用环境变量把版本固定住，
+// 二进制的版本号才不会变成 `vX.Y.Z-dirty`（那会让更新器比不出新旧）。
+//
 // `--dirty` 让工作区有未提交改动时带上 -dirty 后缀：CI 据此拒绝发布，
 // 避免"已发布的版本"对应某个未知中间状态。
 func buildVersion() string {
+	if version := strings.TrimSpace(os.Getenv("CHIRON_VERSION")); version != "" {
+		return version
+	}
 	if out, err := exec.Command("git", "describe", "--tags", "--always", "--dirty").Output(); err == nil {
 		if tag := strings.TrimSpace(string(out)); tag != "" {
 			return tag

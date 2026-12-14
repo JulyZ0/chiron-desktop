@@ -1,3 +1,15 @@
+# 行尾归一：`text=auto` + `eol=lf` 让「入索引 / 检出 / 比较」都按 LF，
+# 不再依赖各机器的 core.autocrlf。
+#
+# 这一行的必要性有过一次血案：release.yml 曾在质量门禁里
+# `git config --global core.autocrlf false`，把已按 CRLF 检出的工作区
+# 按「无转换」比较，上千个文件被当成已修改，`git describe --dirty`
+# 直接把发布判成脏版本（详见 .github/workflows/release.yml 的注释）。
+# 属性一旦写死，这种配置翻转就不再能影响行尾判定。
+#
+# 必须放在文件最前：后面的 `*.wasm binary` 等按「后匹配覆盖」继续生效。
+* text=auto eol=lf
+
 # 二进制资产：让 git 不要尝试做文本 diff，也避免打包/合并时按文本处理。
 *.wasm   binary
 *.exe    binary

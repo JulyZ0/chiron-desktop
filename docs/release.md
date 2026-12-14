@@ -4,7 +4,21 @@
 
 ## 1. 版本号
 
-**安装包用日期版本**（`2026.12.10`，NSIS `APPVERSION` 默认取当天日期，打包脚本不传 `-Version` 时生效），**Release 名与 tag 用语义化版本**（`vX.Y.Z`，例如 `v1.4.0`，也是触发流水线的版本）；Release 正文写清安装包构建日期，保留"日期即版本"习惯的同时让 tag 有次序。
+**唯一事实来源是 git tag**，且必须是严格语义化版本：`vX.Y.Z`（可带预发布后缀，如 `v0.2.0-rc.1`）。
+数字段**不允许前导零**——`V0.261214.03` 这类日期式 tag 不再接受，只作历史（`git describe` 仍认得）。
+
+其余位置全部由 tag 派生，**不要手工维护**：
+
+| 位置 | 由谁写 | 取值 |
+|---|---|---|
+| `frontend-vue/package.json` 的 `version` | 发布流水线 `scripts/set-package-version.mjs` | tag 去掉 `v`，如 `0.2.0` |
+| 二进制 `internal/version.Version` | Taskfile `-X` ← `chiron-check version` ← `CHIRON_VERSION` | 同上 |
+| 安装包文件名 / NSIS `APPVERSION` | `package-windows.ps1 -Version`（流水线传 tag 版本） | 同上 |
+| Release 名 | tag | `v0.2.0` |
+
+- 仓库里的 `package.json` 固定写 `0.0.0`：那是"未发布"占位，发布时被注入覆盖（只改一行）。
+- 本地想固定版本构建：`$env:CHIRON_VERSION = '0.2.0'`，优先于 `git describe`。
+- 工作区不干净时 `chiron-check version` 会带 `-dirty`，流水线的「拒绝脏版本发布」会拦下——所以注入步骤必须排在那道门禁之后。
 
 ## 2. 手工发布步骤
 
@@ -18,16 +32,16 @@ go build ./... ; go vet ./...
 go test ./internal/... ./cmd/... -count=1
 go run ./cmd/chiron-check gofmt ; go run ./cmd/chiron-check encoding
 
-# 3) 前端 + 发布构建
+# 3) 前端 + 发布构建（版本号由流水线注入；本地构建先设 CHIRON_VERSION）
 cd frontend-vue ; pnpm install --frozen-lockfile ; pnpm run build ; cd ..
 wails3 task build:release
 
-# 4) 安装包（需要 PG/Redis 二进制）
+# 4) 安装包（需要 PG/Redis 二进制；-Version 即 tag 版本）
 $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
-powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/package-windows.ps1 -Version $env:CHIRON_VERSION
 
-# 5) 打 tag 并推送（触发 release.yml）
-git tag -a v1.4.0 -m 'v1.4.0'
+# 5) 打 tag 并推送（触发 release.yml；tag 必须是严格 semver）
+git tag -a v0.2.0 -m 'v0.2.0'
 git push origin main --tags
 ```
 

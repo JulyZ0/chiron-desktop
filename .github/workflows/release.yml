@@ -33,11 +33,14 @@ jobs:
 
       - name: 校验 tag 与 go 工具链
         shell: pwsh
+        # 版本号的唯一事实来源是 tag，而且要能原样写进 package.json ——
+        # 所以按 npm 的严格 semver 校验（数字段不允许前导零）：
+        # `v0.2.0` / `v0.2.0-rc.1` 可以；历史那种 `V0.261214.03` 不行。
         run: |
           $tag = "${{ github.ref_name }}"
           Write-Host "tag: $tag"
-          if ($tag -notmatch '^[vV]\d+\.\d+\.\d+') {
-            Write-Host "::error::tag 必须是 vX.Y.Z 形式，实际：$tag"
+          if ($tag -notmatch '^[vV](0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$') {
+            Write-Host "::error::tag 必须是语义化版本 vX.Y.Z（数字段不能有前导零），例如 v0.2.0；实际：$tag"
             exit 1
           }
 
@@ -61,6 +64,37 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
+      - name: 拒绝脏版本发布
+        shell: pwsh
+        # 版本号来自 git describe：工作区有未提交改动时会带 -dirty。
+        # 脏版本不能发布——否则"已发布的版本"对应某个未知中间状态，
+        # 更新器也无法用它和 release tag 比较（这正是之前检测不到更新的成因之一）。
+        #
+        # **必须排在任何会写文件的步骤之前**：后面「准备前端 embed 目录」「构建前端」
+        # 都会写盘（占位目录、生成物），门禁放在它们之后就变成了在审计自己的副作用。
+        # 只要 checkout 出来的是干净提交，就允许发布。
+        run: |
+          $version = (go run ./cmd/chiron-check version).Trim()
+          Write-Host "build version: $version"
+          if ($version -like '*-dirty') {
+            Write-Error "工作区有未提交改动，拒绝发布：version=$version"
+            exit 1
+          }
+
+      - name: 注入发布版本号到 package.json
+        shell: pwsh
+        # 单一事实来源是 tag；package.json 里那份不手工维护（历史上它停在
+        # 0.261129.09，和任何一次发布都对不上）。这里从 tag 推导后写进去。
+        #
+        # 注入会改动被跟踪文件 → 工作区随即变"脏"，`git describe` 会带 -dirty。
+        # 所以同时导出 CHIRON_VERSION：Taskfile 里的 `chiron-check version`
+        # 优先读它（见 cmd/chiron-check 的 buildVersion），二进制版本保持干净。
+        run: |
+          $tag = (go run ./cmd/chiron-check version).Trim()
+          $version = (node scripts/set-package-version.mjs $tag).Trim()
+          Write-Host "release version: $version（来自 tag $tag）"
+          "CHIRON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: 准备前端 embed 目录
         # 质量门禁里的 `go build ./...` 会编译 cmd/chiron-desktop，
         # 它有 `//go:embed all:dist`。但前端要到后面几步才构建，
@@ -75,8 +109,10 @@ jobs:
 
       - name: 质量门禁（与 ci.yml 同口径）
         shell: pwsh
+        # 不在这里 `git config --global core.autocrlf false`：它不会重写工作区，
+        # 只会让 git 按「无转换」比较已检出的 CRLF 文件 → 上千个文件被当成已修改。
+        # 各检查自己已归一 CRLF（见 cmd/chiron-check 的 checkGofmt）。
         run: |
-          git config --global core.autocrlf false
           go build ./...
           go vet ./...
           go test ./internal/... ./cmd/... -count=1
@@ -113,19 +149,6 @@ jobs:
         shell: pwsh
         # 缓存命中时安装步骤会跳过，但 PATH 每个 step 都要重新加。
         run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
-
-      - name: 拒绝脏版本发布
-        shell: pwsh
-        # 版本号来自 git describe：工作区有未提交改动时会带 -dirty。
-        # 脏版本不能发布——否则"已发布的版本"对应某个未知中间状态，
-        # 更新器也无法用它和 release tag 比较（这正是之前检测不到更新的成因之一）。
-        run: |
-          $version = (go run ./cmd/chiron-check version).Trim()
-          Write-Host "build version: $version"
-          if ($version -like '*-dirty') {
-            Write-Error "工作区有未提交改动，拒绝发布：version=$version"
-            exit 1
-          }
 
       - name: wails3 build:release
         shell: pwsh

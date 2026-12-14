@@ -2,23 +2,37 @@
 
 <p align="center"><img src="assets/appicon/appicon-256.png" alt="Chiron 应用图标" width="128" height="128"></p>
 
-[![Windows: 11](https://img.shields.io/badge/Windows-11-blue.svg?style=flat-square)]()
+[![CI](https://github.com/JulyZ0/chiron-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/JulyZ0/chiron-desktop/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/JulyZ0/chiron-desktop?style=flat-square)](https://github.com/JulyZ0/chiron-desktop/releases)
+[![Downloads](https://img.shields.io/github/downloads/JulyZ0/chiron-desktop/total?style=flat-square)](https://github.com/JulyZ0/chiron-desktop/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8.svg)](go.mod)
 [![Wails](https://img.shields.io/badge/Wails-v3-DF0000.svg)](https://wails.io)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](docs/contributing.md)
 
-**Windows 下的一个 go 语言为基座的 AI Agent 应用。**
+**让 AI Agent 在你电脑上干活 —— 但每一步都要你点头。**
 
-## 特性
+Windows 本地优先的 AI 工作台：沙箱执行、审批、检查点，数据不出本机；纯 Go 单进程，安装包内置 PostgreSQL / Redis，不需要另装 Python、Node 或数据库。
 
-纯 Go 运行时、本地优先（数据存本机 PostgreSQL，Redis 管队列与事件）、Go 代理循环（注册表、审批、压缩、检查点、目标续跑、子代理）、安全边界（SSRF、沙箱白名单、审批、受保护路径、PG 仅 loopback）、可观测（`/metrics`、`/v1/admin/metrics/catalogue`）、NSIS 安装包内置 PG/Redis、Wails v3 自绘壳（`CHIRON_NATIVE_TITLEBAR=1` 退回系统标题栏）。详见 [docs/architecture.md](docs/architecture.md)。
+[中文](README.md) · [English](README.en.md)
 
+<!-- 首发前必须录好 demo.gif（分镜与录制要求见 .github/demo-shotlist.md），否则此处会显示破图。 -->
+<p align="center"><img src="docs/assets/demo.gif" alt="Chiron 桌面端演示：Agent 规划任务 → 危险动作弹审批 → 沙箱内执行 → 写入结果并生成检查点" width="880"></p>
+
+## 它解决什么
+
+- **Agent 真的能操作你的电脑**（读文件、跑命令、改代码），但默认受限权限 + 受保护路径，碰不到系统目录。
+- **危险动作必须先审批**：弹窗给出完整命令与影响面，可以逐次放行或拒绝，全部留审计。
+- **数据只在本机**：内置 PostgreSQL/Redis，本地栈、不要账号、不上云；密钥只存在你自己的库里。
+- **纯 Go 单进程**：沙箱、网关、代理循环、建库全在同一个 exe 里，Wails v3 自绘壳。
 ## 快速开始
 
-### 使用安装包
+### 用安装包（推荐）
 
-从 [Releases](https://github.com/JulyZ0/chiron-desktop/releases) 下载安装包，按向导初始化。
+1. 从 [Releases](https://github.com/JulyZ0/chiron-desktop/releases) 下载 `Chiron-Desktop-Setup-<版本>.exe`；
+2. 按向导初始化（内置 PostgreSQL / Redis，无需预装）；
+3. 在「后台 - 服务商管理」填任意 OpenAI 兼容的 API Key，即可开始对话。
+
+界面支持 **简体中文 / English / العربية**。
 
 ### 从源码构建
 
@@ -53,6 +67,10 @@ go run ./cmd/chiron-check doclinks
 ```
 
 > 别用 `gofmt -l internal cmd`：Windows 工作区是 CRLF，会全部误报。
+
+## 特性
+
+纯 Go 运行时、本地优先（数据存本机 PostgreSQL，Redis 管队列与事件）、Go 代理循环（注册表、审批、压缩、检查点、目标续跑、子代理）、安全边界（SSRF、沙箱白名单、审批、受保护路径、PG 仅 loopback）、可观测（`/metrics`、`/v1/admin/metrics/catalogue`）、NSIS 安装包内置 PG/Redis、Wails v3 自绘壳（`CHIRON_NATIVE_TITLEBAR=1` 退回系统标题栏）。详见 [docs/architecture.md](docs/architecture.md)。
 
 ## 关键开关
 

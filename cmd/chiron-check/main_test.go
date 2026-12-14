@@ -104,3 +104,29 @@ func TestBomVerdictMessageIsActionable(t *testing.T) {
 		}
 	}
 }
+
+// CHIRON_VERSION 覆盖 git describe：发布流水线注入 package.json 后工作区会变脏，
+// 若不覆盖，二进制版本会变成 vX.Y.Z-dirty（更新器比不出新旧）。
+func TestBuildVersionEnvOverride(t *testing.T) {
+	t.Setenv("CHIRON_VERSION", "0.2.0")
+	if got := buildVersion(); got != "0.2.0" {
+		t.Fatalf("CHIRON_VERSION 未被采纳：got=%q", got)
+	}
+
+	t.Setenv("CHIRON_VERSION", "  v0.2.1-rc.1  ")
+	if got := buildVersion(); got != "v0.2.1-rc.1" {
+		t.Fatalf("应去掉首尾空白并原样返回：got=%q", got)
+	}
+}
+
+// 空值/纯空白等于没设置，必须回落到 git describe（不能返回空串）。
+func TestBuildVersionEmptyEnvFallsBack(t *testing.T) {
+	t.Setenv("CHIRON_VERSION", "   ")
+	got := buildVersion()
+	if got == "" {
+		t.Fatal("空 CHIRON_VERSION 不应让版本变成空串")
+	}
+	if strings.HasPrefix(got, " ") || strings.HasSuffix(got, " ") {
+		t.Fatalf("版本号不应带空白：%q", got)
+	}
+}
