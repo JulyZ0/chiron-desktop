@@ -254,6 +254,29 @@ func (d *CuaDriver) startLocked(ctx context.Context) error {
 	return nil
 }
 
+// InputSchema 返回驱动为某个工具声明的参数名集合。
+//
+// 调用前会确保驱动已启动（`tools/list` 的结果在 startLocked 里缓存）。
+// 驱动没声明该工具、或 schema 解析不出 properties 时返回 nil——
+// 调用方据此退回「原样透传」，不要因为拿不到 schema 就悄悄丢参数。
+func (d *CuaDriver) InputSchema(ctx context.Context, tool string) map[string]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return nil
+	}
+	if err := d.startLocked(ctx); err != nil {
+		return nil
+	}
+	for _, item := range d.tools {
+		if item.Name != tool {
+			continue
+		}
+		return schemaPropertyNames(item.InputSchema)
+	}
+	return nil
+}
+
 // Call 执行一次 tools/call。超时会回收进程，避免响应错位。
 func (d *CuaDriver) Call(ctx context.Context, name string, params map[string]any) (*CuaResult, error) {
 	if strings.TrimSpace(name) == "" {

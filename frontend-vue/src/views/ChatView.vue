@@ -41,6 +41,8 @@ import { useAuthStore } from '../stores/auth'
 import { privateKey } from '../utils/privateStorage'
 import { playUiSound } from '../utils/uiSounds'
 import { planReconnect } from '../utils/streamReattach'
+import { reportDiag } from '../utils/frontendDiagnostics'
+import { shouldFinalizeStaleTurn } from '../components/chat/staleTurn'
 import { notify } from '../utils/notify'
 import { consumeQuickAsk, consumeQuickAskText, onQuickAsk, onQuickAskText } from '../utils/quickAsk'
 import { useThemeStore } from '../stores/theme'
@@ -851,15 +853,79 @@ function hasSessionStream(sid: string): boolean {
   return !!sid && sseBySession.has(sid)
 }
 
+// ---- 静默收尾（桌面端专用兜底） ----
+//
+// 桌面模式走 Wails 事件桥，`openEventStream` 一旦走桥就直接 return，
+// 外层的心跳看门狗 / autoReconnect / onError **全部被跳过**，桥本身也没有静默检测。
+// 所以只要丢一帧终态事件（done / turn_done），`loading` 与 `item.streaming`
+// 就永远不会翻转 —— 用户看到的就是「agent 答完了，但一直显示生成中，
+// 而且这段文本一直是未渲染的纯文本」。这里按「静默时长」补一次收尾。
+const lastFrameAtBySession = new Map<string, number>()
+const STALE_TURN_TICK_MS = 2000
+let staleTurnTimer: ReturnType<typeof setInterval> | null = null
+
+function noteSessionFrame(sid: string): void {
+  if (sid) lastFrameAtBySession.set(sid, Date.now())
+}
+
+function finalizeStaleTurns(): void {
+  const now = Date.now()
+  for (const [sid, run] of runtimes) {
+    if (!run.loading) continue
+    const runningTools = run.items.filter(
+      item => item.kind === 'tool_call' && item.status === 'running',
+    ).length
+    const pendingInteractions =
+      interactionScope.approvalsOf(sid).length + interactionScope.questionsOf(sid).length
+    const silentMs = now - (lastFrameAtBySession.get(sid) ?? 0)
+    if (!shouldFinalizeStaleTurn({
+      loading: run.loading,
+      lastFrameAt: lastFrameAtBySession.get(sid) ?? 0,
+      now,
+      runningTools,
+      pendingInteractions,
+    })) {
+      continue
+    }
+    reportDiag('sse-watchdog', { action: 'finalize-stale', sid, silentMs })
+    withRun(run, () => flushStreamingFlags())
+    run.loading = false
+    if (activeSessionId.value === sid) {
+      loading.value = false
+      stopTurnTimer()
+    }
+    closeSessionStream(sid)
+  }
+}
+
+function startStaleTurnGuard(): void {
+  if (staleTurnTimer !== null) return
+  staleTurnTimer = setInterval(finalizeStaleTurns, STALE_TURN_TICK_MS)
+}
+
+function stopStaleTurnGuard(): void {
+  if (staleTurnTimer === null) return
+  clearInterval(staleTurnTimer)
+  staleTurnTimer = null
+}
+
+onMounted(startStaleTurnGuard)
+onUnmounted(stopStaleTurnGuard)
+
 function attachSessionStream(
   sessionId: string,
   options: { sinceEventId?: string; userItemId?: string } = {},
 ): void {
   if (!sessionId) return
   closeSessionStream(sessionId)
+  // 建流即视为「这一轮有活动」，否则静默守卫会因为没有基线时间戳而永远不动。
+  noteSessionFrame(sessionId)
   const handle = createSSEConnection(
     sessionId,
-    (raw, meta) => withRun(runOf(sessionId), () => onSSEMessage(raw, sessionId, meta?.id)),
+    (raw, meta) => {
+      noteSessionFrame(sessionId)
+      withRun(runOf(sessionId), () => onSSEMessage(raw, sessionId, meta?.id))
+    },
     () => {
       runOf(sessionId).loading = false
       if (activeSessionId.value === sessionId) {
