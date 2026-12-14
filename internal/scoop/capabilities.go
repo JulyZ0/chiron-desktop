@@ -47,20 +47,24 @@ func (s *Service) Capabilities() map[string]Capability {
 			Reason:    "绑定在「运行时管理 → 绑定」里完成（kind = 应用名）",
 		},
 		"hold_version": {
-			Supported: false,
-			Reason:    "缺端点 POST /v1/system/scoop/apps/{app}/hold（scoop hold/unhold 未接线）",
+			Supported: true,
+			Endpoint:  "POST /v1/system/scoop/apps/{app}/hold",
+			Reason:    "同步执行 scoop hold/unhold，并回读 .hold 标记确认真的生效",
 		},
 		"cleanup_old_versions": {
-			Supported: false,
-			Reason:    "缺端点 POST /v1/system/scoop/cleanup（scoop cleanup 会删旧版本，未接线）",
+			Supported: true,
+			Endpoint:  "POST /v1/system/scoop/cleanup",
+			Reason:    "默认 dry-run 预览；apply=true 走异步任务，-k 保留当前版本，被 workspace 绑定的旧版本整应用跳过",
 		},
 		"install_log_stream": {
-			Supported: false,
-			Reason:    "任务只回报 status/error/notes，没有 stdout 流式输出端点",
+			Supported: true,
+			Endpoint:  "GET /v1/system/scoop/jobs/{id}/log",
+			Reason:    "SSE 增量日志；low_il 沙箱路径的输出由隔离层排空，只能在结束时整段到达",
 		},
 		"remote_search": {
-			Supported: false,
-			Reason:    "没有远端索引搜索端点：搜索只覆盖本地已克隆 bucket",
+			Supported: true,
+			Endpoint:  "GET /v1/system/scoop/search/remote",
+			Reason:    "查白名单 bucket 的 GitHub 远端索引（10 分钟缓存）；安装前仍需克隆该 bucket",
 		},
 	}
 }

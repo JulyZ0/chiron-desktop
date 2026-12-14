@@ -144,8 +144,13 @@ type Service struct {
 	Runtime     runtimepkg.Store
 	BucketStore BucketStore
 	Locks       *Locks
+	// RemoteIndex 控制远端索引搜索（默认 GitHub 公共 API）。
+	RemoteIndex RemoteIndexConfig
 	// Now 便于测试注入固定时间。
 	Now func() time.Time
+
+	// remote 是远端索引的 TTL 缓存（按 bucket 名）。
+	remote remoteCache
 }
 
 // NewService 构造 Scoop 服务。Runtime 为 nil 时只支持 bootstrap/搜索。
@@ -258,6 +263,8 @@ type App struct {
 	ManifestRef  string   `json:"manifest_ref,omitempty"`
 	PersistFiles int      `json:"persist_files,omitempty"`
 	PersistBytes int64    `json:"persist_bytes,omitempty"`
+	// Held 表示该版本被 scoop hold 冻结，update 不会升级它。
+	Held bool `json:"held,omitempty"`
 }
 
 // AppSummary 是 API/UI 看到的一行：磁盘状态 + DB 绑定信息。
@@ -480,6 +487,7 @@ func (s *Service) readInstalled(name, version string) (App, error) {
 		RootPath:  root,
 		SizeBytes: dirSize(root),
 		BinDirs:   binDirs,
+		Held:      fileExists(filepath.Join(root, holdMarkerName)),
 	}
 	// persist\<app> 是所有 workspace 共享的；非空时管理页要显式告警，
 	// 否则用户会看到"配置被别的项目改了"这类无法归因的现象。

@@ -91,6 +91,8 @@ export interface ScoopApp {
   persist_bytes?: number
   /** 登记行上的可读原因（例如校验失败缺哪个文件）。 */
   error?: string
+  /** 该版本被 scoop hold 冻结，update 不会升级它。 */
+  held?: boolean
 }
 
 export interface ScoopJob {
@@ -105,6 +107,8 @@ export interface ScoopJob {
   preview?: ScoopPreview
   started_at: string
   finished_at?: string
+  /** 已收集的日志行数；正文用 GET /v1/system/scoop/jobs/{id}/log 流式读取。 */
+  log_lines?: number
 }
 
 export interface ScoopCacheCandidate {

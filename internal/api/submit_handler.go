@@ -339,6 +339,9 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 		g := agentgoal.NewGoal(goalID, sessionID, content, time.Now().Unix())
 		goal = &g
 	}
+	// 新的用户提问 = 新的开始：跨轮残留的"连续无进展"计数不能带进来。
+	fresh := goal.StartTurn()
+	goal = &fresh
 
 	msg := content
 	engineMsg := expandFileRefs(ctx, sessionID, content)
@@ -362,6 +365,13 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 		*goal = advanced
 		h.saveGoal(ctx, *goal)
 		if !cont || ctx.Err() != nil {
+			// 循环停下时把目标的终态原因写进日志：用户只会看到最后一帧
+			// 「本轮未完成」，"为什么不再重试"必须能在服务端查到。
+			if goal.Terminal() && goal.LastReason != "" {
+				slog.Info("goal loop stopped",
+					"session", sessionID, "status", goal.Status,
+					"rounds", goal.TotalRounds, "reason", goal.LastReason)
+			}
 			return
 		}
 		msg = goalEnforcePromptFor(*goal, res.Report)

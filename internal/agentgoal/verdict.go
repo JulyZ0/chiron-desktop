@@ -70,6 +70,11 @@ type Report struct {
 	BudgetAxis string    `json:"budget_axis,omitempty"`
 	Pending    []string  `json:"pending,omitempty"`
 	Unverified []string  `json:"unverified,omitempty"`
+	// Mutations 是截至本轮的工作区改动数（证据累计值）。
+	//
+	// 续跑判断用它识别"还有真活儿在做"：改动数在涨就说明这一轮不是空转，
+	// 不能因为欠项文字没变就判定没有进展。
+	Mutations int `json:"mutations,omitempty"`
 }
 
 func (r Report) Complete() bool {
@@ -122,7 +127,16 @@ func Evaluate(e *evidence.Collector, sig Signals) Report {
 		BudgetAxis: sig.BudgetAxis,
 		Pending:    append([]string(nil), sig.Pending...),
 		Unverified: unverifiedTargets(e),
+		Mutations:  mutationCount(e),
 	}
+}
+
+// mutationCount 返回证据里累计的改动数（e 为 nil 时 0）。
+func mutationCount(e *evidence.Collector) int {
+	if e == nil {
+		return 0
+	}
+	return len(e.Mutations())
 }
 
 func unverifiedTargets(e *evidence.Collector) []string {

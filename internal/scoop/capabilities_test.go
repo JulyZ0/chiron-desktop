@@ -14,29 +14,28 @@ func TestCapabilitiesCoverImplementedAndMissing(t *testing.T) {
 		t.Fatal("capabilities 不能为空")
 	}
 
-	for _, key := range []string{"list_apps", "search", "install", "uninstall", "update", "buckets", "prune_cache", "rescan", "jobs"} {
+	for _, key := range []string{
+		"list_apps", "search", "install", "uninstall", "update", "buckets",
+		"prune_cache", "rescan", "jobs",
+		// 这四项曾经是 supported=false + "缺端点"，接线后必须同时具备端点与原因。
+		"hold_version", "cleanup_old_versions", "install_log_stream", "remote_search",
+	} {
 		capability, ok := caps[key]
 		if !ok {
 			t.Fatalf("缺少已实现能力 %q", key)
 		}
 		if !capability.Supported {
-			t.Fatalf("%q 已接线，应标记 supported", key)
+			t.Fatalf("%q 已接线，应标记 supported（原因：%s）", key, capability.Reason)
 		}
 		if !strings.Contains(capability.Endpoint, "/v1/system/") {
 			t.Fatalf("%q 的端点不具体：%q", key, capability.Endpoint)
 		}
 	}
 
+	// 新接线的四项都带"边界说明"：UI 靠它告诉用户限制在哪。
 	for _, key := range []string{"hold_version", "cleanup_old_versions", "install_log_stream", "remote_search"} {
-		capability, ok := caps[key]
-		if !ok {
-			t.Fatalf("缺少未实现能力 %q", key)
-		}
-		if capability.Supported {
-			t.Fatalf("%q 后端还没有端点，不能标成 supported", key)
-		}
-		if strings.TrimSpace(capability.Reason) == "" {
-			t.Fatalf("%q 必须给原因", key)
+		if strings.TrimSpace(caps[key].Reason) == "" {
+			t.Fatalf("%q 必须给原因（能力边界要写清）", key)
 		}
 	}
 }

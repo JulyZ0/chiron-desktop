@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -89,6 +90,8 @@ type mediumRun struct {
 	Timeout   time.Duration
 	MaxOutput int
 	Limits    isolation.ResourceLimits
+	// Tap 非空时，子进程输出被实时回调（管道由本包排空，能拿到增量）。
+	Tap TapFunc
 }
 
 type mediumResult struct {
@@ -102,6 +105,22 @@ type mediumResult struct {
 // Exec 执行一段 PowerShell 脚本。非零退出码会返回 error，
 // 且 error 文本里带 stderr 尾部（截断到 MaxOutputBytes）。
 func (r *Runner) Exec(ctx context.Context, script string, env map[string]string) (Result, error) {
+	return r.exec(ctx, script, env, nil)
+}
+
+// ExecTapped 与 Exec 相同，但把子进程输出回调给 tap。
+//
+// 实时性取决于实际执行档位，调用方不要据此判断进度：
+//   - medium 路径逐块回调（管道由本包自己排空）；
+//   - low_il 沙箱路径的输出由隔离层在 helper 进程里排空（走 JSON 协议），
+//     拿不到增量，只能在结束时回调整段输出。
+//
+// 两条路径都保证"产生的全部输出最终都会回调节流一遍"。
+func (r *Runner) ExecTapped(ctx context.Context, script string, env map[string]string, tap TapFunc) (Result, error) {
+	return r.exec(ctx, script, env, tap)
+}
+
+func (r *Runner) exec(ctx context.Context, script string, env map[string]string, tap TapFunc) (Result, error) {
 	started := time.Now()
 	ps, err := r.powerShell()
 	if err != nil {
@@ -130,11 +149,15 @@ func (r *Runner) Exec(ctx context.Context, script string, env map[string]string)
 		Timeout:   timeout,
 		MaxOutput: limit,
 		Limits:    r.limits(),
+		Tap:       tap,
 	}
 
 	var degraded []string
 	var out mediumResult
 	actual := isolation.LevelJob
+	// medium 路径边跑边回调，若走过它就已经把输出给过 tap 了，
+	// 结束时不要再用整段输出重复一份。
+	mediumTapped := false
 
 	// 想走低完整性但前置条件不满足时，先记原因，再落 medium，不静默。
 	blocked := ""
@@ -167,12 +190,14 @@ func (r *Runner) Exec(ctx context.Context, script string, env map[string]string)
 			// isolation 内部的 low_il → job 兜底也没能起进程：再自己试一次 medium。
 			degraded = append(degraded, "隔离路径启动失败："+result.SpawnError+"，退回 medium")
 			out = r.runMedium(run)
+			mediumTapped = true
 			actual = isolation.LevelJob
 		} else if reason := accessDeniedReason(out); reason != "" {
 			// 低完整性跑起来了但写不动（目录标签/ACL 没覆盖到的旧文件）：
 			// 退回 medium 再跑一次，避免用户只看到一条"装不上"。
 			degraded = append(degraded, "low_il 下命令失败（"+reason+"），退回 medium 重试")
 			retry := r.runMedium(run)
+			mediumTapped = true
 			if retry.SpawnError == "" && exitOK(retry) {
 				out = retry
 				actual = isolation.LevelJob
@@ -183,7 +208,18 @@ func (r *Runner) Exec(ctx context.Context, script string, env map[string]string)
 	} else {
 		degraded = append(degraded, blocked)
 		out = r.runMedium(run)
+		mediumTapped = true
 		actual = isolation.LevelJob
+	}
+
+	// 沙箱路径的管道在 helper 进程里排空，拿不到增量：结束时整段回调一次。
+	if tap != nil && !mediumTapped {
+		if out.Stdout != "" {
+			tap(LogStdout, out.Stdout)
+		}
+		if out.Stderr != "" {
+			tap(LogStderr, out.Stderr)
+		}
 	}
 
 	result := Result{
@@ -341,6 +377,11 @@ func runMediumProcess(run mediumRun) mediumResult {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	if run.Tap != nil {
+		// 同时写缓冲与回调：缓冲用于最终 Result，回调用于实时日志。
+		cmd.Stdout = io.MultiWriter(&stdout, tapWriter{tap: run.Tap, stream: LogStdout})
+		cmd.Stderr = io.MultiWriter(&stderr, tapWriter{tap: run.Tap, stream: LogStderr})
+	}
 	if err := cmd.Start(); err != nil {
 		return mediumResult{SpawnError: err.Error(), Stdout: stdout.String(), Stderr: stderr.String()}
 	}
