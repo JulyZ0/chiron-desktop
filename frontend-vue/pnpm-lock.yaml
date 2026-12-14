@@ -199,8 +199,8 @@ importers:
         specifier: ^2.4.0
         version: 2.4.0(three@0.187.0)
       '@file-viewer/vue3':
-        specifier: ^2.4.0
-        version: 2.4.0(typescript@6.0.3)
+        specifier: ^3.4.0
+        version: 3.4.0(vue@3.5.46(typescript@6.0.3))
       '@fontsource-variable/geist':
         specifier: ^5.3.0
         version: 5.3.0
@@ -773,6 +773,9 @@ packages:
   '@file-viewer/core@2.4.0':
     resolution: {integrity: sha512-42yS64UtNqHEOSgakCOOwU6LZkyCytVLIZuwfHApfMMHA8N5pCkkQQKDh720IgCxjEcWv/swLAx6IFq27kjzTg==}
 
+  '@file-viewer/core@3.4.0':
+    resolution: {integrity: sha512-2rf9mWwdKHp3sz5fL4wOV/rLvdSSmB85KEQvgWB0DIsMzJMfEqfDDM2pZoMEcR6M0i6sBZhg8IIfA0Ox5/7xaQ==}
+
   '@file-viewer/doc@2.4.0':
     resolution: {integrity: sha512-EuKz1TqK+QPt8KKtITDnscY4irt1llSJjSBsvwnYxds6TksZ2slIoqW7nd89vQ8GIfB6QIft7gNTyhap/WMXhQ==}
 
@@ -869,8 +872,10 @@ packages:
     peerDependencies:
       vite: '>=5 <9'
 
-  '@file-viewer/vue3@2.4.0':
-    resolution: {integrity: sha512-jQWQKxsoOV+z2uDuJSrHll0Gp27Y85Sd5MuX6Jq3CtuElFkEE8hOCfRZDa2WStvN2MiCIXMClrfigCSPrPUTNg==}
+  '@file-viewer/vue3@3.4.0':
+    resolution: {integrity: sha512-viOE1tOnT30JsRxcSGgE3vrDkIH1Et825uCviFTFaZva94eLGuoKd+hBArQC9/3Cf7ZnAaD4bNpKJmS+msiN3g==}
+    peerDependencies:
+      vue: '>=3.3 <4'
 
   '@floating-ui/core@1.8.0':
     resolution: {integrity: sha512-0CIZ5itps/8x7BG8dEIhs53BvCUH2PCoogtakwRTut+Arm58sJooJ0AuZhLw2HJYIR5cMLNPBSS728sPho2khQ==}
@@ -4178,6 +4183,10 @@ snapshots:
 
   '@file-viewer/core@2.4.0': {}
 
+  '@file-viewer/core@3.4.0':
+    dependencies:
+      dompurify: 3.5.0
+
   '@file-viewer/doc@2.4.0':
     dependencies:
       dompurify: 3.5.0
@@ -4397,13 +4406,10 @@ snapshots:
     dependencies:
       vite: 8.4.0(@types/node@24.13.3)(esbuild@0.28.2)
 
-  '@file-viewer/vue3@2.4.0(typescript@6.0.3)':
+  '@file-viewer/vue3@3.4.0(vue@3.5.46(typescript@6.0.3))':
     dependencies:
-      '@file-viewer/core': 2.4.0
-      '@lucide/vue': 1.86.0(vue@3.5.46(typescript@6.0.3))
+      '@file-viewer/core': 3.4.0
       vue: 3.5.46(typescript@6.0.3)
-    transitivePeerDependencies:
-      - typescript
 
   '@floating-ui/core@1.8.0':
     dependencies:
