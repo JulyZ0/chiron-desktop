@@ -129,7 +129,7 @@ jobs:
 
       - name: 缓存 Wails CLI
         id: wails-cache
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           # 只缓存编译产物；模块与 build cache 由 setup-go 的 cache: true 负责。
           path: ~/go/bin/wails3.exe
@@ -155,7 +155,7 @@ jobs:
         run: wails3 task build:release
 
       - name: 缓存打包依赖（PG / Redis / ripgrep / Scoop）
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           # fetch-web-deps.ps1 会先检查目录完整性：命中缓存时不会重新下载。
           # key 精确匹配脚本内容，脚本里的版本/URL 变了就重新拉，避免用错版本。
@@ -208,7 +208,7 @@ jobs:
           & (Join-Path $nsis 'makensis.exe') /VERSION
 
       - name: 缓存运行时附件（按 manifest 版本失效）
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           # 只缓存压缩包，不缓存 index.json：base_url 每个 tag 都不同，
           # 必须由下一步重新生成。runtime-index 看到 zip 已存在会跳过下载。
@@ -303,7 +303,7 @@ jobs:
           "EXE_SIZE_MB=$size" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: 缓存能力载荷（chromium / cua-driver / pageindex）
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: dist/capability-assets
           # key 精确匹配取件脚本内容：脚本里的上游版本/URL 变了就重新拉，
