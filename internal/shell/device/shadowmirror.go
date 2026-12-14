@@ -40,9 +40,18 @@ func (s *Service) shadowTarget(req OpenPathRequest) (target, worktree string, ok
 		return "", "", false
 	}
 
+	// 影子可能是用**另一种写法的项目根**建的。
+	//
+	// 实测：CI 上 t.TempDir() 返回 8.3 短名（C:\Users\RUNNER~1\...），而这里拿到的是
+	// 展开后的长名；SafeComponent 之后影子目录名不同，于是"明明有影子却说没有"
+	// （本地通过、CI 失败）。所以两种写法都试一遍。
+	candidateRoots := shadowRootCandidates(screened.Root, strings.TrimSpace(req.Root))
+
 	for _, shadowRoot := range s.shadowRoots() {
-		if wt := existingDir(isolation.ShadowWorktree(shadowRoot, screened.Root)); wt != "" {
-			return filepath.Join(wt, rel), wt, true
+		for _, candidate := range candidateRoots {
+			if wt := existingDir(isolation.ShadowWorktree(shadowRoot, candidate)); wt != "" {
+				return filepath.Join(wt, rel), wt, true
+			}
 		}
 		// 目录名对不上（projectID 是库里 id）时，回读每个影子的 meta.json。
 		if wt, root := shadowWorktreeByMeta(shadowRoot); wt != "" && sameRoot(root, screened.Root) {
@@ -50,6 +59,23 @@ func (s *Service) shadowTarget(req OpenPathRequest) (target, worktree string, ok
 		}
 	}
 	return "", "", false
+}
+
+// shadowRootCandidates 给出用于定位影子目录的项目根写法。
+//
+// 第一个是规范化后的根；若调用方给的原样写法与它不同（8.3 短名、符号链接、
+// 尾部分隔符等），也一并作为候选——影子是按"当时那个字符串"算目录名的。
+func shadowRootCandidates(canonical, raw string) []string {
+	candidates := []string{canonical}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return candidates
+	}
+	cleaned := filepath.Clean(trimmed)
+	if cleaned != canonical {
+		candidates = append(candidates, cleaned)
+	}
+	return candidates
 }
 
 func (s *Service) shadowRoots() []string {

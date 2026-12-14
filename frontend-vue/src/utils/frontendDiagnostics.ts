@@ -19,7 +19,17 @@ interface WailsShape {
   Call?: { ByName?: unknown }
 }
 
+// hasBrowser 判断当前是否在浏览器（webview）里。
+//
+// 这个模块在 main.ts 里以副作用方式导入，而单元测试跑在 Node 环境：
+// 直接访问 location / window 会让整个测试文件在 import 阶段就崩掉
+// （实测：ReferenceError: location is not defined）。
+function hasBrowser(): boolean {
+  return typeof window !== 'undefined' && typeof location !== 'undefined'
+}
+
 function reportDiagnostic(payload: Record<string, unknown>): void {
+  if (!hasBrowser()) return
   try {
     const body = JSON.stringify({ at: new Date().toISOString(), ...payload })
     void fetch('/__chiron/diag', { method: 'POST', body, keepalive: true }).catch(() => {})
@@ -58,6 +68,7 @@ function reportRequestFailure(status: number, url: string, detail: string): void
 }
 
 export function installFrontendDiagnostics(): void {
+  if (!hasBrowser()) return
   bootSnapshot('boot')
   for (const delay of RECHECK_DELAYS_MS) {
     setTimeout(() => bootSnapshot(`boot@${delay}ms`), delay)
@@ -81,6 +92,16 @@ export function installFrontendDiagnostics(): void {
 // 记录一次请求结果（由 api 层的拦截器调用）。
 export function reportApiFailure(status: number, url: string, detail: string): void {
   reportRequestFailure(status, url, detail)
+}
+
+// 通用诊断上报（给 SSE 等高频路径用），带总量上限避免刷爆日志。
+const MAX_GENERIC_REPORTS = 80
+let genericReports = 0
+
+export function reportDiag(event: string, payload?: Record<string, unknown>): void {
+  if (genericReports >= MAX_GENERIC_REPORTS) return
+  genericReports += 1
+  reportDiagnostic({ event, ...(payload ?? {}) })
 }
 
 // 记录一次成功请求（只报前几条，用于正向证明数据链路通了）。

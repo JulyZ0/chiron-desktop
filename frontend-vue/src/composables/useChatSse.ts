@@ -2,6 +2,7 @@ import type { Ref } from 'vue'
 
 import type { ChatItem } from '../components/chat/chat-types'
 import { normalizeMeta } from '../components/chat/chat-history'
+import { reportDiag } from '../utils/frontendDiagnostics'
 import type { SubagentEvent } from '../api/subagent'
 import type { SessionRunState } from './useChatRunState'
 import {
@@ -57,14 +58,17 @@ function clearDoneWatchdog(sid: string): void {
   if (timer !== undefined) {
     clearTimeout(timer)
     doneWatchdogs.delete(sid)
+    reportDiag('sse-watchdog', { action: 'cancel', sid })
   }
 }
 
 function armDoneWatchdog(sid: string, ports: ChatSsePorts): void {
   clearDoneWatchdog(sid)
+  reportDiag('sse-watchdog', { action: 'arm', sid, ms: TURN_DONE_WATCHDOG_MS })
   const timer = setTimeout(() => {
     doneWatchdogs.delete(sid)
     // 与 turn_done 分支收尾一致：结束生成态、停计时器、断开这一路事件流。
+    reportDiag('sse-watchdog', { action: 'fire', sid })
     ports.flushStreamingFlags()
     ports.loading.value = false
     ports.stopTurnTimer()
@@ -129,6 +133,8 @@ export function createSseDispatcher(ports: ChatSsePorts) {
     const evt = (raw ?? {}) as Obj
     const type = evt.type
     const d = (evt.data ?? {}) as Obj
+    // 诊断：记录每帧的类型（有上限）。真机拿不到 console，这是定位"卡在生成中"的唯一手段。
+    reportDiag('sse', { type: String(type), sid })
 
     // 只有**真的在产出内容**的事件才取消兜底定时器。
     //
@@ -225,6 +231,7 @@ export function createSseDispatcher(ports: ChatSsePorts) {
       // 兜底：turn_done 可能丢帧，别让「生成中」永远转下去。
       armDoneWatchdog(sid, ports)
     } else if (type === 'turn_done') {
+      reportDiag('sse-finalize', { by: 'turn_done', sid })
       ports.flushStreamingFlags()
       ports.loading.value = false
       ports.stopTurnTimer()
