@@ -54,7 +54,12 @@ func TestComponentsHealthHasNoEngineComponent(t *testing.T) {
 	if _, ok := payload.Data["engine"]; ok {
 		t.Fatalf("组件健康不该再上报 engine：%s", recorder.Body.String())
 	}
-	for _, key := range []string{"postgres", "redis", "gateway", "memory"} {
+	// 网关自身不是外部依赖：健康面只报 postgres / redis（+ 分组内存），
+	// 原先把 gateway 当组件上报会让人以为它是需要单独健康检查的外部服务。
+	if _, ok := payload.Data["gateway"]; ok {
+		t.Fatalf("组件健康不该再上报 gateway：%s", recorder.Body.String())
+	}
+	for _, key := range []string{"postgres", "redis", "memory"} {
 		if _, ok := payload.Data[key]; !ok {
 			t.Fatalf("缺少真实存在的组件 %q：%s", key, recorder.Body.String())
 		}

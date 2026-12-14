@@ -175,11 +175,18 @@ func trayHintAlreadyShown() bool {
 }
 
 // quitApp 对应 main.cjs:302-306：托盘「退出 Chiron」= 置退出标记 + app.Quit()。
+//
+// Quit 必须**异步**派发：托盘菜单回调跑在 Wails 的事件循环线程上，直接调用
+// Quit 会在同一条线程里重入退出流程，实测表现是"点了没有任何反应"。
+// 放到 goroutine 里回调先返回，退出流程才能推进；quitting 标记在此之前已置位，
+// 所以窗口关闭钩子不会再把窗口收进托盘。
 func (s *Service) quitApp() {
 	s.quitting.Store(true)
-	if s.app != nil {
-		s.app.Quit()
+	if s.app == nil {
+		slog.Warn("托盘退出：application 未初始化，无法推进退出流程")
+		return
 	}
+	go s.app.Quit()
 }
 
 // shortcutState 供托盘菜单与日志使用，避免重复加锁逻辑。

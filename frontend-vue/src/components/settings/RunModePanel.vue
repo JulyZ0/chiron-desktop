@@ -163,12 +163,11 @@ const dataDir = computed(() => String(device.settings?.local?.dataDir || ''))
 
 const componentRows = computed(() => {
   const c = components.value
-  const state = (key: 'gateway' | 'postgres' | 'redis') => {
+  const state = (key: 'postgres' | 'redis') => {
     if (!c) return 'unknown' as const
     return isComponentUp(c[key]) ? ('up' as const) : ('down' as const)
   }
   return [
-    { key: 'gateway', label: t('settings.run_status_component_gateway'), state: state('gateway') },
     { key: 'postgres', label: t('settings.run_status_component_postgres'), state: state('postgres') },
     { key: 'redis', label: t('settings.run_status_component_redis'), state: state('redis') },
   ]

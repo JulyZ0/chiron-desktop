@@ -28,6 +28,51 @@ export type { BudgetSnapshot, CacheSnapshot, ContextSnapshot }
 
 type Obj = Record<string, unknown>
 
+// TURN_DONE_WATCHDOG_MS 是 done 之后等待 turn_done 的兜底时长。
+//
+// 正常情况下 turn_done 紧跟 done 到达（同一轮 defer 里发），但事件桥是尽力投递：
+// 丢一帧就会永远停在「生成中」，用户只能看到计时器一直涨。这里在 done 之后挂一个
+// 短定时器，期间只要还有任何事件到达就取消它——说明循环仍在推进，不是丢帧。
+export const TURN_DONE_WATCHDOG_MS = 5000
+
+// CONTENT_EVENT_TYPES 是"界面上确实有新东西出现"的帧。
+// 只有它们能让 done 之后的兜底定时器继续等下去；其余帧（usage / completion /
+// goal_continuation / todo_updated …）不产生可见内容，不该续命。
+const CONTENT_EVENT_TYPES = new Set<string>([
+  'text',
+  'thinking',
+  'tool_call',
+  'tool_result',
+  'approval',
+  'ask',
+  'steer',
+  'job',
+  'subagent',
+])
+
+const doneWatchdogs = new Map<string, ReturnType<typeof setTimeout>>()
+
+function clearDoneWatchdog(sid: string): void {
+  const timer = doneWatchdogs.get(sid)
+  if (timer !== undefined) {
+    clearTimeout(timer)
+    doneWatchdogs.delete(sid)
+  }
+}
+
+function armDoneWatchdog(sid: string, ports: ChatSsePorts): void {
+  clearDoneWatchdog(sid)
+  const timer = setTimeout(() => {
+    doneWatchdogs.delete(sid)
+    // 与 turn_done 分支收尾一致：结束生成态、停计时器、断开这一路事件流。
+    ports.flushStreamingFlags()
+    ports.loading.value = false
+    ports.stopTurnTimer()
+    ports.closeSessionStream(sid)
+  }, TURN_DONE_WATCHDOG_MS)
+  doneWatchdogs.set(sid, timer)
+}
+
 export interface ChatSsePorts {
   items: Ref<ChatItem[]>
   streamState: () => SessionRunState
@@ -84,6 +129,13 @@ export function createSseDispatcher(ports: ChatSsePorts) {
     const evt = (raw ?? {}) as Obj
     const type = evt.type
     const d = (evt.data ?? {}) as Obj
+
+    // 只有**真的在产出内容**的事件才取消兜底定时器。
+    //
+    // 早先写成"除 done 之外的任何事件都取消"，结果续跑循环持续发 usage /
+    // completion / goal_continuation 这类不带内容的帧，把兜底一次次续命，
+    // loading 于是永远不落地（实测：最终回答已出现，界面仍显示"生成中"）。
+    if (type === 'turn_done' || CONTENT_EVENT_TYPES.has(String(type))) clearDoneWatchdog(sid)
 
     if (type === 'text') {
       const text = String(d.content ?? evt.content ?? '')
@@ -170,6 +222,8 @@ export function createSseDispatcher(ports: ChatSsePorts) {
         ports.verificationSnapshot.value = normalizeVerification(d.verification)
       }
       void ports.refreshSessionCost(sid)
+      // 兜底：turn_done 可能丢帧，别让「生成中」永远转下去。
+      armDoneWatchdog(sid, ports)
     } else if (type === 'turn_done') {
       ports.flushStreamingFlags()
       ports.loading.value = false

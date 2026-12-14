@@ -1,18 +1,19 @@
 # Chiron Desktop
 
-**Windows 桌面 AI 工作台：纯 Go 运行时，本地优先，开箱即用。**
+
 
 <p align="center">
   <img src="assets/appicon/appicon-256.png" alt="Chiron 应用图标" width="128" height="128">
 </p>
 
+
+[![Windows: 11](https://img.shields.io/badge/Windows-11-blue.svg?style=flat-square)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Go](https://img.shields.io/badge/Go-1.26.12-00ADD8.svg)](go.mod)
 [![Wails](https://img.shields.io/badge/Wails-v3-DF0000.svg)](https://wails.io)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](docs/contributing.md)
 
-Chiron 把 AI 编码代理做成了一个本地应用：Wails v3 桌面壳 + Vue 3 前端 +
-**纯 Go 网关与代理循环**，内置 PostgreSQL 与 Redis，数据不出本机。
+**Windows 下的一个 go 语言为基座的 AI Agent 应用。**
 
 ## 特性
 
@@ -25,36 +26,6 @@ Chiron 把 AI 编码代理做成了一个本地应用：Wails v3 桌面壳 + Vue
 - **Windows 安装包**：NSIS 打包，内置 PG/Redis，无需预装数据库。
 - **自绘桌面壳**：Wails v3 无边框窗口 + 应用内菜单栏（文件/编辑/视图/帮助、窗口控制、
   键盘可达、RTL 镜像）；`CHIRON_NATIVE_TITLEBAR=1` 可退回系统标题栏。
-
-## 品牌与图标
-
-图标直接取自仓库里的品牌资源 [assets/chiron-logo-detail.svg](assets/chiron-logo-detail.svg)
-（赤陶 `#d97757` + 米白 `#f5f4f1` 的线描半人马 + 手写体 `chiron` 字标），按尺寸分两档，
-不是两套 logo：
-
-| 尺寸 | 图形 | 原因 |
-|---|---|---|
-| ≥ 64 px | 赤陶圆角底 + 米白**手写字标** | 线描半人马在 64 px 以下必然糊成一团；字标是品牌最强的资产 |
-| < 64 px | 赤陶圆角底 + 米白**粗体 C** | 16~48 px 只剩 2~3 个"面"能被辨认；裁出来的手写 `c` 会被读成 `cl` |
-
-两档共用同一块赤陶底与同一份墨色，所以在任务栏、开始菜单、资源管理器大图标之间切换时
-看起来仍是一套图标。
-
-产物与接线：
-
-| 文件 | 用途 |
-|---|---|
-| `assets/appicon/appicon.png`（1024） | 运行时窗口/任务栏图标（`application.Options.Icon`，`go:embed`） |
-| `assets/appicon/appicon.ico`（256→16 多尺寸） | exe 资源（`wails3 generate syso`）与 NSIS 安装包 `Icon`/`MUI_ICON` |
-| `assets/appicon/appicon-{512,256,128,64,48,32}.png` | 前端菜单栏图标、文档与商店物料 |
-| `frontend-vue/src/assets/app-icon.png` | 自绘菜单栏左上角的应用图标 |
-
-重新生成：图形源在 `assets/appicon/appicon.png`（1024 母版），换图后跑
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/build-appicon.ps1
-wails3 task generate:syso   # 只在 .ico 变化时需要，build/package 会作为依赖自动跑
-```
 
 ## 快速开始
 

@@ -1196,18 +1196,69 @@ function flushPendingInboxWake() {
 function clearPendingInboxWake() {
   currentRun.value.pendingInboxWake = false
 }
+// ---------- 会话级对话设置的本地持久化 ----------
+//
+// 这些值是本组件的局部 ref：切到别的页面会卸载 ChatView，回来就重置成
+// 第一个选项（用户实测的"配置丢失"）。按会话 id 存进 localStorage，
+// 页面往返和重启都不会丢；后端 runtime 只保存 model/effort/context，
+// 这里补齐剩下的几项。
+const chatSettingsKey = (sid: string) => `chiron.chatSettings.${sid}`
+
+function saveChatSettings() {
+  const sid = activeSessionId.value
+  if (!sid) return
+  try {
+    localStorage.setItem(chatSettingsKey(sid), JSON.stringify({
+      mode: mode.value,
+      outputStyle: outputStyle.value,
+      language: language.value,
+      reasoningLanguage: reasoningLanguage.value,
+      effort: effort.value,
+    }))
+  } catch {
+    // 存储不可用（隐私模式/配额满）时静默降级：设置只是不跨页面保留。
+  }
+}
+
+function restoreChatSettings(sid: string) {
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(chatSettingsKey(sid))
+  } catch {
+    return
+  }
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw) as Record<string, unknown>
+    const pick = (value: unknown, fallback: string) =>
+      typeof value === 'string' && value ? value : fallback
+    mode.value = pick(saved.mode, DEFAULT_MODE) === 'minimal'
+      ? 'normal'
+      : pick(saved.mode, DEFAULT_MODE)
+    outputStyle.value = pick(saved.outputStyle, 'default')
+    language.value = pick(saved.language, 'auto')
+    reasoningLanguage.value = pick(saved.reasoningLanguage, 'auto')
+    effort.value = pick(saved.effort, '')
+  } catch {
+    // 坏数据按"没有配置"处理，不影响打开会话。
+  }
+}
+
 const outputStyle = ref<string>('default')
 const language = ref<string>('auto')
 const reasoningLanguage = ref<string>('auto')
 
 function onOutputStyleChange(v: unknown) {
   outputStyle.value = String(v) || 'default'
+  saveChatSettings()
 }
 function onLanguageChange(v: unknown) {
   language.value = String(v) || 'auto'
+  saveChatSettings()
 }
 function onReasoningLanguageChange(v: unknown) {
   reasoningLanguage.value = String(v) || 'auto'
+  saveChatSettings()
 }
 
 const DEFAULT_MODE = 'normal'
@@ -1232,6 +1283,7 @@ const effort = ref('')
 function onEffortChange(v: string) {
   effort.value = normalizeEffort(v)
   persistRuntime({})
+  saveChatSettings()
   notify.info(
     effort.value ? t('chat.reasoning_level_level', { level: effortLabelOf(t, effort.value) }) : t('auth.reasoning_level_reset_to_default'),
   )
@@ -1323,6 +1375,7 @@ function onModeChange(raw: string) {
   const m = raw === 'minimal' ? 'normal' : raw
   if (m === mode.value) return
   mode.value = m
+  saveChatSettings()
   const opt = modeOptions.value.find(o => o.value === m)
   const preset = MODE_PRESETS.value[m]
   notify.info(
@@ -2194,8 +2247,11 @@ function onSlashCommand(cmd: string) {
   }
 }
 
-async function loadSessions() {
-  try {
+// 本地栈就绪后重新拉一次：启动期那次请求拿到的是空列表或直接失败，
+// 不重试的话用户会一直看到"没有会话"。
+window.addEventListener('chiron:backend-ready', () => { void loadSessions() })
+
+async function loadSessions() {  try {
     const res = await api.get('/v1/conversations')
     const apiSessions = res.data?.data || res.data || []
     sessions.value = Array.isArray(apiSessions) ? apiSessions : []
@@ -2283,6 +2339,9 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
       const run = runOf(id)
       if (!run.contextSnapshot) run.contextSnapshot = rt.context_snapshot as ContextSnapshot
     }
+    // 会话设置必须在模型回填之前恢复：否则下面 `|| availableModels[0]` 之类的
+    // 兜底会先写入默认值，用户配置看起来"被强制切回第一个选项"。
+    restoreChatSettings(id)
     const cfgModel = (cfg && typeof cfg === 'object' && 'model' in cfg)
       ? (cfg as { model?: unknown }).model
       : undefined

@@ -162,5 +162,10 @@ func WritePGPasswordFile(dir, password string) (string, error) {
 	return path, nil
 }
 
+// errPGPasswordLost 表示"连接成功建立、但服务端拒绝了我们的口令"。
+//
+// 措辞刻意不把"删数据目录"放在首位：那会丢掉全部本地会话，应当是最后手段。
 var errPGPasswordLost = errors.New(
-	"本地 PostgreSQL 已收紧认证，但口令文件丢失；请恢复 pg-password 或删除本地 pg 数据目录后重建")
+	"本地 PostgreSQL 已收紧认证（scram-sha-256），但 local/pg-password 与库里的口令不一致。" +
+		"请先恢复该口令文件（备份或上次安装目录里的副本）；" +
+		"只有在确认本地数据可以放弃时，才删除 local/pg 数据目录重建——那会丢掉全部本地会话")

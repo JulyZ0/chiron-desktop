@@ -23,6 +23,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/assets/appicon"
 	"github.com/JulyZ0/chiron-desktop/internal/agent"
 	agentapi "github.com/JulyZ0/chiron-desktop/internal/api"
+	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/api"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/device"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewayboot"
@@ -127,7 +128,28 @@ func desktopOptions(services []application.Service, assets http.Handler) applica
 // （缺 PG/Redis、端口占用、schema 不匹配、安装包资源不全）只在 stderr 里。
 // 用户装完打开就报错，却拿不到 stderr——这是产品缺陷，不是用户的问题。
 // 日志路径固定、追加写入，出问题时让用户直接把这个文件发过来即可。
+// recordFailure 把启动失败写进 startup.log（同目录下唯一能被用户找到的日志）。
 func (b *backendBootstrap) recordFailure(stage, detail string) {
+	b.appendStartupLog(stage, detail)
+	slog.Warn("startup failure recorded", "stage", stage)
+}
+
+// recordNote 记录一条启动期事实（非错误）。
+//
+// 为什么需要它：健康页把 postgres/redis 判成"离线"时，用户只有一句结论可看，
+// 分不清是"真的没连上"还是"健康检查看错了对象"。启动时把依赖的真实状态写一行，
+// 排障就不必再靠猜。
+func (b *backendBootstrap) recordNote(stage, detail string) {
+	b.appendStartupLog(stage, detail)
+}
+
+// describeComponentWiring 描述健康检查所依赖的几个全局对象的实际状态。
+func describeComponentWiring() string {
+	return fmt.Sprintf("db.Pool=%v db.Router=%v db.Redis=%v",
+		db.Pool != nil, db.Router != nil, db.Redis != nil)
+}
+
+func (b *backendBootstrap) appendStartupLog(stage, detail string) {
 	dir := filepath.Join(b.stack.UserDataDir(), "logs")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		slog.Warn("startup log dir unavailable", "err", err)
@@ -142,7 +164,6 @@ func (b *backendBootstrap) recordFailure(stage, detail string) {
 	defer func() { _ = file.Close() }()
 	stamp := time.Now().Format(time.RFC3339)
 	_, _ = fmt.Fprintf(file, "%s [%s] %s\n", stamp, stage, detail)
-	slog.Warn("startup failure recorded", "path", path, "stage", stage)
 }
 
 // describeBackendFailure 把 StartLocalBackend 返回的 map 压成一行可读文本。
@@ -171,6 +192,9 @@ type backendBootstrap struct {
 	stack   *stack.Service
 	gateway *gatewaybridge.Service
 	stream  *gatewaybridge.StreamService
+	// placeholder 持有回环 HTTP 监听（分享页 + 远程 API 的唯一入口），
+	// 生命周期与进程一致，由 ServiceShutdown 关闭。
+	placeholder *placeholderServer
 	// startedAt 用于退出报告里的运行时长；零值表示启动回调还没跑到。
 	startedAt time.Time
 }
@@ -184,14 +208,25 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		//
 		// 这是个环：网关 handler 树需要引擎地址才能构建，而引擎启动需要网关端口可达。
 		// 用占位监听器把环拆开。
-		port, err := stack.PickFreePort()
+		// 端口用 ReserveListener：绑定并**持有**监听器。
+		// 早先用 PickFreePort（绑了就关）再让 placeholder 重新绑，中间那段
+		// 窗口里 PG/Redis 可能抢走同一个号；而 placeholder 绑失败只打日志，
+		// 调用方照样继续启动——于是 runtime-state 里的端口根本没人监听，
+		// 分享链接与远程连接全部失败。
+		listener, port, err := stack.ReserveListener(0, 0)
 		if err != nil {
 			slog.Error("gateway port unavailable", "err", err)
 			b.recordFailure("port", err.Error())
 			return
 		}
-		placeholder := startPlaceholder(port)
-		defer placeholder.Shutdown()
+		placeholder := startPlaceholder(listener)
+		// 监听器必须活到应用退出，不能在这里 defer 关掉。
+		//
+		// 早先 `defer placeholder.Shutdown()` 写在这个启动协程里：启动流程一
+		// 结束（日志打出 gateway:ready）监听就被关闭，于是回环 HTTP 口从开机
+		// 第二秒起就不存在——分享链接/浏览器访问必然"拒绝连接"，而 UI 因为
+		// 走 Wails 桥、不经 TCP 所以看不出异常。关闭改到 ServiceShutdown。
+		b.placeholder = placeholder
 
 		// SkipGateway：网关不再 spawn 子进程，handler 树在本进程内构建。
 		result := b.stack.StartLocalBackend(stack.StartOptions{SkipGateway: true, Port: port})
@@ -269,6 +304,7 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		b.gateway.SetBridge(gatewaybridge.New(serveHTTP))
 		b.stream.SetHub(gw.Hub())
 		placeholder.SetHandler(serveHTTP)
+		b.recordNote("gateway:ready", describeComponentWiring())
 		slog.Info("gateway ready (in-process)", "port", port)
 	}()
 	return nil
@@ -284,10 +320,11 @@ type placeholderServer struct {
 	next http.Handler
 }
 
-func startPlaceholder(port int) *placeholderServer {
+func startPlaceholder(listener net.Listener) *placeholderServer {
 	p := &placeholderServer{}
+	addr := listener.Addr().String()
 	p.srv = &http.Server{
-		Addr:              fmt.Sprintf("127.0.0.1:%d", port),
+		Addr:              addr,
 		ReadHeaderTimeout: 10 * time.Second,
 		MaxHeaderBytes:    64 << 10,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -313,22 +350,12 @@ func startPlaceholder(port int) *placeholderServer {
 			_, _ = w.Write([]byte(`{"error":"gateway starting"}`))
 		}),
 	}
-	// **必须同步绑定**，不能直接 `go p.srv.ListenAndServe()`。
-	//
-	// 调用方紧接着就调 `StartLocalBackend`，而原生栈内部用
-	// `net.Listen("127.0.0.1:0")` 现选 PG/Redis 端口。异步启动的窗口里
-	// 那个端口还没被占住，同一个端口号会被分给 PostgreSQL —— 于是 PG
-	// 绑不上自己的端口，`WaitTCPReady` 干等 60 秒超时，栈启动失败，
-	// 网关永不注入，前端满屏 `gateway not ready`。
-	// 实测在安装包里稳定复现（pgPort 与网关端口同为 57649）。
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		slog.Error("placeholder gateway listen failed", "port", port, "err", err)
-		return p
-	}
+	// 监听器由调用方持有并已绑定：这里直接 Serve，不再自己 bind。
+	// 既没有 TOCTOU 窗口，也不会出现"绑失败但调用方毫不知情"（此前正是它
+	// 导致 runtime-state 里的端口没人监听）。
 	go func() {
 		if serveErr := p.srv.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
-			slog.Error("placeholder gateway server failed", "port", port, "err", serveErr)
+			slog.Error("placeholder gateway server failed", "addr", addr, "err", serveErr)
 		}
 	}()
 	return p
@@ -349,6 +376,10 @@ func (p *placeholderServer) Shutdown() {
 }
 
 func (b *backendBootstrap) ServiceShutdown() error {
+	if b.placeholder != nil {
+		b.placeholder.Shutdown()
+		b.placeholder = nil
+	}
 	b.writeExitReport()
 	return nil
 }

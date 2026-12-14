@@ -354,17 +354,6 @@ onBeforeUnmount(() => {
     role="menubar"
     :aria-label="t('menubar.label')"
   >
-    <span class="menubar-identity">
-      <img
-        class="menubar-app-icon"
-        :src="appIconUrl"
-        alt=""
-        aria-hidden="true"
-        draggable="false"
-      >
-      <span class="menubar-app-name">{{ t('menubar.app_name') }}</span>
-    </span>
-
     <div
       v-for="(menu, index) in MENU_ORDER"
       :key="menu"

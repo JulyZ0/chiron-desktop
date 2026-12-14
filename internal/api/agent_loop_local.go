@@ -520,10 +520,35 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 		return nil
 	}
 
-	if h.sessionMgr != nil {
-		if strings.TrimSpace(outcome.Content) != "" {
-			h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, outcome.Content, "", turnID)
+	// 模型"成功"返回了空内容：既没有文本，也没有工具调用。
+	//
+	// 这条分支要单独处理，否则会掉进 host 证据判定：`answered` 判成 owed →
+	// 续跑 → 又是空内容 → 再续跑……用户看到的就是刷屏的「本轮未完成」。
+	// 重试同一个请求不可能得到不同结果，所以这里直接给结论并结束本轮。
+	//
+	// 返回 Outcome=None 是刻意的：结论已经用一条明确的助手消息告诉用户了，
+	// 再让证据判定补一句「本轮未完成」只会重复同一件事。
+	if strings.TrimSpace(outcome.Content) == "" && outcome.ToolCalls == 0 {
+		message := emptyCompletionMessage(outcome.StopReason)
+		if h.sessionMgr != nil {
+			h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, message, "", turnID)
+			if turnID != "" {
+				h.sessionMgr.FinishTurn(storeCtx, turnID, "failed", message, model, 0, 0, 0)
+			}
 		}
+		h.publish(broadcast.Event{
+			Type: "text", SessionID: sessionID,
+			Data: engine.Event{Type: "text", Content: message},
+		})
+		h.publishLoopDone(sessionID, outcome, "failed")
+		slog.Warn("local agent loop: model returned an empty completion",
+			"session", sessionID, "stop_reason", outcome.StopReason, "turns", outcome.Turns)
+		return &turnResult{Report: &agentgoal.Report{Outcome: agentgoal.None}, Items: outcome.Items}
+	}
+
+	// 走到这里说明本轮确实产出了文本，可以正常落库。
+	if h.sessionMgr != nil {
+		h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, outcome.Content, "", turnID)
 		if turnID != "" {
 			h.sessionMgr.FinishTurn(storeCtx, turnID, "ok", "", model, 0, 0, 0)
 		}
@@ -606,6 +631,25 @@ func (h *SubmitHandler) localChatUnavailableReason(ctx context.Context) string {
 		return "本地代理循环被关闭了：" + reason + "。清掉 CHIRON_GO_AGENT_LOOP 后重启应用。"
 	}
 	return "模型服务商已配置，但本轮未能启动执行环境，请重试；若持续失败请查看应用日志。"
+}
+
+// emptyCompletionMessage 给出"模型返回空内容"时用户真正能照做的动作。
+//
+// 只说"没有答复"没法指导任何人：这种情况唯一的出路是查服务商/模型配置，
+// 或者把该模型的输出上限调大——推理型模型常把预算全花在思考上，正文为空。
+func emptyCompletionMessage(stopReason string) string {
+	var b strings.Builder
+	b.WriteString("模型这次没有返回任何内容（既没有文本，也没有工具调用），所以这一轮没有答复。\n\n")
+	b.WriteString("请依次检查：\n")
+	b.WriteString("1) 「后台管理 → 服务商管理」里的 API Key 是否有效、额度是否用尽；\n")
+	b.WriteString("2) 「模型配置」里该模型当前是否可用（换一个模型试最快）；\n")
+	b.WriteString("3) 该模型的最大输出 tokens 是否过小——推理型模型会把预算全部用在思考上，正文为空。\n")
+	if reason := strings.TrimSpace(stopReason); reason != "" {
+		b.WriteString("\n（本轮停止原因：")
+		b.WriteString(reason)
+		b.WriteString("）")
+	}
+	return b.String()
 }
 
 // sessionWorkspaceRoot 给"没有项目的对话"一个可用的工作目录。

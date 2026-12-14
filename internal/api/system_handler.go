@@ -306,13 +306,14 @@ func (h *SystemHandler) ComponentsHealth(w http.ResponseWriter, r *http.Request)
 	OK(w, map[string]interface{}{
 		"postgres": db.GlobalDBManager.HealthCheck(ctx),
 		"redis":    db.GlobalRedisManager.HealthCheck(ctx),
-		"gateway": map[string]interface{}{
-			"healthy":            true,
-			"uptime_seconds":     snap["uptime_seconds"],
-			"memory_alloc_bytes": snap["go_memory_alloc_bytes"],
-			"memory_sys_bytes":   snap["go_memory_sys_bytes"],
-			"goroutines":         snap["go_goroutines"],
-			"gc_runs":            snap["go_gc_runs"],
+		// app 是**应用自身**的性能占用，不是外部依赖：它在健康页里只作为
+		// 参考指标跟随真实占用显示，不参与"是否在线"的判定，也没有重启入口。
+		"app": map[string]interface{}{
+			"uptime_seconds": snap["uptime_seconds"],
+			"goroutines":     snap["go_goroutines"],
+			"gc_runs":        snap["go_gc_runs"],
+			"alloc_bytes":    snap["go_memory_alloc_bytes"],
+			"sys_bytes":      snap["go_memory_sys_bytes"],
 		},
 		"memory": h.componentMemory(ctx),
 	})

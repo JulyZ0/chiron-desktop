@@ -187,12 +187,12 @@ export const WELCOME_ENTRY_PATHS: readonly string[] = ['/', '/chat']
 
 
 // 桌面版没有 python-engine（打包契约禁止随包），连通性只看真实存在的组件。
-export type WelcomeComponentKey = 'postgres' | 'redis' | 'gateway'
+// 网关自身不是外部依赖，已从检查项里移除。
+export type WelcomeComponentKey = 'postgres' | 'redis'
 
 export const WELCOME_COMPONENT_KEYS: readonly WelcomeComponentKey[] = [
   'postgres',
   'redis',
-  'gateway',
 ]
 
 export const WELCOME_REQUIRED_COMPONENT_KEYS: readonly WelcomeComponentKey[] = [

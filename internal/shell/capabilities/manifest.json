@@ -1,0 +1,38 @@
+{
+  "capabilities": [
+    {
+      "name": "ripgrep",
+      "version": "14.1.1",
+      "bundled": true,
+      "binary": "rg.exe",
+      "hint": "随安装包内置；缺失说明安装包不完整，请重新安装。"
+    },
+    {
+      "name": "tree-sitter",
+      "version": "0.25.0",
+      "bundled": true,
+      "binary": "tree-sitter.exe",
+      "hint": "随安装包内置；缺失说明安装包不完整，请重新安装。"
+    },
+    {
+      "name": "chromium",
+      "version": "playwright-1.49.0",
+      "requires": [],
+      "hint": "浏览器工具需要内置 Chromium（隔离与禁网依赖它）。可在设置里一键安装，或把离线包放入 capabilities/incoming/ 后导入。"
+    },
+    {
+      "name": "pageindex-service",
+      "version": "0.1.0",
+      "requires": [],
+      "binary": "pageindex-service/app/search_api.py",
+      "hint": "本地知识库需要 pageindex-service（含 Python runtime）。可在设置里一键安装，或改用云端 pageindex 服务地址。"
+    },
+    {
+      "name": "cua-driver",
+      "version": "0.2.0",
+      "requires": [],
+      "binary": "cua-driver/cua-driver.exe",
+      "hint": "桌面自动化驱动；未安装时相关能力会显式不可用，而不是静默失败。"
+    }
+  ]
+}

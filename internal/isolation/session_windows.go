@@ -5,6 +5,7 @@ package isolation
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 	"time"
@@ -65,9 +66,17 @@ func OpenRestrictedSession(opts SessionOptions) (*RestrictedSession, error) {
 	if err := EnsureDesktop(""); err != nil {
 		return nil, fmt.Errorf("isolation: 独立桌面不可用: %w", err)
 	}
-	if err := EnableLaunchPrivileges(); err != nil {
-		return nil, fmt.Errorf("isolation: 常驻受限会话需要在引擎进程内直接建进程（"+
-			"CreateProcessAsUser 需要 SeIncreaseQuotaPrivilege），当前未提权: %w", err)
+	// 特权启用做成尽力而为，不作为前置条件。
+	//
+	// MSDN：当目标令牌是**调用方主令牌的受限版本**时，CreateProcessAsUser
+	// 不要求 SeAssignPrimaryTokenPrivilege，也不要求 SeIncreaseQuotaPrivilege。
+	// 早先这里把"拿不到这两个特权"当成致命错误，于是在未提权时把本来可行的
+	// 低完整性启动误判为不可用，整条挡位被降级到 medium（实机复现）。
+	// 现在交给 CreateProcessAsUser 自己裁决：真缺特权时它会返回 1314，
+	// 那条错误才是准确的。
+	if privErr := EnableLaunchPrivileges(); privErr != nil {
+		slog.Warn("受限启动所需特权未能启用，继续尝试（自身受限令牌通常不需要它们）",
+			"err", privErr)
 	}
 
 	sa := windows.SecurityAttributes{

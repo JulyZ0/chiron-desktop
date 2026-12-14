@@ -3,12 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/config"
-	"github.com/JulyZ0/chiron-desktop/internal/agentgoal"
 	"github.com/JulyZ0/chiron-desktop/internal/broadcast"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
 	"github.com/JulyZ0/chiron-desktop/internal/gateway"
@@ -31,17 +31,22 @@ func (c *emptyAnswerCaller) Chat(context.Context, gateway.ChatRequest) gateway.C
 
 func (c *emptyAnswerCaller) Calls() int { return int(atomic.LoadInt32(&c.calls)) }
 
-// e2e：走真实 HandleSubmit → submitOnce → 本地循环 → host 判定 → 续跑，
-// 断言"没有进展"时循环必须在极少数几轮内停下。
-func TestGoalLoopTerminatesWhenAnswerKeepsMissing(t *testing.T) {
+// e2e：走真实 HandleSubmit → submitOnce → 本地循环 → 判定 → 续跑。
+//
+// 断言的是用户真正想要的结果：模型空返回时**只跑一次**、**不再续跑**、
+// **不再出现「本轮未完成」**，而是给一条能照做的解释。
+func TestGoalLoopStopsAfterSingleEmptyCompletion(t *testing.T) {
 	t.Setenv(GoAgentLoopEnv, "1")
 	caller := &emptyAnswerCaller{}
+	hub := broadcast.NewHub(nil)
 	handler := &SubmitHandler{
-		eventHub:   broadcast.NewHub(nil),
+		eventHub:   hub,
 		sessionMgr: session.NewManager(nil, nil),
 		localChat:  caller,
 		agentCfg:   &config.Config{StorageRoot: t.TempDir()},
 	}
+	events := hub.Subscribe("sess-e2e")
+	defer hub.Unsubscribe("sess-e2e")
 
 	done := make(chan struct{})
 	go func() {
@@ -49,16 +54,56 @@ func TestGoalLoopTerminatesWhenAnswerKeepsMissing(t *testing.T) {
 		handler.HandleSubmit(context.Background(), "u1", "sess-e2e", "你好",
 			map[string]any{}, nil, nil)
 	}()
-
 	select {
 	case <-done:
 	case <-time.After(30 * time.Second):
-		t.Fatalf("续跑循环没有结束（已调用模型 %d 次）——这就是无限触发", caller.Calls())
+		t.Fatalf("本轮没有结束（已调用模型 %d 次）", caller.Calls())
 	}
 
-	if calls := caller.Calls(); calls > agentgoal.MaxRepeatRounds {
-		t.Fatalf("没有进展时不该反复重试：模型被调用 %d 次（上限 %d 轮）",
-			calls, agentgoal.MaxRepeatRounds)
+	if calls := caller.Calls(); calls != 1 {
+		t.Fatalf("空答复重试不可能改变结果：模型被调用 %d 次，期望 1 次", calls)
+	}
+
+	texts, completions, continuations := 0, 0, 0
+	var explanation string
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		select {
+		case event := <-events:
+			switch event.Type {
+			case "text":
+				texts++
+				if payload, ok := event.Data.(engine.Event); ok {
+					explanation += payload.Content
+				}
+			case "completion":
+				completions++
+			case "goal_continuation":
+				continuations++
+			}
+			deadline = time.Now().Add(500 * time.Millisecond)
+			continue
+		default:
+		}
+		if time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if continuations != 0 {
+		t.Fatalf("空答复不该触发续跑，实际 %d 次", continuations)
+	}
+	if completions != 0 {
+		t.Fatalf("不该再发「本轮未完成」判定，实际 %d 条", completions)
+	}
+	if texts != 1 {
+		t.Fatalf("应恰好一条解释消息，实际 %d 条：%s", texts, explanation)
+	}
+	for _, want := range []string{"没有返回任何内容", "API Key", "tokens"} {
+		if !strings.Contains(explanation, want) {
+			t.Fatalf("解释里缺少 %q，用户无从下手：%s", want, explanation)
+		}
 	}
 }
 
@@ -129,58 +174,5 @@ func TestGoalLoopStopsImmediatelyWhenAnswerIsProduced(t *testing.T) {
 	}
 	if lastOutcome != "completed" && lastOutcome != "none" {
 		t.Fatalf("判定应为 completed/none，实际 %q", lastOutcome)
-	}
-}
-
-// e2e：同一故障不能把「重复告警」灌满事件流。
-func TestGoalLoopDoesNotFloodCompletionNotices(t *testing.T) {
-	t.Setenv(GoAgentLoopEnv, "1")
-	caller := &emptyAnswerCaller{}
-	hub := broadcast.NewHub(nil)
-	handler := &SubmitHandler{
-		eventHub:   hub,
-		sessionMgr: session.NewManager(nil, nil),
-		localChat:  caller,
-		agentCfg:   &config.Config{StorageRoot: t.TempDir()},
-	}
-
-	// 订阅会话事件，统计 completion 帧数量。
-	events := hub.Subscribe("sess-flood")
-	defer hub.Unsubscribe("sess-flood")
-
-	handler.HandleSubmit(context.Background(), "u1", "sess-flood", "你好",
-		map[string]any{}, nil, nil)
-
-	// Publish 是异步投递，等一小会儿让事件排空后再统计。
-	deadline := time.Now().Add(300 * time.Millisecond)
-	completions, continuations := 0, 0
-	for {
-		select {
-		case event := <-events:
-			switch event.Type {
-			case "completion":
-				completions++
-			case "goal_continuation":
-				continuations++
-			}
-			deadline = time.Now().Add(300 * time.Millisecond)
-			continue
-		default:
-		}
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if continuations > agentgoal.MaxRepeatRounds-1 {
-		t.Fatalf("续跑次数过多：%d 次（无进展时至多 %d 次）",
-			continuations, agentgoal.MaxRepeatRounds-1)
-	}
-	if completions > agentgoal.MaxRepeatRounds {
-		t.Fatalf("completion 帧过多：%d 条（至多 %d 条），会把 UI 刷满",
-			completions, agentgoal.MaxRepeatRounds)
-	}
-	if completions == 0 {
-		t.Fatal("至少要发出一帧 completion，否则前端拿不到判定结果")
 	}
 }
