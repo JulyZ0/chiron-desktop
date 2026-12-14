@@ -24,6 +24,11 @@ var CoreToolNames = []string{
 	"todo_write", "subagent",
 	"web_search", "web_fetch",
 	"computer_read", "computer_act",
+	// 媒体写入：`media_create` 在目录里、也在 routing 的可路由表里，
+	// 但此前**不在任何 mode 的 IncludeTools 里**，于是模型根本看不到它
+	// （`filterToolDictsByMode` 只看 mode）。结果是"有实现、却说没有入口"。
+	// 媒体生成属于通用助手能力，放 normal 模式；code 模式按上文理由保持精简。
+	"media_create",
 }
 
 // CodeToolNames 是代码模式的工具集。

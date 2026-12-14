@@ -63,6 +63,8 @@ import { pluginUiEntry, type PluginSurfaceInfo } from '../components/plugins/plu
 import type { SubagentEvent } from '../api/subagent'
 import MessageList from '../components/chat/MessageList.vue'
 import MessageItem from '../components/chat/MessageItem.vue'
+import ToolCallCard from '../components/chat/ToolCallCard.vue'
+import ToolResultBlock from '../components/chat/ToolResultBlock.vue'
 import ChatEmptyHero from '../components/chat/ChatEmptyHero.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import WorkbenchPanel from '../components/workbench/WorkbenchPanel.vue'
@@ -3451,6 +3453,23 @@ function continueGeneration() {
                   @click.prevent="openKb((it as any).kb_id)"
                 >{{ $t('knowledge.view_knowledge_base') }}</a>
               </div>
+              <!--
+                工具调用与结果：这里原本只有 text / reasoning / kb_hits 三个分支，
+                `tool_call` / `tool_result` 会被**静默跳过** —— 统一任务视图下
+                就完全看不到执行过程（编排明明是主场景）。补上这两个分支，
+                与普通视图（MessageList → MessageItem）保持一致。
+              -->
+              <ToolCallCard
+                v-else-if="it.kind === 'tool_call'"
+                :item="it"
+              />
+              <ToolResultBlock
+                v-else-if="it.kind === 'tool_result'"
+                :item="it"
+                :session-id="activeSessionId"
+                :can-open-subagent="true"
+                @open-subagent="openSubagentDock"
+              />
             </template>
           </div>
           <CallChainTimeline
