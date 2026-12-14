@@ -996,6 +996,8 @@ export function invalidateMediaUrl(id: string): void {
 // <video>、window.open() 用的媒体地址，在这里改走桥下载字节 + blob: URL，
 // 浏览器（vite 代理 /media）与远程模式不受影响，仍用签名直链。
 const bridgedMediaBlobs = new Map<string, string>()
+// 字节缓存：blob: URL 与「包装成 File」两条路都从这里取，避免同一次预览下载两遍。
+const bridgedMediaBlobData = new Map<string, Blob>()
 
 function bridgedMediaKey(id: string): string {
   let scope = ''
@@ -1018,18 +1020,22 @@ function revokeBridgedMedia(id: string): void {
     bridgedMediaBlobs.delete(key)
     URL.revokeObjectURL(url)
   }
+  for (const key of Array.from(bridgedMediaBlobData.keys())) {
+    if (key.endsWith(`|${id}`)) bridgedMediaBlobData.delete(key)
+  }
 }
 
 function revokeAllBridgedMedia(): void {
   for (const url of bridgedMediaBlobs.values()) URL.revokeObjectURL(url)
   bridgedMediaBlobs.clear()
+  bridgedMediaBlobData.clear()
 }
 
-/** 经进程内桥下载一个媒体资产，返回可直接放进 src 的 blob: URL。 */
-export async function fetchMediaBlobUrl(id: string, force = false): Promise<string> {
+/** 经进程内桥取媒体字节（带缓存）。 */
+export async function fetchMediaBlob(id: string, force = false): Promise<Blob> {
   const key = bridgedMediaKey(id)
   if (!force) {
-    const cached = bridgedMediaBlobs.get(key)
+    const cached = bridgedMediaBlobData.get(key)
     if (cached) return cached
   }
   const resp = await api.get(`/v1/media/${encodeURIComponent(id)}/download`, {
@@ -1039,11 +1045,39 @@ export async function fetchMediaBlobUrl(id: string, force = false): Promise<stri
   if (!blob || typeof blob.size !== 'number' || blob.size === 0) {
     throw new Error('empty media body')
   }
+  bridgedMediaBlobData.set(key, blob)
+  return blob
+}
+
+/** 经进程内桥下载一个媒体资产，返回可直接放进 src 的 blob: URL。 */
+export async function fetchMediaBlobUrl(id: string, force = false): Promise<string> {
+  const key = bridgedMediaKey(id)
+  if (!force) {
+    const cached = bridgedMediaBlobs.get(key)
+    if (cached) return cached
+  }
+  const blob = await fetchMediaBlob(id, force)
   const url = URL.createObjectURL(blob)
   const previous = bridgedMediaBlobs.get(key)
   if (previous) URL.revokeObjectURL(previous)
   bridgedMediaBlobs.set(key, url)
   return url
+}
+
+/**
+ * 取媒体字节并包成**带文件名**的 File。
+ *
+ * @file-viewer 按扩展名选渲染器，而桌面模式的 blob: URL 没有扩展名，
+ * 因此这里把字节连同原文件名一起交给它（File.name 就是扩展名的唯一来源）。
+ */
+export async function fetchMediaFile(
+  id: string,
+  name: string,
+  mimeType?: string,
+  force = false,
+): Promise<File> {
+  const blob = await fetchMediaBlob(id, force)
+  return new File([blob], name, { type: mimeType || blob.type || '' })
 }
 
 export function isMediaUrlExpired(url: string): boolean {

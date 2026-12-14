@@ -9,7 +9,7 @@ import {
   SearchOutlined, CloudUploadOutlined, FolderOutlined, FileOutlined,
   FolderAddOutlined, LeftOutlined, RightOutlined, TagOutlined, PictureOutlined,
 } from '@ant-design/icons-vue'
-import { api, resolveMediaUrl, invalidateMediaUrl, isMediaUrlExpired, API_URL } from '../api'
+import { api, resolveMediaUrl, invalidateMediaUrl, isMediaUrlExpired, API_URL, fetchMediaFile } from '../api'
 import {
   classifyMediaFailure,
   mediaUnavailableKey,
@@ -19,6 +19,7 @@ import {
   type MediaRetryState,
 } from '../utils/mediaUrlRetry'
 import { serverErrorMessage } from '../utils/apiError'
+import { previewFileName, urlExtension } from '../utils/previewSource'
 import { createChunkUpload } from '../utils/uploader'
 import { useMediaUpload } from '../composables/useMediaUpload'
 import { FileViewer } from '@file-viewer/vue3'
@@ -177,6 +178,16 @@ function isRenderableMediaUrl(url: string): boolean {
   if (url.startsWith('blob:') || url.startsWith('data:')) return true
   return url.includes('/media/s/')
 }
+
+// ---- 预览用的文件名 / 扩展名 ----
+//
+// @file-viewer 按**扩展名**选渲染器（core 的 registry 就是一张 extension → renderer
+// 的表，没有 MIME 嗅探）。我们这两条媒体地址都不带文件名：
+//   - 桌面模式：进程内桥返回 `blob:http://…/<uuid>`，永远没有扩展名
+//   - 远程模式：签名直链的扩展名来自**存储键**，不可依赖
+// 拿不到扩展名时 viewer 会退化成 `preview.bin`，格式矩阵一条都不命中。
+// 所以这里先判断地址里有没有扩展名，没有就按官方建议取字节包成带文件名的 File。
+// 判断与命名逻辑在 utils/previewSource.ts（纯函数，有单测覆盖）。
 
 async function resolveItemUrl(item: MediaItem, force = false) {
   if (resolvingIds.has(item.id)) return
@@ -382,7 +393,18 @@ const shareExpires = ref('')
 const shareLoading = ref(false)
 
 const previewUrl = ref('')
+// 拿不到扩展名时改走这条：带文件名的 File（见 previewFileName 上方的注释）。
+const previewFile = ref<File | null>(null)
 const previewFailed = ref(false)
+const previewOptions = {
+  preset: allPreset,
+  rendererMode: 'replace' as const,
+  theme: 'light' as const,
+  toolbar: { position: 'auto' as const },
+}
+const showPreviewViewer = computed(
+  () => !previewFailed.value && (previewFile.value !== null || previewUrl.value !== ''),
+)
 
 const previewPdfSummary = ref<PdfSummary | null>(null)
 let previewSummarySeq = 0
@@ -413,6 +435,7 @@ async function openPreview(item: MediaItem) {
   previewPdfSummary.value = null
   const summarySeq = ++previewSummarySeq
   previewUrl.value = ''
+  previewFile.value = null
   const url = await resolveMediaUrl({ id: item.id, file_url: item.file_url })
   const resolved = normalizeResolved(url, item)
   const needsSignature = (item.file_url || '').startsWith('/media/')
@@ -420,10 +443,38 @@ async function openPreview(item: MediaItem) {
     previewFailed.value = true
     return
   }
-  previewUrl.value = resolved
 
-  const summary = await loadPdfSummary(item, resolved)
+  // 地址带扩展名就直接交给 viewer（保留 Range 流式加载）；
+  // 不带扩展名（桌面 blob: 必然如此）就取字节包成带文件名的 File，
+  // 否则 viewer 认不出格式，格式矩阵全部落空。
+  if (urlExtension(resolved)) {
+    previewUrl.value = resolved
+  } else {
+    try {
+      previewFile.value = await fetchMediaFile(
+        item.id,
+        previewFileName(item.name, item.mime_type, item.id),
+        item.mime_type,
+      )
+    } catch {
+      previewFailed.value = true
+      return
+    }
+  }
+
+  const summary = await loadPdfSummary(
+    item,
+    previewUrl.value || resolved,
+  )
   if (summarySeq === previewSummarySeq) previewPdfSummary.value = summary
+}
+
+function closePreview() {
+  showPreview.value = false
+  // 预览用的 File 可能装着几十 MB 的字节，关掉就放掉。
+  previewFile.value = null
+  previewUrl.value = ''
+  previewPdfSummary.value = null
 }
 
 async function downloadItem(item: MediaItem) {
@@ -1910,7 +1961,7 @@ onUnmounted(() => {
       :width="'90vw'"
       :style="{ maxWidth: '1200px' }"
       :footer="null"
-      @cancel="showPreview = false"
+      @cancel="closePreview"
     >
       <div
         v-if="previewItem"
@@ -1918,9 +1969,10 @@ onUnmounted(() => {
         :data-pdf-pages="previewPdfSummary?.pages"
       >
         <file-viewer
-          v-if="previewUrl && !previewFailed"
-          :url="previewUrl"
-          :options="{ preset: allPreset, rendererMode: 'replace', theme: 'light', toolbar: { position: 'auto' } }"
+          v-if="showPreviewViewer"
+          :url="previewFile ? undefined : previewUrl"
+          :file="previewFile || undefined"
+          :options="previewOptions"
         />
         <EmptyState
           v-else-if="previewFailed"
