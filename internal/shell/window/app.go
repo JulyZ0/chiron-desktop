@@ -14,12 +14,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+
+	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
 
 const (
@@ -458,18 +459,16 @@ func envMap(environ []string) map[string]string {
 	return out
 }
 
-// appVersion 优先取构建信息里的主模块版本，其次环境变量（与 assets.go 的
-// CHIRON_DESKTOP_VERSION 同源），最后 dev。
+// appVersion 优先取环境变量（assets.go 注入的 CHIRON_DESKTOP_VERSION 与它同源），
+// 其余交给 version 包：注入值 > 构建信息 > dev。
+//
+// 早先这里直接用 info.Main.Version，未注入时会拿到 Go 的 VCS 伪版本
+// （v0.0.0-20261214011911-b9cf6bf46c58+dirty）——既不可读，也无法用来比较更新。
 func appVersion() string {
-	if version := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_VERSION")); version != "" {
-		return version
+	if envVersion := strings.TrimSpace(os.Getenv("CHIRON_DESKTOP_VERSION")); envVersion != "" {
+		return envVersion
 	}
-	if info, ok := debug.ReadBuildInfo(); ok {
-		if version := strings.TrimSpace(info.Main.Version); version != "" && version != "(devel)" {
-			return version
-		}
-	}
-	return "dev"
+	return versioninfo.Current()
 }
 
 // AppInfo 对应 main.cjs:3072-3080 的返回值。字段名不能改（前端读 version/packaged）。

@@ -113,6 +113,19 @@ jobs:
         # 缓存命中时安装步骤会跳过，但 PATH 每个 step 都要重新加。
         run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
 
+      - name: 拒绝脏版本发布
+        shell: pwsh
+        # 版本号来自 git describe：工作区有未提交改动时会带 -dirty。
+        # 脏版本不能发布——否则"已发布的版本"对应某个未知中间状态，
+        # 更新器也无法用它和 release tag 比较（这正是之前检测不到更新的成因之一）。
+        run: |
+          $version = (go run ./cmd/chiron-check version).Trim()
+          Write-Host "build version: $version"
+          if ($version -like '*-dirty') {
+            Write-Error "工作区有未提交改动，拒绝发布：version=$version"
+            exit 1
+          }
+
       - name: wails3 build:release
         shell: pwsh
         run: wails3 task build:release

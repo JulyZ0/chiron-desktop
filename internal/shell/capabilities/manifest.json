@@ -4,35 +4,25 @@
       "name": "ripgrep",
       "version": "14.1.1",
       "bundled": true,
-      "binary": "rg.exe",
-      "hint": "随安装包内置；缺失说明安装包不完整，请重新安装。"
+      "binary": "bin/rg.exe",
+      "hint": "随安装包内置（resources/bin/rg.exe）；缺失说明安装包不完整，请重新安装。"
     },
     {
-      "name": "tree-sitter",
-      "version": "0.25.0",
+      "name": "cua-driver",
+      "version": "0.34.1",
       "bundled": true,
-      "binary": "tree-sitter.exe",
-      "hint": "随安装包内置；缺失说明安装包不完整，请重新安装。"
+      "binary": "bin/cua-driver.exe",
+      "hint": "桌面自动化驱动（resources/bin/cua-driver.exe）。未随包分发时相关工具会返回结构化失败，而不是静默不可用。"
     },
     {
       "name": "chromium",
       "version": "playwright-1.49.0",
-      "requires": [],
-      "hint": "浏览器工具需要内置 Chromium（隔离与禁网依赖它）。可在设置里一键安装，或把离线包放入 capabilities/incoming/ 后导入。"
+      "hint": "浏览器工具需要内置 Chromium：它同时是隔离与禁网的执行体，外部浏览器不受本应用控制，因此不支持。可在「能力与依赖」里导入离线包，或把离线包放到数据目录后导入。"
     },
     {
       "name": "pageindex-service",
       "version": "0.1.0",
-      "requires": [],
-      "binary": "pageindex-service/app/search_api.py",
-      "hint": "本地知识库需要 pageindex-service（含 Python runtime）。可在设置里一键安装，或改用云端 pageindex 服务地址。"
-    },
-    {
-      "name": "cua-driver",
-      "version": "0.2.0",
-      "requires": [],
-      "binary": "cua-driver/cua-driver.exe",
-      "hint": "桌面自动化驱动；未安装时相关能力会显式不可用，而不是静默失败。"
+      "hint": "知识库检索服务不随安装包分发（打包契约禁止，见 packaging_contract_test）。两条受支持的路：① 配置外部 pageindex 服务地址；② 自备 pageindex-service 源码目录，设置 CHIRON_PAGEINDEX_SERVICE_DIR 后由「知识库」页一键启动本地服务。"
     }
   ]
 }

@@ -31,7 +31,7 @@ func TestEmbeddedManifestIsValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("内嵌清单不合法：%v", err)
 	}
-	for _, name := range []string{"ripgrep", "tree-sitter", "chromium", "pageindex-service", "cua-driver"} {
+	for _, name := range []string{"ripgrep", "chromium", "pageindex-service", "cua-driver"} {
 		if _, ok := manifest.Find(name); !ok {
 			t.Fatalf("内嵌清单缺少 %s", name)
 		}
@@ -125,6 +125,28 @@ func TestInstallRequiresPrerequisite(t *testing.T) {
 	installer := NewInstaller(t.TempDir())
 	if _, err := installer.Install(context.Background(), manifest, "leaf", nil); err == nil {
 		t.Fatal("缺少前置依赖时必须失败")
+	}
+}
+
+// 根目录不存在时必须能自建：首次安装正是这个功能的存在意义。
+func TestInstallCreatesRootWhenMissing(t *testing.T) {
+	payload := []byte("capability-payload")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(payload)
+	}))
+	defer server.Close()
+
+	manifest := testManifest(payload, sha256Hex(payload))
+	manifest.Capabilities[0].URLs = []string{server.URL + "/demo"}
+
+	root := filepath.Join(t.TempDir(), "not", "created", "yet")
+	installer := NewInstaller(root)
+	state, err := installer.Install(context.Background(), manifest, "demo", nil)
+	if err != nil {
+		t.Fatalf("根目录不存在时安装应自建目录，实际失败：%v", err)
+	}
+	if !state.Installed {
+		t.Fatal("安装后状态应为已安装")
 	}
 }
 

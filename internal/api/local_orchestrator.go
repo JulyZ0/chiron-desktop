@@ -99,7 +99,7 @@ func loadLocalOrchestratorInput(ctx context.Context, appSecret string) (localOrc
 		}
 		// 权重 0 是"不参与选择"（管理员用来把流量从某把 key 上摘掉）。
 		if weight == 0 {
-			fmt.Fprintf(sig, "%s|%s|w0;", provider, keyHash)
+			_, _ = fmt.Fprintf(sig, "%s|%s|w0;", provider, keyHash)
 			continue
 		}
 		if store == nil {
@@ -110,11 +110,11 @@ func loadLocalOrchestratorInput(ctx context.Context, appSecret string) (localOrc
 			// 一把解不开的 key 不该让整个 provider 消失：记日志、跳过这把。
 			slog.Warn("local orchestrator: provider key decrypt failed",
 				"provider", provider, "error", decryptErr)
-			fmt.Fprintf(sig, "%s|%s|bad;", provider, keyHash)
+			_, _ = fmt.Fprintf(sig, "%s|%s|bad;", provider, keyHash)
 			continue
 		}
 		input.seeds[provider] = append(input.seeds[provider], plain)
-		fmt.Fprintf(sig, "%s|%s;", provider, keyHash)
+		_, _ = fmt.Fprintf(sig, "%s|%s;", provider, keyHash)
 	}
 	if err := rows.Err(); err != nil {
 		return input, fmt.Errorf("read provider keys: %w", err)
@@ -126,7 +126,7 @@ func loadLocalOrchestratorInput(ctx context.Context, appSecret string) (localOrc
 		baseURLs = append(baseURLs, name+"="+base)
 	}
 	sort.Strings(baseURLs)
-	fmt.Fprintf(sig, "overrides|%s", strings.Join(baseURLs, ";"))
+	_, _ = fmt.Fprintf(sig, "overrides|%s", strings.Join(baseURLs, ";"))
 
 	input.allowlist = enabledModelsByProvider(ctx)
 	allowParts := make([]string, 0, len(input.allowlist))
@@ -134,7 +134,7 @@ func loadLocalOrchestratorInput(ctx context.Context, appSecret string) (localOrc
 		allowParts = append(allowParts, provider+"="+strings.Join(models, ","))
 	}
 	sort.Strings(allowParts)
-	fmt.Fprintf(sig, "models|%s", strings.Join(allowParts, ";"))
+	_, _ = fmt.Fprintf(sig, "models|%s", strings.Join(allowParts, ";"))
 
 	input.fingerprint = hex.EncodeToString(sig.Sum(nil))
 	return input, nil

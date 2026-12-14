@@ -62,6 +62,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
 
 const (
@@ -125,9 +127,13 @@ type Semver struct {
 }
 
 // ParseSemver 对应 parseSemver：先严格三段，再宽松一段（缺省补 0），都不中即 ok=false。
+//
+// 解析前先归一化：构建版本常带 git describe 痕迹（`-2-g<hash>` / `-dirty`），
+// semver 解析器不认识它们。不归一化的后果有两个，都实测过：
+//   - 解析失败 → CompareVersions 走「任一侧失败返回 0」的宽松口径 → 永远判已是最新；
+//   - 把 `2-g4acab446` 当 prerelease → 脏构建永远"比自己的 tag 还旧"。
 func ParseSemver(input string) Semver {
-	text := strings.TrimPrefix(strings.TrimSpace(input), "v")
-	text = strings.TrimPrefix(text, "V")
+	text := versioninfo.Normalize(input)
 	if match := semverStrictPattern.FindStringSubmatch(text); match != nil {
 		return Semver{
 			OK:         true,

@@ -14,6 +14,11 @@ vars:
   # 必须与 cmd/chiron-desktop/build/config.yml 里 vite 的 --port 一致：
   # wails3 dev 用这个端口同时设置 FRONTEND_DEVSERVER_URL 与 WAILS_VITE_PORT。
   VITE_PORT: '{{.WAILS_VITE_PORT | default 9245}}'
+  # 构建版本号：由 chiron-check 从 git 推导（tag 优先，脏工作区带 -dirty）。
+  # 用 go run 而不是 shell git：三个平台行为一致，且构建本来就要求 Go。
+  # 未注入时 exe 会显示 Go 的 VCS 伪版本（v0.0.0-2026…+dirty），无法比较更新。
+  VERSION:
+    sh: go run ./cmd/chiron-check version
 
 tasks:
   check:
@@ -53,13 +58,13 @@ tasks:
     deps: [sync-assets, generate:syso]
     cmds:
       # -H windowsgui：桌面应用不分配控制台，双击启动不会弹终端窗口。
-      - go build -trimpath -ldflags="-H windowsgui" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+      - go build -trimpath -ldflags="-H windowsgui -X github.com/JulyZ0/chiron-desktop/internal/version.Version={{.VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   build:release:
     desc: 发布构建（-s -w 去符号表，省约 20 MB），产物路径同 build；打安装包用这个
     deps: [sync-assets, generate:syso]
     cmds:
-      - go build -trimpath -ldflags="-H windowsgui -s -w" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
+      - go build -trimpath -ldflags="-H windowsgui -s -w -X github.com/JulyZ0/chiron-desktop/internal/version.Version={{.VERSION}}" -o {{.BIN_DIR}}/{{.APP_NAME}}.exe ./{{.DESKTOP_DIR}}
 
   package:
     desc: 装配 Windows 安装包（内含 PG/Redis/静态 SQL）；需要 makensis 与 CHIRON_PG_PACK_DIR

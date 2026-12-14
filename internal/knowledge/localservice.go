@@ -671,10 +671,10 @@ func (r *localServiceRun) wait() {
 	err := r.cmd.Wait()
 	r.mu.Lock()
 	r.waitErr = err
-	switch {
-	case err == nil:
+	// 只有"成功/失败"两态，用 if/else 比 switch 直白（也满足 QF1002）。
+	if err == nil {
 		r.exitCode = 0
-	default:
+	} else {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) {
 			r.exitCode = exitErr.ExitCode()

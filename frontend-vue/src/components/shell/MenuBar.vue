@@ -461,30 +461,6 @@ onBeforeUnmount(() => {
   --wails-draggable: no-drag;
 }
 
-.menubar-identity {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding-inline: 2px 8px;
-  min-width: 0;
-}
-
-.menubar-app-icon {
-  display: block;
-  width: 18px;
-  height: 18px;
-  border-radius: var(--radius-sm);
-  flex: none;
-  user-select: none;
-}
-
-.menubar-app-name {
-  font-size: var(--fs-sm);
-  font-weight: var(--fw-semibold);
-  color: var(--text-primary);
-  white-space: nowrap;
-}
-
 .menubar-menu {
   position: relative;
   display: inline-flex;

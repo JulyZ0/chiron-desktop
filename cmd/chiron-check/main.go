@@ -36,6 +36,11 @@ func main() {
 		err = checkDocLinks()
 	case "pyrefs":
 		err = checkPythonRefs()
+	case "version":
+		// 供 Taskfile 注入 -X：打印可读版本号（tag 优先，退化为提交号，
+		// 脏工作区带 -dirty）。跨平台一致，不依赖 shell 的 git 可用性。
+		fmt.Println(buildVersion())
+		return
 	default:
 		fmt.Fprintf(os.Stderr, "未知检查：%s\n", os.Args[1])
 		os.Exit(2)
@@ -44,6 +49,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "失败："+err.Error())
 		os.Exit(1)
 	}
+}
+
+// buildVersion 用 git describe 推导构建版本号。
+//
+// 优先级：最近的 tag（含提交数与短哈希）→ 短哈希 → dev。
+// `--dirty` 让工作区有未提交改动时带上 -dirty 后缀：CI 据此拒绝发布，
+// 避免"已发布的版本"对应某个未知中间状态。
+func buildVersion() string {
+	if out, err := exec.Command("git", "describe", "--tags", "--always", "--dirty").Output(); err == nil {
+		if tag := strings.TrimSpace(string(out)); tag != "" {
+			return tag
+		}
+	}
+	if out, err := exec.Command("git", "rev-parse", "--short=12", "HEAD").Output(); err == nil {
+		if revision := strings.TrimSpace(string(out)); revision != "" {
+			return "0.0.0-" + revision
+		}
+	}
+	return "dev"
 }
 
 // trackedFiles 返回 git 跟踪的文件（相对仓库根，斜杠分隔）。

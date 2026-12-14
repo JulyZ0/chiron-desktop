@@ -25,6 +25,7 @@ import (
 	agentapi "github.com/JulyZ0/chiron-desktop/internal/api"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/api"
+	"github.com/JulyZ0/chiron-desktop/internal/shell/capabilities"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/device"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewayboot"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/gatewaybridge"
@@ -143,6 +144,18 @@ func (b *backendBootstrap) recordNote(stage, detail string) {
 	b.appendStartupLog(stage, detail)
 }
 
+// resourceDir 返回随包资源目录（<exe目录>/resources）。
+//
+// 内置能力（ripgrep / cua-driver）都在这里；capabilities 服务靠它判断
+// "随包内置"到底是真是假，而不是照抄清单里的 bundled 标记。
+func resourceDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(exe), "resources")
+}
+
 // describeComponentWiring 描述健康检查所依赖的几个全局对象的实际状态。
 func describeComponentWiring() string {
 	return fmt.Sprintf("db.Pool=%v db.Router=%v db.Redis=%v",
@@ -220,6 +233,13 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 			return
 		}
 		placeholder := startPlaceholder(listener)
+		// 首选端口被占用时静默顺延会让"远程服务地址"悄悄变化，用户无从得知。
+		// 记一行启动事实，排障时能直接看出来。
+		if port != stack.DefaultPreferredBasePort {
+			b.recordNote("gateway-port-fallback", fmt.Sprintf(
+				"首选端口 %d 被占用，改用 %d；远程连接地址会随之变化",
+				stack.DefaultPreferredBasePort, port))
+		}
 		// 监听器必须活到应用退出，不能在这里 defer 关掉。
 		//
 		// 早先 `defer placeholder.Shutdown()` 写在这个启动协程里：启动流程一
@@ -256,6 +276,16 @@ func (b *backendBootstrap) ServiceStartup(ctx context.Context, _ application.Ser
 		} else {
 			slog.Warn("stack 未返回 gatewayEnv，网关可能按缺失的配置启动")
 		}
+
+		// 能力安装器：清单内嵌进二进制，安装根在数据目录下。
+		//
+		// 路径必须是 <userData>/local/capabilities：UserDataDir() 返回的是用户数据
+		// 根（…\Chiron），而应用本地数据统一放在 local/ 下（skills / plugins /
+		// media 都在那里）。写错层级的后果是目录建到用户根上，卸载/清理逻辑扫不到。
+		// 注入时机也要晚于栈启动（此前 UserDataDir() 为空）、早于网关构建。
+		agentapi.SetCapabilityService(capabilities.NewService(
+			filepath.Join(b.stack.UserDataDir(), "local", "capabilities"),
+			resourceDir()))
 
 		gw, err := gatewayboot.Build(gatewayboot.Options{LifecycleCtx: ctx})
 		if err != nil {

@@ -3,6 +3,7 @@ import { ref, onMounted } from 'vue'
 import { Button, message, Tag, Slider } from 'ant-design-vue'
 import EmptyState from '../common/EmptyState.vue'
 import RunModePanel from './RunModePanel.vue'
+import CapabilityPanel from './CapabilityPanel.vue'
 import IsolationPanel from './IsolationPanel.vue'
 import TwoFactorPanel from './TwoFactorPanel.vue'
 import VersionPanel from './VersionPanel.vue'
@@ -315,6 +316,14 @@ onMounted(async () => {
       :tab="$t('settings.run_mode')"
     >
       <RunModePanel />
+    </a-tab-pane>
+
+    <a-tab-pane
+      v-if="deviceStore.isDesktop"
+      key="capabilities"
+      :tab="$t('settings.capabilities_title')"
+    >
+      <CapabilityPanel />
     </a-tab-pane>
 
     <a-tab-pane

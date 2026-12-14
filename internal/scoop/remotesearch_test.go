@@ -47,10 +47,10 @@ func fakeGitHub(t *testing.T, calls *int32, names []string) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(calls, 1)
-		switch {
-		case r.URL.Path == "/repos/ScoopInstaller/Main":
+		switch r.URL.Path {
+		case "/repos/ScoopInstaller/Main":
 			_ = json.NewEncoder(w).Encode(map[string]any{"default_branch": "master"})
-		case r.URL.Path == "/repos/ScoopInstaller/Main/git/trees/master":
+		case "/repos/ScoopInstaller/Main/git/trees/master":
 			tree := make([]map[string]string, 0, len(names)+1)
 			// 非 bucket 路径与目录项都必须被过滤掉。
 			tree = append(tree, map[string]string{"path": "README.md", "type": "blob"})

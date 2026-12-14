@@ -154,7 +154,10 @@ func (r *Runner) exec(ctx context.Context, script string, env map[string]string,
 
 	var degraded []string
 	var out mediumResult
-	actual := isolation.LevelJob
+	// 初始值在"完全不走隔离路径"时就是最终值（下面那段赋值在条件分支里），
+	// 所以保留初始化而不是改成零值——换成零值会让 tierOf 把挡位报错。
+	// ineffassign 看不到条件分支的另一侧，这里显式说明。
+	actual := isolation.LevelJob //nolint:ineffassign // 见上：条件分支下这个值确实会被读到
 	// medium 路径边跑边回调，若走过它就已经把输出给过 tap 了，
 	// 结束时不要再用整段输出重复一份。
 	mediumTapped := false

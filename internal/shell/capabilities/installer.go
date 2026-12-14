@@ -54,15 +54,38 @@ type State struct {
 // 最后原子改名成最终目录。半成品不能出现在安装目录里，否则下次启动会把它当成
 // 已安装（那正是"依赖缺一半但 UI 说可用"的来源）。
 type Installer struct {
-	Root   string
-	Client *http.Client
+	Root string
+	// BundleRoot 是随包资源目录（安装目录下的 resources）。
+	// 内置能力（ripgrep / cua-driver）由安装包提供，不在 Root 下，
+	// 判定"是否真的内置"必须看这里——否则面板会声称"随包内置"却实际不可用。
+	BundleRoot string
+	Client     *http.Client
 }
 
 func NewInstaller(root string) *Installer {
+	// 根目录可能还不存在（首次使用）：先建出来。
+	// os.MkdirTemp(root, ...) 要求父目录存在，否则首次安装会直接失败——
+	// 而"首次安装"正是这个功能存在的意义。
+	_ = os.MkdirAll(root, 0o755)
 	return &Installer{
 		Root:   root,
 		Client: &http.Client{Timeout: 30 * time.Minute},
 	}
+}
+
+// SetBundleRoot 设置随包资源目录。
+func (i *Installer) SetBundleRoot(root string) { i.BundleRoot = root }
+
+// bundledPath 返回内置件在随包资源里的实际路径；不存在时返回空串。
+func (i *Installer) bundledPath(capability Capability) string {
+	if strings.TrimSpace(i.BundleRoot) == "" || strings.TrimSpace(capability.Binary) == "" {
+		return ""
+	}
+	candidate := filepath.Join(i.BundleRoot, filepath.FromSlash(capability.Binary))
+	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+		return candidate
+	}
+	return ""
 }
 
 func (i *Installer) client() *http.Client {
@@ -90,6 +113,16 @@ func (i *Installer) State(manifest *Manifest, name string) State {
 	if _, err := os.Stat(filepath.Join(dir, installedMarker)); err == nil {
 		state.Installed = true
 		state.Root = dir
+	}
+	// 内置能力不看安装根：它在随包资源里，必须实际探测到才算"可用"。
+	if capability.Bundled {
+		if path := i.bundledPath(capability); path != "" {
+			state.Installed = true
+			state.Binary = path
+			state.Root = filepath.Dir(path)
+		} else {
+			state.Installed = false
+		}
 	}
 	for _, require := range capability.Requires {
 		if !i.State(manifest, require).Installed {

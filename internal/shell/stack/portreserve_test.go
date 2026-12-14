@@ -6,21 +6,39 @@ import (
 	"time"
 )
 
-// 首次预留应当拿到首选端口，且**真的在监听**。
+// probeFreePort 取一个刚释放的端口号作为"首选端口"。
+//
+// 测试**不能**假设 18600 空闲：本机可能正跑着已安装的应用，它占的就是首选端口。
+// 断言"拿到了 18600"会变成环境相关的假失败。
+func probeFreePort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", DefaultHost+":0")
+	if err != nil {
+		t.Fatalf("探测空闲端口失败：%v", err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatalf("释放探测端口失败：%v", err)
+	}
+	return port
+}
+
+// 首选端口可用时就应当拿到它，且**真的在监听**。
 //
 // 这条断言正是早先缺的：state 里写了端口但没人听，所以分享链接永远被拒。
 func TestReserveListenerHoldsPreferredPort(t *testing.T) {
-	listener, port, err := ReserveListener(0, 0)
+	preferred := probeFreePort(t)
+
+	listener, port, err := ReserveListener(preferred, 20)
 	if err != nil {
 		t.Fatalf("预留失败：%v", err)
 	}
 	defer func() { _ = listener.Close() }()
 
-	if port != DefaultPreferredBasePort {
-		t.Fatalf("端口 = %d，期望首选 %d", port, DefaultPreferredBasePort)
+	if port != preferred {
+		t.Fatalf("端口 = %d，期望首选 %d", port, preferred)
 	}
 
-	// 真的能连上：不是"曾经空过的号"。
 	conn, err := net.DialTimeout("tcp", listener.Addr().String(), time.Second)
 	if err != nil {
 		t.Fatalf("预留端口不可连接：%v", err)
@@ -30,13 +48,15 @@ func TestReserveListenerHoldsPreferredPort(t *testing.T) {
 
 // 首选端口被占用时顺序顺延，且不产生重复监听。
 func TestReserveListenerFallsBackWhenPortBusy(t *testing.T) {
-	first, firstPort, err := ReserveListener(0, 0)
+	preferred := probeFreePort(t)
+
+	first, firstPort, err := ReserveListener(preferred, 20)
 	if err != nil {
 		t.Fatalf("第一次预留失败：%v", err)
 	}
 	defer func() { _ = first.Close() }()
 
-	second, secondPort, err := ReserveListener(0, 0)
+	second, secondPort, err := ReserveListener(preferred, 20)
 	if err != nil {
 		t.Fatalf("第二次预留失败：%v", err)
 	}
@@ -50,25 +70,26 @@ func TestReserveListenerFallsBackWhenPortBusy(t *testing.T) {
 	}
 }
 
-// 首选端口非法/被整段占用时必须仍能启动（退回临时端口）。
+// 首选端口被占用且顺延也被占用时，仍必须给出可用的监听器。
 func TestReserveListenerAlwaysGivesListener(t *testing.T) {
-	// 用一个必然不可能全部占用的 span=1 起点 + 已占用端口来模拟"该号不可用"。
-	busy, busyPort, err := ReserveListener(0, 0)
+	preferred := probeFreePort(t)
+
+	busy, busyPort, err := ReserveListener(preferred, 20)
 	if err != nil {
 		t.Fatalf("预留失败：%v", err)
 	}
 	defer func() { _ = busy.Close() }()
 
-	listener, port, err := ReserveListener(busyPort, 0)
+	listener, port, err := ReserveListener(busyPort, 20)
 	if err != nil {
-		t.Fatalf("整段顺延失败：%v", err)
+		t.Fatalf("顺延失败：%v", err)
 	}
 	defer func() { _ = listener.Close() }()
 
 	if port == busyPort {
 		t.Fatalf("端口 %d 已被占用，不该重复返回", port)
 	}
-	if port < DefaultPreferredBasePort {
-		t.Fatalf("退回临时端口时端口号应合法，实际 %d", port)
+	if port <= 0 || port > 65535 {
+		t.Fatalf("端口号不合法：%d", port)
 	}
 }

@@ -97,7 +97,7 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	if s.Runner != nil {
 		result, runErr := s.Runner.Exec(ctx, scoopScript(s.Config.ScoopPS1(), "--version"), s.runnerEnv(gitPath))
 		if runErr != nil {
-			return BootstrapState{}, fmt.Errorf("Scoop 自检失败：%w", runErr)
+			return BootstrapState{}, fmt.Errorf("scoop 自检失败：%w", runErr)
 		}
 		version = strings.TrimSpace(result.Stdout)
 	}
@@ -111,7 +111,9 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	}
 	payload, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return BootstrapState{}, err
+		// 包一层小写上下文：直接用 encoding/json 的错误会触发 ST1005
+		// （错误串首字母大写），而且调用方看不出是哪份状态写不出去。
+		return BootstrapState{}, fmt.Errorf("marshal bootstrap state: %w", err)
 	}
 	if err := os.WriteFile(s.Config.StatePath(), payload, 0o600); err != nil {
 		return BootstrapState{}, fmt.Errorf("写 bootstrap 状态失败：%w", err)
