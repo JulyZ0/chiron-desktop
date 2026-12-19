@@ -130,3 +130,4 @@ Thumbs.db
 # VitePress 构建产物与缓存
 docs/.vitepress/dist
 docs/.vitepress/cache
+/go/
