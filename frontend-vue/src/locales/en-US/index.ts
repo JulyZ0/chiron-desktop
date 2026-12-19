@@ -15,6 +15,7 @@ import notifications from './notifications'
 import market from './market'
 import welcome from './welcome'
 import health from './health'
+import menubar from './menubar'
 
 export default {
   common: {
@@ -84,6 +85,9 @@ export default {
     context_usage_estimated: " (estimated — provider did not report usage this turn)",
     component_health_and_memory: "Component health & memory",
     component_health_and_memory_click_for_details: "Component health and memory: click for per-component details",
+    local_stack_starting: "Starting local services…",
+    local_stack_starting_hint: "First launch initializes the database and can take a while; lists refresh automatically when ready",
+    app_performance: "App performance",
     component_restart: "Restart",
     component_restarting: "Restarting…",
     component_restart_ok: "{name} restarted",
@@ -346,6 +350,7 @@ export default {
     share: "Share",
     share_link: "Share link",
     share_link_copied: "Share link copied",
+    share_link_local_only_copied: "Share link copied, but it points at this machine (127.0.0.1): it only opens on the host running Chiron. To share it with others, set the public URL under Admin → Service → Public URL and regenerate the link.",
     branch: "Branch",
     provider_catalog: "Provider catalog",
     service_provider: "Service provider",
@@ -792,5 +797,6 @@ export default {
   market,
   welcome,
   health,
+  menubar,
   ...legacy,
 }

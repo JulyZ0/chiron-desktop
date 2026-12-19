@@ -152,13 +152,7 @@ func (h *ShareHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if existing != nil {
-		OK(w, map[string]interface{}{
-			"share_id":     existing.ID,
-			"created_at":   existing.CreatedAt,
-			"url":          sharePublicURL(h.cfg, r, existing.ID),
-			"has_password": existing.HasPassword,
-			"max_views":    existing.MaxViews,
-		})
+		OK(w, h.shareInfoPayload(r, existing))
 		return
 	}
 
@@ -190,13 +184,27 @@ func (h *ShareHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	OK(w, map[string]interface{}{
-		"share_id":     token,
-		"created_at":   time.Now(),
-		"url":          sharePublicURL(h.cfg, r, token),
-		"has_password": passwordHash != "",
-		"max_views":    maxViews,
-	})
+	created := &activeShareInfo{ID: token, CreatedAt: time.Now(), HasPassword: passwordHash != "", MaxViews: body.MaxViews}
+	OK(w, h.shareInfoPayload(r, created))
+}
+
+// shareInfoPayload 是「某条分享的元信息」响应的唯一出处。
+//
+// 链接字段一律由 shareLinkFor 解析，并额外带 url_local_only / url_source / url_note：
+// 桌面版本机没有公网域名，链接只对本机有效，前端必须能据 url_local_only 明确
+// 告诉用户「这条链接只能在跑服务的这台机器上打开」，而不是让用户把一个
+// 127.0.0.1 的地址发给别人。
+func (h *ShareHandler) shareInfoPayload(r *http.Request, info *activeShareInfo) map[string]interface{} {
+	payload := map[string]interface{}{
+		"share_id":     info.ID,
+		"created_at":   info.CreatedAt,
+		"has_password": info.HasPassword,
+		"max_views":    info.MaxViews,
+	}
+	for key, value := range shareLinkFor(h.cfg, r, info.ID).fieldMap() {
+		payload[key] = value
+	}
+	return payload
 }
 
 func (h *ShareHandler) GetActive(w http.ResponseWriter, r *http.Request) {
@@ -227,13 +235,7 @@ func (h *ShareHandler) GetActive(w http.ResponseWriter, r *http.Request) {
 		NotFound(w, "no active share")
 		return
 	}
-	OK(w, map[string]interface{}{
-		"share_id":     share.ID,
-		"created_at":   share.CreatedAt,
-		"url":          sharePublicURL(h.cfg, r, share.ID),
-		"has_password": share.HasPassword,
-		"max_views":    share.MaxViews,
-	})
+	OK(w, h.shareInfoPayload(r, share))
 }
 
 func (h *ShareHandler) Revoke(w http.ResponseWriter, r *http.Request) {
@@ -296,14 +298,17 @@ func (h *ShareHandler) List(w http.ResponseWriter, r *http.Request) {
 			logAndRespond(w, err, http.StatusInternalServerError, "scan share failed")
 			return
 		}
-		items = append(items, map[string]interface{}{
+		item := map[string]interface{}{
 			"share_id":      shareID,
 			"session_id":    sessionID,
 			"title":         title,
 			"message_count": msgCount,
 			"created_at":    createdAt,
-			"url":           sharePublicURL(h.cfg, r, shareID),
-		})
+		}
+		for key, value := range shareLinkFor(h.cfg, r, shareID).fieldMap() {
+			item[key] = value
+		}
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		logAndRespond(w, err, http.StatusInternalServerError, "iterate shares failed")

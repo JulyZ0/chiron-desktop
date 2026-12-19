@@ -38,6 +38,8 @@ param(
     [string]$RedisSource = '',
     [string]$RipgrepSource = '',
     [string]$ScoopSource = '',
+    [string]$SevenZipUrl = 'https://www.7-zip.org/a/7zr.exe',
+    [string]$SevenZipSha256 = '',
     [string]$MinGitSource = ''
 )
 
@@ -68,7 +70,7 @@ if (-not $MinGitUrl) {
     $MinGitUrl = "https://github.com/git-for-windows/git/releases/download/v$MinGitVersion.windows.1/MinGit-$MinGitVersion-64-bit.zip"
 }
 
-$stage = Join-Path $repoRoot $OutDir
+$stage = if ([System.IO.Path]::IsPathRooted($OutDir)) { $OutDir } else { Join-Path $repoRoot $OutDir }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 function Get-Archive($url, $target) {
@@ -289,10 +291,25 @@ $mingitZip = Join-Path $scoopTarget 'mingit.zip'
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+function Test-ZipContains($zipPath, [string[]]$entries) {
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        $names = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+        foreach ($entry in $entries) {
+            if (-not ($names -contains $entry)) { return $false }
+        }
+        return $true
+    } finally {
+        $archive.Dispose()
+    }
+}
+
 function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
-        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+        # Compress-Archive 在 Windows PowerShell 5.1 里可能用反斜杠作条目分隔符，
+        # 统一成 / 再比较，避免自检把合法 zip 判成缺文件。
+        $names = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
         foreach ($entry in $entries) {
             if (-not ($names -contains $entry)) {
                 Fail "$label 缺少 $entry：$zipPath"
@@ -315,7 +332,12 @@ if ($ScoopSource) {
         [System.IO.Compression.ZipFile]::ExtractToDirectory($ScoopSource, $extract)
         $scoopSourceDir = $extract
     }
-} elseif (-not (Test-Path $vendorZip)) {
+} elseif (-not (Test-Path $vendorZip) -or -not (Test-ZipContains $vendorZip @('scoop.ps1', 'lib/core.ps1', 'libexec/scoop-bucket.ps1'))) {
+    if (Test-Path $vendorZip) {
+        # 旧版 vendor 只打了 lib/bin，没有 libexec；直接复用会让 bucket add 失败。
+        Write-Host "[fetch] 已有 vendor 缺少 libexec，重新生成：$vendorZip"
+        Remove-Item $vendorZip -Force
+    }
     $archivePath = Join-Path $stage 'scoop-master.zip'
     Get-Archive $ScoopUrl $archivePath
     Assert-Sha256 $archivePath $ScoopSha256 'Scoop'
@@ -329,20 +351,40 @@ if ($ScoopSource) {
 
 if ($scoopSourceDir) {
     # GitHub archive 顶层是 Scoop-master/；其它来源可能是扁平目录。
+    # 上游已把入口从根 scoop.ps1 移到 bin/scoop.ps1（根仍保留 lib/schema.json）。
     $root = $scoopSourceDir
-    if (-not (Test-Path (Join-Path $root 'scoop.ps1'))) {
+    $hasRootEntry = Test-Path (Join-Path $root 'scoop.ps1')
+    $hasBinEntry = Test-Path (Join-Path $root 'bin\scoop.ps1')
+    if (-not $hasRootEntry -and -not $hasBinEntry) {
         $candidate = Get-ChildItem $root -Directory |
-            Where-Object { Test-Path (Join-Path $_.FullName 'scoop.ps1') } |
+            Where-Object {
+                (Test-Path (Join-Path $_.FullName 'scoop.ps1')) -or
+                (Test-Path (Join-Path $_.FullName 'bin\scoop.ps1'))
+            } |
             Select-Object -First 1
-        if (-not $candidate) { Fail "Scoop 源码里找不到 scoop.ps1：$root" }
+        if (-not $candidate) { Fail "Scoop 源码里找不到 scoop.ps1 或 bin\scoop.ps1：$root" }
         $root = $candidate.FullName
     }
     $build = Join-Path $stage 'scoop-vendor-build'
     if (Test-Path $build) { Remove-Item $build -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $build | Out-Null
-    foreach ($item in @('scoop.ps1', 'lib', 'support', 'schema.json')) {
+    # CHANGELOG.md 是 bin/scoop.ps1 解析 --version 的数据源，必须一起进 vendor。
+    # libexec 是 bin/scoop.ps1 分发子命令（bucket/install/...）的脚本目录；
+    # 新布局里没有它，连 `scoop bucket add` 都跑不起来。
+    foreach ($item in @('lib', 'libexec', 'support', 'schema.json', 'bin', 'CHANGELOG.md')) {
         $from = Join-Path $root $item
         if (Test-Path $from) { Copy-Item $from (Join-Path $build $item) -Recurse -Force }
+    }
+    if (Test-Path (Join-Path $root 'scoop.ps1')) {
+        Copy-Item (Join-Path $root 'scoop.ps1') (Join-Path $build 'scoop.ps1') -Force
+    } else {
+        # bin/scoop.ps1 用 $PSScriptRoot\..\lib 定位库文件；转发脚本保持该相对路径成立。
+        $loader = @(
+            '#Requires -Version 5',
+            '& "$PSScriptRoot\bin\scoop.ps1" @args',
+            'if ($null -ne $LASTEXITCODE) { exit $LASTEXITCODE }'
+        )
+        Set-Content -Path (Join-Path $build 'scoop.ps1') -Value $loader -Encoding ASCII
     }
     if (-not (Test-Path (Join-Path $build 'scoop.ps1'))) {
         Fail 'vendor 构建失败：缺少 scoop.ps1'
@@ -350,18 +392,22 @@ if ($scoopSourceDir) {
     if (-not (Test-Path (Join-Path $build 'lib\core.ps1'))) {
         Fail 'vendor 构建失败：缺少 lib\core.ps1'
     }
-    # scoop 解压 zip 依赖 support\7zip\7zr.exe；单独抽出来给运行时复制。
+    # Scoop 解压 zip 依赖 support\7zip\7zr.exe。旧版仓库自带该文件；
+    # 上游 master 已移除 support/，因此缺失时从 7-Zip 官方下载单文件 7zr.exe。
     $seven = Join-Path $build 'support\7zip\7zr.exe'
-    if (-not (Test-Path $seven)) {
-        Fail 'Scoop 源码里缺少 support\7zip\7zr.exe（可从 Scoop 仓库 support/7zip 获取）'
+    if (Test-Path $seven) {
+        Copy-Item $seven $sevenZipExe -Force
+    } elseif (-not (Test-Path $sevenZipExe) -or ((Get-Item $sevenZipExe).Length -lt 100KB)) {
+        if (Test-Path $sevenZipExe) { Remove-Item $sevenZipExe -Force }
+        Get-Archive $SevenZipUrl $sevenZipExe
+        Assert-Sha256 $sevenZipExe $SevenZipSha256 '7zr'
     }
-    Copy-Item $seven $sevenZipExe -Force
     if (Test-Path $vendorZip) { Remove-Item $vendorZip -Force }
     Compress-Archive -Path (Join-Path $build '*') -DestinationPath $vendorZip -CompressionLevel Optimal
     Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item (Join-Path $stage 'scoop-src') -Recurse -Force -ErrorAction SilentlyContinue
 }
-Assert-ZipContains $vendorZip @('scoop.ps1', 'lib/core.ps1') 'Scoop vendor'
+Assert-ZipContains $vendorZip @('scoop.ps1', 'lib/core.ps1', 'libexec/scoop-bucket.ps1') 'Scoop vendor'
 if (-not (Test-Path $sevenZipExe)) { Fail "缺少 7zr.exe：$sevenZipExe" }
 $sevenSize = (Get-Item $sevenZipExe).Length
 if ($sevenSize -lt 100KB) { Fail "7zr.exe 体积异常（$sevenSize 字节）：$sevenZipExe" }
@@ -387,7 +433,7 @@ if ($MinGitSource) {
 }
 $mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
 try {
-    $names = @($mingitArchive.Entries | ForEach-Object { $_.FullName })
+    $names = @($mingitArchive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
     if (-not ($names -contains 'cmd/git.exe') -and -not ($names -contains 'bin/git.exe')) {
         Fail "MinGit zip 里找不到 cmd/git.exe 或 bin/git.exe：$mingitZip"
     }

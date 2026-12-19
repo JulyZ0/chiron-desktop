@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	configpricing "github.com/JulyZ0/chiron-desktop/internal/config/pricing"
 )
 
 // Source 描述一个价格源。对应 sync.py:23 的 SOURCES。
@@ -21,13 +23,22 @@ type Source struct {
 }
 
 // Sources 与 sync.py:23 的 SOURCES 逐条对应；顺序决定交叉验证时优先采信谁。
-var Sources = []Source{
-	{Parser: "portkey", URL: "https://configs.portkey.ai/pricing/openai.json", Provider: "openai"},
-	{Parser: "portkey", URL: "https://configs.portkey.ai/pricing/anthropic.json", Provider: "anthropic"},
-	{Parser: "portkey", URL: "https://configs.portkey.ai/pricing/google.json", Provider: "google"},
-	{Parser: "portkey", URL: "https://configs.portkey.ai/pricing/deepseek.json", Provider: "deepseek"},
-	{Parser: "llmrates", URL: "https://www.llmrates.ai/api/dataset"},
-	{Parser: "pricetoken", URL: "https://pricetoken.ai/api/v1/text"},
+// Sources 来自**唯一数据源** internal/config/pricing/pricing.toml。
+//
+// 顺序即优先级：交叉验证时靠前的源优先采信，加载结果保持文件里的出现顺序。
+var Sources = mustLoadSources()
+
+// mustLoadSources 把数据文件映射成本包的类型。
+func mustLoadSources() []Source {
+	sources, err := configpricing.Load()
+	if err != nil {
+		panic("pricing: 加载价格源失败（internal/config/pricing/pricing.toml）：" + err.Error())
+	}
+	out := make([]Source, 0, len(sources))
+	for _, source := range sources {
+		out = append(out, Source{Parser: source.Parser, URL: source.URL, Provider: source.Provider})
+	}
+	return out
 }
 
 // FetchMaxBytes 是单个价格源响应体上限（这三家的数据集都在 1MB 量级）。

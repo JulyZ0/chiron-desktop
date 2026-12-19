@@ -6,10 +6,17 @@ export default {
 
   kind: {
     all: 'All',
+    agent: 'Agents',
+    skill: 'Skills',
+    knowledge: 'Knowledge',
+    mcp: 'MCP servers',
   },
 
   source: {
     builtin: 'Built-in source',
+    type_builtin: 'Built-in',
+    type_operator: 'Operator',
+    type_user: 'User',
     count: '{n} items',
     disabled_source: 'Disabled',
     error_source: 'Fetch failed',

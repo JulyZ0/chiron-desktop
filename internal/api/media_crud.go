@@ -46,6 +46,10 @@ type MediaAsset struct {
 
 func (h *MediaHandler) List(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
 
 	parentID := r.URL.Query().Get("parent_id")
 	category := r.URL.Query().Get("category")
@@ -81,12 +85,15 @@ func (h *MediaHandler) List(w http.ResponseWriter, r *http.Request) {
 				clean = append(clean, t)
 			}
 		}
-		if len(clean) > 0 {
-			for _, tag := range clean {
-				where += fmt.Sprintf(" AND (tags LIKE $%d OR tags LIKE $%d OR tags LIKE $%d)", argIdx, argIdx+1, argIdx+2)
-				args = append(args, tag+",%", "%,"+tag+",%", "%,"+tag)
-				argIdx += 3
-			}
+		for _, tag := range clean {
+			// tags 列是逗号分隔的 varchar，单个标签必须能被精确匹配到：
+			// 只有 `LIKE 'tag,%'` / `'%,tag,%'` / `'%,tag'` 三种边界时，
+			// 只有一个标签的行（列值就是 `tag`）永远匹配不上。
+			where += fmt.Sprintf(
+				" AND (tags = $%d OR tags LIKE $%d OR tags LIKE $%d OR tags LIKE $%d)",
+				argIdx, argIdx+1, argIdx+2, argIdx+3)
+			args = append(args, tag, tag+",%", "%,"+tag, "%,"+tag+",%")
+			argIdx += 4
 		}
 	}
 
@@ -238,6 +245,10 @@ func (h *MediaHandler) Create(w http.ResponseWriter, r *http.Request) {
 
 func (h *MediaHandler) ListFolders(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
 
 	rows, err := db.GlobalDBManager.Query(r.Context(),
 		`SELECT id, name, COALESCE(parent_id::text, '') FROM media_assets
@@ -267,6 +278,10 @@ func (h *MediaHandler) ListFolders(w http.ResponseWriter, r *http.Request) {
 
 func (h *MediaHandler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
 
 	var body struct {
 		Name     string `json:"name"`
@@ -338,6 +353,10 @@ func (h *MediaHandler) CreateFolder(w http.ResponseWriter, r *http.Request) {
 
 func (h *MediaHandler) Update(w http.ResponseWriter, r *http.Request) {
 	claims := auth.GetClaims(r.Context())
+	if claims == nil {
+		Unauthorized(w, ErrAuthRequired)
+		return
+	}
 
 	id := r.PathValue("id")
 	if id == "" {
@@ -426,9 +445,12 @@ func (h *MediaHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Tags != nil {
+		// tags 列是逗号分隔的 varchar(255)，不是 text[]。直接传 []string 会让
+		// pgx 找不到 encoding plan（cannot find encode plan for varchar），
+		// 于是「改标签」整条链路 500。这里按写入时的格式拼回去。
 		if _, err := db.GlobalDBManager.Exec(r.Context(),
 			`UPDATE media_assets SET tags=$1, updated_at=NOW() WHERE id=$2 AND tenant_id=$3 AND user_id=$4`,
-			*body.Tags, id, claims.TenantID, claims.UserID); err != nil {
+			joinMediaTags(*body.Tags), id, claims.TenantID, claims.UserID); err != nil {
 			logAndRespond(w, err, http.StatusInternalServerError, "update media tags failed")
 			return
 		}
@@ -463,6 +485,10 @@ func (h *MediaHandler) assetObjectKey(r *http.Request, id string) (string, error
 	return fmt.Sprintf("media/%s/%s_%s", dir, legacyShortAssetID(id), fileName), nil
 }
 
+// assetObjectKeys 批量解析一批资产的**store 对象键**（可直接喂 FileStore）。
+//
+// 注意与 mediaOwnedObjectKey 的区别：那个返回的是相对**媒体根**的键，给
+// http.ServeFile 用；这里的键相对**存储根**，给 store.Read/OpenStream/Delete 用。
 func (h *MediaHandler) assetObjectKeys(ctx context.Context, ids []string, tenantID int16, userID string) (map[string]string, error) {
 	if len(ids) == 0 {
 		return map[string]string{}, nil
@@ -482,7 +508,14 @@ func (h *MediaHandler) assetObjectKeys(ctx context.Context, ids []string, tenant
 			continue
 		}
 		if filePath != "" {
-			keys[id] = filePath
+			key, keyErr := mediaStoreKey(filePath, "", h.store)
+			if keyErr != nil {
+				// 键不可用时跳过：调用方会当作「没有可删对象」，
+				// 总比拿一个野路径去 os.Remove 好。
+				slog.Warn("media: object key rejected", "asset_id", id, "file_path", filePath, "error", keyErr)
+				continue
+			}
+			keys[id] = key
 			continue
 		}
 		dir := "anonymous"

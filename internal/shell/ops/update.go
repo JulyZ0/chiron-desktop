@@ -62,11 +62,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
+	"github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
+	versioninfo "github.com/JulyZ0/chiron-desktop/internal/version"
 )
 
 const (
 	// defaultUpdateRepo 对应 main.cjs:1867（CHIRON_UPDATE_REPO 可覆盖）。
-	defaultUpdateRepo = "JulyZ0/chiron-desktop"
+	defaultUpdateRepo = brand.RepoSlug
 
 	envUpdateRepo      = "CHIRON_UPDATE_REPO"
 	envUpdateChannel   = "CHIRON_UPDATE_CHANNEL"
@@ -125,9 +129,13 @@ type Semver struct {
 }
 
 // ParseSemver 对应 parseSemver：先严格三段，再宽松一段（缺省补 0），都不中即 ok=false。
+//
+// 解析前先归一化：构建版本常带 git describe 痕迹（`-2-g<hash>` / `-dirty`），
+// semver 解析器不认识它们。不归一化的后果有两个，都实测过：
+//   - 解析失败 → CompareVersions 走「任一侧失败返回 0」的宽松口径 → 永远判已是最新；
+//   - 把 `2-g4acab446` 当 prerelease → 脏构建永远"比自己的 tag 还旧"。
 func ParseSemver(input string) Semver {
-	text := strings.TrimPrefix(strings.TrimSpace(input), "v")
-	text = strings.TrimPrefix(text, "V")
+	text := versioninfo.Normalize(input)
 	if match := semverStrictPattern.FindStringSubmatch(text); match != nil {
 		return Semver{
 			OK:         true,
@@ -476,7 +484,7 @@ func PickLatestRelease(releases []GitHubRelease, options PickLatestReleaseOption
 
 // ManifestURLForTag 对应 manifestUrlForTag。
 func ManifestURLForTag(repo, tag string) string {
-	return "https://github.com/" + repo + "/releases/download/" + escapePathSegment(tag) + "/latest.yml"
+	return endpoints.GitHubWeb + "/" + repo + "/releases/download/" + escapePathSegment(tag) + "/latest.yml"
 }
 
 // InstallerURLForTag 对应 installerUrlForTag。
@@ -485,7 +493,7 @@ func InstallerURLForTag(repo, tag, file string) string {
 	if tag != "" {
 		dir = "releases/download/" + escapePathSegment(tag)
 	}
-	return "https://github.com/" + repo + "/" + dir + "/" + escapePathSegment(file)
+	return endpoints.GitHubWeb + "/" + repo + "/" + dir + "/" + escapePathSegment(file)
 }
 
 // escapePathSegment 对应 encodeURIComponent：（保留 A-Za-z0-9 - _ . ! ~ * ' ( )）。
@@ -581,8 +589,8 @@ type UpdateService struct {
 func NewUpdateService(env *opsEnv) *UpdateService {
 	return &UpdateService{
 		env:     env,
-		webBase: "https://github.com",
-		apiBase: "https://api.github.com",
+		webBase: endpoints.GitHubWeb,
+		apiBase: endpoints.GitHubAPI,
 	}
 }
 

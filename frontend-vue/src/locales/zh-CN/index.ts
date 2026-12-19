@@ -15,6 +15,7 @@ import notifications from './notifications'
 import market from './market'
 import welcome from './welcome'
 import health from './health'
+import menubar from './menubar'
 
 export default {
   common: {
@@ -84,6 +85,9 @@ export default {
     context_usage_estimated: "（估算值，服务商本轮未回报用量）",
     component_health_and_memory: "组件健康与内存",
     component_health_and_memory_click_for_details: "组件健康与内存占用：点击查看各组件明细",
+    local_stack_starting: "正在启动本地服务…",
+    local_stack_starting_hint: "首次启动要初始化数据库，可能需要十几秒；就绪后列表会自动刷新",
+    app_performance: "应用性能",
     component_restart: "重启",
     component_restarting: "重启中…",
     component_restart_ok: "{name} 已重启",
@@ -346,6 +350,7 @@ export default {
     share: "分享",
     share_link: "分享链接",
     share_link_copied: "分享链接已复制",
+    share_link_local_only_copied: "分享链接已复制，但它是本机地址（127.0.0.1）：只有在跑 Chiron 的这台机器上才能打开。要让别人看，请到「管理后台 → 服务 → 对外地址」配好对外地址后重新生成。",
     branch: "分支",
     provider_catalog: "服务商目录",
     service_provider: "服务提供商",
@@ -792,5 +797,6 @@ export default {
   market,
   welcome,
   health,
+  menubar,
   ...legacy,
 }

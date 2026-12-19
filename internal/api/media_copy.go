@@ -81,19 +81,41 @@ func (h *MediaHandler) Copy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	failed := 0
 	for _, p := range pending {
 		if err := h.streamCopy(ctx, p); err != nil {
+			failed++
+			// 字节没拷过去的话这条新行是「幽灵资产」：列表里看得见、打开永远
+			// 404。宁可回滚这一行，也不要把假结果留在库库和 UI 里。
 			slog.Warn("copy object failed", "asset_id", p.AssetID, "src", p.SrcKey, "dst", p.DstKey, "error", err)
+			if _, delErr := db.GlobalDBManager.Exec(ctx,
+				`DELETE FROM media_assets WHERE id=$1 AND tenant_id=$2 AND user_id=$3`,
+				p.AssetID, tenantID, userID); delErr != nil {
+				slog.Warn("cleanup copied asset failed", "asset_id", p.AssetID, "error", delErr)
+			}
+			created = removeString(created, p.AssetID)
 			continue
 		}
 		if _, err := db.GlobalDBManager.Exec(ctx,
-			`UPDATE media_assets SET file_url=$1 WHERE id=$2 AND tenant_id=$3 AND user_id=$4`,
-			h.objectURL(p.DstKey), p.AssetID, tenantID, userID); err != nil {
+			`UPDATE media_assets SET file_url=$1, file_path=$2 WHERE id=$3 AND tenant_id=$4 AND user_id=$5`,
+			h.objectURL(p.DstKey), p.DstKey, p.AssetID, tenantID, userID); err != nil {
 			slog.Warn("update copied file_url failed", "asset_id", p.AssetID, "error", err)
 		}
 	}
 
-	OK(w, map[string]interface{}{"status": "copied", "ids": created, "count": len(created)})
+	OK(w, map[string]interface{}{
+		"status": "copied", "ids": created, "count": len(created), "failed": failed,
+	})
+}
+
+func removeString(values []string, target string) []string {
+	out := values[:0]
+	for _, v := range values {
+		if v != target {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 var errAssetNotFound = fmt.Errorf("media asset not found")

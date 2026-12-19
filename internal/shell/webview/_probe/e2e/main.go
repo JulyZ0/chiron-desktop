@@ -19,6 +19,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/webview"
 )
 
@@ -183,7 +184,7 @@ html,body{margin:0;height:100%;background:#ffffff;color:#000;font:700 30px sans-
 
 		// 10) EngineEnv（交接项：2b 的引擎环境要用）
 		env := service.EngineEnv()
-		check("engine-env", strings.HasPrefix(env["CHIRON_BROWSER_HIGHLIGHT_URL"], "http://127.0.0.1:"),
+		check("engine-env", strings.HasPrefix(env["CHIRON_BROWSER_HIGHLIGHT_URL"], "http://"+netcfg.Loopback+":"),
 			fmt.Sprintf("%v", env))
 
 		// 11) detach

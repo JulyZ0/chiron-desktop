@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"github.com/JulyZ0/chiron-desktop/internal/id"
 )
 
@@ -160,15 +161,24 @@ func (s *Service) Install(ctx context.Context, kind, version string) (Install, e
 	if err := s.Store.InsertInstall(ctx, row); err != nil {
 		return Install{}, err
 	}
+	// InsertInstall 在 (kind, version, platform) 冲突时是 upsert，会保留原行的
+	// id。后续状态更新必须打在实际存在的 id 上，否则会留下 status='installing'
+	// 的僵尸行（第二次安装失败时最容易出现）。
+	if stored, found, lookupErr := s.Store.InstallByKey(ctx, kind, version, platform); lookupErr == nil && found && stored.ID != "" {
+		installID = stored.ID
+	}
 
 	fail := func(cause error) (Install, error) {
 		_ = s.Store.UpdateInstallStatus(ctx, installID, "broken", cause.Error())
 		return Install{}, cause
 	}
 
-	archive, actualSHA, size, err := s.download(ctx, record)
+	archive, actualSHA, size, usedURL, err := s.download(ctx, record)
 	if err != nil {
 		return fail(err)
+	}
+	if usedURL != "" {
+		row.SourceURL = usedURL
 	}
 	if !strings.EqualFold(actualSHA, record.SHA256) {
 		return fail(fmt.Errorf("%w: 预期 %s，实际 %s", ErrChecksumMismatch, record.SHA256, actualSHA))
@@ -202,7 +212,9 @@ func (s *Service) Install(ctx context.Context, kind, version string) (Install, e
 	row.SizeBytes = size
 	row.SizeOnDiskBytes = dirSize(target)
 	row.Status = "installed"
+	row.Error = ""
 	row.InstalledAt = s.now()
+	row.ID = installID
 	if err := s.Store.InsertInstall(ctx, row); err != nil {
 		return Install{}, err
 	}
@@ -241,67 +253,118 @@ func (s *Service) checkQuota(ctx context.Context, record Record) error {
 	return nil
 }
 
-func (s *Service) download(ctx context.Context, record Record) (string, string, int64, error) {
+// download 按候选地址依次尝试，返回本地文件、sha256、大小与实际使用的 URL。
+//
+// 返回值里的 URL 是**真正下载成功**的那个：GitHub Release 的附件是扁平的，
+// 清单里的相对路径会 404，回落到文件名之后必须把真实地址记进
+// runtime_installs.source_url，后续排查才不用猜。
+func (s *Service) download(ctx context.Context, record Record) (local, digest string, size int64, usedURL string, err error) {
 	if err := os.MkdirAll(s.downloadDir(), 0o700); err != nil {
-		return "", "", 0, err
+		return "", "", 0, "", err
 	}
-	local := filepath.Join(s.downloadDir(), record.ArchiveName())
-	if info, err := os.Stat(local); err == nil && info.Mode().IsRegular() {
+	local = filepath.Join(s.downloadDir(), record.ArchiveName())
+	if info, statErr := os.Stat(local); statErr == nil && info.Mode().IsRegular() {
 		if record.SizeBytes == 0 || info.Size() == record.SizeBytes {
-			if digest, hashErr := hashFile(local); hashErr == nil {
-				return local, digest, info.Size(), nil
+			if cachedDigest, hashErr := filehash.SHA256File(local); hashErr == nil {
+				return local, cachedDigest, info.Size(), "", nil
 			}
 		}
 		_ = os.Remove(local)
 	}
 
-	url, err := s.Index.DownloadURL(record)
+	candidates, err := s.Index.DownloadCandidates(record)
 	if err != nil {
-		return "", "", 0, err
+		return "", "", 0, "", err
 	}
+	if len(candidates) == 0 {
+		return "", "", 0, "", fmt.Errorf("%w: %s@%s", ErrEntryMissing, record.Kind, record.Version)
+	}
+	var lastErr error
+	for _, url := range candidates {
+		digest, size, attemptErr := s.downloadFrom(ctx, url, local)
+		if attemptErr == nil {
+			return local, digest, size, url, nil
+		}
+		lastErr = attemptErr
+		if !isMissingAsset(attemptErr) {
+			return "", "", 0, "", attemptErr
+		}
+	}
+	if lastErr == nil {
+		lastErr = errors.New("没有可用的下载地址")
+	}
+	return "", "", 0, "", lastErr
+}
+
+// downloadFrom 从一个地址下载到 local（先写 .part 再改名）。
+func (s *Service) downloadFrom(ctx context.Context, url, local string) (string, int64, error) {
 	part := local + ".part"
 	out, err := os.Create(part)
 	if err != nil {
-		return "", "", 0, err
+		return "", 0, err
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		_ = out.Close()
 		_ = os.Remove(part)
-		return "", "", 0, err
+		return "", 0, err
 	}
 	response, err := s.httpClient().Do(request)
 	if err != nil {
 		_ = out.Close()
 		_ = os.Remove(part)
-		return "", "", 0, err
+		return "", 0, err
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		_ = out.Close()
 		_ = os.Remove(part)
-		return "", "", 0, fmt.Errorf("下载运行时失败：HTTP %d", response.StatusCode)
+		return "", 0, &downloadStatusError{url: url, status: response.StatusCode}
 	}
 	hasher := sha256.New()
 	written, copyErr := io.Copy(io.MultiWriter(out, hasher), io.LimitReader(response.Body, maxArchiveBytes+1))
 	closeErr := out.Close()
 	if copyErr != nil {
 		_ = os.Remove(part)
-		return "", "", 0, copyErr
+		return "", 0, copyErr
 	}
 	if closeErr != nil {
 		_ = os.Remove(part)
-		return "", "", 0, closeErr
+		return "", 0, closeErr
 	}
 	if written > maxArchiveBytes {
 		_ = os.Remove(part)
-		return "", "", 0, fmt.Errorf("%w: 压缩包超过 %d 字节", ErrDiskQuotaExceeded, maxArchiveBytes)
+		return "", 0, fmt.Errorf("%w: 压缩包超过 %d 字节", ErrDiskQuotaExceeded, maxArchiveBytes)
 	}
 	if err := os.Rename(part, local); err != nil {
 		_ = os.Remove(part)
-		return "", "", 0, err
+		return "", 0, err
 	}
-	return local, hex.EncodeToString(hasher.Sum(nil)), written, nil
+	return hex.EncodeToString(hasher.Sum(nil)), written, nil
+}
+
+// downloadStatusError 是非 200 响应的下载错误；404/403 可以换下一个候选地址重试。
+type downloadStatusError struct {
+	url    string
+	status int
+}
+
+func (e *downloadStatusError) Error() string {
+	return fmt.Sprintf("下载运行时失败：HTTP %d（%s）", e.status, e.url)
+}
+
+// isMissingAsset 判断这次失败是否"这个地址没有该资产"，可以换下一个候选。
+func isMissingAsset(err error) bool {
+	var statusErr *downloadStatusError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+	switch statusErr.status {
+	case http.StatusNotFound, http.StatusForbidden, http.StatusMovedPermanently, http.StatusFound:
+		return true
+	default:
+		return false
+	}
 }
 
 // Uninstall 删除一个安装；仍被绑定时拒绝。
@@ -337,41 +400,8 @@ func (s *Service) Uninstall(ctx context.Context, installID string) error {
 	return s.Store.DeleteInstall(ctx, installID)
 }
 
-// Verify 校验 entry 与下载缓存；不通过则标记 broken。
-func (s *Service) Verify(ctx context.Context, installID string) (Install, error) {
-	if s.Store == nil {
-		return Install{}, ErrNoStore
-	}
-	installs, err := s.Store.Installs(ctx)
-	if err != nil {
-		return Install{}, err
-	}
-	install, ok := findInstall(installs, installID)
-	if !ok {
-		return Install{}, fmt.Errorf("%w: %s", ErrInstallNotFound, installID)
-	}
-	if info, statErr := os.Stat(install.EntryPath); statErr != nil || info.IsDir() {
-		_ = s.Store.UpdateInstallStatus(ctx, installID, "broken", "entry missing")
-		return Install{}, fmt.Errorf("%w: %s", ErrEntryMissing, install.EntryPath)
-	}
-	if record, found := s.Index.Find(install.Kind, install.Version); found {
-		cached := filepath.Join(s.downloadDir(), record.ArchiveName())
-		if _, statErr := os.Stat(cached); statErr == nil {
-			digest, hashErr := hashFile(cached)
-			if hashErr != nil || !strings.EqualFold(digest, install.SHA256) {
-				_ = s.Store.UpdateInstallStatus(ctx, installID, "broken", "checksum mismatch")
-				return Install{}, fmt.Errorf("%w: 缓存压缩包校验失败", ErrChecksumMismatch)
-			}
-		}
-	}
-	at := s.now()
-	if err := s.Store.MarkVerified(ctx, installID, at); err != nil {
-		return Install{}, err
-	}
-	install.Status = "verified"
-	install.VerifiedAt = &at
-	return install, nil
-}
+// Verify / Recheck / Inspect 都在 verify.go：判定只认磁盘事实与清单，
+// 失败原因带上缺的绝对路径；重新校验是幂等的，能把 broken 修回 verified。
 
 // List 返回全部安装。
 func (s *Service) List(ctx context.Context) ([]Install, error) {
@@ -390,19 +420,6 @@ func findInstall(installs []Install, installID string) (Install, bool) {
 	return Install{}, false
 }
 
-func hashFile(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
 func dirSize(root string) int64 {
 	var total int64
 	_ = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
@@ -416,6 +433,10 @@ func dirSize(root string) int64 {
 	})
 	return total
 }
+
+// maxZipEntryBytes 是单个条目的解压上限。运行时包从网络下载，
+// 头部声明的大小不可信，超出即判为压缩炸弹。
+const maxZipEntryBytes = 4 << 30
 
 func extractZip(archive, dest string) error {
 	reader, err := zip.OpenReader(archive)
@@ -448,11 +469,15 @@ func extractZip(archive, dest string) error {
 			_ = source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(output, source)
+		written, copyErr := io.Copy(output, io.LimitReader(source, maxZipEntryBytes))
 		_ = source.Close()
 		closeErr := output.Close()
 		if copyErr != nil {
 			return copyErr
+		}
+		if written >= maxZipEntryBytes {
+			_ = os.Remove(target)
+			return fmt.Errorf("压缩包条目解压超过上限 %d 字节：%s", int64(maxZipEntryBytes), file.Name)
 		}
 		if closeErr != nil {
 			return closeErr

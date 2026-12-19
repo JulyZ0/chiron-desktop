@@ -39,7 +39,6 @@ const (
 const (
 	channelRuntimeCancel         = "desktop:runtime-cancel"
 	channelRuntimeStage          = "desktop:runtime-stage"
-	channelRestartLocalBackend   = "desktop:restart-local-backend"
 	channelRestartComponent      = "desktop:restart-component"
 	channelGetEngineEnvSettings  = "desktop:get-engine-env-settings"
 	channelSaveEngineEnvSettings = "desktop:save-engine-env-settings"
@@ -134,7 +133,6 @@ func entries() []Entry {
 		// Go 侧不再触发/消费这两个通道；保留仅为旧 preload 契约。
 		{Channel: channelRuntimeCancel, Path: "cancelRuntimeInstall", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "CancelRuntimeInstall"},
 		{Channel: channelRuntimeStage, Path: "onRuntimeInstallStage", Dir: Event, Data: EventPayload},
-		{Channel: channelRestartLocalBackend, Path: "restartLocalBackend", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "RestartLocalBackend"},
 		{Channel: channelRestartComponent, Path: "restartComponent", Dir: Invoke, Args: ArgsForward, Service: svcStack, Method: "RestartComponent"},
 		{Channel: channelGetEngineEnvSettings, Path: "getEngineEnvSettings", Dir: Invoke, Args: ArgsNoArg, Service: svcStack, Method: "GetEngineEnvSettings"},
 		{Channel: channelSaveEngineEnvSettings, Path: "saveEngineEnvSettings", Dir: Invoke, Args: ArgsForward, Service: svcStack, Method: "SaveEngineEnvSettings"},

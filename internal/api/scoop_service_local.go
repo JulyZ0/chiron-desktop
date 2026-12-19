@@ -46,15 +46,45 @@ func sharedScoopService() *scoop.Service {
 		VendorPath:   resourceOrEnv("CHIRON_SCOOP_VENDOR", "scoop/scoop-vendor.zip"),
 		MinGitPath:   resourceOrEnv("CHIRON_SCOOP_MINGIT", "scoop/mingit.zip"),
 		SevenZipPath: resourceOrEnv("CHIRON_SCOOP_7ZR", "scoop/7zr.exe"),
-	}
+	}.WithDefaults()
 	scoopServiceInstance = scoop.NewService(
 		config,
-		&scoop.Runner{Timeout: 20 * time.Minute},
+		newScoopRunner(config),
 		store,
 		scoop.NewPGBucketStore(pool),
 	)
 	scoopServiceErr = nil
 	return scoopServiceInstance
+}
+
+// newScoopRunner 构造 Scoop 子进程执行器。
+//
+// 默认走低完整性（low_il）：安装器是第三方 PowerShell + 7z + git，只有把
+// 写权限收进私有 Scoop 根里才谈得上"可控"。low_il 不可用时由 Runner 显式
+// 降级到 Job Object（medium），并把原因写进状态页——不会静默。
+//
+// CHIRON_SCOOP_LOW_IL=0 是唯一关掉它的方式（状态页会写明"已关闭"）。
+func newScoopRunner(config scoop.Config) *scoop.Runner {
+	lowIntegrity := true
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(scoop.LowIntegrityEnv))) {
+	case "0", "false", "no", "off":
+		lowIntegrity = false
+	}
+	return &scoop.Runner{
+		Timeout:      20 * time.Minute,
+		LowIntegrity: lowIntegrity,
+		Cwd:          config.Root(),
+		// 低完整性进程必须写得进这些目录，否则解包阶段就 Access denied。
+		AllowWrite: []string{
+			config.Root(),
+			config.AppsDir(),
+			config.BucketsDir(),
+			config.CacheDir(),
+			config.TempDir(),
+			config.PersistDir(),
+			config.ShimsDir(),
+		},
+	}
 }
 
 func scoopServiceUnavailableReason() string {

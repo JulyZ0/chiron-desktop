@@ -203,25 +203,44 @@ func TestTitleBarModeParse(t *testing.T) {
 // 平台推导 + 参数/环境优先级。
 func TestTitleBarModeResolution(t *testing.T) {
 	t.Setenv(titleBarEnv, "")
+	t.Setenv(nativeTitleBarEnv, "")
 
 	derived := resolveTitleBarMode(nil, true)
 	if runtime.GOOS == "darwin" {
 		if derived != TitleBarNative {
 			t.Fatalf("darwin 主窗口应推导为 native，实际 %q", derived)
 		}
-	} else if derived != TitleBarNative {
-		// P2 阶段过渡：Electron 默认 custom（USE_CUSTOM_TITLEBAR / frame:false），但自绘可拖区
-		// 依赖 P3 的 shim，用 custom 会让窗口没有关闭按钮、不能拖动。P3 落地后这里改回
-		// TitleBarCustom（产品已确认先 native 过渡）。
-		t.Fatalf("P2 阶段非 darwin 主窗口应推导为 native（P3 翻回 custom），实际 %q", derived)
+	} else if derived != TitleBarCustom {
+		// P3 起非 darwin 主窗口默认自绘：Wails v3 的 frameless 窗口靠
+		// --wails-draggable 触发原生拖动、靠 WS_THICKFRAME 做边缘缩放，
+		// 顶栏不再依赖 Electron 时代的 shim。
+		t.Fatalf("非 darwin 主窗口应推导为 custom，实际 %q", derived)
 	}
 	if aux := resolveTitleBarMode(nil, false); aux != TitleBarNative {
 		t.Fatalf("辅助窗口应推导为 native，实际 %q", aux)
 	}
 
-	t.Setenv(titleBarEnv, "inset")
-	if got := resolveTitleBarMode(nil, true); got != TitleBarInset {
+	// 逃生阀：只把默认值压回 native，不覆盖明确表态。
+	t.Setenv(nativeTitleBarEnv, "1")
+	if got := resolveTitleBarMode(nil, true); got != TitleBarNative {
+		t.Fatalf("CHIRON_NATIVE_TITLEBAR=1 应退回 native，实际 %q", got)
+	}
+	t.Setenv(nativeTitleBarEnv, "TRUE")
+	if got := resolveTitleBarMode(nil, true); got != TitleBarNative {
+		t.Fatalf("CHIRON_NATIVE_TITLEBAR 取值应大小写不敏感，实际 %q", got)
+	}
+	t.Setenv(nativeTitleBarEnv, "0")
+	if got := resolveTitleBarMode(nil, true); got != derived {
+		t.Fatalf("CHIRON_NATIVE_TITLEBAR=0 不应改变默认值，期望 %q，实际 %q", derived, got)
+	}
+	t.Setenv(nativeTitleBarEnv, "")
+	t.Setenv(titleBarEnv, "custom")
+	if got := resolveTitleBarMode(nil, true); got != TitleBarCustom {
 		t.Fatalf("环境变量应优先生效，实际 %q", got)
+	}
+	t.Setenv(nativeTitleBarEnv, "1")
+	if got := resolveTitleBarMode(nil, true); got != TitleBarCustom {
+		t.Fatalf("明确表态（CHIRON_TITLEBAR）应优先于逃生阀，实际 %q", got)
 	}
 	if got := resolveTitleBarMode([]string{"--chiron-titlebar=custom"}, true); got != TitleBarCustom {
 		t.Fatalf("argv 应优先于环境变量，实际 %q", got)

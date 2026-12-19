@@ -56,6 +56,8 @@ export default {
   no_sub_agent_has_run_yet_so_there_is_no_usage_to_compute: "لم يُشغَّل أي وكيل فرعي بعد، لذا لا يوجد استخدام لحسابه",
   skill: "مهارة",
   skill_installed: "تم تثبيت المهارة",
+  skill_disabled: "مثبّتة · معطّلة",
+  skill_disabled_hint: "هذه المهارة مثبّتة لكنها معطّلة: تبقى في القائمة، لكنها لا تُحقن تلقائيًا ولا يمكن تشغيلها.",
   discover_no_install_url: "لا يوفّر هذا العنصر عنوان تثبيت، لذا لا يمكن تثبيته مباشرة.",
   skill_generated_and_installed: "تم توليد المهارة وتثبيتها",
   skill_execution_complete: "اكتمل تنفيذ المهارة",

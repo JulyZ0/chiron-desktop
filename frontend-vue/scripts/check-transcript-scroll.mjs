@@ -11,7 +11,6 @@ const SANCTIONED = {
 }
 
 const NOT_TRANSCRIPT = {
-  'components/AgentCollabPanel.vue': 'Agent 协作日志自己的 logContainer',
   'components/chat/ReasoningBlock.vue': '思考块自己的滚动框',
   'views/ChatView.vue':
     '统一任务模式的 .unified-list（**第二条渲染路径**，不经 transcriptViewport；' +

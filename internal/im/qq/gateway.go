@@ -18,13 +18,18 @@ import (
 
 	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 
+	imconfig "github.com/JulyZ0/chiron-desktop/internal/config/im"
 	"golang.org/x/net/websocket"
 )
 
+// 基址来自 internal/config/im（可用 CHIRON_IM_QQ_* 覆盖），路径留在这里。
+var (
+	qqTokenURL   = imconfig.Current.QQToken + "/app/getAppAccessToken"
+	qqBaseURL    = imconfig.Current.QQAPI
+	qqSandboxURL = imconfig.Current.QQSandbox
+)
+
 const (
-	qqTokenURL                     = "https://bots.qq.com/app/getAppAccessToken"
-	qqBaseURL                      = "https://api.sgroup.qq.com"
-	qqSandboxURL                   = "https://sandbox.api.sgroup.qq.com"
 	qqGatewayURL                   = "wss://api.sgroup.qq.com/websocket"
 	qqMaxChunkBytes                = 1500
 	qqMaxPassiveReplyChunks        = 5

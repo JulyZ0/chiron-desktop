@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -16,11 +17,9 @@ import (
 // 上下文压缩的阈值与默认值。对应 compaction.py:19-41。
 const (
 	// MaxContextTokens 是默认的上下文窗口上限。
-	MaxContextTokens = 8192
 	// ResumeBriefMaxChars 是续接摘要的字符上限。
 	ResumeBriefMaxChars = 1500
 	// MaxMessages 是保留的消息条数上限。
-	MaxMessages = 200
 
 	// SnipThreshold 是开始裁剪工具结果的占比。
 	SnipThreshold = 0.70
@@ -33,7 +32,6 @@ const (
 	ReserveMaxWindowRatio = 0.25
 
 	// ToolResultMaxChars 是工具结果的字符上限。
-	ToolResultMaxChars = 16000
 	// ToolResultHead 是截断时保留的头部字符数。
 	ToolResultHead = 2000
 	// ToolResultTail 是截断时保留的尾部字符数。
@@ -42,7 +40,6 @@ const (
 	ArgMaxChars = 2000
 
 	// OutputReserveMinTokens 是输出预留的下限。
-	OutputReserveMinTokens = 1024
 	// InputBudgetRatio 是输入预算占窗口的比例。
 	InputBudgetRatio = 0.95
 
@@ -53,8 +50,22 @@ const (
 	FoldLineageVersion = 1
 )
 
+// OutputReserveMinTokens 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var OutputReserveMinTokens = limits.Current.OutputReserveMinTokens
+
+// ToolResultMaxChars 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var ToolResultMaxChars = limits.Current.ToolResultMaxChars
+
 // TriggerTokens 计算触发压缩的 token 阈值。
+
+// MaxMessages 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var MaxMessages = limits.Current.MaxMessages
+
 //
+
+// MaxContextTokens 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var MaxContextTokens = limits.Current.MaxContextTokens
+
 // 对应 _trigger_tokens。上限不是 window*ratio，而是 `window - reserve`：
 // 留出输出空间，否则压缩完仍然放不下回答。
 //

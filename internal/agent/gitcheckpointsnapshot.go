@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // 拍一张 git 检查点（工作树快照，**不动用户的索引与 HEAD**）。
@@ -167,7 +169,7 @@ func isGitWorkTree(root string) bool {
 
 // runGitWithEnv 带额外环境变量跑 git。
 func runGitWithEnv(root string, env []string, args ...string) ([]byte, error) {
-	command := exec.Command("git", args...)
+	command := execwin.Hide(exec.Command("git", args...))
 	command.Dir = root
 	command.Env = append(os.Environ(), env...)
 	var stdout, stderr bytes.Buffer

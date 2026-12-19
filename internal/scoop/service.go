@@ -2,11 +2,15 @@ package scoop
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
+	configscoop "github.com/JulyZ0/chiron-desktop/internal/config/scoop"
 	runtimepkg "github.com/JulyZ0/chiron-desktop/internal/runtime"
 )
 
@@ -18,12 +22,18 @@ type BucketSpec struct {
 
 // DefaultBuckets 是默认白名单：只接受这四个官方 bucket。
 func DefaultBuckets() []BucketSpec {
-	return []BucketSpec{
-		{Name: "main", URL: "https://github.com/ScoopInstaller/Main"},
-		{Name: "versions", URL: "https://github.com/ScoopInstaller/Versions"},
-		{Name: "java", URL: "https://github.com/ScoopInstaller/Java"},
-		{Name: "extras", URL: "https://github.com/ScoopInstaller/Extras"},
+	// 白名单来自**唯一数据源** internal/config/scoop/buckets.toml。
+	// 这既是"默认装哪些 bucket"，也是一条安全约束（只接受白名单里的地址），
+	// 所以不能写死在函数体里。
+	buckets, err := configscoop.Load()
+	if err != nil {
+		panic("scoop: 加载 bucket 白名单失败（internal/config/scoop/buckets.toml）：" + err.Error())
 	}
+	specs := make([]BucketSpec, 0, len(buckets))
+	for _, bucket := range buckets {
+		specs = append(specs, BucketSpec{Name: bucket.Name, URL: bucket.URL})
+	}
+	return specs
 }
 
 // Config 是私有 Scoop 根的布局与策略。
@@ -87,6 +97,12 @@ func (c Config) CacheDir() string { return filepath.Join(c.Root(), "cache") }
 // TempDir 是 scoop 子进程的 TEMP/TMP。
 func (c Config) TempDir() string { return filepath.Join(c.Root(), "tmp") }
 
+// ShimsDir 是 scoop 的全局 shim 目录；bucket add 等命令启动时会检查它。
+func (c Config) ShimsDir() string { return filepath.Join(c.Root(), "shims") }
+
+// PersistDir 是 scoop 的 persist 根；默认禁用，但目录必须存在，否则首次安装会报错。
+func (c Config) PersistDir() string { return filepath.Join(c.Root(), "persist") }
+
 // StatePath 是 bootstrap 状态文件。
 func (c Config) StatePath() string { return filepath.Join(c.Root(), ".bootstrap.json") }
 
@@ -135,8 +151,13 @@ type Service struct {
 	Runtime     runtimepkg.Store
 	BucketStore BucketStore
 	Locks       *Locks
+	// RemoteIndex 控制远端索引搜索（默认 GitHub 公共 API）。
+	RemoteIndex RemoteIndexConfig
 	// Now 便于测试注入固定时间。
 	Now func() time.Time
+
+	// remote 是远端索引的 TTL 缓存（按 bucket 名）。
+	remote remoteCache
 }
 
 // NewService 构造 Scoop 服务。Runtime 为 nil 时只支持 bootstrap/搜索。
@@ -174,7 +195,11 @@ type Status struct {
 	Apps            int             `json:"apps"`
 	Notes           []string        `json:"notes,omitempty"`
 	State           *BootstrapState `json:"state,omitempty"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	// Execution 是执行档位事实：计划档位、实际档位与降级原因。
+	Execution *ExecutionTier `json:"execution,omitempty"`
+	// Capabilities 明确哪些操作有后端支持、哪些还没实现（UI 据此置灰）。
+	Capabilities map[string]Capability `json:"capabilities,omitempty"`
+	UpdatedAt    time.Time             `json:"updated_at"`
 }
 
 // Status 汇总 bootstrap 状态、工具探测与缓存占用。
@@ -195,12 +220,16 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	if !status.Bootstrapped {
 		status.Notes = append(status.Notes, "未初始化：先调用 POST /v1/system/scoop/bootstrap")
 	}
+	// 执行档位是事实描述：低完整性到底有没有生效、没生效是因为什么、
+	// 用户能怎么修。内部阶段编号（P0/P5）不进状态页。
+	//
+	// **只走结构化字段，不进 Notes**：前端要按语言渲染这句话，靠字符串前缀
+	// 去重/过滤太脆（换个措辞就漏）。Notes 留给"缺什么、怎么办"这类附加提示。
+	execution := s.Runner.Plan()
+	status.Execution = &execution
 	if _, err := locateVendor(s.Config); err != nil {
 		status.Notes = append(status.Notes,
 			"缺少 Scoop 本体："+err.Error()+"；请设置 CHIRON_SCOOP_VENDOR 或随包 resources/scoop/scoop-vendor.zip")
-	}
-	if !s.Runner.LowIntegrity {
-		status.Notes = append(status.Notes, "sandbox=medium：low_il 执行尚未启用（P5）")
 	}
 	if git, err := findGit(s.Config); err == nil {
 		status.GitPath = git
@@ -220,6 +249,7 @@ func (s *Service) Status(ctx context.Context) (Status, error) {
 	}
 	status.Buckets = buckets
 	status.CacheBytes = dirSize(s.Config.CacheDir())
+	status.Capabilities = s.Capabilities()
 	apps, appErr := s.Apps(ctx)
 	if appErr != nil {
 		status.Notes = append(status.Notes, "读取已安装应用失败："+appErr.Error())
@@ -240,6 +270,8 @@ type App struct {
 	ManifestRef  string   `json:"manifest_ref,omitempty"`
 	PersistFiles int      `json:"persist_files,omitempty"`
 	PersistBytes int64    `json:"persist_bytes,omitempty"`
+	// Held 表示该版本被 scoop hold 冻结，update 不会升级它。
+	Held bool `json:"held,omitempty"`
 }
 
 // AppSummary 是 API/UI 看到的一行：磁盘状态 + DB 绑定信息。
@@ -249,6 +281,8 @@ type AppSummary struct {
 	Status        string `json:"status"`
 	BoundScopes   int    `json:"bound_scopes"`
 	HasScriptRisk bool   `json:"has_script_risk,omitempty"`
+	// Error 是登记行上的可读原因（例如校验失败缺哪个文件）。
+	Error string `json:"error,omitempty"`
 }
 
 // App 返回单个应用（磁盘为准）。
@@ -265,9 +299,15 @@ func (s *Service) App(ctx context.Context, name string) (App, error) {
 }
 
 // Apps 列出 apps\<app>\<version> 下的全部安装（排除 current 链接）。
+//
+// apps 目录还不存在（从未 bootstrap 成功）不是错误：返回空列表即可，
+// 否则管理页会整页报错、按钮看起来"点了没反应"。
 func (s *Service) Apps(ctx context.Context) ([]App, error) {
 	entries, err := readDirNames(s.Config.AppsDir())
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	var apps []App
@@ -295,13 +335,38 @@ func (s *Service) Apps(ctx context.Context) ([]App, error) {
 
 // Search 在本地 bucket 的 manifest 里按名称/描述搜索。
 func (s *Service) Search(ctx context.Context, query string) ([]AppSummary, error) {
+	items, _, err := s.SearchWithNotes(ctx, query)
+	return items, err
+}
+
+// SearchWithNotes 返回搜索结果，以及"为什么可能是空的"。
+//
+// 空列表必须能被解释：没 bootstrap、bucket 没克隆、搜索词为空，都是用户
+// 直接看得到的原因，不能只回一个空数组。
+func (s *Service) SearchWithNotes(ctx context.Context, query string) ([]AppSummary, []string, error) {
 	query = strings.ToLower(strings.TrimSpace(query))
 	if query == "" {
-		return nil, nil
+		return nil, []string{"搜索词为空：输入应用名的一部分（例如 git、node、python）"}, nil
+	}
+	var notes []string
+	if !fileExists(s.Config.ScoopPS1()) {
+		notes = append(notes, "Scoop 尚未初始化：先点状态卡上的「初始化」，否则本地没有 bucket 可搜")
+	}
+	ready, missing := s.bucketManifestDirs()
+	if len(ready) == 0 {
+		notes = append(notes,
+			"本地没有可搜索的 bucket（找不到 "+filepath.Join(s.Config.BucketsDir(), "<bucket>", "bucket")+
+				"）：先初始化或添加 bucket，搜索才有内容")
+	}
+	if len(missing) > 0 {
+		notes = append(notes, "以下 bucket 还没有克隆，未参与搜索："+strings.Join(missing, "、"))
+	}
+	if len(ready) == 0 {
+		return nil, notes, nil
 	}
 	var out []AppSummary
-	for _, bucket := range s.Config.Buckets {
-		dir := filepath.Join(s.Config.BucketsDir(), bucket.Name, "bucket")
+	for _, bucketName := range ready {
+		dir := filepath.Join(s.Config.BucketsDir(), bucketName, "bucket")
 		files, err := readDirNames(dir)
 		if err != nil {
 			continue
@@ -319,7 +384,7 @@ func (s *Service) Search(ctx context.Context, query string) ([]AppSummary, error
 				continue
 			}
 			summary := AppSummary{
-				App:    App{Name: name, Version: manifest.Version, Bucket: bucket.Name},
+				App:    App{Name: name, Version: manifest.Version, Bucket: bucketName},
 				Status: "available",
 			}
 			summary.HasScriptRisk = manifest.HasScript()
@@ -329,24 +394,50 @@ func (s *Service) Search(ctx context.Context, query string) ([]AppSummary, error
 			}
 			out = append(out, summary)
 			if len(out) >= 200 {
-				return out, nil
+				return out, notes, nil
 			}
 		}
 	}
-	return out, nil
+	if len(out) == 0 {
+		notes = append(notes, "已克隆的 bucket（"+strings.Join(ready, "、")+"）里没有匹配 "+query+" 的 manifest")
+	}
+	return out, notes, nil
+}
+
+// bucketManifestDirs 返回已克隆 bucket 与缺失 bucket 的名字。
+func (s *Service) bucketManifestDirs() (ready, missing []string) {
+	for _, bucket := range s.Config.Buckets {
+		info, err := os.Stat(filepath.Join(s.Config.BucketsDir(), bucket.Name, "bucket"))
+		if err != nil || !info.IsDir() {
+			missing = append(missing, bucket.Name)
+			continue
+		}
+		ready = append(ready, bucket.Name)
+	}
+	return ready, missing
 }
 
 // Summaries 合并磁盘状态与 runtime_installs，供 /admin/scoop 列表使用。
 func (s *Service) Summaries(ctx context.Context) ([]AppSummary, error) {
+	items, _, err := s.SummariesWithNotes(ctx)
+	return items, err
+}
+
+// SummariesWithNotes 额外给出"列表为什么可能是空的/为什么不可管理"的原因。
+func (s *Service) SummariesWithNotes(ctx context.Context) ([]AppSummary, []string, error) {
 	apps, err := s.Apps(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
+	}
+	var notes []string
+	if !fileExists(s.Config.ScoopPS1()) {
+		notes = append(notes, "Scoop 尚未初始化：先点状态卡上的「初始化」，之后才能安装应用")
 	}
 	rows := map[string]runtimepkg.Install{}
 	if s.Runtime != nil {
 		installs, err := s.Runtime.Installs(ctx)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		for _, install := range installs {
 			if install.IsScoop() {
@@ -355,6 +446,7 @@ func (s *Service) Summaries(ctx context.Context) ([]AppSummary, error) {
 		}
 	}
 	out := make([]AppSummary, 0, len(apps))
+	unregistered := 0
 	for _, app := range apps {
 		summary := AppSummary{App: app, Status: "disk"}
 		if row, ok := rows[app.Name+"@"+app.Version]; ok {
@@ -362,17 +454,24 @@ func (s *Service) Summaries(ctx context.Context) ([]AppSummary, error) {
 			summary.Status = row.Status
 			summary.Bucket = row.Bucket
 			summary.ManifestRef = row.ManifestRef
+			summary.Error = row.Error
 			if s.Runtime != nil {
 				count, countErr := s.Runtime.BindingCount(ctx, app.Name, app.Version)
 				if countErr != nil {
-					return nil, countErr
+					return nil, nil, countErr
 				}
 				summary.BoundScopes = count
 			}
+		} else {
+			unregistered++
 		}
 		out = append(out, summary)
 	}
-	return out, nil
+	if unregistered > 0 {
+		notes = append(notes, fmt.Sprintf(
+			"%d 个应用只有磁盘目录、没有登记记录：点「以磁盘为准登记」后可绑定与管理", unregistered))
+	}
+	return out, notes, nil
 }
 
 func (s *Service) readInstalled(name, version string) (App, error) {
@@ -395,6 +494,7 @@ func (s *Service) readInstalled(name, version string) (App, error) {
 		RootPath:  root,
 		SizeBytes: dirSize(root),
 		BinDirs:   binDirs,
+		Held:      fileExists(filepath.Join(root, holdMarkerName)),
 	}
 	// persist\<app> 是所有 workspace 共享的；非空时管理页要显式告警，
 	// 否则用户会看到"配置被别的项目改了"这类无法归因的现象。

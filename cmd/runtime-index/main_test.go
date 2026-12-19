@@ -6,6 +6,8 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -147,6 +149,61 @@ func TestSingleFileToZip(t *testing.T) {
 	}
 	if got := readZip(t, dst)["pnpm.exe"]; got != "MZ-pnpm" {
 		t.Fatalf("pnpm.exe 内容不一致：%q", got)
+	}
+}
+
+// 下载路径的临时文件统一叫 *.zip.download；convert 必须按清单的 source URL
+// 判断来源格式，否则 tar.gz / exe 会被原样复制成 zip，最后报 "not a valid zip"。
+func TestMaterializeFetchConvertsUpstreamFormats(t *testing.T) {
+	dir := t.TempDir()
+	writeTarGz(t, filepath.Join(dir, "upstream.tar.gz"), map[string]string{
+		"python/python.exe": "MZ-python",
+	})
+	if err := os.WriteFile(filepath.Join(dir, "pnpm-win-x64.exe"), []byte("MZ-pnpm"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.FileServer(http.Dir(dir)))
+	defer srv.Close()
+
+	vendor := filepath.Join(dir, "vendor")
+	cases := []struct {
+		item manifestEntry
+		want string
+		body string
+	}{
+		{
+			item: manifestEntry{
+				Kind: "python", Version: "3.15.3",
+				Source: srv.URL + "/upstream.tar.gz",
+				File:   "runtimes/python/python.zip",
+				Root:   "python", Entry: "python.exe",
+			},
+			want: "python/python.exe",
+			body: "MZ-python",
+		},
+		{
+			item: manifestEntry{
+				Kind: "node", Name: "pnpm", Version: "9.12.3",
+				Source: srv.URL + "/pnpm-win-x64.exe",
+				File:   "runtimes/components/pnpm/pnpm.zip",
+				Entry:  "pnpm.exe",
+			},
+			want: "pnpm.exe",
+			body: "MZ-pnpm",
+		},
+	}
+	for _, tc := range cases {
+		rec, err := materialize(tc.item, vendor, true)
+		if err != nil {
+			t.Fatalf("%s: materialize: %v", displayName(tc.item), err)
+		}
+		if rec.SizeBytes == 0 || len(rec.SHA256) != 64 {
+			t.Fatalf("%s: 记录不完整: %+v", displayName(tc.item), rec)
+		}
+		target := filepath.Join(vendor, filepath.FromSlash(tc.item.File))
+		if got := readZip(t, target)[tc.want]; got != tc.body {
+			t.Fatalf("%s: %s 内容不一致: %q", displayName(tc.item), tc.want, got)
+		}
 	}
 }
 

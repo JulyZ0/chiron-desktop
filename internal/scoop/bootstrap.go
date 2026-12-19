@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // BootstrapState 是 .bootstrap.json 的内容。
@@ -42,13 +44,29 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	if err := os.MkdirAll(s.Config.Root(), 0o700); err != nil {
 		return BootstrapState{}, fmt.Errorf("创建 Scoop 根失败：%w", err)
 	}
-	for _, dir := range []string{s.Config.AppsDir(), s.Config.BucketsDir(), s.Config.CacheDir(), s.Config.TempDir()} {
+	for _, dir := range []string{
+		s.Config.AppsDir(),
+		s.Config.BucketsDir(),
+		s.Config.CacheDir(),
+		s.Config.TempDir(),
+		// scoop 新布局要求根目录下已有 shims 与 persist；
+		// 缺任何一个，`scoop bucket add` 都会直接报“找不到路径”退出。
+		s.Config.ShimsDir(),
+		s.Config.PersistDir(),
+	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return BootstrapState{}, fmt.Errorf("创建目录 %s 失败：%w", dir, err)
 		}
 	}
 	source := "existing"
-	if !fileExists(s.Config.ScoopPS1()) {
+	installed := fileExists(s.Config.ScoopPS1()) &&
+		fileExists(filepath.Join(s.Config.ScoopDir(), "libexec", "scoop-bucket.ps1"))
+	if !installed {
+		// 旧版 vendor 只有 scoop.ps1/lib，没有 libexec；直接复用会让
+		// `scoop bucket add` 在“找不到 libexec”处失败，所以强制重装。
+		if err := os.RemoveAll(s.Config.ScoopDir()); err != nil {
+			return BootstrapState{}, fmt.Errorf("清理旧 Scoop 本体失败：%w", err)
+		}
 		installedSource, err := s.installVendoredScoop(ctx)
 		if err != nil {
 			return BootstrapState{}, err
@@ -79,7 +97,7 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	if s.Runner != nil {
 		result, runErr := s.Runner.Exec(ctx, scoopScript(s.Config.ScoopPS1(), "--version"), s.runnerEnv(gitPath))
 		if runErr != nil {
-			return BootstrapState{}, fmt.Errorf("Scoop 自检失败：%w", runErr)
+			return BootstrapState{}, fmt.Errorf("scoop 自检失败：%w", runErr)
 		}
 		version = strings.TrimSpace(result.Stdout)
 	}
@@ -93,7 +111,9 @@ func (s *Service) EnsureBootstrap(ctx context.Context) (BootstrapState, error) {
 	}
 	payload, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return BootstrapState{}, err
+		// 包一层小写上下文：直接用 encoding/json 的错误会触发 ST1005
+		// （错误串首字母大写），而且调用方看不出是哪份状态写不出去。
+		return BootstrapState{}, fmt.Errorf("marshal bootstrap state: %w", err)
 	}
 	if err := os.WriteFile(s.Config.StatePath(), payload, 0o600); err != nil {
 		return BootstrapState{}, fmt.Errorf("写 bootstrap 状态失败：%w", err)
@@ -122,8 +142,8 @@ func (s *Service) installVendoredScoop(ctx context.Context) (string, error) {
 		if err := copyTree(source, s.Config.ScoopDir()); err != nil {
 			return "", fmt.Errorf("复制 scoop vendor 失败：%w", err)
 		}
-		if !fileExists(s.Config.ScoopPS1()) {
-			return "", fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, vendor)
+		if err := s.validateScoopInstall(vendor); err != nil {
+			return "", err
 		}
 		return "vendor-dir:" + vendor, nil
 	}
@@ -143,10 +163,21 @@ func (s *Service) installVendoredScoop(ctx context.Context) (string, error) {
 	if err := copyTree(source, s.Config.ScoopDir()); err != nil {
 		return "", fmt.Errorf("解包 scoop vendor 失败：%w", err)
 	}
-	if !fileExists(s.Config.ScoopPS1()) {
-		return "", fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, vendor)
+	if err := s.validateScoopInstall(vendor); err != nil {
+		return "", err
 	}
 	return "vendor-zip:" + vendor, nil
+}
+
+// validateScoopInstall 确认解包后的本体包含新布局运行 bucket 命令所需的入口。
+func (s *Service) validateScoopInstall(origin string) error {
+	if !fileExists(s.Config.ScoopPS1()) {
+		return fmt.Errorf("%w: %s 中没有 scoop.ps1", ErrVendorMissing, origin)
+	}
+	if !fileExists(filepath.Join(s.Config.ScoopDir(), "libexec", "scoop-bucket.ps1")) {
+		return fmt.Errorf("%w: %s 缺少 libexec/scoop-bucket.ps1；请重新运行 fetch-web-deps.ps1 生成新版 scoop-vendor.zip", ErrVendorMissing, origin)
+	}
+	return nil
 }
 
 func locateVendor(cfg Config) (string, error) {
@@ -551,7 +582,7 @@ func gitCommit(ctx context.Context, gitPath, dir string) (string, error) {
 func gitRun(ctx context.Context, gitPath string, args ...string) ([]byte, error) {
 	runCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, gitPath, args...)
+	cmd := execwin.Hide(exec.CommandContext(runCtx, gitPath, args...))
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	output, err := cmd.CombinedOutput()
 	if err != nil {

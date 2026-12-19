@@ -102,7 +102,7 @@ func Build(opts Options) (*Gateway, error) {
 		}
 		cfg = loaded
 	} else {
-		// 不改调用方的 Config：applyDBSettingsAfterConnect 会按 DB 里的系统设置改写它。
+		// 不改调用方的 Config：ApplyDBSettingsAfterConnect 会按 DB 里的系统设置改写它。
 		effective := *cfg
 		cfg = &effective
 	}
@@ -183,7 +183,7 @@ func Build(opts Options) (*Gateway, error) {
 		return gw.abort("schema", drift)
 	}
 
-	applyDBSettingsAfterConnect(bootCtx, cfg)
+	ApplyDBSettingsAfterConnect(bootCtx, cfg)
 
 	// ---------- Redis（main.go:106-130）----------
 	var atomicRedis *db.AtomicRedis

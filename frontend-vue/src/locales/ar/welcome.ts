@@ -30,7 +30,6 @@ export default {
   conn_diagnostics: "فتح التشخيص الذاتي",
   component_postgres: "قاعدة البيانات",
   component_redis: "ذاكرة التخزين المؤقت",
-  component_engine: "محرّك Python",
   component_gateway: "البوابة",
   component_up: "متاح",
   component_down: "غير متاح",

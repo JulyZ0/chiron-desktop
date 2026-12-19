@@ -114,7 +114,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
     $archive = [System.IO.Compression.ZipFile]::OpenRead($zipPath)
     try {
-        $names = @($archive.Entries | ForEach-Object { $_.FullName })
+        # Compress-Archive 在 Windows PowerShell 5.1 里可能用反斜杠作条目分隔符。
+        $names = @($archive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
         foreach ($entry in $entries) {
             if (-not ($names -contains $entry)) {
                 Fail "$label 缺少 $entry：$zipPath"
@@ -124,11 +125,11 @@ function Assert-ZipContains($zipPath, [string[]]$entries, $label) {
         $archive.Dispose()
     }
 }
-Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', 'lib/core.ps1') 'Scoop vendor'
+Assert-ZipContains (Join-Path $ScoopDepsDir 'scoop-vendor.zip') @('scoop.ps1', 'lib/core.ps1', 'libexec/scoop-bucket.ps1') 'Scoop vendor'
 $mingitZip = Join-Path $ScoopDepsDir 'mingit.zip'
 $mingitArchive = [System.IO.Compression.ZipFile]::OpenRead($mingitZip)
 try {
-    $mingitNames = @($mingitArchive.Entries | ForEach-Object { $_.FullName })
+    $mingitNames = @($mingitArchive.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
     if (-not ($mingitNames -contains 'cmd/git.exe') -and -not ($mingitNames -contains 'bin/git.exe')) {
         Fail "MinGit zip 里找不到 cmd/git.exe 或 bin/git.exe：$mingitZip"
     }
@@ -252,12 +253,20 @@ if ($runtimeIndexPath) {
 
 # ---------- 3. 编译安装包 ----------
 
+# 安装程序/卸载程序图标：installer.nsi 的 Icon / UninstallIcon / MUI_ICON。
+# 传绝对路径而不是让 .nsi 猜相对目录 —— makensis 是按当前工作目录解析相对路径的，
+# 而本脚本用 Push-Location 把 cwd 切到了 build/，两边一错位就会打进错的文件或直接报错。
+$appIcon = Join-Path $repoRoot 'assets\appicon\appicon.ico'
+if (-not (Test-Path $appIcon)) {
+    Fail "缺少安装包图标 $appIcon（assets/appicon/ 应随仓库分发）。"
+}
+
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $outFile = Join-Path $outDir ("Chiron-Desktop-Setup-{0}.exe" -f $Version)
 $nsi = Join-Path $desktopDir 'build\installer.nsi'
 Push-Location (Split-Path -Parent $nsi)
 try {
-    makensis "/DSTAGE=$stage" "/DOUTFILE=$outFile" "/DAPPVERSION=$Version" $nsi
+    makensis "/DSTAGE=$stage" "/DOUTFILE=$outFile" "/DAPPVERSION=$Version" "/DAPPICON=$appIcon" $nsi
     if ($LASTEXITCODE -ne 0) { Fail "makensis 失败（$LASTEXITCODE）" }
 } finally {
     Pop-Location

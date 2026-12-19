@@ -58,6 +58,8 @@ export interface QueueTask {
 }
 
 export interface CacheStats {
+  available: boolean
+  enabled: boolean
   total_hit_rate: number
   total_requests: number
   total_hits: number
@@ -65,6 +67,19 @@ export interface CacheStats {
   l1_hits: number
   l2_hits: number
   l3_hits: number
+  l3_similar_hits: number
+  stores: number
+  entries: number
+  bytes: number
+  evictions: number
+  expirations: number
+  l1_capacity: number
+  l2_ttl_seconds: number
+  l3_ttl_seconds: number
+  semantic_threshold: number
+  semantic_active: boolean
+  config_source: string
+  source: string
   redis_hit_rate: number
   redis_keyspace_hits: number
   redis_keyspace_misses: number
@@ -89,16 +104,6 @@ export interface PerformanceStats {
     connections: number
     redis_latency_ms: number
     db_latency_ms: number
-    uptime_seconds: number
-    version: string
-  }
-  python_engine: {
-    pods: number
-    cpu_percent: number
-    memory_mb: number
-    active_tasks: number
-    avg_inference_ms: number
-    redis_latency_ms: number
     uptime_seconds: number
     version: string
   }
@@ -328,11 +333,26 @@ export interface MonitorRedisCache {
 }
 
 export interface MonitorLLMCache {
+  available: boolean
+  enabled: boolean
   l1_hits: number
   l2_hits: number
   l3_hits: number
+  l3_similar_hits: number
   misses: number
+  requests: number
   hit_rate_percent: number
+  entries: number
+  bytes: number
+  evictions: number
+  expirations: number
+  stores: number
+  l1_capacity: number
+  l2_ttl_seconds: number
+  l3_ttl_seconds: number
+  semantic_threshold: number
+  semantic_active: boolean
+  config_source: string
   source: string
 }
 
@@ -928,7 +948,7 @@ export async function updateAdminUser(id: string, payload: {
   await api.put(`/v1/admin/users/${encodeURIComponent(id)}`, payload)
 }
 
-export async function resetAdminUserPassword(id: string): Promise<{ temporary_password: string }> {
+export async function resetAdminUserPassword(id: string): Promise<AdminPasswordReset> {
   const { data } = await api.post(`/v1/admin/users/${encodeURIComponent(id)}/password/reset`)
   return data?.data
 }
@@ -1013,6 +1033,43 @@ export async function testKnowledgeService(serviceUrl: string): Promise<{
   return data?.data
 }
 
+/**
+ * 本地知识库服务（pageindex-service）的运行态。
+ *
+ * 后端在本机以子进程方式拉起它；`state` 是状态机，`base_url` 只在运行中有值。
+ * 失败时 `reason` 一定非空（缺 Python / 缺源码 / 缺依赖会分别给不同文案）。
+ */
+export interface AdminLocalKnowledgeStatus {
+  ok: boolean
+  state: 'not_installed' | 'stopped' | 'starting' | 'running' | 'failed'
+  running: boolean
+  base_url: string
+  port: number
+  pid: number
+  interpreter: string
+  interpreter_source: string
+  service_dir: string
+  service_source: string
+  reason: string
+  detail: string
+  started_at: string
+}
+
+export async function getLocalKnowledgeStatus(): Promise<AdminLocalKnowledgeStatus> {
+  const { data } = await api.get('/v1/admin/knowledge/local/status')
+  return data?.data
+}
+
+export async function startLocalKnowledge(): Promise<AdminLocalKnowledgeStatus> {
+  const { data } = await api.post('/v1/admin/knowledge/local/start')
+  return data?.data
+}
+
+export async function stopLocalKnowledge(): Promise<AdminLocalKnowledgeStatus> {
+  const { data } = await api.post('/v1/admin/knowledge/local/stop')
+  return data?.data
+}
+
 
 export interface AuditLogRow {
   id: string
@@ -1065,7 +1122,12 @@ export async function downloadAuditLogs(query: AuditLogQuery = {}): Promise<void
 
 
 export interface AdminUserInvite {
+  /** 完整可复制链接；没有可用对外地址时为空串。 */
   invite_url: string
+  /** 站内路径（/invite/<token>），invite_url 为空时用它兜底。 */
+  invite_path?: string
+  /** 拼出 invite_url 的前缀；空串表示服务端不知道对外地址。 */
+  base_url?: string
   token: string
   expires_at: string
   email_sent?: boolean
@@ -1075,4 +1137,12 @@ export interface AdminUserInvite {
 export async function createAdminUserInvite(id: string): Promise<AdminUserInvite> {
   const { data } = await api.post(`/v1/admin/users/${encodeURIComponent(id)}/invite`)
   return data?.data
+}
+
+export interface AdminPasswordReset {
+  temporary_password: string
+  must_change_password?: boolean
+  /** 重置的是自己：当前会话已被吊销，需要用新口令重新登录。 */
+  self?: boolean
+  sessions_revoked?: boolean
 }

@@ -56,6 +56,8 @@ export default {
   no_sub_agent_has_run_yet_so_there_is_no_usage_to_compute: "No sub-agent has run yet, so there is no usage to compute",
   skill: "Skill",
   skill_installed: "Skill installed",
+  skill_disabled: "Installed · disabled",
+  skill_disabled_hint: "This skill is installed but disabled: it stays in the list, but is not auto-injected and cannot be run.",
   discover_no_install_url: "This entry provides no install URL, so it cannot be installed directly.",
   skill_generated_and_installed: "Skill generated and installed",
   skill_execution_complete: "Skill execution complete",

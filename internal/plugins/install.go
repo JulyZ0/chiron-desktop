@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // 插件安装的限制。安装是不可信输入进入本机文件系统，
@@ -166,7 +168,7 @@ func cloneGitSource(ctx context.Context, source, target string) error {
 	}
 	cloneCtx, cancel := context.WithTimeout(ctx, pluginCloneTimeout)
 	defer cancel()
-	command := exec.CommandContext(cloneCtx, "git", "clone", "--depth", "1", "--", source, target)
+	command := execwin.Hide(exec.CommandContext(cloneCtx, "git", "clone", "--depth", "1", "--", source, target))
 	// 不允许 git 在后台交互式要凭据；私有仓库失败就失败。
 	command.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
 	output, err := command.CombinedOutput()

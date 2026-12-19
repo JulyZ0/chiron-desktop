@@ -24,6 +24,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 )
 
 // 与 local-stack.cjs:55-102 一致的常量。
@@ -64,7 +66,7 @@ const (
 	PortAttempts = 3
 
 	// DefaultHost 与 defaults.cjs 的 DEFAULT_HOST 一致。
-	DefaultHost = "127.0.0.1"
+	DefaultHost = netcfg.Loopback
 
 	// GatewayPortPrefFilename 来自 main.cjs:970（沿用既有偏好文件，不新造格式）。
 	GatewayPortPrefFilename = "gateway-port.pref"

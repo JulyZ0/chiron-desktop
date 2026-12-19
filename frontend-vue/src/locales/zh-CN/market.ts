@@ -6,10 +6,17 @@ export default {
 
   kind: {
     all: '全部',
+    agent: '智能体',
+    skill: '技能',
+    knowledge: '知识库',
+    mcp: 'MCP 服务',
   },
 
   source: {
     builtin: '内置源',
+    type_builtin: '内置',
+    type_operator: '运维配置',
+    type_user: '用户添加',
     count: '{n} 个条目',
     disabled_source: '已停用',
     error_source: '拉取失败',

@@ -156,6 +156,16 @@ func loadManagedUser(ctx context.Context, tenantID int16, id string) (*managedUs
 	return &u, nil
 }
 
+// 管理动作的自我拦截 / 最后一名 owner 判定。
+//
+// 这里踩过两个坑，别再把它们合回去：
+//  1. self 一律拦死 —— 桌面版本地模式只有一个账号（owner 自己），
+//     「重置密码」和「邀请链接」都是对自己操作，于是两个按钮永远 403。
+//     换口令、给自己发一条设密码的邀请链接都不会让任何人失去访问权，
+//     真正会造成自锁的只有 disable / delete，所以只有这两个拦 self。
+//  2. 「最后一名 owner」保护 —— 它只对「摘掉 owner」的动作有意义；
+//     以前连 reset_password / invite 也一并拦，于是唯一的 owner
+//     连自己的口令都换不了（报的还是一句和动作无关的话）。
 func ensureCanManage(ctx context.Context, actor *auth.Claims, target *managedUser, action string) error {
 	if actor == nil {
 		return errors.New("not authenticated")
@@ -166,27 +176,37 @@ func ensureCanManage(ctx context.Context, actor *auth.Claims, target *managedUse
 	if userStatus(target.Status) == userStatusDeleted {
 		return errors.New("user not found")
 	}
+	self := target.ID == actor.UserID
+
+	// 纵深防御：路由中间件已经按 users:manage 拦过一层，但 handler 自己也得认权限，
+	// 否则任何登录用户直接打到 handler 上就能改别人的口令。
+	if !self && !auth.HasPermission(actor, auth.PermUsersManage) {
+		return errors.New("insufficient permissions to manage users")
+	}
 	if target.Role == "owner" && actor.Role != "owner" {
 		return errors.New("only the platform owner can manage an owner")
 	}
-	if target.Role == "admin" && actor.Role != "owner" && target.ID != actor.UserID {
+	if target.Role == "admin" && actor.Role != "owner" && !self {
 		return errors.New("only the platform owner can manage an admin")
 	}
 	switch action {
-	case "disable", "delete", "reset_password":
-		if target.ID == actor.UserID {
+	case "disable", "delete":
+		if self {
 			return errors.New("cannot perform this action on your own account")
 		}
 	}
-	if target.Role == "owner" && action != "force_logout" {
-		var owners int
-		if err := db.GlobalDBManager.QueryRow(ctx,
-			`SELECT COUNT(*) FROM users WHERE role = 'owner' AND COALESCE(status, 'active') <> 'deleted'`,
-		).Scan(&owners); err != nil {
-			return fmt.Errorf("count owners: %w", err)
-		}
-		if owners <= 1 {
-			return errors.New("cannot remove or demote the last owner")
+	switch action {
+	case "delete", "disable", "update_role":
+		if target.Role == "owner" {
+			var owners int
+			if err := db.GlobalDBManager.QueryRow(ctx,
+				`SELECT COUNT(*) FROM users WHERE role = 'owner' AND COALESCE(status, 'active') <> 'deleted'`,
+			).Scan(&owners); err != nil {
+				return fmt.Errorf("count owners: %w", err)
+			}
+			if owners <= 1 {
+				return errors.New("cannot remove or demote the last owner")
+			}
 		}
 	}
 	return nil
@@ -340,12 +360,22 @@ func (h *AdminHandler) ResetUserPassword(w http.ResponseWriter, r *http.Request)
 		logAndRespond(w, err, http.StatusInternalServerError, "reset password failed")
 		return
 	}
+	sessionsRevoked := true
 	if err := revokeUserSessions(r.Context(), target.ID); err != nil {
+		sessionsRevoked = false
 		slog.Warn("password reset but session revoke failed", "user_id", target.ID, "error", err)
 	}
+	self := target.ID == claims.UserID
 	db.AuditLog(r.Context(), claims.UserID, tenantID, "password_reset",
 		"/v1/admin/users/"+target.ID+"/password/reset", "email="+maskEmail(target.Email), r.RemoteAddr, nil)
-	OK(w, map[string]interface{}{"temporary_password": password})
+	// 契约不变：temporary_password 是唯一必读字段。self / sessions_revoked 只是
+	// 让前端说清后果（重置的是自己 → 当前会话已经失效，需要用新口令重新登录）。
+	OK(w, map[string]interface{}{
+		"temporary_password":   password,
+		"must_change_password": true,
+		"self":                 self,
+		"sessions_revoked":     sessionsRevoked,
+	})
 }
 
 func (h *AdminHandler) SetUserStatus(w http.ResponseWriter, r *http.Request, disable bool) {

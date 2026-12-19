@@ -59,13 +59,16 @@ func probeCDP(userDataDir string) {
 		return
 	}
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d", port)
-	resp, err := http.Get(endpoint + "/json/list")
+	// 显式客户端：http.Get 用 DefaultClient，没有超时，端点不响应时会一直挂着。
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Get(endpoint + "/json/list")
 	if err != nil {
 		step("CDP2", "GET /json/list 失败: "+err.Error())
 		return
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	// 限长读取：探测只关心 targets 列表，不该因为异常响应体吃满内存。
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	var targets []cdpTarget
 	if err := json.Unmarshal(body, &targets); err != nil {
 		step("CDP2", "解析 /json/list 失败: "+err.Error())

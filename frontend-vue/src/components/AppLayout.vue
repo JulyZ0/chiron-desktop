@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useThemeStore } from '../stores/theme'
 import { useAuthStore } from '../stores/auth'
 import { desktopHost, useDeviceStore } from '../stores/device'
+import { onTitleBarDoubleClick } from '../utils/windowControls'
 
 import {
   Avatar,
@@ -32,6 +33,7 @@ import {
 } from '@ant-design/icons-vue'
 import CommandPalette from './CommandPalette.vue'
 import BrandMark from './shell/BrandMark.vue'
+import MenuBar from './shell/MenuBar.vue'
 import { TOPBAR_SLOTS } from './shell/topbarSlots'
 import SettingsPanel from './settings/SettingsPanel.vue'
 import { buildAccountMenuItems, accountMenuRoute, type AccountMenuItem } from './accountMenu'
@@ -73,17 +75,26 @@ function handleApiError(e: Event) {
   message.error(detail.message || tr('errors.request_failed_2'))
 }
 
+const topbar = ref<HTMLElement | null>(null)
+let detachTopbarDoubleClick: (() => void) | undefined
+
 onMounted(() => {
   window.addEventListener('api:error', handleApiError)
   if (authStore.token) {
     authStore.fetchProfile()
   }
   unreadNotifications.start()
+  // 双击顶栏空白处 → 最大化/还原。Wails 的 JS 拖拽不转 Windows 的
+  // HTCAPTION 双击语义（drag.ts 只在 macOS 转发 wails:drag:doubleclick），
+  // 所以自绘顶栏要自己接；落在按钮/菜单上的双击由 isDragSurface 过滤掉。
+  detachTopbarDoubleClick = onTitleBarDoubleClick(topbar.value)
 })
 onUnmounted(() => {
   window.removeEventListener('api:error', handleApiError)
   document.removeEventListener('click', onQuickDocClick)
   window.removeEventListener('keydown', onQuickKeydown)
+  detachTopbarDoubleClick?.()
+  detachTopbarDoubleClick = undefined
   unreadNotifications.stop()
 })
 
@@ -261,6 +272,7 @@ async function runQuickCommand() {
 <template>
   <div class="app-shell">
     <header
+      ref="topbar"
       class="topbar"
       :class="{ 'topbar--floating': !hasFrameTitlebar }"
     >
@@ -285,6 +297,11 @@ async function runQuickCommand() {
           />
         </template>
       </Dropdown>
+
+      <MenuBar
+        v-if="hasFrameTitlebar"
+        @open-settings="settingsOpen = true"
+      />
 
       <nav
         v-if="showDock"
@@ -440,16 +457,28 @@ async function runQuickCommand() {
   gap: 6px;
   min-width: 0;
   padding-inline: 6px;
+  /* 拖动面：Wails v3 认 --wails-draggable 的计算样式（runtime/src/drag.ts）；
+     -webkit-app-region 一并保留，Electron 时代的老样式与 zcode 皮肤里还写着它。 */
+  --wails-draggable: drag;
   -webkit-app-region: drag;
+}
+
+/* 自定义属性会继承：整条顶栏是拖动面，里面的按钮/菜单/坞必须自己切开，
+   否则按下按钮等于按下标题栏，点击事件收不到。 */
+.topbar :is(.brand-btn, .dock, .dock-item, .api-key-badge, .topbar-chat-left, .topbar-chat-right) {
+  --wails-draggable: no-drag;
+  -webkit-app-region: no-drag;
 }
 
 .topbar--floating {
   background: transparent;
   pointer-events: none;
+  --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
 }
 
 .topbar--floating > .brand-btn,
+.topbar--floating > .menubar,
 .topbar--floating > .dock,
 .topbar--floating > .api-key-badge,
 .topbar--floating > .topbar-chat-left,
@@ -475,6 +504,7 @@ async function runQuickCommand() {
   align-items: center;
   gap: 2px;
   flex: none;
+  --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
 }
 
@@ -513,6 +543,7 @@ async function runQuickCommand() {
   background: transparent;
   cursor: pointer;
   transition: background var(--dur-fast) ease;
+  --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
 }
 
@@ -529,6 +560,7 @@ async function runQuickCommand() {
   display: flex;
   align-items: center;
   gap: 8px;
+  --wails-draggable: no-drag;
   -webkit-app-region: no-drag;
 }
 

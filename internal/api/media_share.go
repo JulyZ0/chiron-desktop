@@ -95,17 +95,37 @@ func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ttl := time.Duration(body.ExpiresInSeconds) * time.Second
+
 	inner := h.store
 	if atomic, ok := h.store.(*storage.AtomicStore); ok {
 		inner = atomic.LoadRaw()
 	}
 	s3store, ok := inner.(*storage.S3Store)
 	if !ok {
-		BadRequest(w, "share links require S3 storage backend")
+		// 本地存储没有对象存储的 presigned GET，但同样能出「一段时间内可用、
+		// 不要求登录态」的链接：/media/s/<id> 用的是同一套 HMAC 签名，
+		// 过期时间由调用方指定。以前这里直接 400 "share links require S3"，
+		// 等于本地模式下分享功能整块不可用。
+		secret := mediaSignSecret()
+		if secret == "" {
+			InternalError(w, "media signing key unavailable")
+			return
+		}
+		signedURL, signErr := signMediaURL(r.Context(), id, secret, claims.TenantID, claims.UserID, ttl)
+		if signErr != nil {
+			NotFound(w, "media asset not found")
+			return
+		}
+		OK(w, map[string]interface{}{
+			"url":        signedURL,
+			"expires_at": time.Now().Add(ttl).Format(time.RFC3339),
+			"expires_in": body.ExpiresInSeconds,
+			"backend":    "local",
+		})
 		return
 	}
 
-	ttl := time.Duration(body.ExpiresInSeconds) * time.Second
 	policy := mediaDownloadHeaders(mimeType, fileName)
 	url, err := s3store.PresignedGetURLWithResponse(r.Context(), "media/"+relKey, ttl,
 		policy.ContentType, policy.Disposition, policy.CacheControl)
@@ -117,5 +137,6 @@ func (h *MediaHandler) Share(w http.ResponseWriter, r *http.Request) {
 		"url":        url,
 		"expires_at": time.Now().Add(ttl).Format(time.RFC3339),
 		"expires_in": body.ExpiresInSeconds,
+		"backend":    "s3",
 	})
 }

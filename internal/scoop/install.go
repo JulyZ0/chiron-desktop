@@ -105,6 +105,15 @@ func (s *Service) Preview(ctx context.Context, app, version, bucket string) (Pre
 
 // Install 串行执行 scoop install，成功后按磁盘 manifest 写 runtime_installs。
 func (s *Service) Install(ctx context.Context, req InstallRequest) (runtimepkg.Install, error) {
+	return s.install(ctx, req, nil)
+}
+
+// InstallLogged 与 Install 相同，额外把子进程输出回调给 tap（用于安装日志流）。
+func (s *Service) InstallLogged(ctx context.Context, req InstallRequest, tap TapFunc) (runtimepkg.Install, error) {
+	return s.install(ctx, req, tap)
+}
+
+func (s *Service) install(ctx context.Context, req InstallRequest, tap TapFunc) (runtimepkg.Install, error) {
 	if s.Runtime == nil {
 		return runtimepkg.Install{}, ErrNoStore
 	}
@@ -139,8 +148,8 @@ func (s *Service) Install(ctx context.Context, req InstallRequest) (runtimepkg.I
 	if preview.Version != "" {
 		target += "@" + preview.Version
 	}
-	if _, err := s.Runner.Exec(ctx,
-		scoopScript(s.Config.ScoopPS1(), "install", target), s.runnerEnv(gitPath)); err != nil {
+	if _, err := s.Runner.ExecTapped(ctx,
+		scoopScript(s.Config.ScoopPS1(), "install", target), s.runnerEnv(gitPath), tap); err != nil {
 		return runtimepkg.Install{}, err
 	}
 	install, err := s.syncInstalled(ctx, preview, req.Version)
@@ -308,6 +317,15 @@ func (s *Service) Uninstall(ctx context.Context, app, version string) error {
 
 // Update 更新单个应用并同步磁盘状态。
 func (s *Service) Update(ctx context.Context, app string) (runtimepkg.Install, error) {
+	return s.update(ctx, app, nil)
+}
+
+// UpdateLogged 与 Update 相同，额外把子进程输出回调给 tap（用于安装日志流）。
+func (s *Service) UpdateLogged(ctx context.Context, app string, tap TapFunc) (runtimepkg.Install, error) {
+	return s.update(ctx, app, tap)
+}
+
+func (s *Service) update(ctx context.Context, app string, tap TapFunc) (runtimepkg.Install, error) {
 	if err := validateAppName(app); err != nil {
 		return runtimepkg.Install{}, err
 	}
@@ -325,8 +343,8 @@ func (s *Service) Update(ctx context.Context, app string) (runtimepkg.Install, e
 	if err != nil {
 		return runtimepkg.Install{}, err
 	}
-	if _, err := s.Runner.Exec(ctx,
-		scoopScript(s.Config.ScoopPS1(), "update", app), s.runnerEnv(gitPath)); err != nil {
+	if _, err := s.Runner.ExecTapped(ctx,
+		scoopScript(s.Config.ScoopPS1(), "update", app), s.runnerEnv(gitPath), tap); err != nil {
 		return runtimepkg.Install{}, err
 	}
 	install, err := s.syncInstalled(ctx, preview, "")

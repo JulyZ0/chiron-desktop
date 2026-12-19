@@ -603,6 +603,13 @@ async function installDiscovered(item: DiscoveredSkill) {
                       >
                         {{ s.exec?.type || 'unknown' }}
                       </Tag>
+                      <Tag
+                        v-if="s.enabled === false"
+                        class="item-tag"
+                        data-testid="skill-disabled-tag"
+                      >
+                        {{ $t('agent.skill_disabled') }}
+                      </Tag>
                     </span>
                     <span class="item-desc">{{ s.description || $t('common.no_description') }}</span>
                     <span class="item-meta">
@@ -670,6 +677,14 @@ async function installDiscovered(item: DiscoveredSkill) {
                   <p class="detail-sub">
                     {{ selectedSkill.description || $t('common.no_description') }}
                   </p>
+                  <Alert
+                    v-if="selectedSkill.enabled === false"
+                    class="detail-disabled"
+                    type="warning"
+                    show-icon
+                    :message="$t('agent.skill_disabled')"
+                    :description="$t('agent.skill_disabled_hint')"
+                  />
                 </div>
                 <div class="detail-actions">
                   <Button
@@ -1105,6 +1120,7 @@ async function installDiscovered(item: DiscoveredSkill) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .detail-sub { margin: 3px 0 0; font-size: var(--fs-sm); color: var(--text-tertiary); line-height: var(--lh-normal); }
+.detail-disabled { margin-top: 8px; }
 .detail-actions { display: flex; align-items: center; gap: 6px; }
 .detail-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .detail-enable { display: inline-flex; align-items: center; gap: 6px; }

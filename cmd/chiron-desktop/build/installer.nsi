@@ -20,6 +20,19 @@ unicode true
 !ifndef APPVERSION
   !define APPVERSION "0.0.0-dev"
 !endif
+; 安装程序/卸载程序的图标（编译期嵌入安装包本身，不随载荷分发）。
+;
+; 由 package-windows.ps1 传 /DAPPICON=<仓库根的绝对路径>：包脚本本来就用
+; Push-Location 切到本文件所在目录再调 makensis，所以这里刻意不给"看起来能跑"
+; 的相对路径兜底 —— 默认值按「本文件在 cmd/chiron-desktop/build/」算，往上三级
+; 才是仓库根，只在有人手工在本目录里调 makensis 时成立。
+!ifndef APPICON
+  !define APPICON "..\..\..\assets\appicon\appicon.ico"
+!endif
+!if /FileExists "${APPICON}"
+!else
+  !error "找不到安装程序图标：${APPICON}（用 /DAPPICON=<appicon.ico 绝对路径> 指定）"
+!endif
 
 !define APPNAME "Chiron Desktop"
 !define EXENAME "chiron-desktop.exe"
@@ -33,6 +46,13 @@ Var KeepUserData
 Name "${APPNAME}"
 BrandingText "${APPNAME}"
 OutFile "${OUTFILE}"
+; 安装包 exe 自身的图标 + 卸载程序 exe 的图标，以及 MUI 向导页上的大图标。
+; 注意：这两个指令只影响安装/卸载程序；被安装的 chiron-desktop.exe 的文件图标
+; 来自构建期链接进壳的 .syso（见 Taskfile.yml 的 generate:syso）。
+Icon "${APPICON}"
+UninstallIcon "${APPICON}"
+!define MUI_ICON "${APPICON}"
+!define MUI_UNICON "${APPICON}"
 InstallDir "$LOCALAPPDATA\Programs\Chiron"
 InstallDirRegKey HKCU "${REGROOT}" "InstallDir"
 RequestExecutionLevel user

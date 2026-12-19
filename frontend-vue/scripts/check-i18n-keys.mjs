@@ -16,6 +16,7 @@ const DOMAIN_PREFIXES = [
   'notifications.',
   'market.',
   'health.',
+  'menubar.',
 ]
 
 const WRITE = process.argv.includes('--write-baseline')

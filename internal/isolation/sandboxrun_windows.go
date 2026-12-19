@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // RunSandboxed 按 ResolveLevel 的决策执行一次命令。
@@ -131,7 +133,7 @@ func runWithJob(opts SandboxRunOptions, limits ResourceLimits) SandboxRunResult 
 	}
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, opts.Argv[0], opts.Argv[1:]...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, opts.Argv[0], opts.Argv[1:]...))
 	cmd.Dir = opts.Cwd
 	cmd.Env = envMapToSlice(opts.Env)
 	var stdout, stderr bytes.Buffer

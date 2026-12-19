@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // git 索引操作（`/v1/checkpoints/index`）。
@@ -218,7 +220,7 @@ func cleanIndexPaths(paths []string) []string {
 
 // runGitCaptured 在 root 里跑一条 git 命令并返回 stdout。
 func runGitCaptured(root string, args ...string) ([]byte, error) {
-	command := exec.Command("git", args...)
+	command := execwin.Hide(exec.Command("git", args...))
 	command.Dir = root
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout

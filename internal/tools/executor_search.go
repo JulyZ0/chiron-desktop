@@ -2,14 +2,17 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"golang.org/x/net/html"
 )
 
@@ -36,7 +39,7 @@ const (
 )
 
 // DuckDuckGoHTMLURL 是搜索入口（测试可覆盖）。
-var DuckDuckGoHTMLURL = "https://html.duckduckgo.com/html/"
+var DuckDuckGoHTMLURL = endpoints.DuckDuckGoHTML
 
 // webSearch 执行搜索：优先管理员配置的 SearXNG，失败回退 DuckDuckGo HTML。
 func (e *Executor) webSearch(query string, maxResults int) (map[string]any, error) {
@@ -84,11 +87,24 @@ func (e *Executor) duckDuckGoSearch(query string, maxResults int) (map[string]an
 		return nil, err
 	}
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	request.Header.Set("User-Agent", "ChironDesktop/1.0 (+local)")
+	// 用常见浏览器 UA：DuckDuckGo 的 HTML 入口对「非浏览器 UA」会挂住不回响应头，
+	// 表现就是"等待响应头超时"，而换成浏览器 UA 时同一台机器通常立刻返回。
+	request.Header.Set("User-Agent",
+		"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "+
+			"(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+	request.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+	request.Header.Set("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
 
 	client := &http.Client{Timeout: SearchTimeout}
 	response, err := client.Do(request)
 	if err != nil {
+		// 超时最常见的原因是**出站被隔离策略拦了**（DNS 能解析、TCP 建不起来），
+		// 直接把这个可能性写进错误里，省得下次又当成"搜索接口坏了"排查。
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, fmt.Errorf("%w（超时：检查出站网络/隔离策略是否放行 %s）",
+				err, DuckDuckGoHTMLURL)
+		}
 		return nil, err
 	}
 	defer func() { _ = response.Body.Close() }()

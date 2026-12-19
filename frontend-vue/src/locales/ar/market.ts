@@ -6,10 +6,17 @@ export default {
 
   kind: {
     all: 'الكل',
+    agent: 'الوكلاء',
+    skill: 'المهارات',
+    knowledge: 'المعرفة',
+    mcp: 'خدمات MCP',
   },
 
   source: {
     builtin: 'المصدر المدمج',
+    type_builtin: 'مدمج',
+    type_operator: 'المشغّل',
+    type_user: 'المستخدم',
     count: '{n} عنصر',
     disabled_source: 'معطّل',
     error_source: 'فشل الجلب',

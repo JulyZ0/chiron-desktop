@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"regexp"
 	"strings"
 	"unicode"
@@ -77,13 +78,13 @@ func GitValidateTarget(provider, host string) (string, error) {
 			return "", fmt.Errorf(
 				"GitHub PR creation is only enabled for github.com")
 		}
-		return "https://api.github.com", nil
+		return endpoints.GitHubAPI, nil
 	case GitProviderGitLab:
 		if trimmed != "gitlab.com" {
 			return "", fmt.Errorf(
 				"GitLab MR creation is only enabled for gitlab.com")
 		}
-		return "https://gitlab.com", nil
+		return endpoints.GitLabWeb, nil
 	default:
 		return "", fmt.Errorf("unsupported provider")
 	}

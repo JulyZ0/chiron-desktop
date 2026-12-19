@@ -86,10 +86,31 @@ func (e *Executor) callComputer(tool string, args map[string]any, allowed map[st
 		}
 		params[key] = value
 	}
+
+	// 参数名按驱动声明的 inputSchema 对齐。
+	//
+	// 现场：模型传 `window` / `app` 都被驱动以 `unknown argument` 拒绝——我们的
+	// catalog 用的是面向模型的名字，驱动用的是它自己的名字。两边版本错开时，
+	// 靠猜名字没有意义，得按 `tools/list` 里声明的属性来对。
+	accepted := driver.InputSchema(context.Background(), action)
+	params, dropped := alignComputerParams(accepted, params)
+	if len(dropped) > 0 && len(params) == 0 {
+		return ComputerFailure("refused", "computer.argument_unsupported",
+			"驱动接受的参数："+sortedNames(accepted),
+			"驱动不认识这些参数："+strings.Join(dropped, ", ")), nil
+	}
+
 	result, err := driver.Call(context.Background(), action, params)
 	if err != nil {
 		return ComputerFailure("failed", "computer.driver_failed",
 			"检查 cua-driver 版本与桌面会话后重试", err.Error()), nil
+	}
+	// 驱动退化到合成事件时，返回的"成功"是假象：光标没动、点击没发。
+	// 必须按失败上报——否则上层会基于错误前提继续往下走。
+	if route, unverifiable := computerEffectUnverifiable(result.Structured); unverifiable {
+		return ComputerFailure("failed", "computer.effect_unverifiable",
+			"驱动退化到合成事件（route="+route+"）：检查 cua-driver 是否为真实输入模式、桌面会话是否可交互",
+			action+" 未真正生效"), nil
 	}
 	out := map[string]any{
 		"status":   "ok",
@@ -97,6 +118,9 @@ func (e *Executor) callComputer(tool string, args map[string]any, allowed map[st
 		"tool":     tool,
 		"action":   action,
 		"content":  result.Content,
+	}
+	if len(dropped) > 0 {
+		out["dropped_args"] = dropped
 	}
 	if len(result.Structured) > 0 {
 		var structured any

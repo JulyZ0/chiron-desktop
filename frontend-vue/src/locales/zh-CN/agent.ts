@@ -56,6 +56,8 @@ export default {
   no_sub_agent_has_run_yet_so_there_is_no_usage_to_compute: "还没有子 Agent 运行，所以没有用量可算",
   skill: "技能",
   skill_installed: "技能已安装",
+  skill_disabled: "已安装 · 未启用",
+  skill_disabled_hint: "该技能已安装但被停用：仍会出现在列表里，但不会自动注入，也不能直接运行。",
   discover_no_install_url: "该条目未提供安装地址，无法直接安装。",
   skill_generated_and_installed: "技能已生成并安装",
   skill_execution_complete: "技能执行完成",

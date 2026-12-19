@@ -167,13 +167,40 @@ type MonitorRedisCache struct {
 	Source          string   `json:"source"`
 }
 
+// MonitorLLMCache 是 Go 侧语义缓存的真实统计（面板「LLM 缓存」卡片的数据源）。
+//
+// 历史实现里这个对象永远是 nil：数据来自 `fetchPyEngineInfo` → 已删除的 Python
+// 引擎 → 拉不到 → 面板恒定显示"数据不可用"。现在全部当场从
+// `gateway.SemanticCache` 数出来：命中分层、未命中、条目数、占用、淘汰，
+// 以及"当前按什么参数在跑"（配置生效与否一眼可见）。
 type MonitorLLMCache struct {
+	// Available=false 表示缓存层还没建起来（进程刚起/编排器未就绪）。
+	Available bool `json:"available"`
+	// Enabled 是配置里的总开关。
+	Enabled        bool    `json:"enabled"`
 	L1Hits         int64   `json:"l1_hits"`
 	L2Hits         int64   `json:"l2_hits"`
 	L3Hits         int64   `json:"l3_hits"`
+	SimilarHits    int64   `json:"l3_similar_hits"`
 	Misses         int64   `json:"misses"`
+	Requests       int64   `json:"requests"`
 	HitRatePercent float64 `json:"hit_rate_percent"`
-	Source         string  `json:"source"`
+	// Entries / Bytes 是进程内 L1 的条目数与载荷字节数（JSON 长度，近似值）。
+	Entries int   `json:"entries"`
+	Bytes   int64 `json:"bytes"`
+	// Evictions / Expirations 是 L1 因容量淘汰、因过期丢掉的次数。
+	Evictions   int64 `json:"evictions"`
+	Expirations int64 `json:"expirations"`
+	Stores      int64 `json:"stores"`
+	// 生效配置（后台「系统配置 → 缓存配置」保存后这里立刻变）。
+	L1Capacity        int     `json:"l1_capacity"`
+	L2TTLSeconds      float64 `json:"l2_ttl_seconds"`
+	L3TTLSeconds      float64 `json:"l3_ttl_seconds"`
+	SemanticThreshold float64 `json:"semantic_threshold"`
+	// SemanticActive=false 表示没有 embedding 提供者，语义层（L3）不工作。
+	SemanticActive bool   `json:"semantic_active"`
+	ConfigSource   string `json:"config_source"`
+	Source         string `json:"source"`
 }
 
 type MonitorCache struct {
@@ -628,14 +655,20 @@ func countRunLeases(ctx context.Context) (int64, error) {
 	return int64(len(keys)), nil
 }
 
+// Hits 是分层命中合计（含近邻命中）。
+func (m MonitorLLMCache) Hits() int64 {
+	return m.L1Hits + m.L2Hits + m.L3Hits + m.SimilarHits
+}
+
 func (h *AdminHandler) collectMonitorCache(ctx context.Context) MonitorCache {
 	meta := newSectionMeta(
 		"Redis INFO memory/stats/keyspace",
+		"gateway.SemanticCache.Snapshot()（Go 侧缓存命中/条目/淘汰）",
 	)
 	c := MonitorCache{MonitorSectionMeta: meta}
 
 	if db.Redis == nil {
-		c.unavailable("redis", "Redis 未配置，内存与命中率未知")
+		c.fail("redis", "Redis 未配置，Redis 内存与命中率未知")
 	} else {
 		rc, err := collectRedisCacheStats(ctx)
 		if err != nil {
@@ -645,12 +678,57 @@ func (h *AdminHandler) collectMonitorCache(ctx context.Context) MonitorCache {
 		}
 	}
 
+	// LLM 缓存：Go 进程内的语义缓存自己报数（桌面版没有 Python 引擎可问）。
+	c.LLM = llmCacheStats()
+
 	if c.Redis == nil && c.LLM == nil {
 		c.Status = monitorStatusUnavailable
 	} else if c.Status == monitorStatusUnavailable {
 		c.Status = monitorStatusPartial
 	}
 	return c
+}
+
+// llmCacheStats 把语义缓存快照转成面板载荷。
+//
+// 缓存层还没建起来（进程刚起）时返回 nil —— 那是"未就绪"，不是"没数据源"：
+// 前端据此显示提示，而不是把 0 当成真实命中率。
+func llmCacheStats() *MonitorLLMCache {
+	cache := currentSemanticCache()
+	if cache == nil {
+		return nil
+	}
+	snap := cache.Snapshot()
+	source := "Go gateway.SemanticCache（本进程实测）"
+	if !snap.Enabled {
+		source += "；配置里缓存已关闭"
+	}
+	if !snap.SemanticActive {
+		source += "；语义层未启用（未配置 embedding 提供者，L3 不参与）"
+	}
+	return &MonitorLLMCache{
+		Available:         true,
+		Enabled:           snap.Enabled,
+		L1Hits:            snap.L1Hits,
+		L2Hits:            snap.L2Hits,
+		L3Hits:            snap.L3Hits,
+		SimilarHits:       snap.SimilarHits,
+		Misses:            snap.Misses,
+		Requests:          snap.Requests(),
+		HitRatePercent:    snap.HitRatePercent(),
+		Entries:           snap.L1Entries,
+		Bytes:             snap.L1Bytes,
+		Evictions:         snap.Evictions,
+		Expirations:       snap.Expirations,
+		Stores:            snap.Stores,
+		L1Capacity:        snap.Config.L1Capacity,
+		L2TTLSeconds:      snap.Config.L2TTL.Seconds(),
+		L3TTLSeconds:      snap.Config.L3TTL.Seconds(),
+		SemanticThreshold: snap.Config.SemanticThreshold,
+		SemanticActive:    snap.SemanticActive,
+		ConfigSource:      snap.ConfigSource,
+		Source:            source,
+	}
 }
 
 func collectRedisCacheStats(ctx context.Context) (*MonitorRedisCache, error) {

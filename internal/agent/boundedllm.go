@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"strings"
 )
 
@@ -12,13 +13,15 @@ const (
 	//
 	// 800：这类调用做的是「判分」「提取候选」「生成摘要」，
 	// 输出都很短。给多了只会让模型话多。
-	BoundedDefaultMaxTokens = 800
 	// BoundedDefaultTimeoutSeconds 是有界调用的超时（秒）。
 	//
 	// 30 秒：比主对话短得多——这类调用是辅助性的，
 	// 卡住不该拖住主流程。
 	BoundedDefaultTimeoutSeconds = 30.0
 )
+
+// BoundedDefaultMaxTokens 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var BoundedDefaultMaxTokens = limits.Current.BoundedMaxTokens
 
 // BoundedUntrustedNote 是数据不可信的声明。
 //

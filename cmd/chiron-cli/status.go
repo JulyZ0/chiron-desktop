@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/spf13/cobra"
 )
 
@@ -19,7 +20,7 @@ var statusCmd = &cobra.Command{
 var statusAddr string
 
 func init() {
-	statusCmd.Flags().StringVarP(&statusAddr, "addr", "a", "http://localhost:8080", "Service address")
+	statusCmd.Flags().StringVarP(&statusAddr, "addr", "a", netcfg.LocalhostURL(netcfg.StandaloneGatewayPort), "Service address")
 }
 
 type ServiceStatus struct {

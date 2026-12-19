@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/JulyZ0/chiron-desktop/internal/agent"
@@ -32,12 +33,7 @@ import (
 //
 // 所以先做成可灰度开关：能验证链路、能出问题立刻关掉，产品行为不变。
 
-// 本地编排器只构建一次：provider 目录 + key 的解析不该每轮重做。
-var (
-	localOrchestratorOnce sync.Once
-	localOrchestrator     *gateway.Orchestrator
-	localOrchestratorErr  error
-)
+// 本地编排器由 local_orchestrator.go 按配置指纹缓存；这里不再持有 sync.Once。
 
 // GoAgentLoopEnv 是启用开关的变量名。
 const GoAgentLoopEnv = "CHIRON_GO_AGENT_LOOP"
@@ -465,14 +461,18 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 	}
 	caller, ok := h.localChatCaller(llmConfig)
 	if !ok {
-		// 没有编排器（未配 provider/key）→ 保持原路径，不做空实现。
-		slog.Info("local agent loop: no orchestrator, falling back to engine",
+		// 没有编排器（一个 provider 都配不出来）→ 交给调用方给出可执行的提示。
+		slog.Info("local agent loop: no orchestrator, no upstream to fall back to",
 			"session", sessionID)
 		return nil
 	}
 	if strings.TrimSpace(root) == "" {
-		slog.Info("local agent loop: no workspace root, falling back to engine",
-			"session", sessionID)
+		// 纯对话没有项目定位：给一个会话级工作目录，而不是直接放弃这一轮。
+		// 历史上这里回退引擎，而引擎已经删了——等于每一轮空项目对话都失败。
+		root = h.sessionWorkspaceRoot(sessionID)
+	}
+	if strings.TrimSpace(root) == "" {
+		slog.Warn("local agent loop: workspace unavailable", "session", sessionID)
 		return nil
 	}
 
@@ -520,10 +520,35 @@ func (h *SubmitHandler) TryLocalTurn(ctx context.Context, userID, sessionID, con
 		return nil
 	}
 
-	if h.sessionMgr != nil {
-		if strings.TrimSpace(outcome.Content) != "" {
-			h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, outcome.Content, "", turnID)
+	// 模型"成功"返回了空内容：既没有文本，也没有工具调用。
+	//
+	// 这条分支要单独处理，否则会掉进 host 证据判定：`answered` 判成 owed →
+	// 续跑 → 又是空内容 → 再续跑……用户看到的就是刷屏的「本轮未完成」。
+	// 重试同一个请求不可能得到不同结果，所以这里直接给结论并结束本轮。
+	//
+	// 返回 Outcome=None 是刻意的：结论已经用一条明确的助手消息告诉用户了，
+	// 再让证据判定补一句「本轮未完成」只会重复同一件事。
+	if strings.TrimSpace(outcome.Content) == "" && outcome.ToolCalls == 0 {
+		message := emptyCompletionMessage(outcome.StopReason)
+		if h.sessionMgr != nil {
+			h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, message, "", turnID)
+			if turnID != "" {
+				h.sessionMgr.FinishTurn(storeCtx, turnID, "failed", message, model, 0, 0, 0)
+			}
 		}
+		h.publish(broadcast.Event{
+			Type: "text", SessionID: sessionID,
+			Data: engine.Event{Type: "text", Content: message},
+		})
+		h.publishLoopDone(sessionID, outcome, "failed")
+		slog.Warn("local agent loop: model returned an empty completion",
+			"session", sessionID, "stop_reason", outcome.StopReason, "turns", outcome.Turns)
+		return &turnResult{Report: &agentgoal.Report{Outcome: agentgoal.None}, Items: outcome.Items}
+	}
+
+	// 走到这里说明本轮确实产出了文本，可以正常落库。
+	if h.sessionMgr != nil {
+		h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, outcome.Content, "", turnID)
 		if turnID != "" {
 			h.sessionMgr.FinishTurn(storeCtx, turnID, "ok", "", model, 0, 0, 0)
 		}
@@ -565,7 +590,10 @@ func (h *SubmitHandler) publishLoopDone(sessionID string, outcome LocalLoopOutco
 	})
 }
 
-// localChatCaller 取本地编排器（进程内复用；构建失败返回 false）。
+// localChatCaller 取本地编排器（按当前配置缓存；构建失败返回 false）。
+//
+// 编排器必须能反映"管理端刚配的 key"：`localOrchestrator` 按配置指纹缓存，
+// 加/换/禁用 key 或改端点后下一轮就会重建（历史实现是 sync.Once，永远用第一份）。
 func (h *SubmitHandler) localChatCaller(llmConfig map[string]interface{}) (llm.ChatCaller, bool) {
 	if h == nil {
 		return nil, false
@@ -577,18 +605,93 @@ func (h *SubmitHandler) localChatCaller(llmConfig map[string]interface{}) (llm.C
 	if h.agentCfg == nil {
 		return nil, false
 	}
-	localOrchestratorOnce.Do(func() {
-		built, buildErr := llm.BuildFromEnv(llm.EnvBuildOptions{AppSecret: h.agentCfg.AppSecret})
-		if buildErr != nil {
-			localOrchestratorErr = buildErr
-			return
+	orchestrator, err := localOrchestrator(context.Background(), h.agentCfg.AppSecret)
+	if err != nil || orchestrator == nil {
+		if err != nil {
+			slog.Warn("local agent loop: orchestrator unavailable", "error", err)
 		}
-		localOrchestrator = built.Orchestrator
-	})
-	if localOrchestratorErr != nil || localOrchestrator == nil {
 		return nil, false
 	}
-	return localOrchestrator, true
+	return orchestrator, true
+}
+
+// localChatUnavailableReason 给出"本地循环跑不起来"的可执行原因。
+//
+// 为什么需要它：引擎已经删了，退回引擎的路径只剩一个 stub，用户看到的
+// "Service temporarily unavailable" 完全指不到问题在哪。这里把缺的那一步说清楚。
+func (h *SubmitHandler) localChatUnavailableReason(ctx context.Context) string {
+	if h == nil || h.agentCfg == nil {
+		return "服务未就绪（缺少运行时配置），请重启应用后重试。"
+	}
+	if _, err := localOrchestrator(ctx, h.agentCfg.AppSecret); err != nil {
+		return "还没有可用的模型服务商：「后台管理 → 服务商管理」添加 API Key，" +
+			"再到「模型配置」点「重新发现」或手动添加模型。（" + err.Error() + "）"
+	}
+	if enabled, reason := AgentLoopDefault(); !enabled && reason != "" {
+		return "本地代理循环被关闭了：" + reason + "。清掉 CHIRON_GO_AGENT_LOOP 后重启应用。"
+	}
+	return "模型服务商已配置，但本轮未能启动执行环境，请重试；若持续失败请查看应用日志。"
+}
+
+// emptyCompletionMessage 给出"模型返回空内容"时用户真正能照做的动作。
+//
+// 只说"没有答复"没法指导任何人：这种情况唯一的出路是查服务商/模型配置，
+// 或者把该模型的输出上限调大——推理型模型常把预算全花在思考上，正文为空。
+func emptyCompletionMessage(stopReason string) string {
+	var b strings.Builder
+	b.WriteString("模型这次没有返回任何内容（既没有文本，也没有工具调用），所以这一轮没有答复。\n\n")
+	b.WriteString("请依次检查：\n")
+	b.WriteString("1) 「后台管理 → 服务商管理」里的 API Key 是否有效、额度是否用尽；\n")
+	b.WriteString("2) 「模型配置」里该模型当前是否可用（换一个模型试最快）；\n")
+	b.WriteString("3) 该模型的最大输出 tokens 是否过小——推理型模型会把预算全部用在思考上，正文为空。\n")
+	if reason := strings.TrimSpace(stopReason); reason != "" {
+		b.WriteString("\n（本轮停止原因：")
+		b.WriteString(reason)
+		b.WriteString("）")
+	}
+	return b.String()
+}
+
+// sessionWorkspaceRoot 给"没有项目的对话"一个可用的工作目录。
+//
+// 本地代理循环的工具都要在一个工作区根里跑；纯对话没有项目定位时 root 为空。
+// 这里退回 `<StorageRoot>/workspaces/<session>`，按需创建、权限 0700——既保证
+// 会话之间不串目录，也保证工具没有绝对路径逃逸到用户主目录。
+func (h *SubmitHandler) sessionWorkspaceRoot(sessionID string) string {
+	if h == nil || h.agentCfg == nil {
+		return ""
+	}
+	base := strings.TrimSpace(h.agentCfg.StorageRoot)
+	if base == "" {
+		return ""
+	}
+	safe := safePathSegment(sessionID)
+	if safe == "" {
+		return ""
+	}
+	root := filepath.Join(base, "workspaces", safe)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		slog.Warn("local agent loop: create session workspace failed",
+			"session", sessionID, "root", root, "error", err)
+		return ""
+	}
+	return root
+}
+
+// safePathSegment 把会话 id 收敛成单层目录名（只留 [a-z0-9-_]）。
+//
+// 故意不放行 '.'：拼出来的名字要当作单个目录段用，".." 之类的段一旦被允许，
+// 路径遍历就只差一个拼写。会话 id 是 UUID，不需要点。
+func safePathSegment(raw string) string {
+	lowered := strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, r := range lowered {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		}
+	}
+	return strings.Trim(b.String(), "-_")
 }
 
 // maxOutputTokensOf 从 llm_config 里取 max_tokens（缺省 0 表示用 provider 默认）。

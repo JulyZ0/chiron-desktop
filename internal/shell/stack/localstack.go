@@ -412,20 +412,26 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 		}
 	}
 
-	pgPort, err := PickFreePort()
+	// PG 必须自己 bind 端口，所以"选端口"与"进程真正监听"之间必然有 TOCTOU 窗口。
+	// 这里用 pickAndStart 兜住：子进程提前退出（端口被抢）时**立刻**换端口重试，
+	// 而不是在 60 秒超时后报一句 wait-postgres-tcp（历史现象：启动慢、最后超时）。
+	var pgProc *managedProc
+	pgPort, pgProc, err := pickAndStart(ctx, 3,
+		PickFreePort,
+		func(port int) (*managedProc, error) {
+			logf("启动 PostgreSQL（端口 %d）", port)
+			return startManaged(ctx, "postgres", binaries.Postgres,
+				BuildPostgresArgs(pgData, port), nil, binaries.Dir)
+		},
+		func(port int, proc *managedProc) error {
+			return WaitTCPReadyOrExit(ctx, "127.0.0.1:"+strconv.Itoa(port), proc, LocalPGReadyTimeout)
+		},
+	)
 	if err != nil {
-		return nil, stackError(CodePortUnavailable, "pick-pg-port", err)
-	}
-	logf("启动 PostgreSQL（端口 %d）", pgPort)
-	pgProc, err := startManaged(ctx, "postgres", binaries.Postgres, BuildPostgresArgs(pgData, pgPort), nil, binaries.Dir)
-	if err != nil {
+		stack.Stop(5 * time.Second)
 		return nil, stackError(CodePGSpawnFailed, "start-postgres", err)
 	}
 	stack.pg = pgProc
-	if err := WaitTCPReady(ctx, "127.0.0.1:"+strconv.Itoa(pgPort), LocalPGReadyTimeout); err != nil {
-		stack.Stop(5 * time.Second)
-		return nil, stackError(CodePGStartTimeout, "wait-postgres-tcp", err)
-	}
 	// 旧数据目录可能是 `-A trust`：这里补设口令并收紧 pg_hba，
 	// 新目录走的是校验路径（带口令连接成功即返回）。
 	if err := ensurePGAuth(ctx, pgPort, pgData, pgPassword); err != nil {
@@ -465,18 +471,23 @@ func StartLocalEnvironment(ctx context.Context, opt LocalStackOptions) (*nativeS
 	}
 	stack.migration = migration
 
-	redisPort, err := PickFreePort()
-	if err != nil {
-		stack.Stop(5 * time.Second)
-		return nil, stackError(CodePortUnavailable, "pick-redis-port", err)
-	}
+	// Redis 同样必须自己 bind 端口：与 PG 一样用 pickAndStart 兜住 TOCTOU。
+	// 每次尝试都要重写 redis.conf（端口写在配置里）。
 	confPath := filepath.Join(redisData, "redis.conf")
-	if err := os.WriteFile(confPath, []byte(RedisConf(redisPort, redisPassword)), 0o600); err != nil {
-		stack.Stop(5 * time.Second)
-		return nil, stackError(CodeRedisConfigFailed, "write-redis-conf", err)
-	}
-	logf("启动 Redis（端口 %d）", redisPort)
-	redisProc, err := startManaged(ctx, "redis", redisBin.Path, BuildRedisArgs(), nil, redisData)
+	var redisProc *managedProc
+	redisPort, redisProc, err := pickAndStart(ctx, 3,
+		PickFreePort,
+		func(port int) (*managedProc, error) {
+			if writeErr := os.WriteFile(confPath, []byte(RedisConf(port, redisPassword)), 0o600); writeErr != nil {
+				return nil, writeErr
+			}
+			logf("启动 Redis（端口 %d）", port)
+			return startManaged(ctx, "redis", redisBin.Path, BuildRedisArgs(), nil, redisData)
+		},
+		func(port int, _ *managedProc) error {
+			return waitRedisReady(ctx, port, redisPassword, LocalRedisReadyTimeout)
+		},
+	)
 	if err != nil {
 		stack.Stop(5 * time.Second)
 		return nil, stackError(CodeRedisSpawnFailed, "start-redis", err)

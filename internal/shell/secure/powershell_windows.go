@@ -18,6 +18,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // findScriptValue 从脚本 stdout 里取 `<key>=<value>` 那一行。
@@ -37,7 +39,7 @@ func runPowerShell(args []string, stdin string, timeout time.Duration, env []str
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	// #nosec G204 —— 参数是本包内的常量脚本，不含外部输入拼接。
-	cmd := exec.CommandContext(ctx, "powershell.exe", args...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, "powershell.exe", args...))
 	if env != nil {
 		cmd.Env = env
 	} else {

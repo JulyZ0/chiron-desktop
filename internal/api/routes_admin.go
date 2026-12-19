@@ -137,6 +137,10 @@ func registerAdminRoutes(
 	mux.Handle("GET /v1/admin/knowledge", authMW(rlMW(platformReadMW(adminStrip))))
 	mux.Handle("PUT /v1/admin/knowledge", authMW(rlMW(platformWriteMW(adminStrip))))
 	mux.Handle("POST /v1/admin/knowledge/test", authMW(rlMW(platformWriteMW(adminStrip))))
+	// 本地知识库服务：状态是读，启停会拉起/杀掉本机子进程，按平台写权限。
+	mux.Handle("GET /v1/admin/knowledge/local/status", authMW(rlMW(platformReadMW(adminStrip))))
+	mux.Handle("POST /v1/admin/knowledge/local/start", authMW(rlMW(platformWriteMW(adminStrip))))
+	mux.Handle("POST /v1/admin/knowledge/local/stop", authMW(rlMW(platformWriteMW(adminStrip))))
 
 	mux.Handle("GET /v1/admin/plugin-allowlist", authMW(rlMW(platformReadMW(http.HandlerFunc(adminHandler.GetPluginAllowlist)))))
 	mux.Handle("PUT /v1/admin/plugin-allowlist", authMW(rlMW(platformWriteMW(http.HandlerFunc(adminHandler.UpdatePluginAllowlist)))))

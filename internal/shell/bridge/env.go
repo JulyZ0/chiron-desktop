@@ -10,6 +10,8 @@ package bridge
 import (
 	"os"
 	"strings"
+
+	"github.com/JulyZ0/chiron-desktop/internal/shell/window"
 )
 
 const (
@@ -32,10 +34,12 @@ func envFlag(name string) bool {
 
 // titleBarMode 解析 titleBar.mode，取值域与 window.TitleBarMode 一致。
 //
-// 镜像 window.resolveTitleBarMode 的「主窗口」分支（对方未导出）：argv 优先、其次
-// 环境变量、兜底 custom。目标值其实由 window.MainWindowOptions() 的 Frameless 决定
-// （Frameless ⇔ custom），这里只提供前端渲染标题栏所需的字符串；两处不一致时以
-// MainWindowOptions 为准，改这里之前先看 window/app.go:98。
+// 兜底直接问 window.EffectiveTitleBarMode()，不再自己写死 "custom"：两处各自推导
+// 平台默认值时，darwin 会出现「前端按 custom 画自绘顶栏、窗口却带系统标题栏」的
+// 双标题栏。registry.go 已经 import 了 window 包，这里复用同一个解析器不会引入环。
+//
+// 正常路径上这个函数用不到：cmd/chiron-desktop/assets.go 注入时会显式带上
+// window.EffectiveTitleBarMode()，只有 Snippet(Config{}) 这种裸调用才落到这里。
 func titleBarMode() string {
 	for _, arg := range os.Args[1:] {
 		if strings.HasPrefix(arg, titleBarArgPrefix) {
@@ -45,7 +49,7 @@ func titleBarMode() string {
 	if raw := env(envTitleBar); raw != "" {
 		return normalizeTitleBar(raw)
 	}
-	return "custom"
+	return window.EffectiveTitleBarMode()
 }
 
 func normalizeTitleBar(raw string) string {

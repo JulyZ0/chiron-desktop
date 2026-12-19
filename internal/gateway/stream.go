@@ -76,7 +76,7 @@ func (o *Orchestrator) runStream(ctx context.Context, req ChatRequest, out chan<
 			opts := CacheOptions{
 				UserID:         cacheUser,
 				Private:        cachePrivate,
-				PolicyDigest:   req.PolicyDigest,
+				PolicyDigest:   policyDigestFor(req),
 				ModelLineage:   provider.Name() + ":" + req.Model,
 				ResponseFormat: req.ResponseFormat,
 			}
@@ -244,7 +244,7 @@ func (o *Orchestrator) runStream(ctx context.Context, req ChatRequest, out chan<
 		cacheOpts := CacheOptions{
 			UserID:         cacheUser,
 			Private:        cachePrivate,
-			PolicyDigest:   req.PolicyDigest,
+			PolicyDigest:   policyDigestFor(req),
 			ModelLineage:   provider.Name() + ":" + req.Model,
 			ResponseFormat: req.ResponseFormat,
 		}

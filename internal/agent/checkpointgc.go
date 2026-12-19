@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	limits "github.com/JulyZ0/chiron-desktop/internal/config/limits"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -24,13 +25,11 @@ const (
 	// CheckpointDefaultRetentionDays 是默认保留天数。
 	CheckpointDefaultRetentionDays = 90
 	// CheckpointMaxRetentionDays 是保留天数上限。
-	CheckpointMaxRetentionDays = 3650
 	// CheckpointMinUnreferencedAgeSeconds 是未引用文件的硬下限。
 	//
 	// **3600 秒**：即使把保留天数设成 0，一小时内的文件也不删。
 	// 没有这个下限，刚写入的 blob 会在下一次 GC 时被清掉——
 	// 那是「写入成功但立刻丢失」的竞态。
-	CheckpointMinUnreferencedAgeSeconds = 3600.0
 	// CheckpointRefPrefix 是检查点引用的前缀。
 	CheckpointRefPrefix = "refs/chiron/checkpoints/"
 	// CheckpointSecondsPerDay 是一天的秒数。
@@ -42,10 +41,18 @@ const (
 	// CheckpointGcPlannedMax 是报告里列出的计划删除上限。
 	//
 	// **200**：报告是给人看的，列几千条没人读得完。
-	CheckpointGcPlannedMax = 200
 )
 
+// CheckpointGcPlannedMax 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var CheckpointGcPlannedMax = limits.Current.CheckpointGcPlannedMax
+
+// CheckpointMinUnreferencedAgeSeconds 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var CheckpointMinUnreferencedAgeSeconds = limits.Current.CheckpointMinUnreferencedAgeSeconds
+
 // 预编译的正则。RE2 兼容（无环视）。
+
+// CheckpointMaxRetentionDays 由 internal/config/limits 管理（config.toml 与环境变量可覆盖）。
+var CheckpointMaxRetentionDays = limits.Current.CheckpointMaxRetentionDays
 var (
 	checkpointShaRegex      = regexp.MustCompile(CheckpointShaPattern)
 	checkpointDigestRegex   = regexp.MustCompile(CheckpointDigestPattern)

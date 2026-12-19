@@ -10,8 +10,52 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 )
+
+// pgAuthProbeWindow 是"带口令连一下"的重试窗口。
+//
+// PG 刚启动时可能还没开始 accept 连接。单次连接失败会把"还没起来"误判成
+// "口令不对"，而那条错误会把人引向删除本地数据目录——代价是丢掉全部会话。
+const pgAuthProbeWindow = 15 * time.Second
+
+// probePGAuth 在窗口内重试用口令连接；返回 nil 表示口令可用。
+//
+// 服务端明确拒绝认证（SQLSTATE 28xxx）时立刻返回，不做重试：那才是真的
+// 口令不对，重试只是浪费 15 秒。
+func probePGAuth(ctx context.Context, port int, password string) error {
+	deadline := time.Now().Add(pgAuthProbeWindow)
+	var lastErr error
+	for {
+		conn, err := pgx.Connect(ctx, BuildPGDSN(port, "postgres", password))
+		if err == nil {
+			_ = conn.Close(context.Background())
+			return nil
+		}
+		lastErr = err
+		if isPGAuthFailure(err) || ctx.Err() != nil || time.Now().After(deadline) {
+			return lastErr
+		}
+		select {
+		case <-ctx.Done():
+			return lastErr
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+// isPGAuthFailure 判断错误是否为服务端明确拒绝认证。
+//
+// 只有这一类能说明"口令与库里的不一致"；connection refused / 启动中 /
+// 网络错误都不行。
+func isPGAuthFailure(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return strings.HasPrefix(pgErr.Code, "28")
+	}
+	return false
+}
 
 // ensurePGDatabase 确保应用库存在。
 //
@@ -139,11 +183,16 @@ func ensurePGAuth(ctx context.Context, port int, dataDir, password string) error
 		return errors.New("PostgreSQL 口令格式不合法（应为 32 字节以上的 hex）")
 	}
 
-	checkCtx, checkCancel := context.WithTimeout(ctx, 10*time.Second)
+	checkCtx, checkCancel := context.WithTimeout(ctx, 30*time.Second)
 	defer checkCancel()
-	if conn, err := pgx.Connect(checkCtx, BuildPGDSN(port, "postgres", password)); err == nil {
-		_ = conn.Close(context.Background())
+	probeErr := probePGAuth(checkCtx, port, password)
+	if probeErr == nil {
 		return nil
+	}
+	// 连不上 ≠ 口令不对。只有服务端明确拒绝认证，才允许得出"口令丢了"的
+	// 结论——否则会把"PG 还没起来"说成"请删数据目录重建"。
+	if !isPGAuthFailure(probeErr) {
+		return fmt.Errorf("连接本地 PostgreSQL 失败（尚未能连上，不能据此判定口令问题）：%w", probeErr)
 	}
 
 	if !pgHBATrusts(dataDir) {

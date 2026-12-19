@@ -20,12 +20,17 @@ import (
 	bot "github.com/JulyZ0/chiron-desktop/internal/im"
 	"github.com/JulyZ0/chiron-desktop/internal/im/config"
 
+	imconfig "github.com/JulyZ0/chiron-desktop/internal/config/im"
 	"github.com/gorilla/websocket"
 )
 
+// 基址来自 internal/config/im（可用 CHIRON_IM_DINGTALK_* 覆盖），路径留在这里。
+var (
+	getTokenURL = imconfig.Current.DingTalkOAPI + "/gettoken"
+	gatewayURL  = imconfig.Current.DingTalkAPI + "/v1.0/gateway/connections/open"
+)
+
 const (
-	getTokenURL        = "https://oapi.dingtalk.com/gettoken"
-	gatewayURL         = "https://api.dingtalk.com/v1.0/gateway/connections/open"
 	robotMessagesTopic = "/v1.0/im/bot/messages/get"
 
 	tokenTTL              = 7200 * time.Second
@@ -37,9 +42,9 @@ const (
 	mediaDownloadTimeout  = 30 * time.Second
 )
 
-var emotionURL = "https://api.dingtalk.com/v1.0/robot/emotion"
+var emotionURL = imconfig.Current.DingTalkAPI + "/v1.0/robot/emotion"
 
-var robotFileDownloadURL = "https://api.dingtalk.com/v1.0/robot/messageFiles/download"
+var robotFileDownloadURL = imconfig.Current.DingTalkAPI + "/v1.0/robot/messageFiles/download"
 
 type adapter struct {
 	cfg    config.DingtalkBotConfig
@@ -279,8 +284,17 @@ func (a *adapter) dialConnection(ctx context.Context) (*websocket.Conn, error) {
 		return nil, err
 	}
 	dialer := websocket.Dialer{HandshakeTimeout: connTimeout}
-	conn, _, err := dialer.DialContext(ctx, wsURL, nil)
-	return conn, err
+	conn, resp, err := dialer.DialContext(ctx, wsURL, nil)
+	if err != nil {
+		// 握手失败时 gorilla 会带回响应体，调用方负责读净并关闭。
+		// 不关的话每次重连失败都留一条连接，退避重试会把它累积成句柄泄漏。
+		if resp != nil && resp.Body != nil {
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4<<10))
+			_ = resp.Body.Close()
+		}
+		return nil, err
+	}
+	return conn, nil
 }
 
 func (a *adapter) runWithRetry(ctx context.Context, conn *websocket.Conn) {

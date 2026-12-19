@@ -73,9 +73,13 @@ func (s *Service) Catalog(ctx context.Context) ([]CatalogEntry, error) {
 			Status:          install.Status,
 			Backend:         install.Backend,
 			SizeOnDiskBytes: install.SizeOnDiskBytes,
+			Error:           install.Error,
 		}
 		if install.LastUsedAt != nil {
 			summary.LastUsedAt = install.LastUsedAt.Format(time.RFC3339)
+		}
+		if install.VerifiedAt != nil {
+			summary.VerifiedAt = install.VerifiedAt.Format(time.RFC3339)
 		}
 		summaries = append(summaries, summary)
 	}

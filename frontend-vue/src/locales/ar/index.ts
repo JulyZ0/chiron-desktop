@@ -15,6 +15,7 @@ import notifications from './notifications'
 import market from './market'
 import welcome from './welcome'
 import health from './health'
+import menubar from './menubar'
 
 export default {
   common: {
@@ -84,6 +85,9 @@ export default {
     context_usage_estimated: " (قيمة تقديرية — لم يُبلّغ المزوّد عن الاستخدام هذه الدورة)",
     component_health_and_memory: "سلامة المكوّنات والذاكرة",
     component_health_and_memory_click_for_details: "سلامة المكوّنات واستهلاك الذاكرة: انقر لعرض تفاصيل كل مكوّن",
+    local_stack_starting: "جارٍ تشغيل الخدمات المحلية…",
+    local_stack_starting_hint: "التشغيل الأول يهيّئ قاعدة البيانات وقد يستغرق وقتًا؛ تُحدَّث القوائم تلقائيًا عند الجهوزية",
+    app_performance: "أداء التطبيق",
     component_restart: "إعادة التشغيل",
     component_restarting: "جارٍ إعادة التشغيل…",
     component_restart_ok: "تمت إعادة تشغيل {name}",
@@ -346,6 +350,7 @@ export default {
     share: "مشاركة",
     share_link: "رابط المشاركة",
     share_link_copied: "تم نسخ رابط المشاركة",
+    share_link_local_only_copied: "تم نسخ رابط المشاركة، لكنه يشير إلى هذا الجهاز (127.0.0.1): لا يُفتح إلا على الجهاز الذي يعمل عليه Chiron. لمشاركته مع الآخرين، اضبط العنوان العام من «لوحة الإدارة ← الخدمة ← العنوان العام» ثم أعد توليد الرابط.",
     branch: "فرع",
     provider_catalog: "كتالوج المزوّدين",
     service_provider: "مزوّد الخدمة",
@@ -792,5 +797,6 @@ export default {
   market,
   welcome,
   health,
+  menubar,
   ...legacy,
 }

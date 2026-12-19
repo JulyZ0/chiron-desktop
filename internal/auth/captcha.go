@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	configpolicy "github.com/JulyZ0/chiron-desktop/internal/config/policy"
 	"time"
 )
 
@@ -32,11 +34,25 @@ func IsKnownCaptchaProvider(p string) bool {
 	return false
 }
 
-var defaultCaptchaEndpoints = map[string]string{
-	CaptchaTurnstile: "https://challenges.cloudflare.com/turnstile/v0/siteverify",
-	CaptchaRecaptcha: "https://www.google.com/recaptcha/api/siteverify",
-	CaptchaHCaptcha:  "https://api.hcaptcha.com/siteverify",
-	CaptchaTencent:   "https://ssl.captcha.qq.com/ticket/verify",
+// defaultCaptchaEndpoints 来自**唯一数据源** internal/config/policy/captcha.toml。
+//
+// 迁移说明：此前这里写死 4 个厂商的校验端点；企业内网常常要为
+// Google/reCAPTCHA 走代理，写死在代码里就只能改代码发版。
+var defaultCaptchaEndpoints = mustLoadCaptchaEndpoints()
+
+// mustLoadCaptchaEndpoints 把数据文件里的 verify_url 收成 map。
+func mustLoadCaptchaEndpoints() map[string]string {
+	specs, err := configpolicy.LoadCaptcha()
+	if err != nil {
+		panic("auth: 加载验证码端点失败（internal/config/policy/captcha.toml）：" + err.Error())
+	}
+	out := make(map[string]string, len(specs))
+	for id, spec := range specs {
+		if spec.VerifyURL != "" {
+			out[id] = spec.VerifyURL
+		}
+	}
+	return out
 }
 
 type CaptchaConfig struct {

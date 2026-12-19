@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"golang.org/x/sys/windows"
 )
 
@@ -149,7 +150,7 @@ func DeleteAppContainer(name string) error {
 //
 // 对应 win.py:395 的 current_user_principal。
 func CurrentUserPrincipal() (string, error) {
-	out, err := exec.Command("whoami").Output()
+	out, err := execwin.Hide(exec.Command("whoami")).Output()
 	if err != nil {
 		return "", fmt.Errorf("isolation: whoami: %w", err)
 	}
@@ -165,7 +166,7 @@ func CurrentUserPrincipal() (string, error) {
 // 60 秒超时是源实现的值；ACL 改动在大目录上会明显变慢（实测 6 万文件要数分钟），
 // 所以这里是硬上限而不是建议值。
 func runIcacls(args ...string) error {
-	cmd := exec.Command("icacls", args...)
+	cmd := execwin.Hide(exec.Command("icacls", args...))
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		text := strings.TrimSpace(string(out))

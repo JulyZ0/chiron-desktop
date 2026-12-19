@@ -67,10 +67,14 @@ jobs:
       - name: gofmt
         # 读取工作区内容并先把 CRLF 归一化为 LF 再比较，Windows 检出不会误报。
         # 实现见 cmd/chiron-check（仓库不再依赖 Python 脚本）。
+        #
+        # **不要在这里 `git config --global core.autocrlf false`**：
+        # 改配置不会重写工作区（checkout 已按 runner 默认的 autocrlf=true 落成 CRLF），
+        # 只会让此后的 git 命令按「无转换」比较 → 1000+ 个 LF blob 的文件全被当成已修改，
+        # release.yml 的 `git describe --dirty` 门禁因此误判为脏版本。
+        # gofmt 检查本身已归一 CRLF，不需要任何 git 配置配合。
         shell: pwsh
-        run: |
-          git config --global core.autocrlf false
-          go run ./cmd/chiron-check gofmt
+        run: go run ./cmd/chiron-check gofmt
 
       - name: golangci-lint (unused)
         shell: pwsh
@@ -140,3 +144,8 @@ jobs:
 
       - name: Python 运行时残留
         run: go run ./cmd/chiron-check pyrefs
+
+      - name: 硬编码地址与路径
+        # 棘轮门禁：外部地址/绝对路径只许减少。清理后请用
+        # CHIRON_HARDCODED_DUMP=1 go run ./cmd/chiron-check hardcoded 重新生成基线。
+        run: go run ./cmd/chiron-check hardcoded

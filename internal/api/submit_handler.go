@@ -98,6 +98,27 @@ func NewSubmitHandler(python *engine.UpstreamClient, sessionMgr *session.Manager
 	}
 }
 
+// failTurnWithoutUpstream 在没有上游可用时收尾一轮：落库 + 告诉用户原因。
+//
+// 三条都要，缺一条就会让用户困惑：
+//   - FinishTurn 记失败原因（管理面/审计能看到）
+//   - SaveAssistantMessage 把原因写成一条助手消息（刷新后仍然可见，历史不丢）
+//   - publish text 事件（当轮就能看到，不用等刷新）
+func (h *SubmitHandler) failTurnWithoutUpstream(ctx context.Context, sessionID, turnID, reason string) {
+	if h.sessionMgr != nil {
+		storeCtx, cancelStore := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		if turnID != "" {
+			h.sessionMgr.FinishTurn(storeCtx, turnID, "failed", reason, "", 0, 0, 0)
+		}
+		h.sessionMgr.SaveAssistantMessage(storeCtx, sessionID, reason, "", turnID)
+		cancelStore()
+	}
+	h.publish(broadcast.Event{
+		Type: "text", SessionID: sessionID,
+		Data: engine.Event{Type: "text", Content: reason},
+	})
+}
+
 func (h *SubmitHandler) SubmitApproval(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		SessionID  string `json:"session_id"`
@@ -318,6 +339,9 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 		g := agentgoal.NewGoal(goalID, sessionID, content, time.Now().Unix())
 		goal = &g
 	}
+	// 新的用户提问 = 新的开始：跨轮残留的"连续无进展"计数不能带进来。
+	fresh := goal.StartTurn()
+	goal = &fresh
 
 	msg := content
 	engineMsg := expandFileRefs(ctx, sessionID, content)
@@ -341,6 +365,13 @@ func (h *SubmitHandler) HandleSubmit(ctx context.Context, userID, sessionID, con
 		*goal = advanced
 		h.saveGoal(ctx, *goal)
 		if !cont || ctx.Err() != nil {
+			// 循环停下时把目标的终态原因写进日志：用户只会看到最后一帧
+			// 「本轮未完成」，"为什么不再重试"必须能在服务端查到。
+			if goal.Terminal() && goal.LastReason != "" {
+				slog.Info("goal loop stopped",
+					"session", sessionID, "status", goal.Status,
+					"rounds", goal.TotalRounds, "reason", goal.LastReason)
+			}
 			return
 		}
 		msg = goalEnforcePromptFor(*goal, res.Report)
@@ -634,6 +665,14 @@ func (h *SubmitHandler) submitOnce(ctx context.Context, userID, sessionID, conte
 		return res
 	}
 	delete(llmConfig, "persona_prompt")
+
+	// Python 引擎已经删除：`engine.UpstreamClient` 是兼容占位，RunSSE 永远返回
+	// ErrEngineRemoved。本轮没能由本地代理循环接管时，不再"假装转发"给一个不存在
+	// 的上游，也不再回一句看不出原因的 503——把缺的那一步直接写进会话。
+	if h.python == nil || !h.python.IsConnected() {
+		h.failTurnWithoutUpstream(ctx, sessionID, turnID, h.localChatUnavailableReason(ctx))
+		return nil
+	}
 
 	events, err := h.python.RunSSE(ctx, "/v1/agent/submit", pythonReq,
 		map[string]string{"X-User-ID": userID})

@@ -1,0 +1,53 @@
+# 行尾归一：`text=auto` + `eol=lf` 让「入索引 / 检出 / 比较」都按 LF，
+# 不再依赖各机器的 core.autocrlf。
+#
+# 这一行的必要性有过一次血案：release.yml 曾在质量门禁里
+# `git config --global core.autocrlf false`，把已按 CRLF 检出的工作区
+# 按「无转换」比较，上千个文件被当成已修改，`git describe --dirty`
+# 直接把发布判成脏版本（详见 .github/workflows/release.yml 的注释）。
+# 属性一旦写死，这种配置翻转就不再能影响行尾判定。
+#
+# 必须放在文件最前：后面的 `*.wasm binary` 等按「后匹配覆盖」继续生效。
+* text=auto eol=lf
+
+# 二进制资产：让 git 不要尝试做文本 diff，也避免打包/合并时按文本处理。
+*.wasm   binary
+*.exe    binary
+*.dll    binary
+*.so     binary
+*.dylib  binary
+*.syso   binary
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.gif    binary
+*.ico    binary
+*.icns   binary
+*.otf    binary
+*.ttf    binary
+*.woff   binary
+*.woff2  binary
+*.pdf    binary
+*.zip    binary
+*.7z     binary
+*.gz     binary
+*.pq     binary
+*.db     binary
+*.sqlite binary
+
+# 第三方资源的语言统计：这些不是本项目代码，不该计入 GitHub 语言构成。
+bundled/**                        linguist-vendored
+frontend-vue/public/wasm/**       linguist-vendored
+frontend-vue/public/vendor/**     linguist-vendored
+licenses/**                       linguist-documentation
+
+# 文档目录按文档统计。
+docs/**                           linguist-documentation
+*.md                              linguist-documentation
+
+# 锁文件折叠在 diff 里。
+go.sum                            linguist-generated
+frontend-vue/pnpm-lock.yaml       linguist-generated
+pageindex-service/requirements.lock linguist-generated
+frontend-vue/src/components.d.ts  linguist-generated
+frontend-vue/src/auto-imports.d.ts linguist-generated

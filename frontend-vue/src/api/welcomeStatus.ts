@@ -186,19 +186,18 @@ export async function shouldAutoEnterWelcome(
 export const WELCOME_ENTRY_PATHS: readonly string[] = ['/', '/chat']
 
 
-export type WelcomeComponentKey = 'postgres' | 'redis' | 'engine' | 'gateway'
+// 桌面版没有 python-engine（打包契约禁止随包），连通性只看真实存在的组件。
+// 网关自身不是外部依赖，已从检查项里移除。
+export type WelcomeComponentKey = 'postgres' | 'redis'
 
 export const WELCOME_COMPONENT_KEYS: readonly WelcomeComponentKey[] = [
   'postgres',
   'redis',
-  'engine',
-  'gateway',
 ]
 
 export const WELCOME_REQUIRED_COMPONENT_KEYS: readonly WelcomeComponentKey[] = [
   'postgres',
   'redis',
-  'engine',
 ]
 
 export interface WelcomeComponentRow {

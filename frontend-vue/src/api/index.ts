@@ -1,6 +1,7 @@
 import axios from 'axios'
 import type { AxiosAdapter } from 'axios'
 import { gatewayAdapter, shouldBridge } from './gatewayAdapter'
+import { reportApiFailure, reportApiSuccess } from '../utils/frontendDiagnostics'
 import { openEventStreamViaBridge } from './sseBridge'
 import { describeApiError, serverErrorDetail } from '../utils/apiError'
 import { toToolList, type ToolInfo } from '../utils/toolList'
@@ -466,14 +467,42 @@ const AUTH_EXPIRED_NOTICE_MS = 10_000
 let lastAuthExpiredAt = 0
 
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    // 诊断：记录前几条成功的 /v1 请求，用来正向证明"数据确实拉到了"。
+    reportApiSuccess(response.status, String(response.config?.url ?? ''))
+    return response
+  },
   async (error) => {
     if (error.config?.__silent === true) return Promise.reject(error)
     if (axios.isCancel(error) || error.code === 'ERR_CANCELED') {
       return Promise.reject(error)
     }
     const status: number | undefined = error.response?.status
+    // 把失败请求也写进诊断日志（上限 8 条）：能直接看出前端在跟谁说话、拿到什么状态码。
+    reportApiFailure(
+      typeof status === 'number' ? status : 0,
+      String(error.config?.url ?? ''),
+      String(error.message ?? ''),
+    )
     const retryable = readRetryable(error.response?.data?.retryable)
+
+    // 进程内网关尚未构建完成时，桥接会抛 "gateway not ready"（没有 HTTP 状态码）。
+    // 这不是错误，而是启动时序：实测首屏 8 个请求全部撞在这里，而日志显示
+    // gateway:ready 只晚了几十毫秒。不重试就会以"空列表 + 空健康面板"呈现且不会自愈。
+    // 复用与 503 相同的退避表，避免再造一套节奏。
+    const gatewayStarting =
+      (typeof status !== 'number' || status === 0) &&
+      String(error?.message ?? '').toLowerCase().includes('gateway not ready')
+    if (gatewayStarting && getDeviceMode() === 'local') {
+      const startConfig = error.config as (typeof error.config & { __localReadyRetry?: number }) | undefined
+      const startAttempt = (startConfig?.__localReadyRetry ?? 0) + 1
+      const startDelayMs = LOCAL_NOT_READY_RETRY_DELAYS_MS[startAttempt - 1]
+      if (startConfig && startDelayMs !== undefined && requestReplayVerdict(error.config).safe) {
+        startConfig.__localReadyRetry = startAttempt
+        await new Promise(resolve => setTimeout(resolve, startDelayMs))
+        return api.request(startConfig)
+      }
+    }
 
     if (status === 503 && getDeviceMode() === 'local' && retryable !== true) {
       const localConfig = error.config as (typeof error.config & { __localReadyRetry?: number }) | undefined
@@ -945,6 +974,7 @@ function refreshMediaCacheScope(): void {
 
 registerAuthScopedReset(() => {
   signedMediaCache.clear()
+  revokeAllBridgedMedia()
 })
 
 function signedUrlExpiry(url: string): number {
@@ -958,6 +988,96 @@ function signedUrlExpiry(url: string): number {
 
 export function invalidateMediaUrl(id: string): void {
   signedMediaCache.invalidate(id)
+  revokeBridgedMedia(id)
+}
+
+// 桌面模式没有可达的 HTTP origin：网关 handler 树跑在进程内，只经 Wails 桥可达，
+// 没有 TCP 监听（`/media/s/...` 这类相对路径因此打不开）。凡是给 <img src>、
+// <video>、window.open() 用的媒体地址，在这里改走桥下载字节 + blob: URL，
+// 浏览器（vite 代理 /media）与远程模式不受影响，仍用签名直链。
+const bridgedMediaBlobs = new Map<string, string>()
+// 字节缓存：blob: URL 与「包装成 File」两条路都从这里取，避免同一次预览下载两遍。
+const bridgedMediaBlobData = new Map<string, Blob>()
+
+function bridgedMediaKey(id: string): string {
+  let scope = ''
+  try {
+    const stored = JSON.parse(localStorage.getItem('user') || '{}') as {
+      id?: unknown
+      tenant_id?: unknown
+      tenantId?: unknown
+    }
+    scope = `${String(stored.id ?? '')}|${String(stored.tenant_id ?? stored.tenantId ?? '')}`
+  } catch {
+    scope = ''
+  }
+  return `${API_URL}|${scope}|${id}`
+}
+
+function revokeBridgedMedia(id: string): void {
+  for (const [key, url] of bridgedMediaBlobs) {
+    if (!key.endsWith(`|${id}`)) continue
+    bridgedMediaBlobs.delete(key)
+    URL.revokeObjectURL(url)
+  }
+  for (const key of Array.from(bridgedMediaBlobData.keys())) {
+    if (key.endsWith(`|${id}`)) bridgedMediaBlobData.delete(key)
+  }
+}
+
+function revokeAllBridgedMedia(): void {
+  for (const url of bridgedMediaBlobs.values()) URL.revokeObjectURL(url)
+  bridgedMediaBlobs.clear()
+  bridgedMediaBlobData.clear()
+}
+
+/** 经进程内桥取媒体字节（带缓存）。 */
+export async function fetchMediaBlob(id: string, force = false): Promise<Blob> {
+  const key = bridgedMediaKey(id)
+  if (!force) {
+    const cached = bridgedMediaBlobData.get(key)
+    if (cached) return cached
+  }
+  const resp = await api.get(`/v1/media/${encodeURIComponent(id)}/download`, {
+    responseType: 'blob',
+  })
+  const blob = resp.data as Blob | undefined
+  if (!blob || typeof blob.size !== 'number' || blob.size === 0) {
+    throw new Error('empty media body')
+  }
+  bridgedMediaBlobData.set(key, blob)
+  return blob
+}
+
+/** 经进程内桥下载一个媒体资产，返回可直接放进 src 的 blob: URL。 */
+export async function fetchMediaBlobUrl(id: string, force = false): Promise<string> {
+  const key = bridgedMediaKey(id)
+  if (!force) {
+    const cached = bridgedMediaBlobs.get(key)
+    if (cached) return cached
+  }
+  const blob = await fetchMediaBlob(id, force)
+  const url = URL.createObjectURL(blob)
+  const previous = bridgedMediaBlobs.get(key)
+  if (previous) URL.revokeObjectURL(previous)
+  bridgedMediaBlobs.set(key, url)
+  return url
+}
+
+/**
+ * 取媒体字节并包成**带文件名**的 File。
+ *
+ * @file-viewer 按扩展名选渲染器，而桌面模式的 blob: URL 没有扩展名，
+ * 因此这里把字节连同原文件名一起交给它（File.name 就是扩展名的唯一来源）。
+ */
+export async function fetchMediaFile(
+  id: string,
+  name: string,
+  mimeType?: string,
+  force = false,
+): Promise<File> {
+  const blob = await fetchMediaBlob(id, force)
+  return new File([blob], name, { type: mimeType || blob.type || '' })
 }
 
 export function isMediaUrlExpired(url: string): boolean {
@@ -988,6 +1108,19 @@ export async function resolveMediaUrl(
   if (renderDirectly && !f.startsWith('/media/')) return f
   if (!id) {
     return ''
+  }
+
+  // 桌面进程内桥：签名直链只有相对路径，而桌面壳没有可访问的 HTTP origin
+  // （见 fetchMediaBlobUrl 的注释）。此时必须改用桥下载字节，否则 <img>/
+  // window.open() 全部指向一个打不开的地址。
+  if (f.startsWith('/media/') && shouldBridge()) {
+    try {
+      return await fetchMediaBlobUrl(id, force)
+    } catch (error) {
+      revokeBridgedMedia(id)
+      if (force) throw error
+      return ''
+    }
   }
 
   signedMediaCache.prune()

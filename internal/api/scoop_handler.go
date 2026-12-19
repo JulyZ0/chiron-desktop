@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"time"
@@ -42,16 +43,20 @@ func (h *ScoopHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW routeMidd
 	mux.Handle("GET /v1/system/scoop/status", read(http.HandlerFunc(h.Status)))
 	mux.Handle("POST /v1/system/scoop/bootstrap", write(http.HandlerFunc(h.Bootstrap)))
 	mux.Handle("GET /v1/system/scoop/search", read(http.HandlerFunc(h.Search)))
+	mux.Handle("GET /v1/system/scoop/search/remote", read(http.HandlerFunc(h.RemoteSearch)))
 	mux.Handle("GET /v1/system/scoop/preview", read(http.HandlerFunc(h.Preview)))
 	mux.Handle("GET /v1/system/scoop/apps", read(http.HandlerFunc(h.Apps)))
 	mux.Handle("POST /v1/system/scoop/install", write(http.HandlerFunc(h.Install)))
 	mux.Handle("DELETE /v1/system/scoop/apps/{app}", write(http.HandlerFunc(h.Uninstall)))
 	mux.Handle("POST /v1/system/scoop/apps/{app}/update", write(http.HandlerFunc(h.Update)))
+	mux.Handle("POST /v1/system/scoop/apps/{app}/hold", write(http.HandlerFunc(h.SetHold)))
 	mux.Handle("GET /v1/system/scoop/buckets", read(http.HandlerFunc(h.Buckets)))
 	mux.Handle("PUT /v1/system/scoop/buckets", write(http.HandlerFunc(h.UpdateBuckets)))
 	mux.Handle("POST /v1/system/scoop/prune", write(http.HandlerFunc(h.Prune)))
+	mux.Handle("POST /v1/system/scoop/cleanup", write(http.HandlerFunc(h.Cleanup)))
 	mux.Handle("POST /v1/system/scoop/rescan", write(http.HandlerFunc(h.Rescan)))
 	mux.Handle("GET /v1/system/scoop/jobs/{id}", read(http.HandlerFunc(h.Job)))
+	mux.Handle("GET /v1/system/scoop/jobs/{id}/log", read(http.HandlerFunc(h.JobLog)))
 }
 
 type scoopJob struct {
@@ -67,6 +72,8 @@ type scoopJob struct {
 	Preview    *scoop.Preview
 	StartedAt  time.Time
 	FinishedAt *time.Time
+	// Log 收集子进程输出，供 /jobs/{id}/log 流式读取。
+	Log *scoop.LogBuffer
 }
 
 func (j *scoopJob) snapshot() map[string]any {
@@ -80,6 +87,7 @@ func (j *scoopJob) snapshot() map[string]any {
 		"status":     j.Status,
 		"error":      j.Error,
 		"started_at": j.StartedAt,
+		"log_lines":  j.Log.Len(),
 	}
 	if j.Preview != nil {
 		out["preview"] = j.Preview
@@ -96,11 +104,14 @@ func (j *scoopJob) snapshot() map[string]any {
 	return out
 }
 
+// startJobRun 是任务主体的签名：拿到 job 的日志缓冲，把 scoop 的输出接进去。
+type startJobRun func(ctx context.Context, log *scoop.LogBuffer) ([]string, error)
+
 func (h *ScoopHandler) startJob(
 	ctx context.Context,
 	action, app, version string,
 	preview *scoop.Preview,
-	run func(context.Context) ([]string, error),
+	run startJobRun,
 ) (string, error) {
 	jobID, err := id.UUID()
 	if err != nil {
@@ -109,13 +120,13 @@ func (h *ScoopHandler) startJob(
 	job := &scoopJob{
 		ID: jobID, Action: action, App: app, Version: version,
 		Status: "running", Preview: preview, StartedAt: time.Now(),
+		Log: scoop.NewLogBuffer(0),
 	}
 	h.jobs.Store(jobID, job)
 	runCtx := context.WithoutCancel(ctx)
 	go func() {
-		notes, runErr := run(runCtx)
+		notes, runErr := run(runCtx, job.Log)
 		job.mu.Lock()
-		defer job.mu.Unlock()
 		now := time.Now()
 		job.FinishedAt = &now
 		if runErr != nil {
@@ -125,10 +136,13 @@ func (h *ScoopHandler) startJob(
 			if errors.As(runErr, &partial) {
 				job.Partial = true
 			}
-			return
+		} else {
+			job.Status = "succeeded"
+			job.Notes = notes
 		}
-		job.Status = "succeeded"
-		job.Notes = notes
+		job.mu.Unlock()
+		// 先落终态再关日志：反过来的话，SSE 的 done 帧可能带着 status=running。
+		job.Log.Close()
 	}()
 	return jobID, nil
 }
@@ -153,7 +167,7 @@ func (h *ScoopHandler) Bootstrap(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	jobID, err := h.startJob(r.Context(), "bootstrap", "", "", nil, func(ctx context.Context) ([]string, error) {
+	jobID, err := h.startJob(r.Context(), "bootstrap", "", "", nil, func(ctx context.Context, _ *scoop.LogBuffer) ([]string, error) {
 		_, err := service.EnsureBootstrap(ctx)
 		return nil, err
 	})
@@ -171,12 +185,12 @@ func (h *ScoopHandler) Search(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	items, err := service.Search(r.Context(), r.URL.Query().Get("q"))
+	items, notes, err := service.SearchWithNotes(r.Context(), r.URL.Query().Get("q"))
 	if err != nil {
 		writeScoopError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "notes": notes})
 }
 
 // Preview 返回安装前的 manifest 摘要，供 UI 弹窗确认。
@@ -201,12 +215,12 @@ func (h *ScoopHandler) Apps(w http.ResponseWriter, r *http.Request) {
 		scoopUnavailable(w)
 		return
 	}
-	items, err := service.Summaries(r.Context())
+	items, notes, err := service.SummariesWithNotes(r.Context())
 	if err != nil {
 		writeScoopError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "notes": notes})
 }
 
 func (h *ScoopHandler) Install(w http.ResponseWriter, r *http.Request) {
@@ -244,8 +258,8 @@ func (h *ScoopHandler) Install(w http.ResponseWriter, r *http.Request) {
 		Bucket:        body.Bucket,
 		ConfirmScript: true,
 	}
-	jobID, err := h.startJob(r.Context(), "install", body.App, body.Version, &preview, func(ctx context.Context) ([]string, error) {
-		install, err := service.Install(ctx, request)
+	jobID, err := h.startJob(r.Context(), "install", body.App, body.Version, &preview, func(ctx context.Context, log *scoop.LogBuffer) ([]string, error) {
+		install, err := service.InstallLogged(ctx, request, log.Append)
 		return install.Notes, err
 	})
 	if err != nil {
@@ -289,8 +303,8 @@ func (h *ScoopHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	app := r.PathValue("app")
-	jobID, err := h.startJob(r.Context(), "update", app, "", nil, func(ctx context.Context) ([]string, error) {
-		install, err := service.Update(ctx, app)
+	jobID, err := h.startJob(r.Context(), "update", app, "", nil, func(ctx context.Context, log *scoop.LogBuffer) ([]string, error) {
+		install, err := service.UpdateLogged(ctx, app, log.Append)
 		return install.Notes, err
 	})
 	if err != nil {
@@ -411,6 +425,139 @@ func (h *ScoopHandler) Rescan(w http.ResponseWriter, r *http.Request) {
 	}
 	writeAuditEvent(r.Context(), "scoop", "scoop.rescan", "", map[string]any{"count": len(results)})
 	writeJSON(w, http.StatusOK, map[string]any{"items": results})
+}
+
+// Cleanup 清理旧版本（scoop cleanup）。
+//
+// 默认 dry-run 只返回规划；apply=true 时走异步任务——删目录可能很久，
+// 而且执行前需要持全局锁，同步 HTTP 会被拖死。
+func (h *ScoopHandler) Cleanup(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		scoopUnavailable(w)
+		return
+	}
+	var body struct {
+		App   string `json:"app"`
+		Apply bool   `json:"apply"`
+	}
+	if r.ContentLength > 0 {
+		if err := DecodeJSON(w, r, &body); err != nil {
+			BadRequest(w, ErrInvalidReq)
+			return
+		}
+	}
+	plan, err := service.CleanupPlan(r.Context())
+	if err != nil {
+		writeScoopError(w, err)
+		return
+	}
+	if !body.Apply {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"dry_run": true,
+			"preview": cleanupView(plan),
+		})
+		return
+	}
+	jobID, err := h.startJob(r.Context(), "cleanup", body.App, "", nil, func(ctx context.Context, log *scoop.LogBuffer) ([]string, error) {
+		removed, _, err := service.Cleanup(ctx, body.App)
+		if err != nil {
+			return nil, err
+		}
+		log.Append(scoop.LogEvent, fmt.Sprintf("已删除 %d 个旧版本", len(removed)))
+		notes := make([]string, 0, len(removed))
+		for _, candidate := range removed {
+			notes = append(notes, fmt.Sprintf("已删除 %s@%s（%d 字节）",
+				candidate.App, candidate.Version, candidate.Size))
+		}
+		return notes, nil
+	})
+	if err != nil {
+		writeScoopError(w, err)
+		return
+	}
+	writeAuditEvent(r.Context(), "scoop", "scoop.cleanup", body.App, map[string]any{
+		"job_id":     jobID,
+		"candidates": len(plan.Candidates),
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"dry_run": false,
+		"job_id":  jobID,
+		"status":  "running",
+		"preview": cleanupView(plan),
+	})
+}
+
+// cleanupView 把规划结果摊平成响应体，空集合一律给 []，不要让前端处理 null。
+func cleanupView(plan scoop.CleanupPlan) map[string]any {
+	candidates := plan.Candidates
+	if candidates == nil {
+		candidates = []scoop.VersionCandidate{}
+	}
+	out := map[string]any{
+		"count":       len(candidates),
+		"freed_bytes": plan.FreedBytes,
+		"candidates":  candidates,
+	}
+	if len(plan.Skipped) > 0 {
+		out["skipped"] = plan.Skipped
+	}
+	if len(plan.Kept) > 0 {
+		out["kept"] = plan.Kept
+	}
+	if len(plan.Notes) > 0 {
+		out["notes"] = plan.Notes
+	}
+	return out
+}
+
+// SetHold 冻结/解冻一个应用（scoop hold / unhold）。
+//
+// 同步执行：hold 只写标记文件，不涉及解包，秒级完成。返回的 hold.verified
+// 表示"命令跑完后确实在磁盘上读到了/读不到标记"，不是"命令退出码为 0"。
+func (h *ScoopHandler) SetHold(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		scoopUnavailable(w)
+		return
+	}
+	app := r.PathValue("app")
+	var body struct {
+		Held *bool `json:"held"`
+	}
+	if r.ContentLength > 0 {
+		if err := DecodeJSON(w, r, &body); err != nil {
+			BadRequest(w, ErrInvalidReq)
+			return
+		}
+	}
+	// 不给 held 默认冻结，与 POST .../hold 的语义一致。
+	held := true
+	if body.Held != nil {
+		held = *body.Held
+	}
+	state, err := service.SetHold(r.Context(), app, held)
+	if err != nil {
+		writeScoopError(w, err)
+		return
+	}
+	writeAuditEvent(r.Context(), "scoop", "scoop.hold", app, map[string]any{"held": held})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hold": state})
+}
+
+// RemoteSearch 在远端索引里搜应用（不要求 bucket 已克隆）。
+func (h *ScoopHandler) RemoteSearch(w http.ResponseWriter, r *http.Request) {
+	service := h.svc()
+	if service == nil {
+		scoopUnavailable(w)
+		return
+	}
+	items, notes, err := service.RemoteSearch(r.Context(), r.URL.Query().Get("q"))
+	if err != nil {
+		writeScoopError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "notes": notes})
 }
 
 func (h *ScoopHandler) Job(w http.ResponseWriter, r *http.Request) {

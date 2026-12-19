@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 var (
@@ -112,7 +114,7 @@ func (s *Service) createVenv(ctx context.Context, scope Scope, python, version, 
 	}
 	runCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, python, "-m", "venv", venvPath)
+	cmd := execwin.Hide(exec.CommandContext(runCtx, python, "-m", "venv", venvPath))
 	cmd.Env = sanitizedEnvironment(map[string]string{
 		"TEMP":                          temp,
 		"TMP":                           temp,

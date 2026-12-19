@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 )
 
 // git 类工具：`git_status` / `git_diff` / `git_log` / `git_commit` / `git_branch`。
@@ -47,7 +49,7 @@ func (e *Executor) runGit(args ...string) (gitResult, map[string]any) {
 	ctx, cancel := context.WithTimeout(context.Background(), GitDefaultTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "git", full...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, "git", full...))
 	cmd.Dir = e.Root
 	cmd.WaitDelay = 5 * time.Second
 	// 禁掉分页器与交互提示：非交互进程里它们会让命令挂住。

@@ -1,11 +1,10 @@
 name: Release
 
-# 打 tag（v*）触发：构建 Windows 可执行文件、创建 GitHub Release 并上传资产。
+# 打 tag（v*）触发：构建 Windows 可执行文件与安装包、创建 GitHub Release，
+# 并上传安装包、exe 与运行时附件。
 #
-# **不产出安装包**：安装包需要 PostgreSQL（约 53 MB）与 Redis 的 Windows 二进制，
-# 两者都不进仓库。要发布安装包，请在有资源的环境构建后手工上传：
-#   $env:CHIRON_PG_PACK_DIR = '<pginstall 目录>'
-#   powershell -File cmd/chiron-desktop/scripts/package-windows.ps1
+# PG/Redis/ripgrep/Scoop 资源由 fetch-web-deps.ps1 下载，运行时附件由
+# cmd/runtime-index 下载；两者都走 actions/cache，命中时不再重复联网。
 # 详见 docs/release.md。
 
 on:
@@ -34,11 +33,14 @@ jobs:
 
       - name: 校验 tag 与 go 工具链
         shell: pwsh
+        # 版本号的唯一事实来源是 tag，而且要能原样写进 package.json ——
+        # 所以按 npm 的严格 semver 校验（数字段不允许前导零）：
+        # `v0.2.0` / `v0.2.0-rc.1` 可以；历史那种 `V0.261214.03` 不行。
         run: |
           $tag = "${{ github.ref_name }}"
           Write-Host "tag: $tag"
-          if ($tag -notmatch '^[vV]\d+\.\d+\.\d+') {
-            Write-Host "::error::tag 必须是 vX.Y.Z 形式，实际：$tag"
+          if ($tag -notmatch '^[vV](0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z.-]+)?$') {
+            Write-Host "::error::tag 必须是语义化版本 vX.Y.Z（数字段不能有前导零），例如 v0.2.0；实际：$tag"
             exit 1
           }
 
@@ -62,6 +64,37 @@ jobs:
           cache: pnpm
           cache-dependency-path: frontend-vue/pnpm-lock.yaml
 
+      - name: 拒绝脏版本发布
+        shell: pwsh
+        # 版本号来自 git describe：工作区有未提交改动时会带 -dirty。
+        # 脏版本不能发布——否则"已发布的版本"对应某个未知中间状态，
+        # 更新器也无法用它和 release tag 比较（这正是之前检测不到更新的成因之一）。
+        #
+        # **必须排在任何会写文件的步骤之前**：后面「准备前端 embed 目录」「构建前端」
+        # 都会写盘（占位目录、生成物），门禁放在它们之后就变成了在审计自己的副作用。
+        # 只要 checkout 出来的是干净提交，就允许发布。
+        run: |
+          $version = (go run ./cmd/chiron-check version).Trim()
+          Write-Host "build version: $version"
+          if ($version -like '*-dirty') {
+            Write-Error "工作区有未提交改动，拒绝发布：version=$version"
+            exit 1
+          }
+
+      - name: 注入发布版本号到 package.json
+        shell: pwsh
+        # 单一事实来源是 tag；package.json 里那份不手工维护（历史上它停在
+        # 0.261129.09，和任何一次发布都对不上）。这里从 tag 推导后写进去。
+        #
+        # 注入会改动被跟踪文件 → 工作区随即变"脏"，`git describe` 会带 -dirty。
+        # 所以同时导出 CHIRON_VERSION：Taskfile 里的 `chiron-check version`
+        # 优先读它（见 cmd/chiron-check 的 buildVersion），二进制版本保持干净。
+        run: |
+          $tag = (go run ./cmd/chiron-check version).Trim()
+          $version = (node scripts/set-package-version.mjs $tag).Trim()
+          Write-Host "release version: $version（来自 tag $tag）"
+          "CHIRON_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: 准备前端 embed 目录
         # 质量门禁里的 `go build ./...` 会编译 cmd/chiron-desktop，
         # 它有 `//go:embed all:dist`。但前端要到后面几步才构建，
@@ -76,14 +109,17 @@ jobs:
 
       - name: 质量门禁（与 ci.yml 同口径）
         shell: pwsh
+        # 不在这里 `git config --global core.autocrlf false`：它不会重写工作区，
+        # 只会让 git 按「无转换」比较已检出的 CRLF 文件 → 上千个文件被当成已修改。
+        # 各检查自己已归一 CRLF（见 cmd/chiron-check 的 checkGofmt）。
         run: |
-          git config --global core.autocrlf false
           go build ./...
           go vet ./...
           go test ./internal/... ./cmd/... -count=1
           go run ./cmd/chiron-check gofmt
           go run ./cmd/chiron-check encoding
           go run ./cmd/chiron-check doclinks
+          go run ./cmd/chiron-check hardcoded
 
       - name: 构建前端
         working-directory: frontend-vue
@@ -91,27 +127,45 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm run build
 
-      - name: 同步前端产物到 embed 目录
-        shell: pwsh
-        run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
-          # 占位文件只服务于质量门禁的编译校验：真实产物到位后必须删掉，
-          # 否则它会被 //go:embed 打进 exe（多一个无意义文件）。
-          $placeholder = 'cmd/chiron-desktop/dist/.ci-placeholder'
-          if (Test-Path $placeholder) {
-            Remove-Item $placeholder -Force
-            Write-Host '已移除 embed 占位文件'
-          }
+      - name: 缓存 Wails CLI
+        id: wails-cache
+        uses: actions/cache@v5
+        with:
+          # 只缓存编译产物；模块与 build cache 由 setup-go 的 cache: true 负责。
+          path: ~/go/bin/wails3.exe
+          key: wails3-${{ runner.os }}-${{ hashFiles('go.mod') }}
 
       - name: 安装 Wails CLI
+        if: steps.wails-cache.outputs.cache-hit != 'true'
         shell: pwsh
+        # 版本取 go.mod 里的 wails 库版本，避免 @latest 漂移导致
+        # "CI 用的 CLI 和实际编译的库不是同一版"。
         run: |
-          go install github.com/wailsapp/wails/v3/cmd/wails3@latest
-          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
+          $version = (go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3).Trim()
+          Write-Host "wails3 $version"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$version"
+
+      - name: 加入 Wails CLI 到 PATH
+        shell: pwsh
+        # 缓存命中时安装步骤会跳过，但 PATH 每个 step 都要重新加。
+        run: Add-Content -Path $env:GITHUB_PATH -Value (Join-Path (go env GOPATH) 'bin')
 
       - name: wails3 build:release
         shell: pwsh
         run: wails3 task build:release
+
+      - name: 缓存打包依赖（PG / Redis / ripgrep / Scoop）
+        uses: actions/cache@v5
+        with:
+          # fetch-web-deps.ps1 会先检查目录完整性：命中缓存时不会重新下载。
+          # key 精确匹配脚本内容，脚本里的版本/URL 变了就重新拉，避免用错版本。
+          # 只缓存最终目录，不缓存几百 MB 的下载 zip 和解包临时目录。
+          path: |
+            tmp/web-deps/pg
+            tmp/web-deps/redis
+            tmp/web-deps/rg
+            tmp/web-deps/scoop
+          key: web-deps-${{ runner.os }}-${{ hashFiles('cmd/chiron-desktop/scripts/fetch-web-deps.ps1') }}
 
       - name: 下载 PostgreSQL / Redis / ripgrep 二进制
         shell: pwsh
@@ -119,6 +173,12 @@ jobs:
         # 来源是官方/上游固定版本的 zip；sha256 常量留空时会打印实际值便于锁定。
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/fetch-web-deps.ps1
+          # 原生命令失败只设 $LASTEXITCODE，不会中断脚本。
+          # 不显式判，后面的步骤会拿不到依赖并报出无关的错误。
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::fetch-web-deps.ps1 失败（exit $LASTEXITCODE）"
+            exit 1
+          }
 
       - name: 安装 NSIS（makensis）
         shell: pwsh
@@ -147,12 +207,20 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $nsis
           & (Join-Path $nsis 'makensis.exe') /VERSION
 
+      - name: 缓存运行时附件（按 manifest 版本失效）
+        uses: actions/cache@v5
+        with:
+          # 只缓存压缩包，不缓存 index.json：base_url 每个 tag 都不同，
+          # 必须由下一步重新生成。runtime-index 看到 zip 已存在会跳过下载。
+          path: dist/runtime-assets
+          key: runtime-assets-${{ runner.os }}-${{ hashFiles('scripts/runtimes/manifest.yaml') }}
+
       - name: 准备安装包内置运行时清单
         if: vars.PUBLISH_RUNTIMES != 'false'
         shell: pwsh
         # 安装包必须带 runtimes/index.json：缺失时管理 API 会明确报
         # runtime.index_unavailable，execute_python 只能回落系统解释器。
-        # runtime-assets job 另生成一份用于 Release 附件；两者同源同上游。
+        # 同一份产物既进安装包清单，也作为 Release 附件上传，不再重复下载。
         run: |
           $base = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
           go run ./cmd/runtime-index `
@@ -161,6 +229,25 @@ jobs:
             -vendor-dir dist/runtime-assets `
             -out dist/runtimes/index.json `
             -base-url $base
+
+      - name: 校验 index.json 完整性
+        if: vars.PUBLISH_RUNTIMES != 'false'
+        shell: pwsh
+        # 客户端会强制校验 sha256/size_bytes：缺字段等于装不上，所以这里先拦。
+        run: |
+          $json = Get-Content dist/runtimes/index.json -Raw | ConvertFrom-Json
+          $bad = @()
+          foreach ($item in $json.runtimes) {
+            $name = if ($item.name) { $item.name } else { $item.kind }
+            if (-not $item.sha256 -or $item.sha256.Length -ne 64) { $bad += "$name $($item.version): sha256" }
+            if (-not $item.size_bytes -or $item.size_bytes -le 0) { $bad += "$name $($item.version): size_bytes" }
+            if (-not $item.file) { $bad += "$name $($item.version): file" }
+          }
+          if ($bad.Count -gt 0) {
+            Write-Host "::error::index.json 不完整：$($bad -join '; ')"
+            exit 1
+          }
+          Write-Host "index.json 校验通过（$($json.runtimes.Count) 条）"
 
       - name: 装配安装包（NSIS）
         shell: pwsh
@@ -178,6 +265,14 @@ jobs:
             -GoOnly `
             -RuntimeIndex $runtimeIndex `
             -Version $version
+          # 必须在这里判 $LASTEXITCODE：原生命令失败不会中断脚本，
+          # 而 dist/ 已被前面的 runtime-index 步骤创建，下面那段
+          # "dist/ 不存在" 的兜底判不出来，会一路走到 "没有 Setup exe"
+          # 把真正的原因（解析失败 / 缺 makensis）盖掉。
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::package-windows.ps1 失败（exit $LASTEXITCODE），dist/ 产物不可信"
+            exit 1
+          }
           # 前面失败时 dist/ 根本不存在，直接 Get-ChildItem 会抛一句"路径不存在"
           # 盖住真正的原因（比如 NSIS 缺失 / PG 目录不全）。先判目录再判文件。
           if (-not (Test-Path 'dist')) {
@@ -207,6 +302,21 @@ jobs:
           Write-Host "产物：$exe（$size MB）"
           "EXE_SIZE_MB=$size" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      - name: 缓存能力载荷（chromium / cua-driver / pageindex）
+        uses: actions/cache@v5
+        with:
+          path: dist/capability-assets
+          # key 精确匹配取件脚本内容：脚本里的上游版本/URL 变了就重新拉，
+          # 与 runtime 资产的缓存策略保持一致。
+          key: capability-assets-${{ runner.os }}-${{ hashFiles('cmd/chiron-desktop/scripts/fetch-capability-assets.ps1') }}
+
+      - name: 收取能力载荷
+        shell: pwsh
+        # 这些载荷不随安装包分发（打包契约禁止），改为作为 release 附件发布，
+        # 由 App 在安装时查询"最新稳定版"自动获取（见 releaseasset.go）。
+        # 缺失的上游产物只跳过、不阻断发布：每个能力都有离线导入兜底。
+        run: ./cmd/chiron-desktop/scripts/fetch-capability-assets.ps1
+
       - name: 上传构建产物
         uses: actions/upload-artifact@v7
         with:
@@ -224,9 +334,15 @@ jobs:
           name: ${{ github.ref_name }}
           draft: false
           prerelease: ${{ contains(github.ref_name, '-rc') || contains(github.ref_name, '-beta') }}
+          # PUBLISH_RUNTIMES=false 时 runtime 文件不存在；默认不因未匹配的 glob 失败。
+          fail_on_unmatched_files: false
           files: |
             dist/Chiron-Desktop-Setup-*.exe
             cmd/chiron-desktop/bin/chiron-desktop.exe
+            dist/runtimes/index.json
+            dist/runtime-assets/runtimes/**/*
+            dist/capability-assets/*.zip
+            dist/capability-assets/index.json
           body: |
             ## 构建信息
 
@@ -278,64 +394,5 @@ jobs:
 
             见仓库中的 `CHANGELOG.md`。该版本的主题见对应条目。
 
-  # 运行时附件：按 scripts/runtimes/manifest.yaml 下载官方正式版运行时，
-  # 生成 runtimes/index.json 并随 Release 发布。
-  #
-  # 默认执行；上游偶发限流/改版时可设仓库变量 PUBLISH_RUNTIMES=false 跳过，
-  # 不阻断产品安装包发布。
-  runtime-assets:
-    name: 运行时附件（windows/amd64）
-    if: vars.PUBLISH_RUNTIMES != 'false'
-    needs: release
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: 下载运行时并生成 index.json
-        shell: pwsh
-        run: |
-          $base = "https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}"
-          go run ./cmd/runtime-index `
-            -manifest scripts/runtimes/manifest.yaml `
-            -fetch `
-            -vendor-dir dist/runtime-assets `
-            -out dist/runtimes/index.json `
-            -base-url $base
-          if (-not (Test-Path 'dist/runtimes/index.json')) {
-            Write-Host "::error::index.json 未生成"
-            exit 1
-          }
-
-      - name: 校验 index.json 完整性
-        shell: pwsh
-        run: |
-          # 客户端会强制校验 sha256/size_bytes：缺字段等于装不上，所以这里先拦。
-          $json = Get-Content dist/runtimes/index.json -Raw | ConvertFrom-Json
-          $bad = @()
-          foreach ($item in $json.runtimes) {
-            $name = if ($item.name) { $item.name } else { $item.kind }
-            if (-not $item.sha256 -or $item.sha256.Length -ne 64) { $bad += "$name $($item.version): sha256" }
-            if (-not $item.size_bytes -or $item.size_bytes -le 0) { $bad += "$name $($item.version): size_bytes" }
-            if (-not $item.file) { $bad += "$name $($item.version): file" }
-          }
-          if ($bad.Count -gt 0) {
-            Write-Host "::error::index.json 不完整：$($bad -join '; ')"
-            exit 1
-          }
-          Write-Host "index.json 校验通过（$($json.runtimes.Count) 条）"
-
-      - name: 上传运行时附件到 Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: |
-            dist/runtimes/index.json
-            dist/runtime-assets/runtimes/**/*
+  # 运行时附件不再单独跑 job：release job 在打包前生成 index.json，
+  # 并在同一次 Release 上传中带上 runtimes/ 附件，避免重复下载同一批运行时。

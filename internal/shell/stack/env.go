@@ -11,6 +11,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"io"
 	"net/http"
 	"os"
@@ -217,7 +219,7 @@ var MountDepManifest = map[string]MountDep{
 		Asset:   "rclone-v1.76.0-windows-amd64.zip",
 		SHA256:  "8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc",
 		Size:    32193987,
-		URL:     "https://github.com/rclone/rclone/releases/download/v1.76.0/rclone-v1.76.0-windows-amd64.zip",
+		URL:     endpoints.ReleaseURL("rclone/rclone", "v1.76.0", "rclone-v1.76.0-windows-amd64.zip"),
 		Kind:    MountDepZip,
 		Exe:     "rclone.exe",
 	},
@@ -226,7 +228,7 @@ var MountDepManifest = map[string]MountDep{
 		Asset:   "winfsp-2.2.26323.msi",
 		SHA256:  "36ce01f9eedbbe6842b7fb4bedc79d7d4f71983e8aceb6877b46a07b331c7e19",
 		Size:    2220032,
-		URL:     "https://github.com/winfsp/winfsp/releases/download/v2.2/winfsp-2.2.26323.msi",
+		URL:     endpoints.ReleaseURL("winfsp/winfsp", "v2.2", "winfsp-2.2.26323.msi"),
 		Kind:    MountDepMSI,
 	},
 }
@@ -375,7 +377,7 @@ func (m *MountDeps) downloadVerified(ctx context.Context, dep MountDep, dest str
 		return "", err
 	}
 	if _, err := os.Stat(dest); err == nil {
-		digest, err := sha256File(dest)
+		digest, err := filehash.SHA256File(dest)
 		if err == nil && digest == dep.SHA256 {
 			return dest, nil
 		}
@@ -604,19 +606,6 @@ func copyFile(from, to string) error {
 		return err
 	}
 	return dst.Close()
-}
-
-func sha256File(path string) (string, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(hash.Sum(nil)), nil
 }
 
 func runRawCommand(ctx context.Context, name string, args []string, timeout time.Duration) (string, string, bool) {

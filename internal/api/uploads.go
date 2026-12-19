@@ -344,9 +344,15 @@ func (h *UploadHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		`UPDATE uploads SET status = 'completed', updated_at = NOW() WHERE id = $1 AND tenant_id = $2`, uploadID, claims.TenantID); err != nil {
 		slog.Warn("failed to record upload", "error", err)
 	}
+	// 合并流必须先关掉再删分片：Windows 上「还有句柄打开」的文件删不掉，
+	// 而这里的 defer 要等 Complete 返回才执行——于是每次分片上传都会在
+	// <storage>/uploads/<id>/ 下留一堆 chunk（实测删除报 sharing violation）。
+	_ = stream.Close()
 	for i := 0; i < up.ChunkCnt; i++ {
 		if key, kerr := chunkObjectKey(uploadID, i); kerr == nil {
-			_ = h.store.Delete(r.Context(), key)
+			if delErr := h.store.Delete(r.Context(), key); delErr != nil {
+				slog.Warn("failed to clean up uploaded chunk", "key", key, "error", delErr)
+			}
 		}
 	}
 

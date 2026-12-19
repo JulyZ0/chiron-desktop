@@ -1,0 +1,43 @@
+version: 2
+
+updates:
+  # Go 模块。CI 里已有 govulncheck，这里是提前把版本抬起来。
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      # golang.org/x/* 基本要一起升，分开提会互相打架。
+      golang-x:
+        patterns:
+          - "golang.org/x/*"
+    commit-message:
+      prefix: "chore(deps)"
+
+  # 前端。pnpm-lock.yaml 是权威清单。
+  - package-ecosystem: npm
+    directory: "/frontend-vue"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      vue:
+        patterns:
+          - "vue"
+          - "vue-*"
+          - "@vue/*"
+      antd:
+        patterns:
+          - "ant-design-vue"
+          - "@ant-design/*"
+    commit-message:
+      prefix: "chore(deps)"
+
+  # CI 里用到的 action 也在供应链上。
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "chore(ci)"

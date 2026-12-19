@@ -41,6 +41,8 @@ import { useAuthStore } from '../stores/auth'
 import { privateKey } from '../utils/privateStorage'
 import { playUiSound } from '../utils/uiSounds'
 import { planReconnect } from '../utils/streamReattach'
+import { reportDiag } from '../utils/frontendDiagnostics'
+import { shouldFinalizeStaleTurn } from '../components/chat/staleTurn'
 import { notify } from '../utils/notify'
 import { consumeQuickAsk, consumeQuickAskText, onQuickAsk, onQuickAskText } from '../utils/quickAsk'
 import { useThemeStore } from '../stores/theme'
@@ -61,6 +63,8 @@ import { pluginUiEntry, type PluginSurfaceInfo } from '../components/plugins/plu
 import type { SubagentEvent } from '../api/subagent'
 import MessageList from '../components/chat/MessageList.vue'
 import MessageItem from '../components/chat/MessageItem.vue'
+import ToolCallCard from '../components/chat/ToolCallCard.vue'
+import ToolResultBlock from '../components/chat/ToolResultBlock.vue'
 import ChatEmptyHero from '../components/chat/ChatEmptyHero.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import WorkbenchPanel from '../components/workbench/WorkbenchPanel.vue'
@@ -851,15 +855,79 @@ function hasSessionStream(sid: string): boolean {
   return !!sid && sseBySession.has(sid)
 }
 
+// ---- 静默收尾（桌面端专用兜底） ----
+//
+// 桌面模式走 Wails 事件桥，`openEventStream` 一旦走桥就直接 return，
+// 外层的心跳看门狗 / autoReconnect / onError **全部被跳过**，桥本身也没有静默检测。
+// 所以只要丢一帧终态事件（done / turn_done），`loading` 与 `item.streaming`
+// 就永远不会翻转 —— 用户看到的就是「agent 答完了，但一直显示生成中，
+// 而且这段文本一直是未渲染的纯文本」。这里按「静默时长」补一次收尾。
+const lastFrameAtBySession = new Map<string, number>()
+const STALE_TURN_TICK_MS = 2000
+let staleTurnTimer: ReturnType<typeof setInterval> | null = null
+
+function noteSessionFrame(sid: string): void {
+  if (sid) lastFrameAtBySession.set(sid, Date.now())
+}
+
+function finalizeStaleTurns(): void {
+  const now = Date.now()
+  for (const [sid, run] of runtimes) {
+    if (!run.loading) continue
+    const runningTools = run.items.filter(
+      item => item.kind === 'tool_call' && item.status === 'running',
+    ).length
+    const pendingInteractions =
+      interactionScope.approvalsOf(sid).length + interactionScope.questionsOf(sid).length
+    const silentMs = now - (lastFrameAtBySession.get(sid) ?? 0)
+    if (!shouldFinalizeStaleTurn({
+      loading: run.loading,
+      lastFrameAt: lastFrameAtBySession.get(sid) ?? 0,
+      now,
+      runningTools,
+      pendingInteractions,
+    })) {
+      continue
+    }
+    reportDiag('sse-watchdog', { action: 'finalize-stale', sid, silentMs })
+    withRun(run, () => flushStreamingFlags())
+    run.loading = false
+    if (activeSessionId.value === sid) {
+      loading.value = false
+      stopTurnTimer()
+    }
+    closeSessionStream(sid)
+  }
+}
+
+function startStaleTurnGuard(): void {
+  if (staleTurnTimer !== null) return
+  staleTurnTimer = setInterval(finalizeStaleTurns, STALE_TURN_TICK_MS)
+}
+
+function stopStaleTurnGuard(): void {
+  if (staleTurnTimer === null) return
+  clearInterval(staleTurnTimer)
+  staleTurnTimer = null
+}
+
+onMounted(startStaleTurnGuard)
+onUnmounted(stopStaleTurnGuard)
+
 function attachSessionStream(
   sessionId: string,
   options: { sinceEventId?: string; userItemId?: string } = {},
 ): void {
   if (!sessionId) return
   closeSessionStream(sessionId)
+  // 建流即视为「这一轮有活动」，否则静默守卫会因为没有基线时间戳而永远不动。
+  noteSessionFrame(sessionId)
   const handle = createSSEConnection(
     sessionId,
-    (raw, meta) => withRun(runOf(sessionId), () => onSSEMessage(raw, sessionId, meta?.id)),
+    (raw, meta) => {
+      noteSessionFrame(sessionId)
+      withRun(runOf(sessionId), () => onSSEMessage(raw, sessionId, meta?.id))
+    },
     () => {
       runOf(sessionId).loading = false
       if (activeSessionId.value === sessionId) {
@@ -1196,18 +1264,69 @@ function flushPendingInboxWake() {
 function clearPendingInboxWake() {
   currentRun.value.pendingInboxWake = false
 }
+// ---------- 会话级对话设置的本地持久化 ----------
+//
+// 这些值是本组件的局部 ref：切到别的页面会卸载 ChatView，回来就重置成
+// 第一个选项（用户实测的"配置丢失"）。按会话 id 存进 localStorage，
+// 页面往返和重启都不会丢；后端 runtime 只保存 model/effort/context，
+// 这里补齐剩下的几项。
+const chatSettingsKey = (sid: string) => `chiron.chatSettings.${sid}`
+
+function saveChatSettings() {
+  const sid = activeSessionId.value
+  if (!sid) return
+  try {
+    localStorage.setItem(chatSettingsKey(sid), JSON.stringify({
+      mode: mode.value,
+      outputStyle: outputStyle.value,
+      language: language.value,
+      reasoningLanguage: reasoningLanguage.value,
+      effort: effort.value,
+    }))
+  } catch {
+    // 存储不可用（隐私模式/配额满）时静默降级：设置只是不跨页面保留。
+  }
+}
+
+function restoreChatSettings(sid: string) {
+  let raw: string | null = null
+  try {
+    raw = localStorage.getItem(chatSettingsKey(sid))
+  } catch {
+    return
+  }
+  if (!raw) return
+  try {
+    const saved = JSON.parse(raw) as Record<string, unknown>
+    const pick = (value: unknown, fallback: string) =>
+      typeof value === 'string' && value ? value : fallback
+    mode.value = pick(saved.mode, DEFAULT_MODE) === 'minimal'
+      ? 'normal'
+      : pick(saved.mode, DEFAULT_MODE)
+    outputStyle.value = pick(saved.outputStyle, 'default')
+    language.value = pick(saved.language, 'auto')
+    reasoningLanguage.value = pick(saved.reasoningLanguage, 'auto')
+    effort.value = pick(saved.effort, '')
+  } catch {
+    // 坏数据按"没有配置"处理，不影响打开会话。
+  }
+}
+
 const outputStyle = ref<string>('default')
 const language = ref<string>('auto')
 const reasoningLanguage = ref<string>('auto')
 
 function onOutputStyleChange(v: unknown) {
   outputStyle.value = String(v) || 'default'
+  saveChatSettings()
 }
 function onLanguageChange(v: unknown) {
   language.value = String(v) || 'auto'
+  saveChatSettings()
 }
 function onReasoningLanguageChange(v: unknown) {
   reasoningLanguage.value = String(v) || 'auto'
+  saveChatSettings()
 }
 
 const DEFAULT_MODE = 'normal'
@@ -1232,6 +1351,7 @@ const effort = ref('')
 function onEffortChange(v: string) {
   effort.value = normalizeEffort(v)
   persistRuntime({})
+  saveChatSettings()
   notify.info(
     effort.value ? t('chat.reasoning_level_level', { level: effortLabelOf(t, effort.value) }) : t('auth.reasoning_level_reset_to_default'),
   )
@@ -1323,6 +1443,7 @@ function onModeChange(raw: string) {
   const m = raw === 'minimal' ? 'normal' : raw
   if (m === mode.value) return
   mode.value = m
+  saveChatSettings()
   const opt = modeOptions.value.find(o => o.value === m)
   const preset = MODE_PRESETS.value[m]
   notify.info(
@@ -2004,7 +2125,7 @@ const HEALTH_SLOW_INTERVAL_MS = 30000
 const componentsUp = computed(() => {
   const c = componentsHealth.value
   if (!c) return true
-  return isComponentUp(c.postgres) && isComponentUp(c.redis) && isComponentUp(c.engine)
+  return isComponentUp(c.postgres) && isComponentUp(c.redis)
 })
 
 async function loadComponentsHealth() {
@@ -2194,8 +2315,11 @@ function onSlashCommand(cmd: string) {
   }
 }
 
-async function loadSessions() {
-  try {
+// 本地栈就绪后重新拉一次：启动期那次请求拿到的是空列表或直接失败，
+// 不重试的话用户会一直看到"没有会话"。
+window.addEventListener('chiron:backend-ready', () => { void loadSessions() })
+
+async function loadSessions() {  try {
     const res = await api.get('/v1/conversations')
     const apiSessions = res.data?.data || res.data || []
     sessions.value = Array.isArray(apiSessions) ? apiSessions : []
@@ -2283,6 +2407,9 @@ async function switchSession(id: string, options: { force?: boolean } = {}) {
       const run = runOf(id)
       if (!run.contextSnapshot) run.contextSnapshot = rt.context_snapshot as ContextSnapshot
     }
+    // 会话设置必须在模型回填之前恢复：否则下面 `|| availableModels[0]` 之类的
+    // 兜底会先写入默认值，用户配置看起来"被强制切回第一个选项"。
+    restoreChatSettings(id)
     const cfgModel = (cfg && typeof cfg === 'object' && 'model' in cfg)
       ? (cfg as { model?: unknown }).model
       : undefined
@@ -3326,6 +3453,23 @@ function continueGeneration() {
                   @click.prevent="openKb((it as any).kb_id)"
                 >{{ $t('knowledge.view_knowledge_base') }}</a>
               </div>
+              <!--
+                工具调用与结果：这里原本只有 text / reasoning / kb_hits 三个分支，
+                `tool_call` / `tool_result` 会被**静默跳过** —— 统一任务视图下
+                就完全看不到执行过程（编排明明是主场景）。补上这两个分支，
+                与普通视图（MessageList → MessageItem）保持一致。
+              -->
+              <ToolCallCard
+                v-else-if="it.kind === 'tool_call'"
+                :item="it"
+              />
+              <ToolResultBlock
+                v-else-if="it.kind === 'tool_result'"
+                :item="it"
+                :session-id="activeSessionId"
+                :can-open-subagent="true"
+                @open-subagent="openSubagentDock"
+              />
             </template>
           </div>
           <CallChainTimeline

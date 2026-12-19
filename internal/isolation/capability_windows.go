@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"golang.org/x/sys/windows"
 )
 
@@ -22,7 +23,7 @@ var appContainerSIDPattern = regexp.MustCompile(`S-1-15-2(?:-\d+)+`)
 //
 // 返回被移除的 SID 列表。路径上本来就没有 AppContainer ACE 时返回空列表、无错误。
 func RemoveAppContainerACEs(path string) ([]string, error) {
-	listed, err := exec.Command("icacls", path).Output()
+	listed, err := execwin.Hide(exec.Command("icacls", path)).Output()
 	if err != nil {
 		return nil, fmt.Errorf("isolation: icacls 列举 %s 失败: %w", path, err)
 	}

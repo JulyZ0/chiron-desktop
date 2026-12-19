@@ -13,7 +13,6 @@ export interface ComponentHealth {
 export interface ComponentsHealth {
   postgres?: ComponentHealth
   redis?: ComponentHealth
-  engine?: ComponentHealth
   gateway?: ComponentHealth
   memory?: Record<string, Record<string, unknown>>
 }
@@ -28,7 +27,13 @@ export async function fetchComponentsHealth(): Promise<ComponentsHealth | null> 
   try {
     const res = await api.get('/v1/system/components', { timeout: 6000 })
     const data = res?.data?.data ?? res?.data
-    return (data && typeof data === 'object') ? (data as ComponentsHealth) : null
+    if (!data || typeof data !== 'object') return null
+    // 只认真的带组件字段的响应。
+    // 错误体（{error:...} / {message:...}）同样是对象，之前被当成健康数据，
+    // 于是面板把 undefined 当组件、一律渲染成"离线"，启动闸也提前放行。
+    const record = data as Record<string, unknown>
+    if (!('postgres' in record) && !('redis' in record)) return null
+    return data as ComponentsHealth
   } catch {
     return null
   }

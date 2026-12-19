@@ -33,6 +33,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -58,7 +59,7 @@ const (
 	partitionsDirName = "Partitions"
 
 	// legacyUserDataDirName 对应 shared.cjs:5（旧版本目录名）。
-	legacyUserDataDirName = "gh_Athenavi_chiron"
+	legacyUserDataDirName = brand.LegacyUserDataDirName
 )
 
 // wipePathTarget 是路径表的一行。Dir=true 表示整目录递归删除。

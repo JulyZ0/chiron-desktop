@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"github.com/JulyZ0/chiron-desktop/internal/gateway"
 	"github.com/JulyZ0/chiron-desktop/internal/llm"
 	"github.com/JulyZ0/chiron-desktop/internal/tools"
@@ -152,7 +153,7 @@ type mediaHTTPConfig struct {
 func newMediaHTTPConfig(root string) mediaHTTPConfig {
 	baseURL := mediaEnv("CHIRON_MEDIA_BASE_URL", "OPENAI_BASE_URL")
 	if baseURL == "" {
-		baseURL = "https://api.openai.com/v1"
+		baseURL = endpoints.OpenAIAPI
 	}
 	return mediaHTTPConfig{
 		root:            root,

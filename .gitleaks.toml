@@ -1,12 +1,22 @@
 title = "Chiron"
 
+# 说明：白名单只应放过「确定的测试向量」，不要按目录整段放行。
+# 早期版本放行了 internal/**.go 测试、.github/workflows、以及前端 __tests__
+# 整片路径，等于在这三处完全关闭了机密扫描——开源后任何人都可以往这些
+# 目录提交真密钥而不被拦。下面只保留具体文件，且每条都写明为什么安全。
+
 [allowlist]
-description = "Integration/CI fixtures and redaction test vectors"
+description = "Redaction test vectors and CI fixtures that look like credentials on purpose"
+
+regexes = [
+  # AWS 官方文档示例键，出现在脱敏器的测试向量里。
+  '''AKIAIOSFODNN7EXAMPLE''',
+  # 脱敏测试里自造的假 GitHub token。
+  '''ghp_abcdef123456''',
+  # 前端脱敏测试里自造的假 OpenAI key。
+  '''sk-abcdefghijklmnopqrstuvwxyz''',
+]
+
 paths = [
-  '''(^|/)docker-compose\.integration\.yml$''',
-  '''(^|/)\.github/workflows/.*\.ya?ml$''',
-  '''(^|/)internal/.*_test\.go$''',
-  '''(^|/)frontend-vue/electron/__tests__/.*''',
   '''(^|/)frontend-vue/src/.*__tests__/.*''',
-  '''(^|/)scripts/integration/.*''',
 ]

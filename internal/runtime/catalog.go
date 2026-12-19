@@ -12,8 +12,12 @@ type InstalledSummary struct {
 	Backend         string   `json:"backend,omitempty"`
 	SizeOnDiskBytes int64    `json:"size_on_disk_bytes"`
 	LastUsedAt      string   `json:"last_used_at,omitempty"`
+	VerifiedAt      string   `json:"verified_at,omitempty"`
 	BoundScopes     []string `json:"bound_scopes,omitempty"`
 	ComponentCount  int      `json:"component_count,omitempty"`
+	// Error 是最近一次校验失败的可读原因（缺哪个文件/哪条校验失败）。
+	// 没有它，UI 只能看到裸的 broken，用户无从判断是判定写错还是真残缺。
+	Error string `json:"error,omitempty"`
 }
 
 // CatalogEntry 是 API/UI 看到的一行：清单可装项与已装项的并集。
@@ -30,8 +34,10 @@ type CatalogEntry struct {
 	SizeBytes       int64    `json:"size_bytes,omitempty"`
 	SizeOnDiskBytes int64    `json:"size_on_disk_bytes,omitempty"`
 	LastUsedAt      string   `json:"last_used_at,omitempty"`
+	VerifiedAt      string   `json:"verified_at,omitempty"`
 	BoundScopes     []string `json:"bound_scopes,omitempty"`
 	ComponentCount  int      `json:"component_count,omitempty"`
+	Error           string   `json:"error,omitempty"`
 }
 
 // BuildCatalog 合并清单、已装项与策略。已装但已从清单移除的历史版本
@@ -71,9 +77,11 @@ func BuildCatalog(index Index, installed []InstalledSummary, policy map[string]s
 			}
 			entry.SizeOnDiskBytes = item.SizeOnDiskBytes
 			entry.LastUsedAt = item.LastUsedAt
+			entry.VerifiedAt = item.VerifiedAt
 			entry.BoundScopes = item.BoundScopes
 			entry.ComponentCount = item.ComponentCount
 			entry.Backend = item.Backend
+			entry.Error = item.Error
 		}
 		entries = append(entries, entry)
 	}
@@ -96,9 +104,11 @@ func BuildCatalog(index Index, installed []InstalledSummary, policy map[string]s
 			ID:              item.ID,
 			SizeOnDiskBytes: item.SizeOnDiskBytes,
 			LastUsedAt:      item.LastUsedAt,
+			VerifiedAt:      item.VerifiedAt,
 			BoundScopes:     item.BoundScopes,
 			ComponentCount:  item.ComponentCount,
 			Backend:         item.Backend,
+			Error:           item.Error,
 		})
 	}
 	sort.Slice(entries, func(i, j int) bool {

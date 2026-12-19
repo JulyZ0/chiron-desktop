@@ -43,6 +43,156 @@ var RedactPatterns = []RedactPattern{
 		`(?i)\b(?:password|passwd|pwd)['"]?\s*[:=]\s*["']?([^\s"',]{8,})`)},
 }
 
+// redactRule 是 RedactPattern 的运行期形态：预计算替换串 + 前置字面量闸门。
+//
+// **为什么需要闸门**：11 条正则逐条扫全文是这条路径的全部成本，而绝大多数
+// 文本一条都不命中。闸门给的是**必要条件**（要命中这条规则，文本里必须
+// 先出现这个字面量），必要不成立就直接跳过正则——结果集不变，扫的量减少。
+//
+// 闸门判断必须保守：宁可放行让正则去判定，也不能误杀。所以每条闸门都
+// 从对应正则的字面量前缀/必须项推导，不从「通常长什么样」猜。
+type redactRule struct {
+	pattern     *regexp.Regexp
+	replacement string
+	// requiredAny 是必须出现其中之一的字面量（大小写敏感）。
+	requiredAny []string
+	// requiredAnyFold 同上但大小写不敏感。**只在纯 ASCII 文本上可用**：
+	// `(?i)` 是 Unicode 折叠语义，纯 ASCII 输入下才与 ASCII 折叠等价，
+	// 含非 ASCII 字节时退回直接跑正则。
+	requiredAnyFold []string
+	// requiredAll 是必须全部出现的字面量（大小写敏感）。
+	requiredAll []string
+}
+
+// redactGates 按 Kind 给规则挂闸门。
+//
+// 刻意与 RedactPatterns 分开：RedactPatterns 是对外唯一事实来源
+// （测试按它逐条断言），这里只补运行期信息。漏写一条不会错，
+// 只是退化成「每次都跑这条正则」。
+var redactGates = map[string]redactRule{
+	"anthropic_key": {requiredAny: []string{"sk-ant-"}},
+	"openai_key":    {requiredAny: []string{"sk-"}},
+	"github_token": {requiredAny: []string{
+		"ghp_", "gho_", "ghu_", "ghs_", "ghr_"}}, // \bgh[pousr]_
+	"aws_access_key":    {requiredAny: []string{"AKIA", "ASIA"}},
+	"google_api_key":    {requiredAny: []string{"AIza"}},
+	"slack_token":       {requiredAny: []string{"xoxa-", "xoxb-", "xoxp-", "xoxr-", "xoxs-"}}, // xox[abprs]-
+	"bearer_token":      {requiredAny: []string{"Bearer"}},
+	"jwt":               {requiredAny: []string{"eyJ"}},
+	"private_key_block": {requiredAny: []string{"-----BEGIN "}},
+	"json_secret_field": {
+		// 正则要求一个引号 + 某个字段名，两者都是必要条件。
+		requiredAll:     []string{`"`},
+		requiredAnyFold: []string{"key", "token", "secret", "password", "passwd", "pwd"},
+	},
+	"password_assignment": {requiredAnyFold: []string{"password", "passwd", "pwd"}},
+}
+
+// redactRules 是 RedactText 真正遍历的表，按 RedactPatterns 的顺序派生。
+var redactRules = buildRedactRules()
+
+func buildRedactRules() []redactRule {
+	rules := make([]redactRule, 0, len(RedactPatterns))
+	for _, pattern := range RedactPatterns {
+		rule := redactGates[pattern.Kind]
+		rule.pattern = pattern.Pattern
+		// 替换串只和 Kind 有关，算一次就够——原来每次调用每条规则都要
+		// fmt.Sprintf 一遍，11 次分配。
+		rule.replacement = fmt.Sprintf(RedactedTemplate, pattern.Kind)
+		rules = append(rules, rule)
+	}
+	return rules
+}
+
+// asciiLower 在文本为纯 ASCII 时返回小写形态，否则 ok=false。
+//
+// 全小写时直接返回原字符串（零分配）。
+func asciiLower(text string) (string, bool) {
+	hasUpper := false
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if ch >= 0x80 {
+			return "", false
+		}
+		if ch >= 'A' && ch <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return text, true
+	}
+	buffer := make([]byte, len(text))
+	for index := 0; index < len(text); index++ {
+		ch := text[index]
+		if ch >= 'A' && ch <= 'Z' {
+			ch += 'a' - 'A'
+		}
+		buffer[index] = ch
+	}
+	return string(buffer), true
+}
+
+// allows 判断文本是否可能命中该规则。
+//
+// 注意传进来的必须是**当前这一轮**的文本：前面的规则替换过之后文本已变，
+// 所以这里不做跨规则的缓存。
+func (r *redactRule) allows(text string) bool {
+	for _, literal := range r.requiredAll {
+		if !strings.Contains(text, literal) {
+			return false
+		}
+	}
+	if len(r.requiredAny) > 0 {
+		hit := false
+		for _, literal := range r.requiredAny {
+			if strings.Contains(text, literal) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			return false
+		}
+	}
+	if len(r.requiredAnyFold) > 0 {
+		if lower, pureASCII := asciiLower(text); pureASCII {
+			hit := false
+			for _, literal := range r.requiredAnyFold {
+				if strings.Contains(lower, literal) {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// replaceAndCount 一次扫描完成「替换 + 计数」。
+//
+// 原来先 ReplaceAllString 再 FindAllStringIndex：命中的规则要扫两遍全文。
+// 这里用索引自己拼接，替换串按字面量写入（不解析 $ 分组），
+// 与 RedactedTemplate 这种纯字面量替换串等价。
+func replaceAndCount(pattern *regexp.Regexp, text, replacement string) (string, int) {
+	matches := pattern.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return text, 0
+	}
+	var builder strings.Builder
+	builder.Grow(len(text) + len(matches)*(len(replacement)-1))
+	last := 0
+	for _, match := range matches {
+		builder.WriteString(text[last:match[0]])
+		builder.WriteString(replacement)
+		last = match[1]
+	}
+	builder.WriteString(text[last:])
+	return builder.String(), len(matches)
+}
+
 // KnownSecretRedactor 是已知密钥的脱敏器。
 //
 // 对应 `mcp.credential_projection.redact`。**这是第二道防线**：
@@ -71,12 +221,15 @@ func RedactText(text string, provider RegisteredSecretsProvider, known KnownSecr
 	hits := 0
 	out := text
 
-	for _, rule := range RedactPatterns {
-		replacement := fmt.Sprintf(RedactedTemplate, rule.Kind)
-		replaced := rule.Pattern.ReplaceAllString(out, replacement)
-		if replaced != out {
+	for index := range redactRules {
+		rule := &redactRules[index]
+		if !rule.allows(out) {
+			continue
+		}
+		replaced, count := replaceAndCount(rule.pattern, out, rule.replacement)
+		if count > 0 {
 			// 统计替换了几处
-			hits += len(rule.Pattern.FindAllStringIndex(out, -1))
+			hits += count
 			out = replaced
 		}
 	}

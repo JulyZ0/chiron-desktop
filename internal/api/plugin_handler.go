@@ -18,6 +18,7 @@ import (
 	"github.com/JulyZ0/chiron-desktop/config"
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
 	"github.com/JulyZ0/chiron-desktop/internal/engine"
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"github.com/JulyZ0/chiron-desktop/internal/plugins"
 )
 
@@ -508,7 +509,7 @@ func (h *PluginHandler) Test(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cmd := exec.CommandContext(ctx, plugin.Command, plugin.Args...)
+	cmd := execwin.Hide(exec.CommandContext(ctx, plugin.Command, plugin.Args...))
 	cmd.Env = []string{
 		"PATH=" + os.Getenv("PATH"),
 		"HOME=" + os.Getenv("HOME"),

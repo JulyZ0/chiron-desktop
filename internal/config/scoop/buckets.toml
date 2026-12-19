@@ -1,0 +1,18 @@
+# Chiron Scoop bucket 白名单（数据文件）
+#
+# 只有这里列出的 bucket 才会被接受（默认为官方四个）。
+# 顺序即展示顺序。新增私有/镜像 bucket 只需编辑本文件。
+#
+# url 必须是可 git clone 的仓库地址。
+
+[buckets.main]
+url = "https://github.com/ScoopInstaller/Main"
+
+[buckets.versions]
+url = "https://github.com/ScoopInstaller/Versions"
+
+[buckets.java]
+url = "https://github.com/ScoopInstaller/Java"
+
+[buckets.extras]
+url = "https://github.com/ScoopInstaller/Extras"

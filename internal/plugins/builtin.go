@@ -9,6 +9,8 @@ import (
 	"sync"
 
 	"github.com/JulyZ0/chiron-desktop/internal/backends"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
+	netcfg "github.com/JulyZ0/chiron-desktop/internal/config/netcfg"
 	"github.com/JulyZ0/chiron-desktop/internal/market"
 )
 
@@ -17,7 +19,6 @@ const (
 	// BuiltinSource 是内置来源标记。
 	BuiltinSource = market.SourceBuiltin
 	// XerjDefaultURL 是 XERJ 检索服务的默认地址。
-	XerjDefaultURL = "http://127.0.0.1:9200"
 	// XerjPluginName 是 XERJ 插件的名字。
 	XerjPluginName = "xerj"
 	// XerjURLEv 是传给 XERJ 的地址环境变量名。
@@ -27,6 +28,9 @@ const (
 	// XerjFallbackInstallHint 是缺安装提示时的兜底文案。
 	XerjFallbackInstallHint = "见插件文档"
 )
+
+// XerjDefaultURL 由 netcfg 的本机端口得到（常量表达式做不到，改 var）。
+var XerjDefaultURL = netcfg.LocalURL(netcfg.XerjPort)
 
 // BuiltinPlugin 是一个内置插件定义。
 type BuiltinPlugin struct {
@@ -88,7 +92,7 @@ func XerjPlugins(configuredURL string) []BuiltinPlugin {
 		ReadOnly:    true,
 		// **反馈类工具必须显式禁用**
 		DenyTools:   []string{"field_report", "corpus_feedback"},
-		InstallHint: "https://xerj.org/docs/install （或 `xerj` 需在 PATH 上）",
+		InstallHint: endpoints.XerjDocs + " （或 `xerj` 需在 PATH 上）",
 	}}
 }
 
@@ -341,7 +345,6 @@ const (
 	// BrokerDiscoverTimeoutSeconds 是工具发现超时。
 	BrokerDiscoverTimeoutSeconds = 30.0
 	// BrokerDefaultURL 是 broker 的默认地址。
-	BrokerDefaultURL = "http://127.0.0.1:8001"
 	// BrokerToolsPath 是工具发现接口的路径。
 	BrokerToolsPath = "/v1/mcp/tools"
 	// BrokerCallPath 是工具调用接口的路径。
@@ -351,6 +354,9 @@ const (
 	// BrokerNotConfiguredMessage 是缺少令牌的错误。
 	BrokerNotConfiguredMessage = "mcp broker not configured (INTERNAL_TOKEN missing)"
 )
+
+// BrokerDefaultURL 由 netcfg 的本机端口得到（常量表达式做不到，改 var）。
+var BrokerDefaultURL = netcfg.LocalURL(netcfg.BrokerPort)
 
 // BrokerEndpoint 归一 broker 的基地址。
 //

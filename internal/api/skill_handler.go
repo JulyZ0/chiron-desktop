@@ -13,26 +13,58 @@ import (
 
 type SkillHandler struct {
 	python *engine.UpstreamClient
+	// local 是桌面版的本地数据面。python 为 nil 时（桌面版恒为 nil）
+	// 所有 `/v1/skills*` 路由走它，不再返回 `python engine not available`。
+	local *skillToolStore
 }
 
-func NewSkillHandler(python *engine.UpstreamClient) *SkillHandler {
-	return &SkillHandler{python: python}
+// NewSkillHandler 构造技能路由。
+//
+// 桌面版没有 python 引擎（`upstreamClient` 恒为 nil），此时列表/安装/
+// 启停/删除/运行全部由 `internal/skill` 的本地数据面承担；只有真的接了
+// 引擎（老部署）才继续转发。可选参数 dataRoot 覆盖技能根（测试用）。
+func NewSkillHandler(python *engine.UpstreamClient, dataRoot ...string) *SkillHandler {
+	handler := &SkillHandler{python: python}
+	if python == nil {
+		store := localSkillStore()
+		if len(dataRoot) > 0 && strings.TrimSpace(dataRoot[0]) != "" {
+			store = &skillToolStore{shared: dataRoot[0]}
+		}
+		handler.local = store
+	}
+	return handler
+}
+
+// pick 在「本地数据面」与「引擎代理」之间二选一。
+//
+// 本地数据面没构造出来（理论上不会发生：python 为 nil 时构造函数一定建）
+// 时回结构化 500，而不是让 handler 在请求里 panic。
+func (h *SkillHandler) pick(local, proxy http.HandlerFunc) http.HandlerFunc {
+	if h.python != nil {
+		return proxy
+	}
+	if h.local == nil {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			InternalError(w, "skill store unavailable")
+		}
+	}
+	return local
 }
 
 var validSkillName = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
 
 func (h *SkillHandler) RegisterRoutes(mux *http.ServeMux, authMW, rlMW, sanitizeMW routeMiddleware) {
-	mux.Handle("GET /v1/skills", authMW(rlMW(http.HandlerFunc(h.proxy))))
-	mux.Handle("GET /v1/skills/", authMW(rlMW(http.HandlerFunc(h.proxy))))
-	mux.Handle("POST /v1/skills/install", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.proxy)))))
-	mux.Handle("POST /v1/skills/generate", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.proxy)))))
-	mux.Handle("DELETE /v1/skills/{name}", authMW(rlMW(http.HandlerFunc(h.proxyDelete))))
-	mux.Handle("GET /v1/skills/discover", authMW(rlMW(http.HandlerFunc(h.proxy))))
-	mux.Handle("PUT /v1/skills/{name}", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.proxy)))))
-	mux.Handle("POST /v1/skills/{name}/run", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.proxy)))))
-	mux.Handle("POST /v1/skills/{name}/register", authMW(rlMW(http.HandlerFunc(h.register))))
-	mux.Handle("POST /v1/skills/{name}/upgrade", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.upgrade)))))
-	mux.Handle("PATCH /v1/skills/{name}/meta", authMW(rlMW(sanitizeMW(http.HandlerFunc(h.patchMeta)))))
+	mux.Handle("GET /v1/skills", authMW(rlMW(h.pick(h.localList, h.proxy))))
+	mux.Handle("GET /v1/skills/", authMW(rlMW(h.pick(h.localGet, h.proxy))))
+	mux.Handle("POST /v1/skills/install", authMW(rlMW(sanitizeMW(h.pick(h.localInstall, h.proxy)))))
+	mux.Handle("POST /v1/skills/generate", authMW(rlMW(sanitizeMW(h.pick(h.localGenerate, h.proxy)))))
+	mux.Handle("DELETE /v1/skills/{name}", authMW(rlMW(h.pick(h.localDelete, h.proxyDelete))))
+	mux.Handle("GET /v1/skills/discover", authMW(rlMW(h.pick(h.localDiscover, h.proxy))))
+	mux.Handle("PUT /v1/skills/{name}", authMW(rlMW(sanitizeMW(h.pick(h.localUpdate, h.proxy)))))
+	mux.Handle("POST /v1/skills/{name}/run", authMW(rlMW(sanitizeMW(h.pick(h.localRun, h.proxy)))))
+	mux.Handle("POST /v1/skills/{name}/register", authMW(rlMW(h.pick(h.localRegister, h.register))))
+	mux.Handle("POST /v1/skills/{name}/upgrade", authMW(rlMW(sanitizeMW(h.pick(h.localUpgrade, h.upgrade)))))
+	mux.Handle("PATCH /v1/skills/{name}/meta", authMW(rlMW(h.pick(h.localPatchMeta, h.patchMeta))))
 }
 
 func (h *SkillHandler) patchMeta(w http.ResponseWriter, r *http.Request) {

@@ -316,25 +316,6 @@ func (s *Service) emitEvent(name string, payload any) {
 	emit(name, payload)
 }
 
-// RestartLocalBackend 对应 desktop:restart-local-backend。
-func (s *Service) RestartLocalBackend() map[string]any {
-	instance := s.stackInstance()
-	if instance == nil {
-		return map[string]any{"ok": false, "reason": "not-started", "message": "本地后端尚未启动"}
-	}
-	ctx := orBackground(s.context())
-	instance.Stop(ctx)
-	started, err := instance.Start(ctx)
-	if err != nil {
-		return map[string]any{"ok": false, "reason": "restart-failed", "message": err.Error()}
-	}
-	return map[string]any{
-		"ok":        true,
-		"baseUrl":   started.BaseURL,
-		"reloading": false,
-	}
-}
-
 // RestartComponent 对应 desktop:restart-component（只允许 engine / gateway / knowledge）。
 func (s *Service) RestartComponent(name string) map[string]any {
 	allowed := map[string]bool{"engine": true, "gateway": true, "knowledge": true}

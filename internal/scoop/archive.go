@@ -10,6 +10,13 @@ import (
 	"strings"
 )
 
+// maxEntryBytes 是单个条目的解压上限。
+//
+// 归档来自网络下载，头部声明的未压缩大小不可信：一个几百 KB 的包可以
+// 解出无限字节。限额按「运行时包里最大的单个文件（PostgreSQL 主程序）」
+// 留足余量，超出即判为压缩炸弹。
+const maxEntryBytes = 4 << 30
+
 // extractZip 解包到 dest，拒绝 .. 与绝对路径（zip slip）。
 func extractZip(archive, dest string) error {
 	reader, err := zip.OpenReader(archive)
@@ -42,11 +49,15 @@ func extractZip(archive, dest string) error {
 			_ = source.Close()
 			return err
 		}
-		_, copyErr := io.Copy(output, source)
+		written, copyErr := io.Copy(output, io.LimitReader(source, maxEntryBytes))
 		_ = source.Close()
 		closeErr := output.Close()
 		if copyErr != nil {
 			return copyErr
+		}
+		if written >= maxEntryBytes {
+			_ = os.Remove(target)
+			return fmt.Errorf("压缩包条目解压超过上限 %d 字节：%s", int64(maxEntryBytes), file.Name)
 		}
 		if closeErr != nil {
 			return closeErr

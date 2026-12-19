@@ -13,6 +13,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/secure"
 )
 
@@ -147,13 +148,17 @@ func TestGrantProjectRootHonoursConfirmation(t *testing.T) {
 	}
 }
 
-// desktop:open-path：判定走白名单，打开动作走注入的 opener。
+// desktop:open-path：一律打开影子里的内容；没有影子就明确说不支持。
+//
+// 项目根审批已被取消（用户明确要求）：这里刻意**不**调用 GrantProjectRoot，
+// 仍然必须能打开——只要该项目有影子工作树。
 func TestOpenPathChannel(t *testing.T) {
-	userData := t.TempDir()
 	var opened []string
 	var revealed []string
+	shadowRoot := t.TempDir()
 	svc := newTestService(t, Options{
-		UserDataDir: userData,
+		UserDataDir: t.TempDir(),
+		ShadowRoots: func() []string { return []string{shadowRoot} },
 		Opener: func(path string, reveal bool) error {
 			if reveal {
 				revealed = append(revealed, path)
@@ -167,46 +172,56 @@ func TestOpenPathChannel(t *testing.T) {
 
 	root := t.TempDir()
 	doc := filepath.Join(root, "note.md")
-	if err := os.WriteFile(doc, []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(doc, []byte("真实根里是旧内容"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := svc.GrantProjectRoot(root); !got.OK {
-		t.Fatalf("授权失败：%+v", got)
+	worktree := isolation.ShadowWorktree(shadowRoot, root)
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shadowDoc := filepath.Join(worktree, "note.md")
+	if err := os.WriteFile(shadowDoc, []byte("影子里的内容"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
-	if got := svc.OpenPath(OpenPathRequest{Target: doc}); !got.OK || got.Action != "open" {
-		t.Fatalf("白名单内文档应当打开：%+v", got)
+	if got := svc.OpenPath(OpenPathRequest{Target: doc, Root: root}); !got.OK || got.Action != "open" {
+		t.Fatalf("有影子时应当打开：%+v", got)
 	}
-	if len(opened) != 1 || compareKey(opened[0]) != compareKey(canonicalizeDir(doc)) {
-		t.Fatalf("opener 收到 %v", opened)
+	if len(opened) != 1 || compareKey(opened[0]) != compareKey(canonicalizeDir(shadowDoc)) {
+		t.Fatalf("opener 应收到影子路径 %q，实际 %v", shadowDoc, opened)
 	}
-	if got := svc.OpenPath(OpenPathRequest{Target: doc, Reveal: true}); !got.OK || got.Action != "reveal" {
+	if got := svc.OpenPath(OpenPathRequest{Target: doc, Root: root, Reveal: true}); !got.OK || got.Action != "reveal" {
 		t.Fatalf("reveal 应当直通：%+v", got)
 	}
 	if len(revealed) != 1 {
 		t.Fatalf("revealed=%v", revealed)
 	}
 
-	outside := filepath.Join(t.TempDir(), "secret.txt")
-	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := svc.OpenPath(OpenPathRequest{Target: outside}); got.OK || got.Reason != "outside-approved-root" {
-		t.Fatalf("白名单外必须拒绝：%+v", got)
+	// 没有影子的项目：明确不支持，且绝不退回去打开真实文件。
+	noShadow := newTestService(t, Options{
+		UserDataDir: t.TempDir(),
+		ShadowRoots: func() []string { return []string{t.TempDir()} },
+		Opener:      func(string, bool) error { opened = append(opened, "LEAK"); return nil },
+	})
+	if got := noShadow.OpenPath(OpenPathRequest{Target: doc, Root: root}); got.OK || got.Reason != "shadow-not-supported" {
+		t.Fatalf("无影子时必须拒绝：%+v", got)
 	}
 	if len(opened) != 1 {
-		t.Fatalf("被拒绝时不该调用 opener：%v", opened)
+		t.Fatalf("无影子时不该调用 opener：%v", opened)
+	}
+
+	// 声明根之外的路径同样不成立（映射不出影子内的相对路径）。
+	if got := noShadow.OpenPath(OpenPathRequest{Target: doc}); got.OK {
+		t.Fatalf("没有声明根不该打开：%+v", got)
 	}
 
 	// opener 失败要转成 open-failed。
 	failing := newTestService(t, Options{
 		UserDataDir: t.TempDir(),
+		ShadowRoots: func() []string { return []string{shadowRoot} },
 		Opener:      func(string, bool) error { return os.ErrPermission },
 	})
-	if got := failing.GrantProjectRoot(root); !got.OK {
-		t.Fatal(got.Message)
-	}
-	if got := failing.OpenPath(OpenPathRequest{Target: doc}); got.OK || got.Reason != "open-failed" {
+	if got := failing.OpenPath(OpenPathRequest{Target: doc, Root: root}); got.OK || got.Reason != "open-failed" {
 		t.Fatalf("得到 %+v", got)
 	}
 }

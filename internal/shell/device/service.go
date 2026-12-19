@@ -31,6 +31,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"github.com/JulyZ0/chiron-desktop/internal/config/brand"
 	"github.com/JulyZ0/chiron-desktop/internal/shell/secure"
 )
 
@@ -49,7 +50,7 @@ const (
 const (
 	deviceIDFileName = "device-id"
 	// userDataDirName 对应 shared.cjs:3（与 2c 的 secure 包同值，改一处必须改两处）。
-	userDataDirName = "gh_JulyZ0_chiron"
+	userDataDirName = brand.PlatformUserDataDirName
 	envUserData     = "CHIRON_DESKTOP_USER_DATA"
 	// wsProtocolVersion 对应网关 hello 帧里的 protocol（internal/api/device_fs.go:26）。
 	wsProtocolVersion = 1
@@ -82,6 +83,9 @@ type Options struct {
 	ConfirmRoot func(ConfirmRootRequest) bool
 	// ConfirmExecutable 是打开可执行文件前的二次确认。为 nil 时一律拒绝。
 	ConfirmExecutable func(ExecutablePrompt) bool
+	// ShadowRoots 返回影子根目录列表。打开文件只认影子里的内容：
+	// 这里返回空（或下面没有该项目的影子）就回「暂不支持打开」。
+	ShadowRoots func() []string
 	// Opener 执行真正的打开动作（默认平台实现，见 open_windows.go）。
 	Opener func(path string, reveal bool) error
 	// Hardener 覆盖 ACL 收口（默认 hardenDataDir）。
@@ -122,7 +126,11 @@ func New(opts Options) *Service {
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
 	}
-	return &Service{opts: opts}
+	svc := &Service{opts: opts}
+	if svc.opts.ShadowRoots == nil {
+		svc.opts.ShadowRoots = svc.defaultShadowRoots
+	}
+	return svc
 }
 
 // 接线契约：聚合入口要用的符号类型必须对得上，漂移在这里编译失败。
@@ -262,7 +270,24 @@ func (s *Service) OSAccount() string { return currentAccount() }
 //
 // 判定链在 openguard.go；这里只负责把「批准根列表 / 确认钩子 / 打开动作」接上。
 func (s *Service) OpenPath(req OpenPathRequest) OpenPathResult {
-	verdict := authorizeOpenPath(req, s.ensureRoots().list(), os.Stat,
+	// 打开一律走影子：先把目标映射到影子工作树，再把该影子根当作已授权。
+	// 因此不再需要「批准项目根」这一步（该检查已按要求取消）；
+	// 没有影子的项目直接回「暂不支持打开」，不退回真实文件。
+	mapped, worktree, ok := s.shadowTarget(req)
+	if !ok {
+		s.logWarn("打开路径没有影子可用", "path", strings.TrimSpace(req.Target),
+			"root", strings.TrimSpace(req.Root))
+		return OpenPathResult{
+			OK:      false,
+			Reason:  "shadow-not-supported",
+			Message: "该项目还没有影子工作区，暂不支持打开",
+			Kind:    "blocked",
+		}
+	}
+	mappedReq := req
+	mappedReq.Target = mapped
+	approved := append(s.ensureRoots().list(), worktree)
+	verdict := authorizeOpenPath(mappedReq, approved, os.Stat,
 		s.opts.ConfirmRoot, s.opts.ConfirmExecutable)
 	if !verdict.OK {
 		if verdict.Reason != "missing" && verdict.Reason != "empty-path" {

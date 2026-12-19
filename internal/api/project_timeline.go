@@ -142,7 +142,10 @@ func (h *SessionMapHandler) ProjectTimelineHandler(w http.ResponseWriter, r *htt
 	}
 	wsID := strings.TrimSpace(r.PathValue("id"))
 
-	log, err := collectProjectLog(r.Context(), loc.RootPath, maxTimelineCommits)
+	// 时间线只要「仓库标志 + 提交列表」：用 collectProjectCommits 一发取完，
+	// 而不是 collectProjectLog 那 5～6 趟 git（每趟在 Windows GUI 宿主里都是一个
+	// 控制台进程）。checkpoints 走 DB，没有子进程。
+	log, err := collectProjectCommits(r.Context(), loc.RootPath, maxTimelineCommits)
 	if err != nil {
 		log = ProjectLog{Commits: []ProjectCommit{}}
 	}

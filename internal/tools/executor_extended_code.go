@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/JulyZ0/chiron-desktop/internal/execwin"
 	"github.com/JulyZ0/chiron-desktop/internal/isolation"
 )
 
@@ -109,7 +110,7 @@ func findPython() (string, string) {
 		}
 		// 跟随 scoop/venv 的 shim：shim 自己可能找不到解释器自带的
 		// DLL 与标准库，沙箱子进程会以 0xC0000135 退出。
-		if output, runErr := exec.Command(resolved, "-c", "import sys; print(sys.executable)").Output(); runErr == nil {
+		if output, runErr := execwin.Hide(exec.Command(resolved, "-c", "import sys; print(sys.executable)")).Output(); runErr == nil {
 			real := strings.TrimSpace(string(output))
 			if info, statErr := os.Stat(real); statErr == nil && !info.IsDir() {
 				return real, candidate

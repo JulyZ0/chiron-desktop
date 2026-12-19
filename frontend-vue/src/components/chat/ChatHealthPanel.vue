@@ -1,45 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { message } from 'ant-design-vue'
+import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { isComponentUp, type ComponentsHealth } from '@/api/systemHealth'
-import { useDeviceStore } from '@/stores/device'
 
 const { t } = useI18n()
-const device = useDeviceStore()
 
 const props = defineProps<{
   components?: ComponentsHealth | null
 }>()
-
-const restarting = ref('')
-
-function canRestart(key: string): boolean {
-  if (!device.isDesktop) return false
-  if (restarting.value) return false
-  return key === 'engine' || key === 'gateway'
-}
-
-async function restart(key: string): Promise<void> {
-  if (!canRestart(key)) return
-  restarting.value = key
-  try {
-    const result = await device.restartComponent(key)
-    if (result.ok) {
-      message.success(t('common.component_restart_ok', { name: key }))
-    } else if (result.reason === 'unsupported') {
-      message.warning(t('common.component_restart_unsupported'))
-    } else {
-      message.error(
-        t('common.component_restart_failed', {
-          detail: result.message || result.reason || 'unknown',
-        }),
-      )
-    }
-  } finally {
-    restarting.value = ''
-  }
-}
 
 function formatBytes(v: unknown): string {
   if (typeof v !== 'number' || !Number.isFinite(v) || v < 0) return '—'
@@ -88,18 +56,29 @@ const rows = computed<Row[]>(() => {
   const rd = mk('redis', 'redis')
   rd.details.push(`used: ${bytesOf('redis', 'used_memory_bytes')}`)
 
-  const en = mk('engine', 'python-engine')
-  en.details.push(`RSS: ${bytesOf('engine', 'rss_bytes')}`)
+  // 只列真实存在的两个组件：网关自身不是外部依赖，健康页不再给它一席。
+  return [pg, rd]
+})
 
-  const gw = mk('gateway', 'gateway')
-  const gwh = c.gateway as Record<string, unknown> | undefined
-  gw.up = true
-  gw.details.push(`heap: ${bytesOf('gateway', 'heap_bytes')}`)
-  gw.details.push(`sys: ${bytesOf('gateway', 'sys_bytes')}`)
-  if (typeof gwh?.goroutines === 'number') gw.details.push(`goroutines: ${gwh.goroutines}`)
-  if (typeof gwh?.uptime_seconds === 'number') gw.details.push(`uptime: ${Math.round(gwh.uptime_seconds)}s`)
-
-  return [pg, rd, en, gw]
+// appStats 是**应用自身**的性能占用，跟随真实占用显示。
+// 它不参与在线判定（它不是外部依赖），所以单独一块、没有状态点。
+const appStats = computed<string[]>(() => {
+  const app = (props.components as Record<string, unknown> | null | undefined)?.app as
+    | Record<string, unknown>
+    | undefined
+  if (!app) return []
+  const num = (key: string): number | null =>
+    typeof app[key] === 'number' ? (app[key] as number) : null
+  const parts: string[] = []
+  const alloc = num('alloc_bytes')
+  if (alloc !== null) parts.push(`heap ${formatBytes(alloc)}`)
+  const sys = num('sys_bytes')
+  if (sys !== null) parts.push(`sys ${formatBytes(sys)}`)
+  const goroutines = num('goroutines')
+  if (goroutines !== null) parts.push(`goroutines ${goroutines}`)
+  const uptime = num('uptime_seconds')
+  if (uptime !== null) parts.push(`uptime ${Math.round(uptime)}s`)
+  return parts
 })
 </script>
 
@@ -127,16 +106,6 @@ const rows = computed<Row[]>(() => {
         />
         <span class="chp-name">{{ row.label }}</span>
         <span class="chp-details">{{ row.details.filter(Boolean).join(' · ') }}</span>
-        <button
-          v-if="canRestart(row.key)"
-          type="button"
-          class="chp-btn"
-          :disabled="Boolean(restarting)"
-          :aria-busy="restarting === row.key"
-          @click="restart(row.key)"
-        >
-          {{ restarting === row.key ? $t('common.component_restarting') : $t('common.component_restart') }}
-        </button>
         <span
           v-if="row.error"
           class="chp-err"
@@ -144,6 +113,13 @@ const rows = computed<Row[]>(() => {
         >{{ row.error }}</span>
       </li>
     </ul>
+    <div
+      v-if="components && appStats.length"
+      class="chp-app"
+    >
+      <span class="chp-app__label">{{ t('common.app_performance') }}</span>
+      <span class="chp-app__details">{{ appStats.join(' · ') }}</span>
+    </div>
   </div>
 </template>
 
@@ -170,4 +146,14 @@ const rows = computed<Row[]>(() => {
 .chp-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .chp-btn:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
 .chp-err { grid-column: 2 / -1; color: var(--warning); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; }
+.chp-app {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-top: 8px; padding-top: 8px;
+  border-top: var(--hairline-width) solid var(--border-default);
+}
+.chp-app__label { color: var(--text-secondary); flex: none; }
+.chp-app__details {
+  color: var(--text-tertiary); font-variant-numeric: tabular-nums;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 </style>

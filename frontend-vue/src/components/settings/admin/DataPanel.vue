@@ -36,6 +36,17 @@ defineEmits<{
             :xs="24"
             :md="12"
           >
+            <FormItem :label="$t('admin.cache_enabled')">
+              <Switch v-model:checked="model.enabled" />
+              <div class="form-hint">
+                {{ $t('admin.cache_enabled_hint') }}
+              </div>
+            </FormItem>
+          </Col>
+          <Col
+            :xs="24"
+            :md="12"
+          >
             <FormItem :label="$t('common.l1_capacity')">
               <InputNumber
                 v-model:value="model.l1Capacity"
@@ -108,6 +119,13 @@ defineEmits<{
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.form-hint {
+  margin-top: var(--space-1);
+  color: var(--text-quaternary);
+  font-size: var(--fs-xs, 12px);
+  line-height: var(--lh-normal);
 }
 
 .export-section {

@@ -61,7 +61,7 @@ func (o *Orchestrator) DeleteCache(ctx context.Context, req ChatRequest) int {
 	opts := CacheOptions{
 		UserID:         cacheUser,
 		Private:        cachePrivate,
-		PolicyDigest:   req.PolicyDigest,
+		PolicyDigest:   policyDigestFor(req),
 		ModelLineage:   provider.Name() + ":" + req.Model,
 		ResponseFormat: o.effectiveResponseFormat(provider, req.ResponseFormat),
 	}

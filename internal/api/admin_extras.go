@@ -100,14 +100,37 @@ func (h *AdminHandler) PauseQueue(w http.ResponseWriter, r *http.Request) {
 	OK(w, map[string]interface{}{"paused": body.Pause})
 }
 
+// CacheStats 是 `/v1/admin/cache/stats` 的对外载荷。
+//
+// 数据源已经换成 **Go 侧语义缓存**（`gateway.SemanticCache`）：桌面版把 Python
+// 引擎整体删掉之后，原来那条"问引擎要缓存统计"的路只剩 ErrEngineRemoved，
+// 面板因此永远显示"数据不可用"。这里每个字段都能在本进程当场数出来。
+//
+// 拿不到的（例如跨副本的 L1 命中、Redis 条目的精确内存占用）不编造：不报。
 type CacheStats struct {
-	TotalHitRate  float64 `json:"total_hit_rate"`
-	TotalRequests int64   `json:"total_requests"`
-	TotalHits     int64   `json:"total_hits"`
-	TotalMisses   int64   `json:"total_misses"`
-	L1Hits        int64   `json:"l1_hits"`
-	L2Hits        int64   `json:"l2_hits"`
-	L3Hits        int64   `json:"l3_hits"`
+	Available bool `json:"available"`
+	// Enabled 是配置里的总开关；false 时缓存层不参与请求。
+	Enabled           bool    `json:"enabled"`
+	TotalHitRate      float64 `json:"total_hit_rate"`
+	TotalRequests     int64   `json:"total_requests"`
+	TotalHits         int64   `json:"total_hits"`
+	TotalMisses       int64   `json:"total_misses"`
+	L1Hits            int64   `json:"l1_hits"`
+	L2Hits            int64   `json:"l2_hits"`
+	L3Hits            int64   `json:"l3_hits"`
+	SimilarHits       int64   `json:"l3_similar_hits"`
+	Stores            int64   `json:"stores"`
+	Entries           int     `json:"entries"`
+	Bytes             int64   `json:"bytes"`
+	Evictions         int64   `json:"evictions"`
+	Expirations       int64   `json:"expirations"`
+	L1Capacity        int     `json:"l1_capacity"`
+	L2TTLSeconds      float64 `json:"l2_ttl_seconds"`
+	L3TTLSeconds      float64 `json:"l3_ttl_seconds"`
+	SemanticThreshold float64 `json:"semantic_threshold"`
+	SemanticActive    bool    `json:"semantic_active"`
+	ConfigSource      string  `json:"config_source"`
+	Source            string  `json:"source"`
 
 	RedisHitRate        float64 `json:"redis_hit_rate"`
 	RedisKeyspaceHits   int64   `json:"redis_keyspace_hits"`
@@ -127,15 +150,27 @@ type HotQuery struct {
 
 func (h *AdminHandler) GetCacheStats(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	stats := CacheStats{HotQueries: []HotQuery{}}
+	stats := CacheStats{HotQueries: []HotQuery{}, Source: "Go gateway.SemanticCache"}
 
-	if info := h.fetchPyEngineInfo(ctx); info != nil && info.Gateway.Cache != nil {
-		c := info.Gateway.Cache
-		stats.L1Hits, stats.L2Hits, stats.L3Hits = c.L1Hits, c.L2Hits, c.L3Hits
-		stats.TotalMisses = c.Misses
-		stats.TotalHits = c.L1Hits + c.L2Hits + c.L3Hits
-		stats.TotalRequests = stats.TotalHits + c.Misses
-		stats.TotalHitRate = round2(c.HitRate * 100)
+	// Go 侧缓存统计：不再问引擎（引擎已删除，问了必然空）。
+	if llm := llmCacheStats(); llm != nil {
+		stats.Available = true
+		stats.Enabled = llm.Enabled
+		stats.TotalHitRate = round2(llm.HitRatePercent)
+		stats.TotalRequests = llm.Requests
+		stats.TotalHits = llm.Hits()
+		stats.TotalMisses = llm.Misses
+		stats.L1Hits, stats.L2Hits, stats.L3Hits = llm.L1Hits, llm.L2Hits, llm.L3Hits
+		stats.SimilarHits = llm.SimilarHits
+		stats.Stores = llm.Stores
+		stats.Entries, stats.Bytes = llm.Entries, llm.Bytes
+		stats.Evictions, stats.Expirations = llm.Evictions, llm.Expirations
+		stats.L1Capacity = llm.L1Capacity
+		stats.L2TTLSeconds = llm.L2TTLSeconds
+		stats.L3TTLSeconds = llm.L3TTLSeconds
+		stats.SemanticThreshold = llm.SemanticThreshold
+		stats.SemanticActive = llm.SemanticActive
+		stats.ConfigSource = llm.ConfigSource
 	}
 
 	if s := redisInfoSection(ctx, "stats"); s != nil {
@@ -155,12 +190,13 @@ func (h *AdminHandler) GetCacheStats(w http.ResponseWriter, r *http.Request) {
 	OK(w, stats)
 }
 
+// PerformanceStats 是 `/v1/admin/performance` 的对外载荷。
+//
+// 原来还有一个 `python_engine` 子对象（引擎的 pod 数 / CPU / 内存 / 任务数）。
+// python-engine 已从桌面版整体移除，该子对象只会是 "go-only + 一排 0"，
+// 于是**整段删掉**，前端类型同步删除 —— 不留兼容字段。
 type PerformanceStats struct {
 	Gateway GatewayStats `json:"gateway"`
-	// `python_engine` 是**对外 JSON 字段名**（前端已按此读取），
-	// 引擎退场后含义变为"运行时统计"：`mode=go-only` 表示纯 Go 运行。
-	// 改名需要前端同步发版，故保留字段名并在文档中说明。
-	Python PythonStats `json:"python_engine"`
 }
 
 type GatewayStats struct {
@@ -175,28 +211,7 @@ type GatewayStats struct {
 	Version        string  `json:"version"`
 }
 
-type PythonStats struct {
-	// Mode 说明当前运行时形态：
-	//   "engine"   引擎已配置（下面的指标来自引擎）
-	//   "go-only"  纯 Go 模式（未配置引擎，指标只有网关侧）
-	//
-	// **为什么要这个字段**：管理面原来在 nil client 时显示一排 0，
-	// 看起来像"引擎挂了"；实际上这是合法的纯 Go 运行形态。
-	Mode           string  `json:"mode"`
-	Pods           int     `json:"pods"`
-	CPUPercent     float64 `json:"cpu_percent"`
-	MemoryMB       float64 `json:"memory_mb"`
-	ActiveTasks    int     `json:"active_tasks"`
-	AvgInferenceMs float64 `json:"avg_inference_ms"`
-	RedisLatencyMs float64 `json:"redis_latency_ms"`
-	UptimeSeconds  int64   `json:"uptime_seconds"`
-	Version        string  `json:"version"`
-}
-
 // performanceStats 组装性能统计（从 GetPerformance 里抽出，便于测试）。
-//
-// 抽出的原因：纯 Go 模式与引擎模式的差别全在这段分支里，
-// 而 HTTP handler 不方便断言（要构造 request/recorder 再解 JSON）。
 func (h *AdminHandler) performanceStats(ctx context.Context) PerformanceStats {
 
 	snap := monitor.Snapshot()
@@ -223,35 +238,6 @@ func (h *AdminHandler) performanceStats(ctx context.Context) PerformanceStats {
 	start := time.Now()
 	if err := db.GlobalDBManager.Ping(ctx); err == nil {
 		stats.Gateway.DBLatencyMs = round2(float64(time.Since(start).Microseconds()) / 1000)
-	}
-
-	if h.upstreamClient != nil {
-		stats.Python.Mode = "engine"
-		stats.Python.Pods = len(h.upstreamClient.StaticAddresses())
-		stats.Python.RedisLatencyMs = stats.Gateway.RedisLatencyMs
-		if info := h.fetchPyEngineInfo(ctx); info != nil {
-			stats.Python.Version = info.Version
-			stats.Python.UptimeSeconds = info.UptimeSeconds
-			stats.Python.MemoryMB = round2(info.MemoryMB)
-			stats.Python.CPUPercent = round2(info.CPUPercent)
-			stats.Python.ActiveTasks = info.ActiveTasks
-			var sum float64
-			var n int
-			for _, p := range info.Gateway.Providers {
-				if p.AvgLatencyMs > 0 {
-					sum += p.AvgLatencyMs
-					n++
-				}
-			}
-			if n > 0 {
-				stats.Python.AvgInferenceMs = round2(sum / float64(n))
-			}
-		}
-	} else {
-		// 未配置引擎：这是**合法形态**，不是故障。Redis 延迟仍然有意义
-		// （网关自己也用 Redis），所以照常带上。
-		stats.Python.Mode = "go-only"
-		stats.Python.RedisLatencyMs = stats.Gateway.RedisLatencyMs
 	}
 
 	return stats

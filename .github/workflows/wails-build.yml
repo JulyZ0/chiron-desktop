@@ -51,7 +51,13 @@ jobs:
 
       - name: 同步前端产物到 embed 目录
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File cmd/chiron-desktop/scripts/sync-assets.ps1
+          # 原生命令失败只设 $LASTEXITCODE，不会中断脚本。
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::sync-assets.ps1 失败（exit $LASTEXITCODE）"
+            exit 1
+          }
 
       - name: 安装 Wails CLI
         shell: pwsh

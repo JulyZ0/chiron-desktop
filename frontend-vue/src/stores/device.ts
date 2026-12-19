@@ -55,9 +55,6 @@ export interface ChironDesktopHost {
   getUpdateStatus?: () => Promise<UpdateJobStatus>
   getMountDepsStatus?: () => Promise<MountDepsStatus>
   installMountDep?: (name: MountDepName) => Promise<MountDepInstallResult>
-  restartLocalBackend?: () => Promise<{ ok: boolean; code?: string; reason?: string; message?: string }>
-
-  restartComponent?: (name: string) => Promise<{ ok: boolean; reason?: string; message?: string }>
 
   titleBar?: WindowTitleBarApi
 }
@@ -404,10 +401,14 @@ export const useDeviceStore = defineStore('device', () => {
 
   async function testServerUrl(url: string): Promise<void> {
     const host = desktopHost()
-    if (!host || typeof host.testApiUrl !== 'function') {
-      throw new Error('desktop shell does not expose testApiUrl')
+    if (host && typeof host.testApiUrl === 'function') {
+      await host.testApiUrl(url)
+      return
     }
-    await host.testApiUrl(url)
+    // 桌面壳没有暴露 testApiUrl 时不报错：远程模式下注入的方法面可能缺失
+    // （只注入了配置对象）。退化为前端直连探测——这里只需要判断"能不能连上"，
+    // no-cors 的 opaque 响应足够，不读响应体。
+    await fetch(url, { method: 'GET', mode: 'no-cors', cache: 'no-store' })
   }
 
   async function verifyLockPassword(
@@ -637,42 +638,6 @@ export const useDeviceStore = defineStore('device', () => {
     }
   }
 
-  async function restartLocalBackend(): Promise<{ ok: boolean; code?: string; reason?: string; message?: string }> {
-    const host = desktopHost()
-    if (!host || typeof host.restartLocalBackend !== 'function') {
-      return { ok: false, reason: 'unsupported', message: 'desktop shell does not expose restartLocalBackend' }
-    }
-    try {
-      const result = await host.restartLocalBackend()
-      if (result && typeof result === 'object') {
-        return result as { ok: boolean; code?: string; reason?: string; message?: string }
-      }
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, reason: 'restart-failed', message: (err as Error)?.message || String(err) }
-    }
-  }
-
-  async function restartComponent(
-    name: string,
-  ): Promise<{ ok: boolean; reason?: string; message?: string }> {
-    const host = desktopHost()
-    if (!host || typeof host.restartComponent !== 'function') {
-      return {
-        ok: false,
-        reason: 'unsupported',
-        message: 'desktop shell does not expose restartComponent',
-      }
-    }
-    try {
-      const result = await host.restartComponent(name)
-      if (result && typeof result === 'object') return result as { ok: boolean }
-      return { ok: true }
-    } catch (err) {
-      return { ok: false, reason: 'restart-failed', message: (err as Error)?.message || String(err) }
-    }
-  }
-
   async function restart(): Promise<void> {
     const host = desktopHost()
     if (!host || !host.restart) return
@@ -723,8 +688,6 @@ export const useDeviceStore = defineStore('device', () => {
     regenerateRecoveryCodes,
     openConnectionSetup,
     testServerUrl,
-    restartLocalBackend,
-    restartComponent,
     loadEngineEnvSettings,
     saveEngineEnvSettings,
     getAppInfo,

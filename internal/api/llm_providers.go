@@ -9,20 +9,13 @@ import (
 	"strings"
 
 	"github.com/JulyZ0/chiron-desktop/internal/auth"
+	"github.com/JulyZ0/chiron-desktop/internal/config/providers"
 	"github.com/JulyZ0/chiron-desktop/internal/db"
 )
 
-const (
-	llmProviderCategoryGlobal     = "international"
-	llmProviderCategoryChina      = "china"
-	llmProviderCategoryAggregator = "aggregator"
-	llmProviderCategorySelfHosted = "self_hosted"
-)
-
-const (
-	llmProviderKindOpenAI    = "openai"
-	llmProviderKindAnthropic = "anthropic"
-)
+// category / kind 的合法取值现在由数据文件与 internal/config/providers 的校验共同约束
+// （见该包的 allowedCategories / allowedKinds）。这里不再重复定义常量：
+// 两份定义会漂移，而数据文件才是唯一事实。
 
 type llmProviderPreset struct {
 	ID             string   `json:"id"`
@@ -41,227 +34,42 @@ type llmProviderPreset struct {
 	ModelDiscovery bool     `json:"model_discovery"`
 }
 
-var llmProviderCatalog = []llmProviderPreset{
-	{
-		ID: "openai", Label: "OpenAI", Vendor: "OpenAI", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.openai.com/v1",
-		APIKeyEnv: "OPENAI_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{"gpt", "o1", "o3", "o4", "davinci", "text-embedding"},
-		DocsURL:       "https://platform.openai.com/docs/api-reference",
-		Cost:          5.0, Quality: 0.90, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "anthropic", Label: "Anthropic Claude", Vendor: "Anthropic", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindAnthropic, BaseURL: "https://api.anthropic.com",
-		APIKeyEnv: "ANTHROPIC_API_KEY", APIKeyPrefix: "sk-ant-",
-		ModelPrefixes: []string{"claude"},
-		DocsURL:       "https://docs.anthropic.com/en/api/messages",
-		Cost:          3.0, Quality: 0.95, RequiresKey: true, ModelDiscovery: false,
-	},
-	{
-		ID: "google", Label: "Google Gemini", Vendor: "Google", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai",
-		APIKeyEnv: "GEMINI_API_KEY", APIKeyPrefix: "AIza",
-		ModelPrefixes: []string{"gemini", "gemma"},
-		DocsURL:       "https://ai.google.dev/gemini-api/docs/openai",
-		Cost:          1.5, Quality: 0.90, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "xai", Label: "xAI Grok", Vendor: "xAI", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.x.ai/v1",
-		APIKeyEnv: "XAI_API_KEY", APIKeyPrefix: "xai-",
-		ModelPrefixes: []string{"grok"},
-		DocsURL:       "https://docs.x.ai/docs/api-reference",
-		Cost:          3.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "groq", Label: "Groq", Vendor: "Groq", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.groq.com/openai/v1",
-		APIKeyEnv: "GROQ_API_KEY", APIKeyPrefix: "gsk_",
-		ModelPrefixes: []string{"llama", "mixtral", "gemma", "whisper"},
-		DocsURL:       "https://console.groq.com/docs/openai",
-		Cost:          0.6, Quality: 0.82, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "mistral", Label: "Mistral AI", Vendor: "Mistral AI", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.mistral.ai/v1",
-		APIKeyEnv:     "MISTRAL_API_KEY",
-		ModelPrefixes: []string{"mistral", "codestral", "ministral", "pixtral"},
-		DocsURL:       "https://docs.mistral.ai/api/",
-		Cost:          1.0, Quality: 0.84, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "together", Label: "Together AI", Vendor: "Together", Category: llmProviderCategoryGlobal,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.together.xyz/v1",
-		APIKeyEnv:     "TOGETHER_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://docs.together.ai/reference",
-		Cost:          0.9, Quality: 0.82, RequiresKey: true, ModelDiscovery: true,
-	},
+// llmProviderCatalog 从数据文件加载（internal/config/providers/providers.toml）。
+//
+// 以前这里是约 380 行的 Go 字面量：新增或修改一个 provider 都要改代码并重新编译。
+// provider 目录属于**产品数据**，搬进 TOML 后增删改只需编辑数据文件，
+// 顺序也由文件里的出现顺序决定（UI 直接按此展示）。
+var llmProviderCatalog = mustLoadProviderCatalog()
 
-	{
-		ID: "deepseek", Label: "DeepSeek", Vendor: "深度求索", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.deepseek.com",
-		APIKeyEnv: "DEEPSEEK_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{"deepseek"},
-		DocsURL:       "https://api-docs.deepseek.com/zh-cn/",
-		Cost:          0.2, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "moonshot", Label: "月之暗面 Kimi", Vendor: "Moonshot AI", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.moonshot.cn/v1",
-		APIKeyEnv: "MOONSHOT_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{"moonshot", "kimi"},
-		DocsURL:       "https://platform.moonshot.cn/docs/api/chat",
-		Cost:          1.2, Quality: 0.85, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "zhipu", Label: "智谱 GLM", Vendor: "智谱 AI", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://open.bigmodel.cn/api/paas/v4",
-		APIKeyEnv:     "ZHIPU_API_KEY",
-		ModelPrefixes: []string{"glm", "chatglm"},
-		DocsURL:       "https://open.bigmodel.cn/dev/api",
-		Cost:          0.6, Quality: 0.82, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "dashscope", Label: "阿里云通义千问", Vendor: "阿里云", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-		APIKeyEnv: "DASHSCOPE_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{"qwen", "qwq", "tongyi"},
-		DocsURL:       "https://help.aliyun.com/zh/model-studio/developer-reference/compatibility-of-openai-with-dashscope",
-		Cost:          0.8, Quality: 0.84, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "minimax", Label: "MiniMax", Vendor: "MiniMax", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.minimax.chat/v1",
-		APIKeyEnv:     "MINIMAX_API_KEY",
-		ModelPrefixes: []string{"minimax", "abab"},
-		DocsURL:       "https://platform.minimaxi.com/document/guides/chat-model/V2",
-		Cost:          1.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "baichuan", Label: "百川智能", Vendor: "百川智能", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.baichuan-ai.com/v1",
-		APIKeyEnv:     "BAICHUAN_API_KEY",
-		ModelPrefixes: []string{"baichuan"},
-		DocsURL:       "https://platform.baichuan-ai.com/docs/api",
-		Cost:          0.6, Quality: 0.78, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "hunyuan", Label: "腾讯混元", Vendor: "腾讯云", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.hunyuan.cloud.tencent.com/v1",
-		APIKeyEnv:     "HUNYUAN_API_KEY",
-		ModelPrefixes: []string{"hunyuan"},
-		DocsURL:       "https://cloud.tencent.com/document/product/1729/111007",
-		Cost:          0.7, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "stepfun", Label: "阶跃星辰 Step", Vendor: "阶跃星辰", Category: llmProviderCategoryChina,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.stepfun.com/v1",
-		APIKeyEnv:     "STEPFUN_API_KEY",
-		ModelPrefixes: []string{"step"},
-		DocsURL:       "https://platform.stepfun.com/docs/overview/concept",
-		Cost:          0.8, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-
-	{
-		ID: "openrouter", Label: "OpenRouter", Vendor: "OpenRouter", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://openrouter.ai/api/v1",
-		APIKeyEnv: "OPENROUTER_API_KEY", APIKeyPrefix: "sk-or-",
-		ModelPrefixes: []string{"openrouter/"},
-		DocsURL:       "https://openrouter.ai/docs/api-reference/overview",
-		Cost:          5.0, Quality: 0.85, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "siliconflow", Label: "硅基流动 SiliconFlow", Vendor: "SiliconFlow", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://api.siliconflow.cn/v1",
-		APIKeyEnv: "SILICONFLOW_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{"Qwen/", "deepseek-ai/", "THUDM/", "Pro/"},
-		DocsURL:       "https://docs.siliconflow.cn/reference/chat-completions-1",
-		Cost:          0.5, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "oneapi", Label: "One API / New API 自建网关", Vendor: "自建网关", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindOpenAI, BaseURL: "",
-		APIKeyEnv: "ONEAPI_API_KEY", APIKeyPrefix: "sk-",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://github.com/songquanpeng/one-api",
-		Cost:          5.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "opencode", Label: "OpenCode Zen", Vendor: "OpenCode", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://opencode.ai/zen/v1",
-		APIKeyEnv: "OPENCODE_API_KEY", APIKeyPrefix: "",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://opencode.ai/docs/zen/",
-		Cost:          2.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "opencode-anthropic", Label: "OpenCode Zen（Anthropic 协议）", Vendor: "OpenCode", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindAnthropic, BaseURL: "https://opencode.ai/zen",
-		APIKeyEnv: "OPENCODE_API_KEY", APIKeyPrefix: "",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://opencode.ai/docs/zen/",
-		Cost:          2.0, Quality: 0.88, RequiresKey: true, ModelDiscovery: false,
-	},
-	{
-		ID: "opencode-go", Label: "OpenCode Go（订阅）", Vendor: "OpenCode", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindOpenAI, BaseURL: "https://opencode.ai/zen/go/v1",
-		APIKeyEnv: "OPENCODE_GO_API_KEY", APIKeyPrefix: "",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://opencode.ai/docs/go/",
-		Cost:          0.4, Quality: 0.85, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "opencode-go-anthropic", Label: "OpenCode Go（Anthropic 协议）", Vendor: "OpenCode", Category: llmProviderCategoryAggregator,
-		Kind: llmProviderKindAnthropic, BaseURL: "https://opencode.ai/zen/go",
-		APIKeyEnv: "OPENCODE_GO_API_KEY", APIKeyPrefix: "",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://opencode.ai/docs/go/",
-		Cost:          0.4, Quality: 0.85, RequiresKey: true, ModelDiscovery: false,
-	},
-
-	{
-		ID: "ollama", Label: "Ollama（本地）", Vendor: "Ollama", Category: llmProviderCategorySelfHosted,
-		Kind: llmProviderKindOpenAI, BaseURL: "http://localhost:11434/v1",
-		APIKeyEnv:     "OLLAMA_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://github.com/ollama/ollama/blob/main/docs/openai.md",
-		Cost:          0.0, Quality: 0.60, RequiresKey: false, ModelDiscovery: true,
-	},
-	{
-		ID: "vllm", Label: "vLLM（自托管）", Vendor: "vLLM", Category: llmProviderCategorySelfHosted,
-		Kind: llmProviderKindOpenAI, BaseURL: "http://localhost:8000/v1",
-		APIKeyEnv:     "VLLM_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://docs.vllm.ai/en/latest/serving/openai_compatible_server.html",
-		Cost:          0.0, Quality: 0.62, RequiresKey: false, ModelDiscovery: true,
-	},
-	{
-		ID: "lmstudio", Label: "LM Studio（本地）", Vendor: "LM Studio", Category: llmProviderCategorySelfHosted,
-		Kind: llmProviderKindOpenAI, BaseURL: "http://localhost:1234/v1",
-		APIKeyEnv:     "LMSTUDIO_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "https://lmstudio.ai/docs/app/api",
-		Cost:          0.0, Quality: 0.58, RequiresKey: false, ModelDiscovery: true,
-	},
-
-	{
-		ID: "custom", Label: "自定义（OpenAI 兼容）", Vendor: "自定义", Category: llmProviderCategorySelfHosted,
-		Kind: llmProviderKindOpenAI, BaseURL: "",
-		APIKeyEnv:     "CUSTOM_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "",
-		Cost:          5.0, Quality: 0.80, RequiresKey: true, ModelDiscovery: true,
-	},
-	{
-		ID: "custom-anthropic", Label: "自定义（Anthropic 协议）", Vendor: "自定义", Category: llmProviderCategorySelfHosted,
-		Kind: llmProviderKindAnthropic, BaseURL: "",
-		APIKeyEnv:     "CUSTOM_ANTHROPIC_API_KEY",
-		ModelPrefixes: []string{},
-		DocsURL:       "",
-		Cost:          3.0, Quality: 0.85, RequiresKey: true, ModelDiscovery: false,
-	},
+// mustLoadProviderCatalog 把数据文件的 provider 映射成本包的类型。
+//
+// 内嵌数据损坏属于构建事故：启动即 panic，比带着半个目录继续跑要好——
+// 后者会让"模型列表忽然少一半"，且没有任何报错线索。
+func mustLoadProviderCatalog() []llmProviderPreset {
+	presets, err := providers.Load()
+	if err != nil {
+		panic("api: 加载 provider 目录失败（internal/config/providers/providers.toml）：" + err.Error())
+	}
+	catalog := make([]llmProviderPreset, 0, len(presets))
+	for _, preset := range presets {
+		catalog = append(catalog, llmProviderPreset{
+			ID:             preset.ID,
+			Label:          preset.Label,
+			Vendor:         preset.Vendor,
+			Category:       preset.Category,
+			Kind:           preset.Kind,
+			BaseURL:        preset.BaseURL,
+			APIKeyEnv:      preset.APIKeyEnv,
+			APIKeyPrefix:   preset.APIKeyPrefix,
+			ModelPrefixes:  preset.ModelPrefixes,
+			DocsURL:        preset.DocsURL,
+			Cost:           preset.Cost,
+			Quality:        preset.Quality,
+			RequiresKey:    preset.RequiresKey,
+			ModelDiscovery: preset.ModelDiscovery,
+		})
+	}
+	return catalog
 }
 
 func llmProviderPresetByID(id string) (llmProviderPreset, bool) {

@@ -68,8 +68,8 @@ func TestBaseModes(t *testing.T) {
 	if !normal.IncludeContext || !normal.EnableCompaction {
 		t.Fatal("normal 应启用上下文与压缩")
 	}
-	if len(normal.IncludeTools) != 23 {
-		t.Fatalf("normal 应有 23 个工具，实际 %d", len(normal.IncludeTools))
+	if len(normal.IncludeTools) != 24 {
+		t.Fatalf("normal 应有 24 个工具，实际 %d", len(normal.IncludeTools))
 	}
 
 	// code 模式
@@ -140,13 +140,14 @@ func TestCodeModeIsSubsetOfNormal(t *testing.T) {
 func TestToolNamesDiff(t *testing.T) {
 	removed, added := ToolNamesDiff(CoreToolNames, CodeToolNames)
 
-	// code 只去掉了桌面控制。
-	if len(removed) != 2 {
-		t.Fatalf("应恰好移除 2 个桌面工具：%v", removed)
+	// code 模式去掉桌面控制与媒体写入（编码时用不到，省提示词与选错概率）。
+	wantRemoved := []string{"computer_act", "computer_read", "media_create"}
+	if len(removed) != len(wantRemoved) {
+		t.Fatalf("应恰好移除 %d 个工具：%v", len(wantRemoved), removed)
 	}
-	for _, name := range removed {
-		if !strings.HasPrefix(name, "computer_") {
-			t.Fatalf("移除的应当是桌面工具：%v", removed)
+	for index, name := range wantRemoved {
+		if removed[index] != name {
+			t.Fatalf("第 %d 个被移除的工具应为 %q：%v", index, name, removed)
 		}
 	}
 	// 没有 code 独有的工具（两者同源，只是删减）。
@@ -217,7 +218,7 @@ func TestModeConfigDict(t *testing.T) {
 
 func TestDescribeMode(t *testing.T) {
 	normal := DescribeMode(DefaultModeConfig(ModeNormal))
-	if !strings.Contains(normal, "normal") || !strings.Contains(normal, "23 个工具") {
+	if !strings.Contains(normal, "normal") || !strings.Contains(normal, "24 个工具") {
 		t.Fatalf("描述不对：%q", normal)
 	}
 	if !strings.Contains(normal, "persona 无") {
@@ -363,13 +364,13 @@ func TestApplyOverridesNoMatch(t *testing.T) {
 
 	// 空覆盖
 	config = ApplyOverrides(base, map[string]any{})
-	if len(config.IncludeTools) != 23 {
+	if len(config.IncludeTools) != 24 {
 		t.Fatal("空覆盖不该改配置")
 	}
 
 	// 覆盖项不是对象
 	config = ApplyOverrides(base, map[string]any{"normal": "not an object"})
-	if len(config.IncludeTools) != 23 {
+	if len(config.IncludeTools) != 24 {
 		t.Fatal("非对象覆盖应被忽略")
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	endpoints "github.com/JulyZ0/chiron-desktop/internal/config/endpoints"
 	"io"
 	"net/http"
 	"net/url"
@@ -38,8 +39,8 @@ func IsKnownSmsProvider(p string) bool {
 }
 
 const (
-	DefaultSmsAliyunEndpoint  = "https://dysmsapi.aliyuncs.com"
-	DefaultSmsTencentEndpoint = "https://sms.tencentcloudapi.com"
+	DefaultSmsAliyunEndpoint  = endpoints.SmsAliyun
+	DefaultSmsTencentEndpoint = endpoints.SmsTencent
 )
 
 type SmsConfig struct {

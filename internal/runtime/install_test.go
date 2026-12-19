@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"context"
 	"errors"
+	"github.com/JulyZ0/chiron-desktop/internal/filehash"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -220,7 +221,7 @@ func writeZip(t *testing.T, path string, files map[string]string) string {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	digest, err := hashFile(path)
+	digest, err := filehash.SHA256File(path)
 	if err != nil {
 		t.Fatal(err)
 	}

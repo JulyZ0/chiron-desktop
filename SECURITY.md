@@ -2,11 +2,9 @@
 
 ## 上报漏洞
 
-**请通过 GitHub Security Advisories 私下上报**（仓库 → Security → Advisories →
-"Report a vulnerability"）。不要开公开 issue。
+**请通过 GitHub Security Advisories 私下上报**（仓库 → Security → Advisories → "Report a vulnerability"）。不要开公开 issue。
 
-上报时请包含：影响版本、复现步骤、影响面（数据泄漏 / 权限绕过 / 代码执行）、
-以及你希望的处理方式。收到后会先确认可复现性，再讨论修复与披露时间。
+上报时请包含：影响版本、复现步骤、影响面（数据泄漏 / 权限绕过 / 代码执行），以及你希望的处理方式。收到后会先确认可复现性，再讨论修复与披露时间。
 
 ## 适用范围
 
@@ -23,8 +21,6 @@
 
 ## 已知的设计取舍（不是漏洞）
 
-- 本地栈的 PostgreSQL 用 `trust` 认证，**前提是只监听 127.0.0.1**。单机桌面场景没有口令
-  可守；把它暴露到局域网就不是取舍问题了，是漏洞。
+- 本地栈的 PostgreSQL 用 `trust` 认证，**前提是只监听 127.0.0.1**：单机桌面场景没有口令可守，把它暴露到局域网就不是取舍问题了，是漏洞。
 - `CHIRON_ALLOW_SCHEMA_DRIFT` 允许在 schema 不匹配时继续运行——诊断用，会打 WARN。
-- 引擎相关的代理路径在未配置时返回 503（`engine_not_configured`），这是**功能缺失的
-  明确表达**，不是错误处理退让。
+- 引擎相关的代理路径在未配置时返回 503（`engine_not_configured`），这是**功能缺失的明确表达**，不是错误处理退让。

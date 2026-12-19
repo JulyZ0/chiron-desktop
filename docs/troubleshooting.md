@@ -1,5 +1,5 @@
-> 按"现象 → 原因 → 处理"组织。每条都来自实际踩过的坑，不是设想。
-> 修改后请跑 `go run ./cmd/chiron-check doclinks`。
+> 按"现象 → 原因 → 处理"组织，每条都来自实际踩过的坑。改后跑 `go run ./cmd/chiron-check doclinks`。
+> 排查顺序：`/health`（200 说明进程活着，`schema_mismatch` 说明库没建好）→ 启动日志的 `localStackPath`（native / launcher）→ 状态码（`401` 鉴权、`503` 依赖缺失、`500` 才是程序错误）→ 要细节日志设 `LOG_LEVEL=debug`，看完改回来。
 
 # 排障
 
@@ -9,9 +9,8 @@
 FATAL: PostgreSQL is required but unavailable — refusing to start (check POSTGRES_DSN)
 ```
 
-- **原因**：`POSTGRES_DSN` 连不上。日志里的 `dial tcp … actively refused it` 说明端口没在监听。
-- **处理**：确认本地栈是否起来了（桌面端看 `runtime-state.json` 的 PG 端口），
-  或手工指定一个可用 DSN。注意 DSN 的端口是**动态分配**的，不要硬编码 5432。
+- **原因**：`POSTGRES_DSN` 连不上；`dial tcp … actively refused it` 说明端口没监听。
+- **处理**：确认本地栈起来了（桌面端看 `runtime-state.json` 的 PG 端口），或手工指定可用 DSN；端口**动态分配**，别硬编码 5432。
 
 ## 2. 启动成功但所有接口 503 / `schema_mismatch`
 
@@ -19,77 +18,49 @@ FATAL: PostgreSQL is required but unavailable — refusing to start (check POSTG
 FATAL: refusing to start on mismatched schema … (serving /healthz diagnostics only)
 ```
 
-- **原因**：数据库版本与本构建期望的不一致，或库是空的。
-- **处理**：
-  1. 确认 `CHIRON_SQL_BOOTSTRAP` 没有被设成 `0`；
-  2. 确认 `migrations/sql/head.txt` 与 `migrations/sql/*.sql` 都在
-     （打包漏带时会只剩 `migrations/` 空目录）；
-  3. 看启动日志里有没有 `schema bootstrapped from static SQL`。
-- **不要**用 `CHIRON_ALLOW_SCHEMA_DRIFT` 当常规解法——那只是"带着未知 schema 继续跑"，
-  真正的问题会被推迟到某个具体查询上。
+- **原因**：数据库版本与本构建期望不一致，或库是空的。
+- **处理**：① `CHIRON_SQL_BOOTSTRAP` 没设成 `0`；② `migrations/sql/head.txt` 与 `migrations/sql/*.sql` 都在（打包漏带只剩空的 `migrations/`）；③ 日志有 `schema bootstrapped from static SQL`。
+- **不要**用 `CHIRON_ALLOW_SCHEMA_DRIFT` 当常规解法：那是"带着未知 schema 继续跑"，问题会推迟到某个具体查询上。
 
 ## 3. `503 engine_not_configured` / `503 engine_unreachable`
 
 | 状态 | 含义 | 处理 |
 |---|---|---|
-| `engine_not_configured` | 没有配置引擎（`PYTHON_ENGINE_ADDRESS` 为空） | 这是**纯 Go 模式**的正常返回：该路径还没有本地实现。功能层面等价于"此版本未提供" |
-| `engine_unreachable` | 配了地址但连不上 | 检查引擎是否在跑；或按纯 Go 模式使用 |
+| `engine_not_configured` | 引擎未配置（`PYTHON_ENGINE_ADDRESS` 为空） | **纯 Go 模式**的正常返回：该路径还没本地实现，等价"此版本未提供" |
+| `engine_unreachable` | 配了地址但连不上 | 确认引擎在跑；或按纯 Go 模式使用 |
 
-两者都**不是服务器故障**（不是 500）。前端据此可以给不同提示。
+两者都**不是服务器故障**（不是 500），前端据此给不同提示。
 
 ## 4. 本地栈起不来 / 走了 Python 引导器
 
-- **现象**：日志出现 `内置 PG/Redis 缺失，回退 Python 引导器（已弃用路径）`；
-  `Started.localStackPath` 为 `launcher`。
-- **原因**：`<resources>/pg/bin` 四件套（`initdb`、`postgres`、`pg_ctl`、`pg_isready`）
-  缺任意一个，或 `<resources>/redis/redis-server.exe` 不存在。
-- **处理**：用完整安装包；或设置 `CHIRON_ALLOW_PY_LAUNCHER=0` 让它**直接报错**而不是静默回退
-  （报错信息会点名缺哪个二进制）。
-- **注意**：`-GoOnly` 包里没有 Python，回退路径必然失败——那种包必须走 native。
+- **现象**：日志出现 `内置 PG/Redis 缺失，回退 Python 引导器（已弃用路径）`，`Started.localStackPath` 为 `launcher`。
+- **原因**：`<resources>/pg/bin` 四件套（`initdb`、`postgres`、`pg_ctl`、`pg_isready`）缺任一，或 `<resources>/redis/redis-server.exe` 不存在。
+- **处理**：用完整安装包；或设 `CHIRON_ALLOW_PY_LAUNCHER=0` 让它**直接报错**（点名缺哪个二进制）。`-GoOnly` 包里没有 Python，回退必然失败。
 
 ## 5. 知识库检索不可用
 
-- **原因**：知识库检索改由外部 `pageindex-service` 提供，安装包不再内置该服务。
-- **表现**：知识库能创建、能上传文档，但"建立索引/检索"不可用。
-- **处理**：用完整包；或按需下载 `runtime-python`（见 [roadmap.md](roadmap.md)）。
-  这是**有意的取舍**，不是缺陷。
+检索改由外部 `pageindex-service` 提供：知识库能创建、能上传文档，但"建立索引/检索"不可用。用完整包，或按需下载 `runtime-python`（见 [roadmap.md](roadmap.md)）——**有意的取舍**。
 
-## 6. `gofmt` 报一堆文件需要格式化
+## 6. 格式与编码问题
 
-```
-internal/agent/bestofn.go
-internal/agent/boundedllm.go
-…
-```
+`gofmt` 报一堆文件要格式化（`internal/agent/bestofn.go`、`boundedllm.go` …）：工作区是 CRLF（`core.autocrlf`）、gofmt 期望 LF，这些文件在 git 里是干净的。用 `go run ./cmd/chiron-check gofmt`（先归一化再比较）；要就地格式化就对报错文件跑 `gofmt -w <文件>`。
 
-- **原因**：工作区是 CRLF（`core.autocrlf`），gofmt 期望 LF。这些文件在 git 里是干净的。
-- **处理**：用 `go run ./cmd/chiron-check gofmt`（先把 CRLF 归一化为 LF 再比较）。
-  真要就地格式化：对报错文件运行 `gofmt -w <文件>`（会把该文件改成 LF）。
+提交被拦（`编码失败 / 非法 UTF-8 / BOM`）：文件非合法 UTF-8、含 `U+FFFD`，或非 `.ps1`/`.nsi` 带了 BOM；典型来源是用 PowerShell 内联中文字面量写文件（代码页写出"合法 UTF-8 的乱码"）。用 `go run ./cmd/chiron-check encoding` 定位，再用编辑器以 UTF-8（`.ps1`/`.nsi` 可带 BOM）重写。
 
-## 7. 提交被拦：`编码失败 / 非法 UTF-8 / BOM`
+## 7. 全量测试偶发失败
 
-- **原因**：文件不是合法 UTF-8、含 `U+FFFD`，或非 `.ps1`/`.nsi` 文件带了 BOM。
-- **典型来源**：用 PowerShell 内联中文字面量写文件——控制台代码页会写出
-  "合法 UTF-8 的乱码"。
-- **处理**：`go run ./cmd/chiron-check encoding` 定位问题文件，然后用编辑器以
-  UTF-8（`.ps1`/`.nsi` 可带 BOM）重写。
+`internal/shell/stack` 的 `TestKillProcessTreeByPID`、`TestSchemaMismatchIsReportedButNotFatal` 并行全量下偶发（单跑稳定）：先单独重跑确认，稳定通过就按 flake 处理，别改被测逻辑。
 
-## 8. 全量测试偶发失败
-
-- **已知 flake**：`internal/shell/stack` 的 `TestKillProcessTreeByPID`、
-  `TestSchemaMismatchIsReportedButNotFatal`。并行全量下偶发，单独跑稳定。
-- **处理**：先单独重跑确认；连续稳定通过就按 flake 处理，别去改被测逻辑。
-
-## 9. 安装包打不出来
+## 8. 安装包打不出来
 
 | 报错 | 原因 |
 |---|---|
-| `Redis 目录无效（需要 redis-server.exe）` | 未设置 `CHIRON_REDIS_PACK_DIR` 或目录里缺 `redis-server.exe` |
-| 载荷里出现 Python 运行时目录 | 下载了旧安装包；当前包始终是纯 Go |
-| `-GoOnly 载荷里不该有 …` | 打包自检发现 Python 侧目录被重新加回了同步列表 |
+| `Redis 目录无效（需要 redis-server.exe）` | 未设 `CHIRON_REDIS_PACK_DIR` 或目录缺 `redis-server.exe` |
+| 载荷里出现 Python 运行时目录 | 下载了旧安装包；当前包始终纯 Go |
+| `-GoOnly 载荷里不该有 …` | 打包自检发现 Python 侧目录被加回同步列表 |
 | `makensis` 找不到 | `scoop install nsis` |
 
-## 10. 崩溃与日志在哪
+## 9. 崩溃与日志在哪
 
 | 内容 | 位置 |
 |---|---|
@@ -97,10 +68,3 @@ internal/agent/boundedllm.go
 | 崩溃日志目录 | `CHIRON_CRASH_LOG_DIR`（未设则跟随数据目录） |
 | 引擎 faulthandler（历史） | `engine-faulthandler.log`（仅引擎存在时） |
 | 前端控制台 | WebView 开发者工具（`CHIRON_BROWSER_CDP_URL` 可接 CDP） |
-
-## 11. 排查顺序建议
-
-1. `/health`（200 说明进程活着；`schema_mismatch` 说明库没建好）
-2. 启动日志里 `localStackPath`（native / launcher）
-3. 具体接口的状态码：`401` 是鉴权、`503` 是依赖缺失、`500` 才是程序错误
-4. 需要更细的日志时设 `LOG_LEVEL=debug`，**看完记得改回来**
